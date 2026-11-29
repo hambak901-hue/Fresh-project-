@@ -1,14 +1,18 @@
 # Security Summary
 
-**Reviewed Files**: 36 (Phase 5 backend controllers, services, database schema/migrations, auth/security core, protected provider adapters, and HAMBAK Manual frontend dashboard modules)
-**Issues Resolved**: 3
+**Reviewed Files**: 52 (Phase 5 & Phase 6 backend configs, controllers, services, database schema/migrations, auth/security core, protected provider adapters, and React frontend dashboard/upload modules)
+**Issues Resolved**: 8
 
 ### Issues Resolved
 | Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
 |---|---|---|---|---|---|---|
-| Premature Result Document Release | `backend/services/ResultDocumentService.php` & `backend/controllers/VerificationController.php` | 674, 725, 780 & 743, 912, 1960, 2925 | On `internal_manual` orders, uploading a draft official PDF set `result_document_id` (and `has_slip = 1` for verification) before verification or senior completion approval, allowing the customer UI and download endpoints to expose unverified or verifier-rejected drafts. | High | Fixed | Added `ResultDocumentService::isCustomerResultReleased()` requiring `status === 'completed'` and non-pending/non-rejected verification status for `internal_manual` orders before exposing result metadata or streaming PDFs to non-staff callers, while keeping authorized staff/verifier preview intact. |
+| Premature Result Document Release (Manual) | `backend/services/ResultDocumentService.php` & `backend/controllers/VerificationController.php` | 674, 725, 780 & 743, 912, 1960, 2925 | On `internal_manual` orders, uploading a draft official PDF set `result_document_id` (and `has_slip = 1` for verification) before verification or senior completion approval, allowing the customer UI and download endpoints to expose unverified or verifier-rejected drafts. | High | Fixed | Added `ResultDocumentService::isCustomerResultReleased()` requiring `status === 'completed'` and non-pending/non-rejected verification status for `internal_manual` orders before exposing result metadata or streaming PDFs to non-staff callers, while keeping authorized staff/verifier preview intact. |
 | Broken Clarification Attachment URLs | `src/components/admin/manual/ManualApplicationWorkspace.tsx` | 1460 | Section H rendered customer clarification attachment preview and download links using `/api/documents/:id`, an endpoint that does not exist in `backend/index.php`. | High | Fixed | Updated attachment link resolution to use `d.file_url` or map cleanly to each domain's protected endpoint (`/api/modifications/document/:id`, `/api/enrolments/document/:id`, `/api/additional-services/document/:id`, `/api/verification/document/:id`). |
 | Terminal-Status Result Overwrite | `backend/controllers/ModificationController.php`, `EnrolmentController.php`, `AdditionalServicesController.php` | 2957, 2709, 2817 | Legacy admin result upload endpoints verified `manual_fulfilment.upload_result` and record access on `internal_manual` orders, but did not block uploads after an order reached a terminal state (`completed`, `rejected`, `refunded`, `cancelled`), and marked draft upload history customer-visible on modification/additional requests. | Medium | Fixed | Added a `422` terminal-status guard for `internal_manual` orders matching `HambakManualController::uploadResultDocument` and hid pre-completion manual upload history notes from customer timelines. |
+| Staging Environment & Storage Fallback Leakage | `backend/config/env.php` & `backend/services/ResultDocumentService.php` | 83–91 & 75–87, 236–250 | In staging contexts, an explicit `ENV_FILE` override pointing to `$homeDir/hambaktech_env/.env` could bypass the `/home/.env` exclusion, and `ResultDocumentService` fell back to production `PRIVATE_STORAGE_ROOT` when `STAGING_PRIVATE_STORAGE_ROOT` was unset. | Critical | Fixed | Extended `env.php` staging isolation to block both `$homeDir/.env` and `$homeDir/hambaktech_env/.env`, and removed all fallback references to `PRIVATE_STORAGE_ROOT` inside staging resolution and storage root lookup. |
+| Pending Non-Manual Result Release & Raw PDF Exposure | `backend/services/ResultDocumentService.php` & `backend/controllers/VerificationController.php` | 2098–2117 & 694–788, 1852–1986, 2383–2492 | `isCustomerResultReleased()` previously returned `true` for any non-manual record regardless of pending/failed/rejected state, and verification API responses could still carry raw `pdf_base64`, `pdf_url`, and external document URLs in customer JSON payloads. | High | Fixed | Restricted non-manual release to terminal verified states (`completed`, `verified`, `successful`) with verification gating; scrubbed all raw `pdf_base64`/`pdf_url`/`*_base64`/`*_url` fields from customer verification JSON; and persisted provider verification PDFs into private storage served via controlled `/api/verification/record/{id}/pdf?download=1` links. |
+| Academy Passport Byte Validation & Symlink Guard | `backend/controllers/AcademyController.php` | 410–500 | `uploadPassport` relied on header/mime parsing without magic-byte + GD image verification or script rejection, stored uploads in a directory without an explicit PHP deny guard, and `servePassport` lacked symlink rejection checks. | High | Fixed | Routed passport uploads through `ResultDocumentService::validateSupportingDocumentFile()` (magic-byte, `finfo`, script-signature, double-extension, and GD pixel decoding checks), added `0750`/Apache deny `.htaccess` + `index.php` directory protection, and enforced `!is_link()` symlink guards in `servePassport`. |
+| Admin Specimen & Logo Upload Hardening | `backend/controllers/AdminController.php` | 4151–4225 & 7496–7565 | `uploadSlipSpecimen` trusted base64 data-URI headers without `finfo`/GD verification, and `uploadLogo` accepted arbitrary URL schemes (potentially `javascript:`/`data:`) or raw SVG/file bytes without content sanitization or directory PHP execution blocks. | High | Fixed | Added `finfo` + `@getimagesizefromstring` validation on specimen/logo raster uploads, `%PDF-` signature validation, SVG active-tag/event-handler blocking, strict `http(s)` or single-leading-slash relative path URL validation, and `0750`/`.htaccess` hardening in upload directories. |
 
 ### Safeguards Verified
 | Area | File | How It's Protected |
@@ -82,3 +86,61 @@ Added an explicit `internal_manual` terminal-status check blocking uploads on `c
 | 1 | Request reaches `adminUploadResultDocument` after RBAC and `Auth::canAccessManualRecord` checks pass. | Order row loaded. |
 | 2 | Guard checks `$isManualOrder && in_array(strtolower(trim((string)($row['status'] ?? ''))), ['completed', 'rejected', 'refunded', 'cancelled'], true)`. | Matches terminal status. |
 | 3 | Controller calls `Response::error('Cannot upload result documents for completed, rejected, refunded, or cancelled manual orders.', 422)` before storing or updating records. | **Handled Safely (HTTP 422; no mutation)** |
+
+### Staging Env & Private Storage Isolation Enforcement
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Staging-to-Production Boundary Gap |
+| Impact | Critical |
+| Affected File | `backend/config/env.php:83-91` & `backend/services/ResultDocumentService.php:75-87,236-250` |
+| Test Scenario | Staging instance boots with `STAGING_PRIVATE_STORAGE_ROOT` unset or `ENV_FILE=/home/<user>/hambaktech_env/.env` set. |
+
+#### How It Was Fixed
+Blocked both `$homeDir/.env` and `$homeDir/hambaktech_env/.env` explicit overrides in staging mode inside `env.php`, and removed `PRIVATE_STORAGE_ROOT` fallback inside `ResultDocumentService::resolveStorageConfig()` and `getRootDirectoryByKey()`.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | `env.php:83-91` detects `$isStagingContext === true` and checks explicit `ENV_FILE` realpath against production env locations. | Rejects both `$homeDir/.env` and `$homeDir/hambaktech_env/.env`. |
+| 2 | Document storage service initializes `resolveStorageConfig()` with `$isStaging === true` and empty `STAGING_PRIVATE_STORAGE_ROOT`. | Defaults strictly to `HAMBAKTECH_ROOT . '/storage/private_documents_staging'`, never `PRIVATE_STORAGE_ROOT`. |
+
+### Verification Raw PDF Removal & Controlled Download Enforcement
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Uncontrolled Result Metadata & Release State Leak |
+| Impact | High |
+| Affected File | `backend/services/ResultDocumentService.php:2098-2117` & `backend/controllers/VerificationController.php:694-788,1852-1986,2383-2492` |
+| Test Scenario | Customer queries `POST /api/verify/*` or `GET /api/verification/history` for a verification record returning provider `pdf_base64`/`pdf_url` or remaining in `pending` state. |
+
+#### How It Was Fixed
+Persisted valid provider verification PDFs into private storage via `ResultDocumentService`, stripped raw `pdf_base64`/`pdf_url`/`*_base64`/`*_url` keys in `sanitizeResultForCustomer()` and `enrichAndSanitizeVerificationRecord()`, and gated `isCustomerResultReleased()` on terminal verified status.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | `VerificationController::verify()` / `checkAsyncStatus()` receives a provider payload with `pdf_base64` or remote PDF URL. | `ResultDocumentService` decodes, validates `%PDF-` + size, and persists privately. |
+| 2 | Controller builds customer response through `sanitizeResultForCustomer()` and `enrichAndSanitizeVerificationRecord()`. | Raw PDF bytes and third-party URLs are stripped; controlled `/api/verification/record/{id}/pdf?download=1` is exposed only when `isCustomerResultReleased()` returns `true`. |
+
+### Uploaded Asset Validation & Directory Protection (Academy Passports & Admin Assets)
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Weak Byte Verification & Active Content Upload Risk |
+| Impact | High |
+| Affected File | `backend/controllers/AcademyController.php:410-500` & `backend/controllers/AdminController.php:4151-4225,7496-7565` |
+| Test Scenario | Uploader sends a spoofed `data:image/png;base64,...` header wrapping HTML/PHP bytes, an SVG containing `<script>`/`onload=`, or a `javascript:` URL as a branding logo. |
+
+#### How It Was Fixed
+Enforced magic-byte/`finfo`/GD image validation, script signature rejection, strict `http(s)` or single-leading-slash relative path URL checking, `!is_link()` symlink checks during passport serving, and `0750` + PHP-execution deny `.htaccess` rules in upload directories.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Spoofed image bytes reach `AcademyController::uploadPassport` or `AdminController::uploadSlipSpecimen` / `uploadLogo`. | `finfo_buffer` + `@getimagesizefromstring` (or active-tag SVG inspection) fails validation. |
+| 2 | Controller rejects payload immediately with HTTP `422` before writing to disk or updating branding rows. | **Handled Safely (HTTP 422; no unsafe file written)** |
+

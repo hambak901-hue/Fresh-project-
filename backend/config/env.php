@@ -81,9 +81,12 @@ declare(strict_types=1);
             throw new \RuntimeException('Explicit ENV_FILE path is missing or unreadable; refusing to fall back to default environment.');
         }
         if ($isStagingContext && $homeDir !== null) {
-            $prodHomeEnv = realpath($homeDir . '/.env');
-            if ($prodHomeEnv !== false && $realExplicit === $prodHomeEnv) {
-                throw new \RuntimeException('Staging isolation violation: staging context must not point ENV_FILE to shared home .env.');
+            $blockedProdPaths = array_filter([
+                realpath($homeDir . '/.env'),
+                realpath($homeDir . '/hambaktech_env/.env'),
+            ]);
+            if (in_array($realExplicit, $blockedProdPaths, true)) {
+                throw new \RuntimeException('Staging isolation violation: staging context must not point ENV_FILE to shared production environment files.');
             }
         }
         $applyEnvFile($realExplicit);

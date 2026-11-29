@@ -4150,6 +4150,12 @@ class AdminController
 
         $decoded = null;
         $ext = null;
+        $allowedMimes = [
+            'image/png'  => 'png',
+            'image/jpeg' => 'jpg',
+            'image/jpg'  => 'jpg',
+            'image/webp' => 'webp',
+        ];
 
         // 1. Check multipart file upload first
         if (!empty($_FILES['file']['tmp_name']) && is_uploaded_file($_FILES['file']['tmp_name'])) {
@@ -4158,21 +4164,6 @@ class AdminController
             if ($size <= 0 || $size > 5 * 1024 * 1024) {
                 Response::error('Specimen image must be under 5MB.', 422);
             }
-            $finfo = finfo_open(FILEINFO_MIME_TYPE);
-            $mime = $finfo ? strtolower((string)finfo_file($finfo, $tmpPath)) : '';
-            if ($finfo) {
-                finfo_close($finfo);
-            }
-            $allowedMimes = [
-                'image/png' => 'png',
-                'image/jpeg' => 'jpg',
-                'image/jpg' => 'jpg',
-                'image/webp' => 'webp',
-            ];
-            if (!isset($allowedMimes[$mime])) {
-                Response::error('Unsupported image format. Please upload a PNG, JPG, JPEG, or WebP file.', 422);
-            }
-            $ext = $allowedMimes[$mime];
             $decoded = file_get_contents($tmpPath);
         } else {
             // 2. Base64 data URI upload
@@ -4180,43 +4171,59 @@ class AdminController
             if (!preg_match('/^data:([a-zA-Z0-9\/\+.-]+);base64,(.+)$/s', $fileData, $matches)) {
                 Response::error('Please choose a valid PNG, JPG, JPEG, or WebP specimen image.', 422);
             }
-            $mime = strtolower($matches[1]);
-            $allowedMimes = [
-                'image/png' => 'png',
-                'image/jpeg' => 'jpg',
-                'image/jpg' => 'jpg',
-                'image/webp' => 'webp',
-            ];
-            if (!isset($allowedMimes[$mime])) {
+            $declaredMime = strtolower($matches[1]);
+            if (!isset($allowedMimes[$declaredMime])) {
                 Response::error('Unsupported image format. Please upload a PNG, JPG, JPEG, or WebP file.', 422);
             }
             $decoded = base64_decode($matches[2], true);
-            if ($decoded === false) {
+            if ($decoded === false || $decoded === '') {
                 Response::error('Could not decode uploaded image data.', 422);
             }
             if (strlen($decoded) > 5 * 1024 * 1024) {
                 Response::error('Specimen image exceeds the 5MB maximum limit.', 422);
             }
-            $ext = $allowedMimes[$mime];
         }
 
-        if ($decoded === false || $decoded === null || $ext === null) {
+        if ($decoded === false || $decoded === null || $decoded === '') {
             Response::error('Failed to process uploaded specimen image.', 422);
         }
+
+        // Inspect decoded bytes with finfo + getimagesizefromstring + active-script guard
+        $finfo = finfo_open(FILEINFO_MIME_TYPE);
+        $detectedMime = $finfo ? strtolower((string)finfo_buffer($finfo, $decoded)) : '';
+        if ($finfo) {
+            finfo_close($finfo);
+        }
+        if (!isset($allowedMimes[$detectedMime])) {
+            Response::error('Unsupported or disguised image format. Please upload a genuine PNG, JPG, JPEG, or WebP file.', 422);
+        }
+        $imgInfo = @getimagesizefromstring($decoded);
+        if (!$imgInfo || empty($imgInfo[0]) || empty($imgInfo[1])) {
+            Response::error('Uploaded file is not a valid raster image.', 422);
+        }
+        if (preg_match('/<\?php|<\?=|<script\b/i', $decoded)) {
+            Response::error('Uploaded file contains disallowed active content.', 422);
+        }
+        $ext = $allowedMimes[$detectedMime];
 
         $parentUploads = dirname(HAMBAKTECH_ROOT) . '/uploads';
         $uploadDir = is_dir($parentUploads)
             ? ($parentUploads . '/slips')
             : (HAMBAKTECH_ROOT . '/uploads/slips');
-        if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true) && !is_dir($uploadDir)) {
+        if (!is_dir($uploadDir) && !mkdir($uploadDir, 0750, true) && !is_dir($uploadDir)) {
             Response::error('Failed to initialize server upload directory.', 500);
         }
+        $htaccessPath = $uploadDir . '/.htaccess';
+        if (!file_exists($htaccessPath)) {
+            @file_put_contents($htaccessPath, "<IfModule mod_php.c>\n    php_flag engine off\n</IfModule>\nOptions -Indexes -ExecCGI\n<FilesMatch \"\\.(php[0-9]?|phtml|phar|cgi|pl|sh)$\">\n    Require all denied\n</FilesMatch>\n");
+        }
 
-        $safeFilename = 'specimen_' . time() . '_' . substr(md5(uniqid('', true)), 0, 8) . '.' . $ext;
+        $safeFilename = 'specimen_' . time() . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
         $targetPath = $uploadDir . '/' . $safeFilename;
         if (file_put_contents($targetPath, $decoded) === false) {
             Response::error('Failed to store uploaded specimen image.', 500);
         }
+        @chmod($targetPath, 0640);
 
         Response::success([
             'url' => '/uploads/slips/' . $safeFilename,
@@ -7494,21 +7501,26 @@ class AdminController
         $finalUrl = '';
 
         if (!empty($imageUrl)) {
-            // Direct URL
-            if (!filter_var($imageUrl, FILTER_VALIDATE_URL) && !str_starts_with($imageUrl, '/')) {
-                Response::error('Invalid logo URL provided.', 422);
+            // Direct URL: enforce http/https URL or safe relative path (reject javascript:, data:, protocol-relative //)
+            $isSafeRelative = str_starts_with($imageUrl, '/')
+                && !str_starts_with($imageUrl, '//')
+                && !preg_match('/[\x00-\x1F\x7F"\'<>]/', $imageUrl);
+            $scheme = strtolower((string)(parse_url($imageUrl, PHP_URL_SCHEME) ?? ''));
+            $isSafeRemote = filter_var($imageUrl, FILTER_VALIDATE_URL) !== false && in_array($scheme, ['http', 'https'], true);
+            if (!$isSafeRelative && !$isSafeRemote) {
+                Response::error('Invalid logo URL provided. Only http/https URLs or root-relative paths are allowed.', 422);
             }
             $finalUrl = $imageUrl;
         } elseif (!empty($fileData)) {
             // Base64 file upload (supports desktop file explorer & mobile phone picker/camera)
-            if (!preg_match('/^data:([a-zA-Z0-9\/\+.-]+);base64,(.+)$/', $fileData, $matches)) {
+            if (!preg_match('/^data:([a-zA-Z0-9\/\+.-]+);base64,(.+)$/s', $fileData, $matches)) {
                 Response::error('Invalid image data format. Please select a valid PNG, JPG, JPEG, SVG, WebP, or PDF file.', 422);
             }
 
             $mime = strtolower($matches[1]);
-            $decoded = base64_decode($matches[2]);
+            $decoded = base64_decode($matches[2], true);
 
-            if ($decoded === false) {
+            if ($decoded === false || $decoded === '') {
                 Response::error('Could not decode file data.', 422);
             }
 
@@ -7518,10 +7530,10 @@ class AdminController
             }
 
             $allowedMimes = [
-                'image/png' => 'png',
-                'image/jpeg' => 'jpg',
-                'image/jpg' => 'jpg',
-                'image/webp' => 'webp',
+                'image/png'     => 'png',
+                'image/jpeg'    => 'jpg',
+                'image/jpg'     => 'jpg',
+                'image/webp'    => 'webp',
                 'image/svg+xml' => 'svg',
                 'application/pdf' => 'pdf',
             ];
@@ -7530,22 +7542,57 @@ class AdminController
                 Response::error('Unsupported file format. Please upload a PNG, JPG, JPEG, SVG, WebP, or PDF logo.', 422);
             }
 
+            if (preg_match('/<\?php|<\?=/i', $decoded)) {
+                Response::error('Uploaded file contains disallowed server-side code.', 422);
+            }
+
+            $finfo = finfo_open(FILEINFO_MIME_TYPE);
+            $detectedMime = $finfo ? strtolower((string)finfo_buffer($finfo, $decoded)) : '';
+            if ($finfo) {
+                finfo_close($finfo);
+            }
+
             $ext = $allowedMimes[$mime];
+            if ($ext === 'pdf') {
+                if (!str_starts_with(ltrim($decoded), '%PDF-') || ($detectedMime !== '' && $detectedMime !== 'application/pdf')) {
+                    Response::error('Invalid PDF signature for uploaded logo.', 422);
+                }
+            } elseif ($ext === 'svg') {
+                if (!preg_match('/<svg\b[^>]*>/i', $decoded) || preg_match('/<script\b|<foreignObject\b|<iframe\b|<object\b|<embed\b|\bon[a-z]+\s*=|javascript:|data:text\/html/i', $decoded)) {
+                    Response::error('Uploaded SVG contains unsafe or invalid markup.', 422);
+                }
+            } else {
+                $rasterAllowed = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+                if (!in_array($detectedMime, $rasterAllowed, true)) {
+                    Response::error('Uploaded file bytes do not match a valid PNG, JPG, or WebP image.', 422);
+                }
+                $imgInfo = @getimagesizefromstring($decoded);
+                if (!$imgInfo || empty($imgInfo[0]) || empty($imgInfo[1])) {
+                    Response::error('Uploaded raster logo image is corrupted or invalid.', 422);
+                }
+                $ext = $allowedMimes[$detectedMime];
+            }
+
             $parentUploads = dirname(HAMBAKTECH_ROOT) . '/uploads';
             $uploadDir = is_dir($parentUploads)
                 ? ($parentUploads . '/logos')
                 : (HAMBAKTECH_ROOT . '/uploads/logos');
             if (!is_dir($uploadDir)) {
-                mkdir($uploadDir, 0755, true);
+                mkdir($uploadDir, 0750, true);
+            }
+            $htaccessPath = $uploadDir . '/.htaccess';
+            if (!file_exists($htaccessPath)) {
+                @file_put_contents($htaccessPath, "<IfModule mod_php.c>\n    php_flag engine off\n</IfModule>\nOptions -Indexes -ExecCGI\n<FilesMatch \"\\.(php[0-9]?|phtml|phar|cgi|pl|sh)$\">\n    Require all denied\n</FilesMatch>\n");
             }
 
-            $safeFilename = 'logo_' . time() . '_' . substr(md5(uniqid()), 0, 8) . '.' . $ext;
+            $safeFilename = 'logo_' . time() . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
             $targetPath = $uploadDir . '/' . $safeFilename;
             $res = file_put_contents($targetPath, $decoded);
 
             if ($res === false) {
                 Response::error('Failed to write uploaded logo to server storage.', 500);
             }
+            @chmod($targetPath, 0640);
 
             $finalUrl = '/uploads/logos/' . $safeFilename;
         } else {

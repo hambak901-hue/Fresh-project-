@@ -72,16 +72,15 @@ class ResultDocumentService
         $stagingExplicit = self::readEnvValue('STAGING_PRIVATE_STORAGE_ROOT');
 
         // Priority 1: Explicit environment variable (fail loudly if invalid, unsafe, or non-isolated)
-        if ($isStaging && ($stagingExplicit !== '' || $prodExplicit !== '')) {
-            $chosen = $stagingExplicit !== '' ? $stagingExplicit : $prodExplicit;
-            if ($stagingExplicit !== '' && $prodExplicit !== '' && self::normalizeRawPath($stagingExplicit) === self::normalizeRawPath($prodExplicit)) {
+        if ($isStaging && $stagingExplicit !== '') {
+            if ($prodExplicit !== '' && self::normalizeRawPath($stagingExplicit) === self::normalizeRawPath($prodExplicit)) {
                 throw new \RuntimeException('Staging storage isolation error: STAGING_PRIVATE_STORAGE_ROOT must differ from PRIVATE_STORAGE_ROOT.');
             }
-            $validated = self::validateAndProvisionRoot($chosen, $docRoot, $isStaging, false);
+            $validated = self::validateAndProvisionRoot($stagingExplicit, $docRoot, true, false);
             return [
                 'root' => $validated,
                 'root_key' => self::STORAGE_ROOT_STAGING,
-                'source' => $stagingExplicit !== '' ? 'STAGING_PRIVATE_STORAGE_ROOT' : 'PRIVATE_STORAGE_ROOT',
+                'source' => 'STAGING_PRIVATE_STORAGE_ROOT',
                 'is_staging' => true,
                 'is_fallback' => false,
             ];
@@ -238,13 +237,6 @@ class ResultDocumentService
                 if ($stagingExplicit !== '') {
                     $r = realpath($stagingExplicit);
                     return ($r !== false && is_dir($r) && !is_link($r)) ? $r : null;
-                }
-                if (self::isStagingEnvironment()) {
-                    $prodExplicit = self::readEnvValue('PRIVATE_STORAGE_ROOT');
-                    if ($prodExplicit !== '') {
-                        $r = realpath($prodExplicit);
-                        return ($r !== false && is_dir($r) && !is_link($r)) ? $r : null;
-                    }
                 }
                 foreach (self::getOutsideWebRootCandidates($docRoot, true) as $cand) {
                     $r = realpath($cand);
@@ -2098,13 +2090,6 @@ class ResultDocumentService
      */
     public static function isCustomerResultReleased(array $record): bool
     {
-        if (!FulfilmentRouterService::isInternalManualOrder($record)) {
-            return true;
-        }
-        $status = strtolower(trim((string)($record['status'] ?? '')));
-        if ($status !== 'completed') {
-            return false;
-        }
         $verifStatus = strtolower(trim((string)($record['result_verification_status'] ?? 'none')));
         if (in_array($verifStatus, ['pending_verification', 'rejected'], true)) {
             return false;
@@ -2112,7 +2097,11 @@ class ResultDocumentService
         if (!empty($record['awaiting_admin_review'])) {
             return false;
         }
-        return true;
+        $status = strtolower(trim((string)($record['status'] ?? '')));
+        if (!FulfilmentRouterService::isInternalManualOrder($record)) {
+            return in_array($status, ['completed', 'verified', 'successful'], true);
+        }
+        return $status === 'completed';
     }
 
     /**

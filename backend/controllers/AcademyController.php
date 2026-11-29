@@ -21,6 +21,7 @@ use HambakTech\Services\AcademyService;
 use HambakTech\Services\FootprintService;
 use HambakTech\Services\MailService;
 use HambakTech\Services\ReferralEngineService;
+use HambakTech\Services\ResultDocumentService;
 use Throwable;
 
 class AcademyController
@@ -411,37 +412,43 @@ class AcademyController
             Response::error('Valid passport image file is required.', 422);
         }
 
-        $file = $_FILES['file'];
-        if ((int)$file['size'] > 2 * 1024 * 1024) {
-            Response::error('Passport photo must not exceed 2MB.', 422);
+        $validation = ResultDocumentService::validateSupportingDocumentFile(
+            $_FILES['file'],
+            2 * 1024 * 1024,
+            ['jpg', 'jpeg', 'png', 'webp']
+        );
+        if (empty($validation['ok']) || !is_string($validation['bytes'])) {
+            Response::error((string)($validation['error'] ?? 'Invalid passport image upload.'), 422);
         }
 
-        $ext = strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION));
-        $allowedExts = ['jpg', 'jpeg', 'png', 'webp'];
-        if (!in_array($ext, $allowedExts, true)) {
-            Response::error('Invalid image format. Allowed: JPG, PNG, WEBP.', 422);
-        }
-
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = finfo_file($finfo, $file['tmp_name']);
-        finfo_close($finfo);
-        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
-        if (!in_array($mime, $allowedMimes, true)) {
-            Response::error('File content validation failed. Only authentic JPEG, PNG, or WEBP images are accepted.', 422);
-        }
-
+        $ext = ($validation['ext'] === 'jpeg') ? 'jpg' : (string)$validation['ext'];
         $storageDir = dirname(__DIR__) . '/storage/uploads/academy';
-        if (!is_dir($storageDir)) {
-            @mkdir($storageDir, 0755, true);
-            @file_put_contents($storageDir . '/.htaccess', "Deny from all\n");
+        if (!is_dir($storageDir) && !@mkdir($storageDir, 0750, true) && !is_dir($storageDir)) {
+            Response::error('Failed to initialize passport storage directory.', 500);
+        }
+        if (is_link($storageDir)) {
+            Response::error('Unsafe passport storage directory configuration.', 500);
+        }
+        @chmod($storageDir, 0750);
+        if (!is_file($storageDir . '/.htaccess')) {
+            @file_put_contents(
+                $storageDir . '/.htaccess',
+                "Options -Indexes\n<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n"
+            );
+            @chmod($storageDir . '/.htaccess', 0640);
+        }
+        if (!is_file($storageDir . '/index.php')) {
+            @file_put_contents($storageDir . '/index.php', "<?php http_response_code(403); exit;\n");
+            @chmod($storageDir . '/index.php', 0640);
         }
 
-        $storedName = 'htda_pass_' . time() . '_' . bin2hex(random_bytes(8)) . '.' . ($ext === 'jpeg' ? 'jpg' : $ext);
+        $storedName = 'htda_pass_' . time() . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
         $destPath = $storageDir . DIRECTORY_SEPARATOR . $storedName;
 
-        if (!move_uploaded_file($file['tmp_name'], $destPath)) {
+        if (@file_put_contents($destPath, $validation['bytes'], LOCK_EX) === false) {
             Response::error('Failed to store passport image securely.', 500);
         }
+        @chmod($destPath, 0640);
 
         $fileUrl = '/api/academy/passport/' . $storedName;
 
@@ -462,13 +469,21 @@ class AcademyController
             Response::notFound('Passport image not found.');
         }
 
-        $baseDir = realpath(dirname(__DIR__) . '/storage/uploads/academy');
-        if ($baseDir === false) {
+        $rawBaseDir = dirname(__DIR__) . '/storage/uploads/academy';
+        if (is_link($rawBaseDir)) {
+            Response::notFound('Passport storage directory unavailable.');
+        }
+        $baseDir = realpath($rawBaseDir);
+        if ($baseDir === false || is_link($baseDir)) {
             Response::notFound('Passport storage directory unavailable.');
         }
 
-        $targetPath = realpath($baseDir . DIRECTORY_SEPARATOR . $filename);
-        if ($targetPath === false || !str_starts_with($targetPath, $baseDir . DIRECTORY_SEPARATOR) || !is_file($targetPath)) {
+        $rawTarget = $baseDir . DIRECTORY_SEPARATOR . $filename;
+        if (is_link($rawTarget)) {
+            Response::notFound('Passport image not found.');
+        }
+        $targetPath = realpath($rawTarget);
+        if ($targetPath === false || is_link($targetPath) || !str_starts_with($targetPath, $baseDir . DIRECTORY_SEPARATOR) || !is_file($targetPath)) {
             Response::notFound('Passport image not found.');
         }
 
@@ -484,6 +499,7 @@ class AcademyController
         header('Content-Disposition: inline; filename="' . $filename . '"');
         header('Cache-Control: private, max-age=3600');
         header('X-Content-Type-Options: nosniff');
+        header('X-Frame-Options: SAMEORIGIN');
         readfile($targetPath);
         exit;
     }
