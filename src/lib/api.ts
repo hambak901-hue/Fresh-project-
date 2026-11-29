@@ -5748,15 +5748,27 @@ export const api = {
   async getManualFulfilmentOrders(params: {
     queue?: import('../types').ManualFulfilmentQueueKey;
     domain?: import('../types').ManualFulfilmentDomain;
+    status?: string;
+    service_key?: string;
+    sla_state?: 'all' | 'breached' | 'within_sla';
     search?: string;
     assigned_to?: string;
+    sort_by?: 'priority' | 'updated_at' | 'sla_due_at' | 'status' | 'customer_price' | 'created_at';
+    sort_dir?: 'asc' | 'desc';
+    page?: number;
     limit?: number;
   } = {}): Promise<import('../types').ManualFulfilmentOrdersResponse> {
     const q = new URLSearchParams();
     if (params.queue) q.set('queue', params.queue);
     if (params.domain) q.set('domain', params.domain);
+    if (params.status && params.status !== 'all') q.set('status', params.status);
+    if (params.service_key) q.set('service_key', params.service_key);
+    if (params.sla_state && params.sla_state !== 'all') q.set('sla_state', params.sla_state);
     if (params.search) q.set('search', params.search);
-    if (params.assigned_to) q.set('assigned_to', params.assigned_to);
+    if (params.assigned_to && params.assigned_to !== 'all') q.set('assigned_to', params.assigned_to);
+    if (params.sort_by) q.set('sort_by', params.sort_by);
+    if (params.sort_dir) q.set('sort_dir', params.sort_dir);
+    if (params.page) q.set('page', String(params.page));
     if (params.limit) q.set('limit', String(params.limit));
     const qs = q.toString();
     return request(`/api/admin/manual-fulfilment/orders${qs ? `?${qs}` : ''}`);
@@ -5777,7 +5789,8 @@ export const api = {
   async claimManualFulfilmentOrder(
     domain: Exclude<import('../types').ManualFulfilmentDomain, 'all'>,
     id: string,
-    action: 'claim' | 'unclaim' = 'claim'
+    action: 'claim' | 'unclaim' | 'release' = 'claim',
+    reason?: string
   ): Promise<{
     success: boolean;
     message: string;
@@ -5785,14 +5798,15 @@ export const api = {
   }> {
     return request(`/api/admin/manual-fulfilment/orders/${encodeURIComponent(domain)}/${encodeURIComponent(id)}/claim`, {
       method: 'POST',
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({ action, ...(reason ? { reason } : {}) }),
     });
   },
 
   async assignManualFulfilmentOrder(
     domain: Exclude<import('../types').ManualFulfilmentDomain, 'all'>,
     id: string,
-    staffId: string
+    staffId: string,
+    reason?: string
   ): Promise<{
     success: boolean;
     message: string;
@@ -5800,7 +5814,50 @@ export const api = {
   }> {
     return request(`/api/admin/manual-fulfilment/orders/${encodeURIComponent(domain)}/${encodeURIComponent(id)}/assign`, {
       method: 'POST',
-      body: JSON.stringify({ staff_id: staffId }),
+      body: JSON.stringify({ staff_id: staffId, ...(reason ? { reason } : {}) }),
+    });
+  },
+
+  async acceptManualFulfilmentAssignment(
+    domain: Exclude<import('../types').ManualFulfilmentDomain, 'all'>,
+    id: string,
+    decision: 'accept' | 'decline',
+    reason?: string
+  ): Promise<{
+    success: boolean;
+    message: string;
+    order: import('../types').ManualFulfilmentOrder;
+  }> {
+    return request(`/api/admin/manual-fulfilment/orders/${encodeURIComponent(domain)}/${encodeURIComponent(id)}/accept`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, ...(reason ? { reason } : {}) }),
+    });
+  },
+
+  async getManualFulfilmentNotes(
+    domain: Exclude<import('../types').ManualFulfilmentDomain, 'all'>,
+    id: string
+  ): Promise<{
+    success: boolean;
+    notes: import('../types').ManualInternalNoteItem[];
+  }> {
+    return request(`/api/admin/manual-fulfilment/orders/${encodeURIComponent(domain)}/${encodeURIComponent(id)}/notes`);
+  },
+
+  async addManualFulfilmentNote(
+    domain: Exclude<import('../types').ManualFulfilmentDomain, 'all'>,
+    id: string,
+    content: string,
+    category: import('../types').ManualNoteCategory = 'general'
+  ): Promise<{
+    success: boolean;
+    message: string;
+    note: import('../types').ManualInternalNoteItem;
+    notes: import('../types').ManualInternalNoteItem[];
+  }> {
+    return request(`/api/admin/manual-fulfilment/orders/${encodeURIComponent(domain)}/${encodeURIComponent(id)}/notes`, {
+      method: 'POST',
+      body: JSON.stringify({ content, category }),
     });
   },
 
@@ -5822,15 +5879,34 @@ export const api = {
   async requestManualFulfilmentClarification(
     domain: Exclude<import('../types').ManualFulfilmentDomain, 'all'>,
     id: string,
-    requestedCorrections: string
+    payload:
+      | string
+      | {
+          title?: string;
+          explanation: string;
+          required_information?: string[];
+          document_requirements?: Array<string | import('../types').ManualClarificationDocRequirement>;
+          submission_deadline?: string | null;
+        }
   ): Promise<{
     success: boolean;
     message: string;
     order: import('../types').ManualFulfilmentOrder;
   }> {
+    const body =
+      typeof payload === 'string'
+        ? { requested_corrections: payload, explanation: payload }
+        : {
+            title: payload.title || 'Additional Information Required',
+            explanation: payload.explanation,
+            requested_corrections: payload.explanation,
+            required_information: payload.required_information || [],
+            document_requirements: payload.document_requirements || [],
+            ...(payload.submission_deadline ? { submission_deadline: payload.submission_deadline } : {}),
+          };
     return request(`/api/admin/manual-fulfilment/orders/${encodeURIComponent(domain)}/${encodeURIComponent(id)}/request-clarification`, {
       method: 'POST',
-      body: JSON.stringify({ requested_corrections: requestedCorrections }),
+      body: JSON.stringify(body),
     });
   },
 
@@ -5841,6 +5917,7 @@ export const api = {
       decision: 'approve' | 'request_more' | 'reject';
       remarks?: string;
       next_status?: 'under_review' | 'assigned' | 'processing';
+      submission_deadline?: string | null;
     }
   ): Promise<{
     success: boolean;
@@ -5904,6 +5981,24 @@ export const api = {
     });
   },
 
+  async verifyManualFulfilmentResult(
+    domain: Exclude<import('../types').ManualFulfilmentDomain, 'all'>,
+    id: string,
+    payload: {
+      decision: 'verify' | 'reject';
+      notes?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    message: string;
+    order: import('../types').ManualFulfilmentOrder;
+  }> {
+    return request(`/api/admin/manual-fulfilment/orders/${encodeURIComponent(domain)}/${encodeURIComponent(id)}/verify-result`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async approveManualFulfilmentCompletion(
     domain: Exclude<import('../types').ManualFulfilmentDomain, 'all'>,
     id: string,
@@ -5922,6 +6017,43 @@ export const api = {
     });
   },
 
+  async rejectManualFulfilmentOrder(
+    domain: Exclude<import('../types').ManualFulfilmentDomain, 'all'>,
+    id: string,
+    payload: {
+      reason: string;
+      trigger_refund?: boolean;
+      admin_notes?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    message: string;
+    order: import('../types').ManualFulfilmentOrder;
+  }> {
+    return request(`/api/admin/manual-fulfilment/orders/${encodeURIComponent(domain)}/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async cancelManualFulfilmentOrder(
+    domain: Exclude<import('../types').ManualFulfilmentDomain, 'all'>,
+    id: string,
+    payload: {
+      reason: string;
+      trigger_refund?: boolean;
+    }
+  ): Promise<{
+    success: boolean;
+    message: string;
+    order: import('../types').ManualFulfilmentOrder;
+  }> {
+    return request(`/api/admin/manual-fulfilment/orders/${encodeURIComponent(domain)}/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async getManualFulfilmentHistory(
     domain: Exclude<import('../types').ManualFulfilmentDomain, 'all'>,
     id: string
@@ -5929,6 +6061,7 @@ export const api = {
     success: boolean;
     history: import('../types').ModificationStatusHistoryItem[];
     additional_info_history: import('../types').AdditionalInfoHistoryEntry[];
+    assignment_history?: import('../types').ManualAssignmentHistoryItem[];
   }> {
     return request(`/api/admin/manual-fulfilment/orders/${encodeURIComponent(domain)}/${encodeURIComponent(id)}/history`);
   },

@@ -473,6 +473,7 @@ export interface VerificationRecord {
   slip_type?: string;
   has_slip?: boolean;
   result_availability_state?: ResultAvailabilityState;
+  result_availability_message?: string | null;
   result?: any;
   created_at: string;
   fulfilment_mode?: FulfilmentMode | string;
@@ -1715,6 +1716,7 @@ export interface ModificationRequestItem {
   result_retrieval_error?: string | null;
   result_retrieved_at?: string | null;
   result_availability_state?: ResultAvailabilityState;
+  result_availability_message?: string | null;
   query_review_status?: string | null;
   additional_info_history?: AdditionalInfoHistoryEntry[];
   status_history?: ModificationStatusHistoryItem[];
@@ -1961,6 +1963,7 @@ export interface EnrolmentOrderItem {
   result_retrieval_error?: string | null;
   result_retrieved_at?: string | null;
   result_availability_state?: ResultAvailabilityState;
+  result_availability_message?: string | null;
   query_review_status?: string | null;
   additional_info_history?: AdditionalInfoHistoryEntry[];
   status_history?: ModificationStatusHistoryItem[];
@@ -3196,14 +3199,88 @@ export type ManualFulfilmentDomain =
 
 export type ManualFulfilmentQueueKey =
   | 'all_manual'
+  | 'unassigned'
   | 'unclaimed'
+  | 'assigned'
   | 'my_claimed'
+  | 'awaiting_document_review'
+  | 'processing'
   | 'in_progress'
   | 'awaiting_clarification'
+  | 'awaiting_customer_info'
+  | 'awaiting_result_verification'
   | 'awaiting_completion_review'
+  | 'awaiting_completion_approval'
   | 'sla_breached'
   | 'completed'
-  | 'rejected_refunded';
+  | 'rejected'
+  | 'rejected_refunded'
+  | 'cancelled';
+
+export type ManualFulfilmentSectionKey =
+  | 'overview'
+  | 'queue'
+  | 'my_assigned'
+  | 'unassigned'
+  | 'doc_review'
+  | 'clarifications'
+  | 'result_verification'
+  | 'completion_approval'
+  | 'completed'
+  | 'rejected_cancelled'
+  | 'history'
+  | 'staff_workload';
+
+export type ManualNoteCategory =
+  | 'general'
+  | 'document_review'
+  | 'verification'
+  | 'clarification'
+  | 'escalation'
+  | 'supervision';
+
+export interface ManualInternalNoteItem {
+  id: string;
+  domain: string;
+  record_id: string;
+  reference_number: string;
+  author_id: string;
+  author_name: string;
+  category: ManualNoteCategory | string;
+  content: string;
+  created_at: string;
+}
+
+export interface ManualAssignmentHistoryItem {
+  id: string;
+  domain: string;
+  record_id: string;
+  action: 'claim' | 'unclaim' | 'release' | 'assign' | 'reassign' | 'accept' | 'decline' | string;
+  previous_assignee_id?: string | null;
+  new_assignee_id?: string | null;
+  new_assignee_name?: string | null;
+  actor_id: string;
+  actor_name: string;
+  reason?: string | null;
+  created_at: string;
+}
+
+export interface ManualClarificationDocRequirement {
+  key: string;
+  label: string;
+  required?: boolean;
+}
+
+export interface ManualClarificationRequest {
+  title: string;
+  explanation: string;
+  required_information?: string[];
+  document_requirements?: Array<string | ManualClarificationDocRequirement>;
+  submission_deadline?: string | null;
+  requested_at?: string | null;
+  requested_by_id?: string | null;
+  requested_by_name?: string | null;
+}
 
 export interface ManualFulfilmentOrder {
   id: string;
@@ -3230,21 +3307,37 @@ export interface ManualFulfilmentOrder {
   claimed_by?: string | null;
   claimed_by_name?: string | null;
   claimed_at?: string | null;
+  assigned_by?: string | null;
+  assigned_by_name?: string | null;
   assigned_to?: string | null;
   assigned_staff_name?: string | null;
+  assigned_at?: string | null;
+  assignment_accepted_at?: string | null;
   awaiting_admin_review: boolean;
+  result_verification_status?: 'none' | 'pending_verification' | 'verified' | 'rejected' | string;
+  result_verified_by?: string | null;
+  result_verified_by_name?: string | null;
+  result_verified_at?: string | null;
+  result_verification_notes?: string | null;
   completion_approved_by?: string | null;
   completion_approved_by_name?: string | null;
   completion_approved_at?: string | null;
   requested_corrections?: string | null;
+  clarification_deadline?: string | null;
+  clarification_request?: ManualClarificationRequest | null;
   query_review_status?: string | null;
   provider_remarks?: string | null;
   admin_notes?: string | null;
+  cancelled_at?: string | null;
+  cancelled_by?: string | null;
+  cancellation_reason?: string | null;
   submitted_fields: Record<string, any>;
   supporting_documents: ModificationDocumentAttachment[];
   document_review_checklist: Record<string, DocumentChecklistEntry>;
   additional_info_history: AdditionalInfoHistoryEntry[];
   status_history: ModificationStatusHistoryItem[];
+  internal_notes?: ManualInternalNoteItem[];
+  assignment_history?: ManualAssignmentHistoryItem[];
   routing_snapshot?: Record<string, any> | null;
   created_at: string;
   updated_at?: string | null;
@@ -3257,14 +3350,25 @@ export interface ManualFulfilmentOrder {
   provider_tracking_id?: string | null;
   result_details?: Record<string, any> | null;
   result_availability_state?: ResultAvailabilityState;
+  result_availability_message?: string | null;
+}
+
+export interface ManualFulfilmentPagination {
+  total: number;
+  page: number;
+  limit: number;
+  offset: number;
+  total_pages: number;
 }
 
 export interface ManualFulfilmentOrdersResponse {
   success: boolean;
   orders: ManualFulfilmentOrder[];
   total_matched: number;
-  queue_counts: Record<ManualFulfilmentQueueKey, number>;
-  domain_counts: Record<Exclude<ManualFulfilmentDomain, 'all'>, number>;
+  pagination?: ManualFulfilmentPagination;
+  queue_counts: Partial<Record<ManualFulfilmentQueueKey, number>> & Record<string, number>;
+  domain_counts: Record<Exclude<ManualFulfilmentDomain, 'all'> | 'all', number> & Record<string, number>;
   staff_members: StaffAssigneeItem[];
   can_approve_completion: boolean;
 }
+

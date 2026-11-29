@@ -74,7 +74,17 @@ import {
   Printer,
   Landmark,
   ClipboardCheck,
+  UserMinus,
+  FileSearch,
+  MessageSquareWarning,
+  XCircle,
+  History,
+  ListChecks,
 } from 'lucide-react';
+import {
+  canAccessManualSection,
+  hasManualPermission,
+} from '../../lib/manualPermissions';
 
 // Admin child views
 import { AdminOverview } from './AdminOverview';
@@ -111,6 +121,7 @@ import {
 import { AdminPrintingManagement } from './AdminPrintingManagement';
 import { PaystackDvaManagement } from './PaystackDvaManagement';
 import { HambakManualDashboard } from './HambakManualDashboard';
+import { ManualFulfilmentSectionKey } from '../../types';
 
 interface SuperAdminDashboardProps {
   onSwitchToCustomerPortal: () => void;
@@ -135,6 +146,18 @@ export type AdminTabKey =
   | 'modules'
   | 'services'
   | 'hambak_manual'
+  | 'hm_overview'
+  | 'hm_queue'
+  | 'hm_my_assigned'
+  | 'hm_unassigned'
+  | 'hm_doc_review'
+  | 'hm_clarifications'
+  | 'hm_result_verification'
+  | 'hm_completion_approval'
+  | 'hm_completed'
+  | 'hm_rejected_cancelled'
+  | 'hm_history'
+  | 'hm_staff_workload'
   | 'printing'
   | 'modifications_admin'
   | 'enrolments_admin'
@@ -267,8 +290,20 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     acc_daily_report: 'acc_daily_report',
     acc_config: 'acc_config',
     services: 'services',
-    hambak_manual: 'hambak_manual',
-    manual_fulfilment: 'hambak_manual',
+    hambak_manual: 'hm_overview',
+    manual_fulfilment: 'hm_overview',
+    hm_overview: 'hm_overview',
+    hm_queue: 'hm_queue',
+    hm_my_assigned: 'hm_my_assigned',
+    hm_unassigned: 'hm_unassigned',
+    hm_doc_review: 'hm_doc_review',
+    hm_clarifications: 'hm_clarifications',
+    hm_result_verification: 'hm_result_verification',
+    hm_completion_approval: 'hm_completion_approval',
+    hm_completed: 'hm_completed',
+    hm_rejected_cancelled: 'hm_rejected_cancelled',
+    hm_history: 'hm_history',
+    hm_staff_workload: 'hm_staff_workload',
     referrals_admin: 'referrals_admin',
     withdrawals_admin: 'withdrawals_admin',
     notifications_admin: 'notifications_admin',
@@ -384,6 +419,13 @@ function canUserAccessTab(
   if (!u) return tabId === 'overview';
   const perms = Array.isArray(u.permissions) ? u.permissions : [];
   if (isSuperAdmin || perms.includes('*')) return true;
+  if (tabId === 'hambak_manual') {
+    return hasManualPermission(u, 'manual_fulfilment.view');
+  }
+  if (tabId.startsWith('hm_')) {
+    const secKey = tabId.replace(/^hm_/, '') as ManualFulfilmentSectionKey;
+    return canAccessManualSection(u, secKey);
+  }
   const required = CONSOLE_TAB_REQUIRED_PERMS[tabId];
   if (!required || required.length === 0) return true;
   return required.some(p => perms.includes(p));
@@ -420,7 +462,9 @@ function getDefaultTabForUser(
   }
   const priority: AdminTabKey[] = [
     'printing',
-    'hambak_manual',
+    'hm_overview',
+    'hm_queue',
+    'hm_my_assigned',
     'acc_physical_sales',
     'acc_reconciliation',
     'acc_overview',
@@ -960,13 +1004,22 @@ export function SuperAdminDashboard({
       : Array.isArray(user.permissions)
       ? user.permissions
       : [];
-  const hasPermission = (perm?: string, superAdminOnly?: boolean, permissionsAny?: string[]): boolean => {
+  const hasPermission = (perm?: string, superAdminOnly?: boolean, permissionsAny?: string[], tabId?: AdminTabKey): boolean => {
     if (isSuperAdmin || userPermissions.includes('*')) return true;
     if (superAdminOnly) return false;
+    const effectiveUser = { id: user.id, role: effectiveConsoleRole, permissions: userPermissions };
+    if (tabId && tabId.startsWith('hm_')) {
+      return canAccessManualSection(effectiveUser, tabId.replace(/^hm_/, '') as ManualFulfilmentSectionKey);
+    }
     if (permissionsAny && permissionsAny.length > 0) {
-      return permissionsAny.some(p => userPermissions.includes(p));
+      return permissionsAny.some(p =>
+        p.startsWith('manual_fulfilment') ? hasManualPermission(effectiveUser, p) : userPermissions.includes(p)
+      );
     }
     if (!perm) return true;
+    if (perm.startsWith('manual_fulfilment')) {
+      return hasManualPermission(effectiveUser, perm);
+    }
     return userPermissions.includes(perm);
   };
 
@@ -992,6 +1045,23 @@ export function SuperAdminDashboard({
       ],
     },
     {
+      title: 'HAMBAK MANUAL',
+      items: [
+        { id: 'hm_overview', label: 'Overview', icon: LayoutDashboard },
+        { id: 'hm_queue', label: 'Application Queue', icon: ListChecks },
+        { id: 'hm_my_assigned', label: 'My Assigned Applications', icon: UserCheck },
+        { id: 'hm_unassigned', label: 'Unassigned Applications', icon: UserMinus },
+        { id: 'hm_doc_review', label: 'Document Review', icon: ClipboardCheck },
+        { id: 'hm_clarifications', label: 'Customer Information Requests', icon: MessageSquareWarning },
+        { id: 'hm_result_verification', label: 'Result Verification', icon: FileSearch },
+        { id: 'hm_completion_approval', label: 'Completion Approval', icon: ShieldCheck },
+        { id: 'hm_completed', label: 'Completed Applications', icon: CheckCircle2 },
+        { id: 'hm_rejected_cancelled', label: 'Rejected / Cancelled Applications', icon: XCircle },
+        { id: 'hm_history', label: 'Application History', icon: History },
+        { id: 'hm_staff_workload', label: 'Staff Workload', icon: Users },
+      ],
+    },
+    {
       title: 'Business Management & Accounting',
       items: [
         { id: 'acc_overview', label: '1. Financial Overview', icon: TrendingUp, badge: 'WAT', permissionsAny: ['accounting', 'reports'] },
@@ -1011,7 +1081,6 @@ export function SuperAdminDashboard({
       title: 'Commercial & Services',
       items: [
         { id: 'services', label: 'Core Services & Pricing', icon: Cpu, permission: 'services' },
-        { id: 'hambak_manual', label: 'HAMBAK MANUAL Desk', icon: ClipboardCheck, badge: 'Desk', permission: 'manual_fulfilment' },
         { id: 'printing', label: 'Printing & Document Services', icon: Printer, badge: 'Print', permissionsAny: ['printing', 'printing_pricing'] },
         { id: 'modifications_admin', label: 'NIN & BVN Modifications', icon: ShieldCheck, badge: 'Stage 3', permission: 'services' },
         { id: 'enrolments_admin', label: 'Enrolment Centre', icon: UserPlus, badge: 'Stage 4', permission: 'services' },
@@ -1057,7 +1126,7 @@ export function SuperAdminDashboard({
       ...section,
       items: section.items.filter(
         item =>
-          hasPermission(item.permission, item.superAdminOnly, item.permissionsAny) &&
+          hasPermission(item.permission, item.superAdminOnly, item.permissionsAny, item.id) &&
           isModuleAllowedByConfig(item.id)
       ),
     }))
@@ -1334,7 +1403,16 @@ export function SuperAdminDashboard({
               <ServiceManagement onOpenAcademyAdmin={() => setActiveTab('academy_admin')} />
             )}
 
-            {safeActiveTab === 'hambak_manual' && <HambakManualDashboard />}
+            {(safeActiveTab === 'hambak_manual' || safeActiveTab.startsWith('hm_')) && (
+              <HambakManualDashboard
+                activeSection={
+                  safeActiveTab === 'hambak_manual'
+                    ? 'overview'
+                    : (safeActiveTab.replace(/^hm_/, '') as ManualFulfilmentSectionKey)
+                }
+                onSelectSection={sec => setActiveTab(`hm_${sec}` as AdminTabKey)}
+              />
+            )}
 
             {safeActiveTab === 'printing' && (
               <AdminPrintingManagement initialOrderRef={initialPrintOrderRef} />

@@ -18,13 +18,13 @@ declare(strict_types=1);
 
 namespace HambakTech\Controllers;
 
-use Hambak\Services\EmailService;
 use HambakTech\Core\Auth;
 use HambakTech\Core\Database;
 use HambakTech\Core\Request;
 use HambakTech\Core\Response;
 use HambakTech\Core\SchemaSync;
 use HambakTech\Core\Security;
+use HambakTech\Services\CustomerNotificationDispatcher;
 use HambakTech\Services\FootprintService;
 use HambakTech\Services\FulfilmentRouterService;
 use HambakTech\Services\ReferralEngineService;
@@ -1195,26 +1195,34 @@ class HambakManualController
         );
 
         $deadlineNote = $deadlineSql ? " Please respond before {$deadlineSql}." : '';
-        $this->notifyCustomer(
-            (string)$row['user_id'],
-            "{$serviceName}: {$title}",
-            "Clarification or updated document(s) are required for {$refNum}: {$explanation}{$deadlineNote}",
-            'warning',
-            $refNum,
-            ['reference_number' => $refNum, 'domain' => $domain, 'status' => 'query_required']
-        );
-        $this->sendCustomerEmail(
-            (string)$row['user_id'],
-            "Action Required: {$serviceName} ({$refNum})",
-            "Clarification Required for Your Request",
-            "Our processing team needs additional information for your <strong>" . htmlspecialchars($serviceName, ENT_QUOTES, 'UTF-8') . "</strong> order (<strong>" . htmlspecialchars($refNum, ENT_QUOTES, 'UTF-8') . "</strong>).",
-            [
+        $infoRound = count($this->decodeJson($row['additional_info_history'] ?? null, [])) + 1;
+        CustomerNotificationDispatcher::dispatch($this->db, [
+            'user_id' => (string)$row['user_id'],
+            'event' => 'additional_info_required',
+            'event_key' => "additional_info_required:{$domain}:{$recordId}:r{$infoRound}",
+            'domain' => $domain,
+            'record_id' => $recordId,
+            'reference' => $refNum,
+            'title' => "{$serviceName}: {$title}",
+            'message' => "Clarification or updated document(s) are required for {$refNum}: {$explanation}{$deadlineNote}",
+            'notif_type' => 'warning',
+            'service_name' => $serviceName,
+            'status_label' => 'Query / Info Required',
+            'email_subject' => "Action Required: {$serviceName} ({$refNum})",
+            'email_heading' => 'Clarification Required for Your Request',
+            'email_lead' => "Our processing team needs additional information for your {$serviceName} order ({$refNum}).",
+            'email_meta_rows' => [
                 'Reference' => $refNum,
+                'Service' => $serviceName,
                 'Request Title' => $title,
                 'Details' => $explanation,
                 'Deadline' => $deadlineSql ?: 'As soon as possible',
-            ]
-        );
+            ],
+            'action_link' => '#orders?ref=' . urlencode($refNum),
+            'action_label' => 'Respond in Portal',
+            'send_email' => true,
+            'audit_action' => 'MANUAL_CLARIFICATION_EMAIL',
+        ]);
         $this->recordAudit($actor, 'MANUAL_ORDER_CLARIFICATION_REQUESTED', [
             'domain' => $domain,
             'record_id' => $recordId,
@@ -1307,7 +1315,22 @@ class HambakManualController
             }
             $this->appendDomainHistory($domain, $recordId, $prevStatus, $nextStatus, 'admin', (string)$actor['id'], $remarks ?: 'Clarification approved', true);
             $this->insertInternalNote($domain, $recordId, $refNum, $actor, 'clarification', 'Customer clarification approved.' . ($remarks ? " Remarks: {$remarks}" : ''));
-            $this->notifyCustomer((string)$row['user_id'], "{$serviceName} Clarification Approved", "Your clarification for {$refNum} was approved and processing has resumed.", 'success', $refNum);
+            $clarRound = max(1, count($infoHistory));
+            CustomerNotificationDispatcher::dispatch($this->db, [
+                'user_id' => (string)$row['user_id'],
+                'event' => 'clarification_approved',
+                'event_key' => "clarification_approved:{$domain}:{$recordId}:r{$clarRound}",
+                'domain' => $domain,
+                'record_id' => $recordId,
+                'reference' => $refNum,
+                'title' => "{$serviceName} Clarification Approved",
+                'message' => "Your clarification for {$refNum} was approved and processing has resumed.",
+                'notif_type' => 'success',
+                'service_name' => $serviceName,
+                'status_label' => ucwords(str_replace('_', ' ', $nextStatus)),
+                'action_link' => '#orders?ref=' . urlencode($refNum),
+                'send_email' => false,
+            ]);
         } elseif ($decision === 'request_more') {
             if (strlen($remarks) < 5) {
                 Response::error('Please specify what further corrections are needed.', 422);
@@ -1346,7 +1369,30 @@ class HambakManualController
             }
             $this->appendDomainHistory($domain, $recordId, $prevStatus, 'query_required', 'admin', (string)$actor['id'], 'Further correction requested: ' . $remarks, true);
             $this->insertInternalNote($domain, $recordId, $refNum, $actor, 'clarification', 'Further clarification requested: ' . $remarks);
-            $this->notifyCustomer((string)$row['user_id'], "{$serviceName}: Further Correction Needed", "Update required on {$refNum}: {$remarks}", 'warning', $refNum);
+            $clarRound = max(1, count($infoHistory));
+            CustomerNotificationDispatcher::dispatch($this->db, [
+                'user_id' => (string)$row['user_id'],
+                'event' => 'additional_info_required',
+                'event_key' => "additional_info_required_more:{$domain}:{$recordId}:r{$clarRound}",
+                'domain' => $domain,
+                'record_id' => $recordId,
+                'reference' => $refNum,
+                'title' => "{$serviceName}: Further Correction Needed",
+                'message' => "Update required on {$refNum}: {$remarks}",
+                'notif_type' => 'warning',
+                'service_name' => $serviceName,
+                'status_label' => 'Further Correction Needed',
+                'email_meta_rows' => [
+                    'Reference' => $refNum,
+                    'Service' => $serviceName,
+                    'Requested Corrections' => $remarks,
+                    'Deadline' => $deadlineSql ?: 'As soon as possible',
+                ],
+                'action_link' => '#orders?ref=' . urlencode($refNum),
+                'action_label' => 'Respond in Portal',
+                'send_email' => true,
+                'audit_action' => 'MANUAL_CLARIFICATION_FOLLOWUP_EMAIL',
+            ]);
         } else {
             $rejectReason = $remarks !== '' ? $remarks : 'Order could not be completed after clarification review';
             $refundRes = $this->rejectAndRefundManualOrder($domain, $row, $table, $actor, $rejectReason, true, [
@@ -1543,13 +1589,31 @@ class HambakManualController
             );
             $refNum = $loaded['dto']['reference_number'];
             $serviceName = $loaded['dto']['service_name'];
-            $this->notifyCustomer(
-                (string)$row['user_id'],
-                "{$serviceName} Update: " . strtoupper(str_replace('_', ' ', $targetStatus)),
-                "Your {$serviceName} order ({$refNum}) is now " . strtoupper(str_replace('_', ' ', $targetStatus)) . '.' . ($remarks ? " Note: {$remarks}" : ''),
-                $targetStatus === 'query_required' ? 'warning' : 'info',
-                $refNum
-            );
+            $eventName = $targetStatus === 'processing'
+                ? 'processing_started'
+                : ($targetStatus === 'query_required' ? 'additional_info_required' : "status_{$targetStatus}");
+            $eventKey = $targetStatus === 'processing'
+                ? "processing_started:{$domain}:{$recordId}"
+                : "status:{$domain}:{$recordId}:{$targetStatus}:" . substr(hash('sha256', $remarks), 0, 10);
+            CustomerNotificationDispatcher::dispatch($this->db, [
+                'user_id' => (string)$row['user_id'],
+                'event' => $eventName,
+                'event_key' => $eventKey,
+                'domain' => $domain,
+                'record_id' => $recordId,
+                'reference' => $refNum,
+                'title' => $targetStatus === 'processing'
+                    ? "{$serviceName}: Processing Started"
+                    : "{$serviceName} Update: " . strtoupper(str_replace('_', ' ', $targetStatus)),
+                'message' => $targetStatus === 'processing'
+                    ? "Your {$serviceName} order ({$refNum}) is now being processed by our team." . ($remarks ? " Note: {$remarks}" : '')
+                    : "Your {$serviceName} order ({$refNum}) is now " . strtoupper(str_replace('_', ' ', $targetStatus)) . '.' . ($remarks ? " Note: {$remarks}" : ''),
+                'notif_type' => $targetStatus === 'query_required' ? 'warning' : 'info',
+                'service_name' => $serviceName,
+                'status_label' => ucwords(str_replace('_', ' ', $targetStatus)),
+                'action_link' => '#orders?ref=' . urlencode($refNum),
+                'send_email' => false,
+            ]);
         }
 
         $this->recordAudit($actor, 'MANUAL_ORDER_STATUS_UPDATED', ['domain' => $domain, 'record_id' => $recordId, 'from' => $prevStatus, 'to' => $targetStatus], $request);
@@ -1692,8 +1756,15 @@ class HambakManualController
         $reviewerLabel = (string)($actor['full_name'] ?: $actor['email'] ?: $actorId);
         $isSuperAdmin = strtolower((string)($actor['role'] ?? '')) === 'superadmin';
 
+        $storageDomain = match ($domain) {
+            'enrolment' => 'enrolment',
+            'verification' => 'verification',
+            default => 'modification',
+        };
+
         $txResult = $this->db->withTransaction(function () use (
             $domain,
+            $storageDomain,
             $table,
             $recordId,
             $actorId,
@@ -1715,9 +1786,33 @@ class HambakManualController
             }
 
             $docId = trim((string)($lockedRow['result_document_id'] ?? ''));
-            $hasPayload = ($domain === 'verification' && !empty($lockedRow['result_data']) && strlen((string)$lockedRow['result_data']) > 10);
-            if ($docId === '' && !$hasPayload) {
-                return ['error' => 'No result document or verification payload has been uploaded yet.', 'code' => 422];
+            $hasPayload = ($domain === 'verification' && ResultDocumentService::hasSubstantiveManualVerificationPayload($lockedRow));
+            $requiresDoc = ResultDocumentService::doesOrderRequireResultDocument($this->db, $storageDomain, $lockedRow);
+
+            if ($docId === '' && ($requiresDoc || !$hasPayload)) {
+                return ['error' => 'No official result PDF document or verified identity payload has been attached yet.', 'code' => 422];
+            }
+
+            $docAudit = [
+                'document_id' => $docId !== '' ? $docId : null,
+                'version_number' => null,
+                'sha256_hash' => null,
+            ];
+
+            if ($docId !== '') {
+                $docCheck = ResultDocumentService::verifyActiveDocumentBeforeVerification($this->db, $storageDomain, $recordId, $docId);
+                if (empty($docCheck['valid']) && $decision === 'verified') {
+                    return [
+                        'error' => (string)($docCheck['error'] ?? 'Result document failed file integrity and SHA-256 verification.'),
+                        'code' => (int)($docCheck['code'] ?? 422),
+                    ];
+                }
+                if (!empty($docCheck['doc'])) {
+                    $docRow = $docCheck['doc'];
+                    $docAudit['document_id'] = (string)$docRow['id'];
+                    $docAudit['version_number'] = (int)($docRow['version_number'] ?? 1);
+                    $docAudit['sha256_hash'] = $docCheck['integrity']['sha256_hash'] ?? ($docRow['sha256_hash'] ?? null);
+                }
             }
 
             $uploaderId = $this->resolveResultUploaderId($docId, $lockedRow);
@@ -1747,6 +1842,16 @@ class HambakManualController
                 ]
             );
 
+            if ($docId !== '') {
+                ResultDocumentService::markDocumentVerificationState(
+                    $this->db,
+                    $docId,
+                    $decision,
+                    $actorId,
+                    $notes !== '' ? $notes : null
+                );
+            }
+
             $this->appendDomainHistory(
                 $domain,
                 $recordId,
@@ -1764,6 +1869,7 @@ class HambakManualController
                 'decision' => $decision,
                 'uploader_id' => $uploaderId,
                 'assigned_to' => $lockedRow['assigned_to'] ?? $lockedRow['claimed_by'] ?? null,
+                'doc_audit' => $docAudit,
             ];
         });
 
@@ -1795,9 +1901,15 @@ class HambakManualController
             }
         }
 
+        $docAudit = is_array($txResult['doc_audit'] ?? null) ? $txResult['doc_audit'] : [];
         $this->recordAudit($actor, $decision === 'verified' ? 'MANUAL_ORDER_RESULT_VERIFIED' : 'MANUAL_ORDER_RESULT_REJECTED', [
             'domain' => $domain,
             'record_id' => $recordId,
+            'document_id' => $docAudit['document_id'] ?? null,
+            'version_number' => $docAudit['version_number'] ?? null,
+            'sha256_hash' => $docAudit['sha256_hash'] ?? null,
+            'uploaded_by' => $txResult['uploader_id'] ?: null,
+            'verified_by' => $actorId,
             'notes' => $notes ?: null,
         ], $request);
 
@@ -1846,13 +1958,21 @@ class HambakManualController
         $actorId = (string)$actor['id'];
         $isSuperAdmin = strtolower((string)($actor['role'] ?? '')) === 'superadmin';
 
+        $storageDomain = match ($domain) {
+            'enrolment' => 'enrolment',
+            'verification' => 'verification',
+            default => 'modification',
+        };
+
         $txResult = $this->db->withTransaction(function () use (
             $domain,
+            $storageDomain,
             $table,
             $recordId,
             $verificationNote,
             $trackingId,
             $reviewerLabel,
+            $actor,
             $actorId,
             $isSuperAdmin
         ): array {
@@ -1872,35 +1992,26 @@ class HambakManualController
                 return ['already_completed' => true, 'row' => $lockedRow, 'prev_status' => $curStatus];
             }
 
-            $docId = trim((string)($lockedRow['result_document_id'] ?? ''));
-            $hasDoc = $docId !== '';
-            $hasVerificationPayload = $domain === 'verification'
-                && !empty($lockedRow['result_data'])
-                && strlen((string)$lockedRow['result_data']) > 10;
-
-            if (!$hasDoc && !$hasVerificationPayload && strlen($verificationNote) < 5) {
+            // Phase 6E Strict Completion & Release Gate (file existence, %PDF-, SHA-256, verification, maker-checker, release)
+            $gate = ResultDocumentService::validateAndReleaseForCompletion(
+                $this->db,
+                $storageDomain,
+                $lockedRow,
+                $actor,
+                [
+                    'is_manual' => true,
+                    'is_superadmin' => $isSuperAdmin,
+                    'logical_domain' => $domain,
+                ]
+            );
+            if (empty($gate['ok'])) {
                 return [
-                    'error' => 'Completion proof required: upload an official PDF result document first or enter a detailed verification note (minimum 5 characters).',
-                    'code' => 422,
+                    'error' => (string)($gate['error'] ?? 'Completion gate rejected final approval.'),
+                    'code' => (int)($gate['code'] ?? 422),
                 ];
             }
-
-            if ($hasDoc) {
-                $rvs = strtolower(trim((string)($lockedRow['result_verification_status'] ?? 'none')));
-                if ($rvs !== 'verified') {
-                    return [
-                        'error' => 'Result verification required: the uploaded official PDF must pass independent verification before completion approval.',
-                        'code' => 422,
-                    ];
-                }
-                $uploaderId = $this->resolveResultUploaderId($docId, $lockedRow);
-                if ($uploaderId !== '' && $uploaderId === $actorId && !$isSuperAdmin) {
-                    return [
-                        'error' => 'Maker-checker control: the staff member who uploaded the result document cannot issue final completion approval.',
-                        'code' => 403,
-                    ];
-                }
-            }
+            $hasDoc = !empty($gate['has_document']);
+            $docAudit = is_array($gate['audit'] ?? null) ? $gate['audit'] : [];
 
             if ($table === 'verification_records') {
                 $this->db->execute(
@@ -1962,6 +2073,7 @@ class HambakManualController
                 'already_completed' => false,
                 'row' => $lockedRow,
                 'has_doc' => $hasDoc,
+                'doc_audit' => $docAudit,
                 'prev_status' => $curStatus,
             ];
         });
@@ -1977,6 +2089,7 @@ class HambakManualController
 
         $row = $txResult['row'];
         $hasDoc = !empty($txResult['has_doc']);
+        $docAudit = is_array($txResult['doc_audit'] ?? null) ? $txResult['doc_audit'] : [];
         $refNum = $loaded['dto']['reference_number'];
         $serviceName = $loaded['dto']['service_name'];
         $customerPrice = (float)$loaded['dto']['customer_price'];
@@ -1991,27 +2104,41 @@ class HambakManualController
             'Final completion approved.' . ($verificationNote !== '' ? " Note: {$verificationNote}" : '')
         );
 
-        $this->notifyCustomer(
-            (string)$row['user_id'],
-            "{$serviceName} Completed",
-            "Great news! Your {$serviceName} order ({$refNum}) has been completed." . ($hasDoc ? ' Your official PDF result is now ready to preview and download.' : ($verificationNote !== '' ? " Details: {$verificationNote}" : '')),
-            'success',
-            $refNum,
-            ['reference_number' => $refNum, 'domain' => $domain, 'status' => 'completed']
-        );
-        $this->sendCustomerEmail(
-            (string)$row['user_id'],
-            "Completed: {$serviceName} ({$refNum})",
-            "Your Request Has Been Completed",
-            "Your <strong>" . htmlspecialchars($serviceName, ENT_QUOTES, 'UTF-8') . "</strong> order (<strong>" . htmlspecialchars($refNum, ENT_QUOTES, 'UTF-8') . "</strong>) is now complete."
+        // Reload fresh committed parent record so notification gate validates exact committed state
+        $fresh = $this->loadManualOrder($domain, $recordId, true);
+        $docVer = (int)($docAudit['version_number'] ?? 1);
+        $notifDispatch = CustomerNotificationDispatcher::dispatch($this->db, [
+            'user_id' => (string)$row['user_id'],
+            'event' => 'application_completed',
+            'event_key' => "application_completed:{$domain}:{$recordId}:v{$docVer}",
+            'domain' => $domain,
+            'record_id' => $recordId,
+            'reference' => $refNum,
+            'record' => $fresh['row'],
+            'require_released_document' => $hasDoc,
+            'document_id' => $docAudit['document_id'] ?? null,
+            'document_version' => $docAudit['version_number'] ?? null,
+            'title' => "{$serviceName} Completed",
+            'message' => "Great news! Your {$serviceName} order ({$refNum}) has been completed."
+                . ($hasDoc ? ' Your official PDF result is now ready to preview and download.' : ($verificationNote !== '' ? " Details: {$verificationNote}" : '')),
+            'notif_type' => 'success',
+            'service_name' => $serviceName,
+            'status_label' => 'Completed',
+            'email_subject' => "Completed: {$serviceName} ({$refNum})",
+            'email_heading' => 'Your Request Has Been Completed',
+            'email_lead' => "Your {$serviceName} order ({$refNum}) is now complete."
                 . ($hasDoc ? ' Log in to your portal to preview and download your official PDF result.' : ''),
-            [
+            'email_meta_rows' => [
                 'Reference' => $refNum,
                 'Service' => $serviceName,
                 'Status' => 'Completed',
-                'Official PDF Attached' => $hasDoc ? 'Yes' : 'No',
-            ]
-        );
+                'Official PDF Attached' => $hasDoc ? 'Yes — Ready for Download' : 'Not Required',
+            ],
+            'action_link' => '#orders?ref=' . urlencode($refNum),
+            'action_label' => $hasDoc ? 'Download Official Result' : 'View Completed Order',
+            'send_email' => true,
+            'audit_action' => 'MANUAL_COMPLETION_EMAIL',
+        ]);
 
         try {
             $refCategory = match ($domain) {
@@ -2049,6 +2176,8 @@ class HambakManualController
                 'domain' => $domain,
                 'internal_fulfilment_cost' => $internalCost,
                 'has_result_document' => $hasDoc,
+                'document_id' => $docAudit['document_id'] ?? null,
+                'document_version' => $docAudit['version_number'] ?? null,
             ],
         ]);
         $this->recordAudit($actor, 'MANUAL_ORDER_COMPLETION_APPROVED', [
@@ -2056,9 +2185,17 @@ class HambakManualController
             'record_id' => $recordId,
             'reference_number' => $refNum,
             'has_result_document' => $hasDoc,
+            'document_id' => $docAudit['document_id'] ?? null,
+            'version_number' => $docAudit['version_number'] ?? null,
+            'sha256_hash' => $docAudit['sha256_hash'] ?? null,
+            'uploaded_by' => $docAudit['uploaded_by'] ?? null,
+            'verified_by' => $docAudit['verified_by'] ?? null,
+            'verified_at' => $docAudit['verified_at'] ?? null,
+            'approved_by' => $actorId,
+            'released_at' => $docAudit['released_at'] ?? null,
+            'notification_channels' => $notifDispatch['channels'] ?? [],
         ], $request);
 
-        $fresh = $this->loadManualOrder($domain, $recordId, true);
         Response::success(['order' => $fresh['dto']], 'Manual fulfilment order approved and marked completed.');
     }
 
@@ -2307,13 +2444,23 @@ class HambakManualController
         }
 
         $svcName = (string)($txOutcome['row']['service_name'] ?? $txOutcome['row']['service_key'] ?? 'Service');
-        $this->notifyCustomer(
-            $userId,
-            "{$svcName} Cancelled",
-            "Your {$svcName} order ({$refNum}) has been cancelled." . (!empty($txOutcome['refunded']) ? ' ₦' . number_format((float)$txOutcome['amount'], 2) . ' has been refunded to your wallet.' : ''),
-            'info',
-            $refNum
-        );
+        $custRecordId = (string)($txOutcome['record_id'] ?? $id);
+        CustomerNotificationDispatcher::dispatch($this->db, [
+            'user_id' => $userId,
+            'event' => 'application_cancelled',
+            'event_key' => "application_cancelled:{$domain}:{$custRecordId}",
+            'domain' => $domain,
+            'record_id' => $custRecordId,
+            'reference' => $refNum,
+            'title' => "{$svcName} Cancelled",
+            'message' => "Your {$svcName} order ({$refNum}) has been cancelled." . (!empty($txOutcome['refunded']) ? ' ₦' . number_format((float)$txOutcome['amount'], 2) . ' has been refunded to your wallet.' : ''),
+            'notif_type' => 'info',
+            'service_name' => $svcName,
+            'status_label' => 'Cancelled',
+            'action_link' => '#orders?ref=' . urlencode($refNum),
+            'send_email' => true,
+            'audit_action' => 'CUSTOMER_CANCELLATION_EMAIL',
+        ]);
         FootprintService::record([
             'user_id' => $userId,
             'user_email' => $user['email'] ?? null,
@@ -2852,24 +2999,31 @@ class HambakManualController
 
         $this->insertInternalNote($domain, $recordId, $refNum, $actor, 'general', 'Order cancelled: ' . $reason);
         $svcName = (string)($txOutcome['row']['service_name'] ?? $txOutcome['row']['service_key'] ?? 'Service');
-        $this->notifyCustomer(
-            (string)$txOutcome['row']['user_id'],
-            "{$svcName} Cancelled",
-            "Your {$svcName} order ({$refNum}) has been cancelled ({$reason})." . ($refunded ? ' ₦' . number_format((float)$txOutcome['amount'], 2) . ' has been refunded to your wallet.' : ''),
-            'warning',
-            $refNum
-        );
-        $this->sendCustomerEmail(
-            (string)$txOutcome['row']['user_id'],
-            "Order Cancelled: {$svcName} ({$refNum})",
-            "Service Order Cancelled",
-            "Your <strong>" . htmlspecialchars($svcName, ENT_QUOTES, 'UTF-8') . "</strong> order (<strong>" . htmlspecialchars($refNum, ENT_QUOTES, 'UTF-8') . "</strong>) has been cancelled.",
-            [
+        CustomerNotificationDispatcher::dispatch($this->db, [
+            'user_id' => (string)$txOutcome['row']['user_id'],
+            'event' => 'application_cancelled',
+            'event_key' => "application_cancelled:{$domain}:{$recordId}",
+            'domain' => $domain,
+            'record_id' => $recordId,
+            'reference' => $refNum,
+            'title' => "{$svcName} Cancelled",
+            'message' => "Your {$svcName} order ({$refNum}) has been cancelled ({$reason})." . ($refunded ? ' ₦' . number_format((float)$txOutcome['amount'], 2) . ' has been refunded to your wallet.' : ''),
+            'notif_type' => 'warning',
+            'service_name' => $svcName,
+            'status_label' => $refunded ? 'Cancelled & Refunded' : 'Cancelled',
+            'email_subject' => "Order Cancelled: {$svcName} ({$refNum})",
+            'email_heading' => 'Service Order Cancelled',
+            'email_lead' => "Your {$svcName} order ({$refNum}) has been cancelled.",
+            'email_meta_rows' => [
                 'Reference' => $refNum,
+                'Service' => $svcName,
                 'Reason' => $reason,
                 'Refund Status' => $refunded ? 'Refunded ₦' . number_format((float)$txOutcome['amount'], 2) . ' to wallet' : 'Not applicable',
-            ]
-        );
+            ],
+            'action_link' => '#orders?ref=' . urlencode($refNum),
+            'send_email' => true,
+            'audit_action' => 'ADMIN_CANCELLATION_EMAIL',
+        ]);
         $this->recordAudit($actor, 'MANUAL_ORDER_CANCELLED', [
             'domain' => $domain,
             'record_id' => $recordId,
@@ -3051,25 +3205,31 @@ class HambakManualController
         }
 
         $serviceName = (string)($lockedRow['service_name'] ?? $lockedRow['service_key'] ?? 'Service');
-        $this->notifyCustomer(
-            (string)$lockedRow['user_id'],
-            "{$serviceName} " . ($refunded ? 'Rejected & Refunded' : 'Rejected'),
-            "Your {$serviceName} order ({$refNum}) could not be completed ({$reason})." . ($refunded ? ' ₦' . number_format($amount, 2) . ' has been refunded to your wallet.' : ''),
-            'warning',
-            $refNum,
-            ['reference_number' => $refNum, 'domain' => $domain, 'status' => $finalStatus]
-        );
-        $this->sendCustomerEmail(
-            (string)$lockedRow['user_id'],
-            "{$serviceName} Update ({$refNum})",
-            $refunded ? "Order Rejected & Refunded" : "Order Rejected",
-            "Your <strong>" . htmlspecialchars($serviceName, ENT_QUOTES, 'UTF-8') . "</strong> order (<strong>" . htmlspecialchars($refNum, ENT_QUOTES, 'UTF-8') . "</strong>) could not be completed.",
-            [
+        CustomerNotificationDispatcher::dispatch($this->db, [
+            'user_id' => (string)$lockedRow['user_id'],
+            'event' => 'application_rejected',
+            'event_key' => "application_rejected:{$domain}:{$recordId}",
+            'domain' => $domain,
+            'record_id' => $recordId,
+            'reference' => $refNum,
+            'title' => "{$serviceName} " . ($refunded ? 'Rejected & Refunded' : 'Rejected'),
+            'message' => "Your {$serviceName} order ({$refNum}) could not be completed ({$reason})." . ($refunded ? ' ₦' . number_format($amount, 2) . ' has been refunded to your wallet.' : ''),
+            'notif_type' => 'warning',
+            'service_name' => $serviceName,
+            'status_label' => $refunded ? 'Rejected & Refunded' : 'Rejected',
+            'email_subject' => "{$serviceName} Update ({$refNum})",
+            'email_heading' => $refunded ? 'Order Rejected & Refunded' : 'Order Rejected',
+            'email_lead' => "Your {$serviceName} order ({$refNum}) could not be completed.",
+            'email_meta_rows' => [
                 'Reference' => $refNum,
+                'Service' => $serviceName,
                 'Reason' => $reason,
                 'Refund Status' => $refunded ? 'Refunded ₦' . number_format($amount, 2) . ' to wallet' : 'Not refunded',
-            ]
-        );
+            ],
+            'action_link' => '#orders?ref=' . urlencode($refNum),
+            'send_email' => true,
+            'audit_action' => 'MANUAL_REJECTION_EMAIL',
+        ]);
 
         return [
             'already_terminal' => false,
@@ -3303,21 +3463,21 @@ class HambakManualController
 
     private function notifyCustomer(string $userId, string $title, string $message, string $type, string $ref, array $meta = []): void
     {
-        try {
-            $this->db->execute(
-                'INSERT INTO notifications (id, user_id, title, message, type, is_read, action_link, created_at)
-                 VALUES (:id, :uid, :title, :msg, :type, 0, :link, NOW())',
-                [
-                    'id' => Security::generateUuid(),
-                    'uid' => $userId,
-                    'title' => $title,
-                    'msg' => $message,
-                    'type' => in_array($type, ['info', 'success', 'warning', 'error'], true) ? $type : 'info',
-                    'link' => '#orders?ref=' . urlencode($ref),
-                ]
-            );
-        } catch (Throwable) {
-        }
+        CustomerNotificationDispatcher::dispatch($this->db, [
+            'user_id' => $userId,
+            'event' => (string)($meta['event'] ?? 'status_updated'),
+            'event_key' => $meta['event_key'] ?? null,
+            'domain' => (string)($meta['domain'] ?? 'manual_fulfilment'),
+            'record_id' => $meta['record_id'] ?? null,
+            'reference' => $ref,
+            'title' => $title,
+            'message' => $message,
+            'notif_type' => $type,
+            'service_name' => (string)($meta['service_name'] ?? ''),
+            'status_label' => (string)($meta['status'] ?? ''),
+            'action_link' => '#orders?ref=' . urlencode($ref),
+            'send_email' => !empty($meta['send_email']),
+        ]);
     }
 
     private function notifyStaffUser(string $userId, string $title, string $message, string $actionLink): void
@@ -3334,39 +3494,6 @@ class HambakManualController
                     'link' => $actionLink,
                 ]
             );
-        } catch (Throwable) {
-        }
-    }
-
-    private function sendCustomerEmail(string $userId, string $subject, string $heading, string $leadHtml, array $rows = []): void
-    {
-        try {
-            $u = $this->db->fetchOne('SELECT email, full_name FROM users WHERE id = :id LIMIT 1', ['id' => $userId]);
-            $email = trim((string)($u['email'] ?? ''));
-            if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                return;
-            }
-            $name = htmlspecialchars((string)($u['full_name'] ?: 'Customer'), ENT_QUOTES, 'UTF-8');
-            $detailsHtml = '';
-            $textLines = [$heading, '', strip_tags($leadHtml), ''];
-            if (!empty($rows)) {
-                $detailsHtml .= '<table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;">';
-                foreach ($rows as $label => $val) {
-                    $safeL = htmlspecialchars((string)$label, ENT_QUOTES, 'UTF-8');
-                    $safeV = htmlspecialchars((string)$val, ENT_QUOTES, 'UTF-8');
-                    $detailsHtml .= "<tr><td style=\"padding:6px 10px;border-bottom:1px solid #e5e7eb;color:#6b7280;width:38%;\">{$safeL}</td><td style=\"padding:6px 10px;border-bottom:1px solid #e5e7eb;color:#111827;font-weight:600;\">{$safeV}</td></tr>";
-                    $textLines[] = "{$label}: {$val}";
-                }
-                $detailsHtml .= '</table>';
-            }
-            $safeHeading = htmlspecialchars($heading, ENT_QUOTES, 'UTF-8');
-            $html = "<h2 style=\"margin:0 0 12px;color:#0f172a;font-size:20px;\">{$safeHeading}</h2>"
-                . "<p style=\"margin:0 0 12px;color:#334155;\">Hello {$name},</p>"
-                . "<p style=\"margin:0 0 14px;color:#334155;\">{$leadHtml}</p>"
-                . $detailsHtml
-                . "<p style=\"margin:16px 0 0;color:#475569;font-size:13px;\">Log in to your customer portal to view full progress and updates.</p>";
-
-            EmailService::getInstance()->sendTransactionalEmail($email, $subject, $html, implode("\n", $textLines));
         } catch (Throwable) {
         }
     }

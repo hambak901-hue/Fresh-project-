@@ -1852,7 +1852,8 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
                     </p>
                   ) : String(detailOrder.status).toLowerCase() === 'completed' ? (
                     <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                      This enrolment order is marked <strong>Completed</strong>. No downloadable provider PDF document is available for this order.
+                      {detailOrder.result_availability_message ||
+                        'This enrolment order is marked Completed. No downloadable provider PDF document is available for this order.'}
                     </p>
                   ) : null}
                 </div>

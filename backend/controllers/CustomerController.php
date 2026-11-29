@@ -20,6 +20,7 @@ use HambakTech\Services\AnnouncementEmailService;
 use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\MailService;
 use HambakTech\Services\DashboardConfigService;
+use HambakTech\Services\ResultDocumentService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\VeripineAdapter;
 
@@ -446,6 +447,44 @@ class CustomerController
             }
         }
 
+        $kycDocIds = [];
+        foreach ([$idDocUrl, $selfieUrl, $poaUrl] as $kycVal) {
+            if ($kycVal !== '') {
+                $did = ResultDocumentService::extractDocumentIdFromValue($kycVal);
+                if ($did !== null && !in_array($did, $kycDocIds, true)) {
+                    $kycDocIds[] = $did;
+                }
+            }
+        }
+        foreach ([$request->input('document_ids', []), $request->input('supporting_documents', [])] as $extraDocList) {
+            if (is_array($extraDocList)) {
+                foreach ($extraDocList as $entry) {
+                    $did = ResultDocumentService::extractDocumentIdFromValue($entry);
+                    if ($did !== null && !in_array($did, $kycDocIds, true)) {
+                        $kycDocIds[] = $did;
+                    }
+                }
+            }
+        }
+        if (!empty($kycDocIds)) {
+            try {
+                ResultDocumentService::validateDocumentsForLinking(
+                    $this->db,
+                    (string)$user['id'],
+                    $kycDocIds,
+                    'kyc_submission',
+                    null,
+                    true
+                );
+            } catch (\InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
+                return;
+            } catch (\RuntimeException $e) {
+                Response::error($e->getMessage(), 409);
+                return;
+            }
+        }
+
         $kycId = Security::generateUuid();
         $status = 'pending';
         $instantVerified = false;
@@ -681,6 +720,22 @@ class CustomerController
                     'st' => $status,
                 ]
             );
+        }
+
+        if (!empty($kycDocIds)) {
+            ResultDocumentService::linkUploadedDocuments(
+                $this->db,
+                (string)$user['id'],
+                $kycDocIds,
+                'kyc_submission',
+                $kycId,
+                true
+            );
+            ResultDocumentService::recordDocumentAudit($this->db, $user, 'KYC_DOCUMENTS_LINKED', [
+                'kyc_id' => $kycId,
+                'target_level' => $targetLevel,
+                'document_ids' => $kycDocIds,
+            ], $request->getIp());
         }
 
         // Update user KYC status/tier ONLY on genuine verified match — NEVER downgrade an already-verified customer
@@ -951,70 +1006,68 @@ class CustomerController
     {
         $user = Auth::requireAuth($request);
         $docType = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)$request->input('document_type', 'kyc_document')) ?: 'kyc_document';
+        $rawDomain = trim((string)$request->input('application_domain', ''));
+        $rawAppId = trim((string)$request->input('application_id', ''));
+        $linkedDomain = null;
+        $linkedAppId = null;
+
+        if ($rawAppId !== '') {
+            if ($rawDomain === 'support_ticket') {
+                $tRow = $this->db->fetchOne('SELECT id, user_id FROM support_tickets WHERE id = :id LIMIT 1', ['id' => $rawAppId]);
+                if (!$tRow || ((string)$tRow['user_id'] !== (string)$user['id'] && !Auth::isAdmin($user))) {
+                    Response::forbidden('Referenced support ticket was not found or belongs to another customer.');
+                }
+                $linkedDomain = 'support_ticket';
+                $linkedAppId = (string)$tRow['id'];
+            } elseif ($rawDomain === '' || $rawDomain === 'kyc_submission') {
+                $kRow = $this->db->fetchOne('SELECT id, user_id FROM kyc_submissions WHERE id = :id LIMIT 1', ['id' => $rawAppId]);
+                if (!$kRow || ((string)$kRow['user_id'] !== (string)$user['id'] && !Auth::isAdmin($user))) {
+                    Response::forbidden('Referenced KYC submission was not found or belongs to another customer.');
+                }
+                $linkedDomain = 'kyc_submission';
+                $linkedAppId = (string)$kRow['id'];
+            } else {
+                Response::error('Unsupported document application domain.', 422);
+            }
+        }
 
         if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
             Response::error('Valid file upload is required.', 422);
         }
 
-        $file = $_FILES['file'];
-        if ((int)$file['size'] > 5 * 1024 * 1024) {
-            Response::error('Uploaded file must not exceed 5MB.', 422);
-        }
-
-        $ext = strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION));
-        $allowedExts = ['jpg', 'jpeg', 'png', 'webp', 'pdf'];
-        if (!in_array($ext, $allowedExts, true)) {
-            Response::error('Invalid file format. Allowed: JPG, PNG, WEBP, PDF.', 422);
-        }
-
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = finfo_file($finfo, $file['tmp_name']);
-        finfo_close($finfo);
-
-        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
-        if (!in_array($mime, $allowedMimes, true)) {
-            Response::error('File content validation failed.', 422);
-        }
-
-        $storageDir = dirname(__DIR__) . '/storage/uploads';
-        if (!is_dir($storageDir)) {
-            @mkdir($storageDir, 0755, true);
-            @file_put_contents($storageDir . '/.htaccess', "Deny from all\n");
-        }
-
-        $docId = Security::generateUuid();
-        $storedName = $docType . '_' . time() . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
-        $destPath = $storageDir . '/' . $storedName;
-
-        if (!move_uploaded_file($file['tmp_name'], $destPath)) {
+        try {
+            $stored = ResultDocumentService::storeUploadedDocument($this->db, $_FILES['file'], (string)$user['id'], [
+                'document_type' => $docType,
+                'application_domain' => $linkedDomain,
+                'application_id' => $linkedAppId,
+                'subdir' => 'uploads',
+                'prefix' => $docType,
+                'file_url_prefix' => '/api/customer/document/',
+                'max_bytes' => 5 * 1024 * 1024,
+                'allowed_exts' => ['jpg', 'jpeg', 'png', 'webp', 'pdf'],
+            ]);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            Security::logPrivateError('CustomerDocUpload', $e, ['user_id' => $user['id'], 'doc_type' => $docType]);
             Response::error('Failed to securely store uploaded document.', 500);
         }
 
-        $fileUrl = '/api/customer/document/' . $docId;
-
-        try {
-            $this->db->execute(
-                'INSERT INTO uploaded_documents (id, user_id, document_type, original_name, stored_name, mime_type, file_size, file_path, file_url, created_at)
-                 VALUES (:id, :uid, :dtype, :oname, :sname, :mime, :sz, :fpath, :furl, NOW())',
-                [
-                    'id' => $docId,
-                    'uid' => $user['id'],
-                    'dtype' => $docType,
-                    'oname' => (string)$file['name'],
-                    'sname' => $storedName,
-                    'mime' => $mime,
-                    'sz' => (int)$file['size'],
-                    'fpath' => $destPath,
-                    'furl' => $fileUrl,
-                ]
-            );
-        } catch (Throwable) {
-        }
+        ResultDocumentService::recordDocumentAudit($this->db, $user, 'CUSTOMER_DOCUMENT_UPLOADED', [
+            'document_id' => $stored['id'],
+            'document_type' => $docType,
+            'application_domain' => $linkedDomain,
+            'application_id' => $linkedAppId,
+            'sha256_hash' => $stored['sha256_hash'],
+            'file_size' => $stored['file_size'],
+        ], $request->getIp());
 
         Response::success([
-            'id' => $docId,
-            'file_url' => $fileUrl,
-            'file_name' => (string)$file['name'],
+            'id' => $stored['id'],
+            'file_url' => $stored['file_url'],
+            'file_name' => $stored['original_name'],
+            'mime_type' => $stored['mime_type'],
+            'sha256_hash' => $stored['sha256_hash'],
         ], 'Document uploaded securely.');
     }
 
@@ -1026,7 +1079,7 @@ class CustomerController
         $user = Auth::requireAuth($request);
         $docId = trim((string)($params['id'] ?? ''));
 
-        $doc = $this->db->fetchOne('SELECT * FROM uploaded_documents WHERE id = :id', ['id' => $docId]);
+        $doc = $this->db->fetchOne('SELECT * FROM uploaded_documents WHERE id = :id LIMIT 1', ['id' => $docId]);
         if (!$doc) {
             Response::notFound('Document not found.');
         }
@@ -1040,27 +1093,28 @@ class CustomerController
             in_array('support', $perms, true) ||
             in_array('customers', $perms, true)
         );
-        if (!$canReviewDocs && $doc['user_id'] !== $user['id']) {
+        $isAllowedTicketCustomer = false;
+        if (!$canReviewDocs && (string)$doc['user_id'] !== (string)$user['id']) {
+            if (($doc['application_domain'] ?? '') === 'support_ticket' && !empty($doc['application_id'])) {
+                $ticketRow = $this->db->fetchOne(
+                    'SELECT user_id FROM support_tickets WHERE id = :tid LIMIT 1',
+                    ['tid' => $doc['application_id']]
+                );
+                if ($ticketRow && (string)$ticketRow['user_id'] === (string)$user['id']) {
+                    $isAllowedTicketCustomer = true;
+                }
+            }
+        }
+        if (!$canReviewDocs && !$isAllowedTicketCustomer && (string)$doc['user_id'] !== (string)$user['id']) {
             Response::forbidden('Unauthorized access to document.');
         }
 
-        $storageBase = realpath(dirname(__DIR__) . '/storage');
-        $path = realpath((string)($doc['file_path'] ?? ''));
-        if ($storageBase === false || $path === false || !str_starts_with($path, $storageBase . DIRECTORY_SEPARATOR) || !is_file($path)) {
+        $resolved = ResultDocumentService::resolveStoredFilePath($doc);
+        if ($resolved === null) {
             Response::notFound('Document file missing on storage.');
         }
 
-        $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', basename((string)($doc['original_name'] ?? 'document'))) ?: 'document';
-
-        header('Content-Type: ' . ($doc['mime_type'] ?: 'application/octet-stream'));
-        header('Content-Length: ' . filesize($path));
-        header('Content-Disposition: inline; filename="' . $safeName . '"');
-        header('Cache-Control: private, no-store, no-cache, must-revalidate');
-        header('Pragma: no-cache');
-        header('X-Content-Type-Options: nosniff');
-        header('X-Frame-Options: SAMEORIGIN');
-        readfile($path);
-        exit;
+        ResultDocumentService::streamUploadedFile($doc, $resolved['path'], 'inline');
     }
 
     private function ensureFeatureSubscriptionsTable(): void

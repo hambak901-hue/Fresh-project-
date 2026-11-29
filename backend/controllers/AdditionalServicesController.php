@@ -22,7 +22,7 @@ use HambakTech\Core\Auth;
 use HambakTech\Core\SchemaSync;
 use HambakTech\Services\WalletService;
 use HambakTech\Services\FootprintService;
-use HambakTech\Services\MailService;
+use HambakTech\Services\CustomerNotificationDispatcher;
 use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\ReferralEngineService;
 use HambakTech\Services\ResultDocumentService;
@@ -453,79 +453,47 @@ class AdditionalServicesController
 
     private function notifyCustomer(string $userId, string $title, string $body, string $notifType, string $reference, array $emailMeta = []): void
     {
-        try {
-            $this->db->execute(
-                'INSERT INTO notifications (id, user_id, title, message, type, is_read, action_link, created_at)
-                 VALUES (:id, :uid, :title, :msg, :type, 0, "#services", NOW())',
-                [
-                    'id' => Security::generateUuid(),
-                    'uid' => $userId,
-                    'title' => $title,
-                    'msg' => $body,
-                    'type' => in_array($notifType, ['info', 'success', 'warning', 'alert'], true) ? $notifType : 'info',
-                ]
-            );
-        } catch (Throwable) {
-        }
+        $statusVal = strtolower(trim((string)($emailMeta['status'] ?? 'pending')));
+        $event = strtolower(trim((string)($emailMeta['event'] ?? match ($statusVal) {
+            'completed' => 'application_completed',
+            'query_required' => 'additional_info_required',
+            'rejected' => 'application_rejected',
+            'refunded' => 'application_refunded',
+            'failed' => 'application_failed',
+            'processing', 'under_review', 'assigned' => 'status_updated',
+            default => 'application_received',
+        })));
+        $rec = is_array($emailMeta['record'] ?? null) ? $emailMeta['record'] : null;
+        $recordId = trim((string)($emailMeta['record_id'] ?? ($rec['id'] ?? '')));
+        $scope = $recordId !== '' ? $recordId : $reference;
+        $defaultKey = "{$event}:additional_service:{$scope}" . ($event === 'status_updated' ? ":{$statusVal}" : '');
 
-        try {
-            $this->db->execute(
-                'INSERT INTO customer_messages (id, user_id, title, category, body, is_read, reference, action_label, action_link, created_at)
-                 VALUES (:id, :uid, :title, "service", :body, 0, :ref, "View Status", "#services", NOW())',
-                [
-                    'id' => Security::generateUuid(),
-                    'uid' => $userId,
-                    'title' => $title,
-                    'body' => $body,
-                    'ref' => $reference,
-                ]
-            );
-        } catch (Throwable) {
-        }
-
-        try {
-            $u = $this->db->fetchOne('SELECT email, full_name FROM users WHERE id = :uid LIMIT 1', ['uid' => $userId]);
-            if ($u && !empty($u['email']) && filter_var($u['email'], FILTER_VALIDATE_EMAIL)) {
-                $safeTitle = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
-                $safeName = htmlspecialchars((string)($u['full_name'] ?: 'Valued Customer'), ENT_QUOTES, 'UTF-8');
-                $safeBody = nl2br(htmlspecialchars($body, ENT_QUOTES, 'UTF-8'));
-                $reqNo = htmlspecialchars((string)($emailMeta['request_number'] ?? $reference), ENT_QUOTES, 'UTF-8');
-                $statusLbl = htmlspecialchars(strtoupper((string)($emailMeta['status'] ?? 'PENDING')), ENT_QUOTES, 'UTF-8');
-                $srvName = htmlspecialchars((string)($emailMeta['service_name'] ?? 'Clearance & NIN Service'), ENT_QUOTES, 'UTF-8');
-
-                $html = "<div style=\"font-family:'Plus Jakarta Sans',Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#f8fafc;border-radius:16px;\">"
-                    . "<div style=\"background:#0f172a;color:#fff;padding:20px 24px;border-radius:12px 12px 0 0;\">"
-                    . "<h2 style=\"margin:0;font-size:18px;\">HAMBAKTECH Identity & Clearance Services</h2>"
-                    . "<p style=\"margin:4px 0 0;color:#94a3b8;font-size:12px;\">Request Update: {$reqNo}</p>"
-                    . "</div>"
-                    . "<div style=\"background:#ffffff;padding:24px;border:1px solid #e2e8f0;border-top:none;border-radius:0 0 12px 12px;\">"
-                    . "<p style=\"margin:0 0 12px;color:#0f172a;font-size:14px;\">Hello {$safeName},</p>"
-                    . "<h3 style=\"margin:0 0 10px;color:#0f172a;font-size:16px;\">{$safeTitle}</h3>"
-                    . "<p style=\"margin:0 0 16px;color:#334155;font-size:14px;line-height:1.6;\">{$safeBody}</p>"
-                    . "<div style=\"background:#f1f5f9;padding:12px 16px;border-radius:8px;font-size:12px;color:#334155;margin-bottom:16px;\">"
-                    . "<div><strong>Service:</strong> {$srvName}</div>"
-                    . "<div><strong>Request ID:</strong> {$reqNo}</div>"
-                    . "<div><strong>Current Status:</strong> {$statusLbl}</div>"
-                    . "</div>"
-                    . "<p style=\"margin:0;color:#64748b;font-size:12px;\">Need assistance? Reply to this email and our support team will assist you.</p>"
-                    . "</div></div>";
-
-                (new MailService())->send(
-                    (string)$u['email'],
-                    (string)($u['full_name'] ?: 'Customer'),
-                    "HAMBAKTECH: {$title} ({$reqNo})",
-                    $html,
-                    null,
-                    [
-                        'from_email' => 'notification@hambaktech.com.ng',
-                        'from_name' => 'HAMBAKTECH Support',
-                        'reply_to' => 'support@hambaktech.com.ng',
-                        'audit_action' => 'ADDITIONAL_SERVICE_NOTIFICATION_EMAIL',
-                    ]
-                );
-            }
-        } catch (Throwable) {
-        }
+        CustomerNotificationDispatcher::dispatch($this->db, [
+            'user_id' => $userId,
+            'event' => $event,
+            'event_key' => (string)($emailMeta['event_key'] ?? $defaultKey),
+            'domain' => 'additional_service',
+            'record_id' => $recordId !== '' ? $recordId : null,
+            'reference' => (string)($emailMeta['request_number'] ?? $reference),
+            'title' => $title,
+            'message' => $body,
+            'notif_type' => $notifType,
+            'category' => 'service',
+            'action_link' => (string)($emailMeta['action_link'] ?? ($reference !== '' ? '#services?ref=' . urlencode($reference) : '#services')),
+            'action_label' => (string)($emailMeta['action_label'] ?? 'View Request'),
+            'service_name' => (string)($emailMeta['service_name'] ?? 'Clearance & NIN Service'),
+            'status_label' => strtoupper(str_replace('_', ' ', $statusVal ?: 'PENDING')),
+            'email_subject' => "HAMBAKTECH: {$title} (" . (string)($emailMeta['request_number'] ?? $reference) . ")",
+            'email_heading' => 'HAMBAKTECH Identity & Clearance Services',
+            'audit_action' => 'ADDITIONAL_SERVICE_NOTIFICATION_EMAIL',
+            'document_id' => $emailMeta['document_id'] ?? ($rec['result_document_id'] ?? null),
+            'document_version' => $emailMeta['document_version'] ?? null,
+            'record' => $rec,
+            'require_released_document' => !empty($emailMeta['require_released_document']),
+            'send_in_app' => !array_key_exists('send_in_app', $emailMeta) || !empty($emailMeta['send_in_app']),
+            'send_message' => !array_key_exists('send_message', $emailMeta) || !empty($emailMeta['send_message']),
+            'send_email' => !array_key_exists('send_email', $emailMeta) || !empty($emailMeta['send_email']),
+        ]);
     }
 
     /**
@@ -675,9 +643,25 @@ class AdditionalServicesController
         $user = Auth::requireAuth($request);
         $docKey = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)$request->input('doc_key', 'supporting_doc')) ?: 'supporting_doc';
         $serviceKey = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)$request->input('service_key', ''));
+        $rawAppId = trim((string)($request->input('application_id', $request->input('request_id', ''))));
 
-        if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
+        if (!isset($_FILES['file']) || ($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
             Response::error('Please attach a valid supporting document file.', 422);
+        }
+
+        $linkedAppId = null;
+        if ($rawAppId !== '') {
+            $appRow = $this->db->fetchOne(
+                'SELECT id, user_id FROM modification_requests WHERE (id = :id1 OR request_number = :id2) AND identity_type = "ADDITIONAL" LIMIT 1',
+                ['id1' => $rawAppId, 'id2' => $rawAppId]
+            );
+            if (!$appRow) {
+                Response::notFound('Referenced service order not found.');
+            }
+            if ((string)$appRow['user_id'] !== (string)$user['id']) {
+                Response::forbidden('You do not have permission to attach documents to this service order.');
+            }
+            $linkedAppId = (string)$appRow['id'];
         }
 
         $maxSizeMb = 5;
@@ -706,102 +690,60 @@ class AdditionalServicesController
             }
         }
 
-        $safeExtMimeMap = [
-            'jpg'  => ['exts' => ['jpg', 'jpeg'], 'mime' => 'image/jpeg'],
-            'jpeg' => ['exts' => ['jpg', 'jpeg'], 'mime' => 'image/jpeg'],
-            'png'  => ['exts' => ['png'], 'mime' => 'image/png'],
-            'webp' => ['exts' => ['webp'], 'mime' => 'image/webp'],
-            'pdf'  => ['exts' => ['pdf'], 'mime' => 'application/pdf'],
+        $safeExtMap = [
+            'jpg'  => ['jpg', 'jpeg'],
+            'jpeg' => ['jpg', 'jpeg'],
+            'png'  => ['png'],
+            'webp' => ['webp'],
+            'pdf'  => ['pdf'],
         ];
         $allowedExts = [];
-        $allowedMimes = [];
         foreach ($configuredFormats as $fmt) {
             $lf = strtolower(trim((string)$fmt));
-            if (isset($safeExtMimeMap[$lf])) {
-                foreach ($safeExtMimeMap[$lf]['exts'] as $e) {
+            if (isset($safeExtMap[$lf])) {
+                foreach ($safeExtMap[$lf] as $e) {
                     $allowedExts[] = $e;
                 }
-                $allowedMimes[] = $safeExtMimeMap[$lf]['mime'];
             }
         }
         $allowedExts = array_values(array_unique($allowedExts ?: ['jpg', 'jpeg', 'png', 'webp', 'pdf']));
-        $allowedMimes = array_values(array_unique($allowedMimes ?: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']));
 
-        $file = $_FILES['file'];
-        if ((int)$file['size'] > $maxSizeMb * 1024 * 1024) {
-            Response::error("Supporting document file must not exceed {$maxSizeMb}MB.", 422);
-        }
-
-        $originalName = basename((string)$file['name']);
-        $dangerousExts = ['php', 'phtml', 'phar', 'exe', 'sh', 'bash', 'js', 'mjs', 'cjs', 'svg', 'html', 'htm', 'bat', 'cmd', 'com', 'msi', 'asp', 'aspx', 'jsp', 'cgi', 'pl', 'py', 'rb'];
-        $nameParts = explode('.', strtolower($originalName));
-        if (count($nameParts) > 1) {
-            array_shift($nameParts);
-            foreach ($nameParts as $seg) {
-                if (in_array(trim($seg), $dangerousExts, true)) {
-                    Response::error('Executable or active script file types are strictly blocked.', 422);
-                }
-            }
-        }
-
-        $ext = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-        if (!in_array($ext, $allowedExts, true)) {
-            Response::error('Invalid file format. Accepted formats: ' . implode(', ', $configuredFormats) . '.', 422);
-        }
-
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = finfo_file($finfo, $file['tmp_name']);
-        finfo_close($finfo);
-
-        if (!in_array($mime, $allowedMimes, true)) {
-            Response::error('Document file signature validation failed.', 422);
-        }
-
-        $storageDir = dirname(__DIR__) . '/storage/uploads';
-        if (!is_dir($storageDir)) {
-            @mkdir($storageDir, 0755, true);
-        }
-        $htaccessPath = $storageDir . '/.htaccess';
-        if (!is_file($htaccessPath)) {
-            @file_put_contents(
-                $htaccessPath,
-                "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n"
-            );
-        }
-
-        $docId = Security::generateUuid();
-        $storedName = 'add_' . $docKey . '_' . time() . '_' . bin2hex(random_bytes(5)) . '.' . $ext;
-        $destPath = $storageDir . '/' . $storedName;
-
-        if (!move_uploaded_file($file['tmp_name'], $destPath)) {
+        try {
+            $stored = ResultDocumentService::storeUploadedDocument($this->db, $_FILES['file'], (string)$user['id'], [
+                'document_type' => 'additional_' . $docKey,
+                'application_domain' => $linkedAppId !== null ? 'additional_service' : null,
+                'application_id' => $linkedAppId,
+                'subdir' => 'uploads',
+                'prefix' => 'add_' . $docKey,
+                'file_url_prefix' => '/api/additional-services/document/',
+                'max_bytes' => $maxSizeMb * 1024 * 1024,
+                'allowed_exts' => $allowedExts,
+            ]);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            Security::logPrivateError('AdditionalServiceDocUpload', $e, ['user_id' => $user['id'], 'doc_key' => $docKey]);
             Response::error('Failed to store uploaded document securely.', 500);
         }
 
-        $fileUrl = '/api/additional-services/document/' . $docId;
-        $this->db->execute(
-            'INSERT INTO uploaded_documents (id, user_id, document_type, original_name, stored_name, mime_type, file_size, file_path, file_url, created_at)
-             VALUES (:id, :uid, :dtype, :oname, :sname, :mime, :sz, :fpath, :furl, NOW())',
-            [
-                'id' => $docId,
-                'uid' => $user['id'],
-                'dtype' => 'additional_' . $docKey,
-                'oname' => basename((string)$file['name']),
-                'sname' => $storedName,
-                'mime' => $mime,
-                'sz' => (int)$file['size'],
-                'fpath' => $destPath,
-                'furl' => $fileUrl,
-            ]
-        );
+        ResultDocumentService::recordDocumentAudit($this->db, $user, 'ADDITIONAL_SERVICE_DOCUMENT_UPLOADED', [
+            'document_id' => $stored['id'],
+            'doc_key' => $docKey,
+            'service_key' => $serviceKey ?: null,
+            'application_id' => $linkedAppId,
+            'sha256_hash' => $stored['sha256_hash'],
+            'file_size' => $stored['file_size'],
+        ], $request->getIp());
 
         Response::success([
             'document' => [
-                'id' => $docId,
+                'id' => $stored['id'],
                 'doc_key' => $docKey,
-                'original_name' => basename((string)$file['name']),
-                'mime_type' => $mime,
-                'file_size' => (int)$file['size'],
-                'file_url' => $fileUrl,
+                'original_name' => $stored['original_name'],
+                'mime_type' => $stored['mime_type'],
+                'file_size' => $stored['file_size'],
+                'sha256_hash' => $stored['sha256_hash'],
+                'file_url' => $stored['file_url'],
             ],
         ], 'Supporting document uploaded securely.');
     }
@@ -826,15 +768,27 @@ class AdditionalServicesController
                 if (Auth::hasPermission($user, 'services') || Auth::isManualFulfilmentSupervisor($user)) {
                     $authorizedStaff = true;
                 } elseif (Auth::hasPermission($user, 'manual_fulfilment.view')) {
-                    $reqRows = $this->db->fetchAll(
-                        'SELECT id, user_id, fulfilment_mode, provider_id, assigned_to, claimed_by, result_verification_status
-                         FROM modification_requests WHERE user_id = :uid AND identity_type = "ADDITIONAL" AND supporting_documents LIKE :doclike LIMIT 10',
-                        ['uid' => $doc['user_id'], 'doclike' => '%' . $docId . '%']
-                    );
-                    foreach ($reqRows as $rr) {
-                        if (Auth::canAccessManualRecord($user, $rr)) {
+                    if (!empty($doc['application_id']) && in_array((string)($doc['application_domain'] ?? ''), ['additional_service', 'modification'], true)) {
+                        $linkedRec = $this->db->fetchOne(
+                            'SELECT id, user_id, fulfilment_mode, provider_id, assigned_to, claimed_by, result_verification_status
+                             FROM modification_requests WHERE id = :id AND identity_type = "ADDITIONAL" LIMIT 1',
+                            ['id' => $doc['application_id']]
+                        );
+                        if ($linkedRec && Auth::canAccessManualRecord($user, $linkedRec)) {
                             $authorizedStaff = true;
-                            break;
+                        }
+                    }
+                    if (!$authorizedStaff) {
+                        $reqRows = $this->db->fetchAll(
+                            'SELECT id, user_id, fulfilment_mode, provider_id, assigned_to, claimed_by, result_verification_status
+                             FROM modification_requests WHERE user_id = :uid AND identity_type = "ADDITIONAL" AND supporting_documents LIKE :doclike LIMIT 10',
+                            ['uid' => $doc['user_id'], 'doclike' => '%' . $docId . '%']
+                        );
+                        foreach ($reqRows as $rr) {
+                            if (Auth::canAccessManualRecord($user, $rr)) {
+                                $authorizedStaff = true;
+                                break;
+                            }
                         }
                     }
                 }
@@ -844,23 +798,12 @@ class AdditionalServicesController
             }
         }
 
-        $storageBase = realpath(dirname(__DIR__) . '/storage');
-        $path = realpath((string)($doc['file_path'] ?? ''));
-        if ($storageBase === false || $path === false || !str_starts_with($path, $storageBase . DIRECTORY_SEPARATOR) || !is_file($path)) {
+        $resolved = ResultDocumentService::resolveStoredFilePath($doc);
+        if ($resolved === null) {
             Response::notFound('Document file missing from storage.');
         }
 
-        $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', basename((string)($doc['original_name'] ?? 'document'))) ?: 'document';
-
-        header('Content-Type: ' . ($doc['mime_type'] ?: 'application/octet-stream'));
-        header('Content-Length: ' . filesize($path));
-        header('Content-Disposition: inline; filename="' . $safeName . '"');
-        header('Cache-Control: private, no-store, no-cache, must-revalidate');
-        header('Pragma: no-cache');
-        header('X-Content-Type-Options: nosniff');
-        header('X-Frame-Options: SAMEORIGIN');
-        readfile($path);
-        exit;
+        ResultDocumentService::streamUploadedFile($doc, $resolved['path'], 'inline');
     }
 
     /**
@@ -1045,22 +988,22 @@ class AdditionalServicesController
         $attachedFiles = [];
         $storedDocsMeta = [];
         if (!empty($docIds)) {
-            $phs = [];
-            $qParams = ['uid' => $user['id']];
-            foreach ($docIds as $idx => $did) {
-                $ph = ':did_' . $idx;
-                $phs[] = $ph;
-                $qParams['did_' . $idx] = $did;
+            try {
+                $docRows = ResultDocumentService::validateDocumentsForLinking(
+                    $this->db,
+                    (string)$user['id'],
+                    $docIds,
+                    'additional_service',
+                    null,
+                    true
+                );
+            } catch (\RuntimeException $e) {
+                Response::error($e->getMessage(), 409);
+            } catch (\InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
             }
-            $docRows = $this->db->fetchAll(
-                'SELECT * FROM uploaded_documents WHERE user_id = :uid AND id IN (' . implode(', ', $phs) . ')',
-                $qParams
-            );
             foreach ($docRows as $dr) {
-                $filePath = (string)($dr['file_path'] ?? '');
-                if ($filePath === '' || !is_file($filePath) || !is_readable($filePath)) {
-                    Response::error('One or more uploaded documents are missing from secure storage. Please re-upload.', 422);
-                }
+                $filePath = (string)($dr['_resolved_path'] ?? '');
                 $dKey = $docKeyMap[$dr['id']] ?? str_replace('additional_', '', (string)$dr['document_type']);
                 $attachedFiles[$dKey] = [
                     'id' => $dr['id'],
@@ -1156,6 +1099,7 @@ class AdditionalServicesController
                 $serviceKey,
                 $submittedFields,
                 $storedDocsMeta,
+                $docIds,
                 $isManualRoute,
                 $expectedWholesale,
                 $initialProfit,
@@ -1248,8 +1192,19 @@ class AdditionalServicesController
                     );
                 }
 
+                if (!empty($docIds)) {
+                    ResultDocumentService::linkUploadedDocuments($db, (string)$user['id'], $docIds, 'additional_service', $requestId, true);
+                }
+
                 return $debitRes;
             });
+        } catch (\RuntimeException $e) {
+            if (str_contains($e->getMessage(), 'already linked')) {
+                Response::error($e->getMessage(), 409);
+            }
+            $errMsg = Security::sanitizeWalletDebitError($e);
+            $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
+            Response::error($errMsg, $status);
         } catch (Throwable $e) {
             $errMsg = Security::sanitizeWalletDebitError($e);
             $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
@@ -1293,7 +1248,7 @@ class AdditionalServicesController
                 "Your {$serviceRow['name']} request ({$requestNumber}) has been received by our internal fulfilment desk. Estimated turnaround: {$etaText}.",
                 'info',
                 $requestNumber,
-                ['request_number' => $requestNumber, 'status' => 'pending', 'service_name' => $serviceRow['name']]
+                ['request_number' => $requestNumber, 'status' => 'pending', 'service_name' => $serviceRow['name'], 'record_id' => $requestId, 'event' => 'application_received']
             );
 
             $savedRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $requestId]);
@@ -1403,15 +1358,25 @@ class AdditionalServicesController
                 ],
             ]);
 
+            $savedRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $requestId]);
+
             $this->notifyCustomer(
                 (string)$user['id'],
                 $newStatus === 'completed' ? "{$serviceRow['name']} Completed" : "{$serviceRow['name']} Submitted",
                 $newStatus === 'completed'
-                    ? "Your {$serviceRow['name']} request ({$requestNumber}) has been completed immediately. View details and official slip in your request tracker."
+                    ? "Your {$serviceRow['name']} request ({$requestNumber}) has been completed immediately." . (!empty($savedRow['result_document_id']) ? ' View details and official slip in your request tracker.' : '')
                     : "Your {$serviceRow['name']} request ({$requestNumber}) has been queued for processing. Estimated turnaround: {$etaText}.",
                 $newStatus === 'completed' ? 'success' : 'info',
                 $requestNumber,
-                ['request_number' => $requestNumber, 'status' => $newStatus, 'service_name' => $serviceRow['name']]
+                [
+                    'request_number' => $requestNumber,
+                    'status' => $newStatus,
+                    'service_name' => $serviceRow['name'],
+                    'record_id' => $requestId,
+                    'record' => $savedRow ?: null,
+                    'document_id' => $savedRow['result_document_id'] ?? null,
+                    'event' => $newStatus === 'completed' ? 'application_completed' : 'application_received',
+                ]
             );
 
             if ($newStatus === 'completed') {
@@ -1429,7 +1394,6 @@ class AdditionalServicesController
                 }
             }
 
-            $savedRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $requestId]);
             $submitPayload = [
                 'request' => $savedRow ? $this->formatRequestRow($savedRow, $isAdmin) : null,
                 'pending' => $newStatus !== 'completed',
@@ -1483,7 +1447,7 @@ class AdditionalServicesController
                     : "Your {$serviceRow['name']} request ({$requestNumber}) could not be completed. Your refund is being processed.",
                 'warning',
                 $requestNumber,
-                ['request_number' => $requestNumber, 'status' => $finalSt, 'service_name' => $serviceRow['name']]
+                ['request_number' => $requestNumber, 'status' => $finalSt, 'service_name' => $serviceRow['name'], 'record_id' => $requestId]
             );
 
             Response::error(
@@ -1534,7 +1498,7 @@ class AdditionalServicesController
             "Your {$serviceRow['name']} request ({$requestNumber}) failed after submission. Per service terms, {$serviceRow['name']} fees are non-refundable once processed.",
             'warning',
             $requestNumber,
-            ['request_number' => $requestNumber, 'status' => 'failed', 'service_name' => $serviceRow['name']]
+            ['request_number' => $requestNumber, 'status' => 'failed', 'service_name' => $serviceRow['name'], 'record_id' => $requestId]
         );
         Response::error(
             'Submission failed after provider processing. This service is non-refundable once submitted.',
@@ -1629,11 +1593,13 @@ class AdditionalServicesController
         if (!$row) {
             Response::notFound('Service request not found.');
         }
-        if (!$isAdmin && $row['user_id'] !== $user['id']) {
+        $isOwner = ((string)($row['user_id'] ?? '') === (string)($user['id'] ?? ''));
+        $canStaffAccess = $isAdmin && Auth::canAccessManualRecord($user, $row);
+        if (!$isOwner && !$canStaffAccess) {
             Response::forbidden('Unauthorized access to service request.');
         }
 
-        Response::success(['request' => $this->formatRequestRow($row, $isAdmin)]);
+        Response::success(['request' => $this->formatRequestRow($row, $canStaffAccess)]);
     }
 
     private function syncProviderStatusForRow(array $row, ?string $actorId = null): array
@@ -1760,7 +1726,14 @@ class AdditionalServicesController
                         : "Update on {$row['request_number']} ({$row['service_name']}): " . ($safeRemarks ?: "Status changed to {$newStatus}.")),
                 $newStatus === 'completed' ? 'success' : (in_array($newStatus, ['query_required', 'refunded', 'failed', 'rejected'], true) ? 'warning' : 'info'),
                 (string)$row['request_number'],
-                ['request_number' => $row['request_number'], 'status' => $newStatus, 'service_name' => $row['service_name']]
+                [
+                    'request_number' => $row['request_number'],
+                    'status' => $newStatus,
+                    'service_name' => $row['service_name'],
+                    'record_id' => $updatedRow['id'] ?? $row['id'],
+                    'record' => $updatedRow,
+                    'document_id' => $updatedRow['result_document_id'] ?? null,
+                ]
             );
             try {
                 $refEngine = new ReferralEngineService($this->db);
@@ -1808,7 +1781,9 @@ class AdditionalServicesController
         if (!$row) {
             Response::notFound('Service request not found.');
         }
-        if (!$isStaff && $row['user_id'] !== $user['id']) {
+        $isOwner = ((string)($row['user_id'] ?? '') === (string)($user['id'] ?? ''));
+        $canStaffAccess = $isStaff && Auth::canAccessManualRecord($user, $row);
+        if (!$isOwner && !$canStaffAccess) {
             Response::forbidden('Unauthorized access to service request.');
         }
 
@@ -1816,11 +1791,11 @@ class AdditionalServicesController
             Response::error('Manual processing orders cannot be polled against external providers.', 422);
         }
 
-        $sync = $this->syncProviderStatusForRow($row, $isStaff ? (string)$user['id'] : null);
+        $sync = $this->syncProviderStatusForRow($row, $canStaffAccess ? (string)$user['id'] : null);
 
         Response::success([
             'updated' => $sync['updated'],
-            'request' => $this->formatRequestRow($sync['row'], $isStaff),
+            'request' => $this->formatRequestRow($sync['row'], $canStaffAccess),
             'refund' => $sync['refund'] ?? null,
         ], $sync['message']);
     }
@@ -1886,16 +1861,20 @@ class AdditionalServicesController
         $attachedDocMeta = [];
         if (!empty($newDocIds)) {
             $onlyIds = array_values(array_unique(array_column($newDocIds, 'id')));
-            $phs = [];
-            $qParams = ['uid' => $user['id']];
-            foreach ($onlyIds as $idx => $did) {
-                $phs[] = ':qid_' . $idx;
-                $qParams['qid_' . $idx] = $did;
+            try {
+                $docRows = ResultDocumentService::linkUploadedDocuments(
+                    $this->db,
+                    (string)$user['id'],
+                    $onlyIds,
+                    'additional_service',
+                    (string)$row['id'],
+                    true
+                );
+            } catch (\RuntimeException $e) {
+                Response::error($e->getMessage(), 409);
+            } catch (\InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
             }
-            $docRows = $this->db->fetchAll(
-                'SELECT * FROM uploaded_documents WHERE user_id = :uid AND id IN (' . implode(', ', $phs) . ')',
-                $qParams
-            );
             $existingDocIds = array_column($existingDocs, 'id');
             foreach ($docRows as $dr) {
                 $docEntry = [
@@ -2034,6 +2013,26 @@ class AdditionalServicesController
             }
             if ($prevStatus === 'completed' && empty($row['result_document_id'])) {
                 ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $row, $body, $adapter->getAuthHeaders());
+                $recoveredRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $row['id']]);
+                if ($recoveredRow && !empty($recoveredRow['result_document_id'])) {
+                    $this->notifyCustomer(
+                        (string)$row['user_id'],
+                        "{$row['service_name']} Result Ready",
+                        "Your official result document for {$row['service_name']} ({$row['request_number']}) is now available to preview and download in your dashboard.",
+                        'success',
+                        (string)$row['request_number'],
+                        [
+                            'event' => 'result_available',
+                            'request_number' => $row['request_number'],
+                            'status' => 'completed',
+                            'service_name' => $row['service_name'],
+                            'record_id' => $recoveredRow['id'],
+                            'record' => $recoveredRow,
+                            'document_id' => $recoveredRow['result_document_id'],
+                            'require_released_document' => true,
+                        ]
+                    );
+                }
             }
             return ['matched' => true, 'processed' => false, 'status' => $prevStatus, 'record_id' => $row['id']];
         }
@@ -2132,7 +2131,14 @@ class AdditionalServicesController
                     : "Update on request {$row['request_number']} ({$row['service_name']}): " . ($safeRemarks ?: "Status changed to {$newStatus}."),
                 $newStatus === 'completed' ? 'success' : (in_array($newStatus, ['refunded', 'query_required', 'failed', 'rejected'], true) ? 'warning' : 'info'),
                 (string)$row['request_number'],
-                ['request_number' => $row['request_number'], 'status' => $newStatus, 'service_name' => $row['service_name']]
+                [
+                    'request_number' => $row['request_number'],
+                    'status' => $newStatus,
+                    'service_name' => $row['service_name'],
+                    'record_id' => $updatedRow['id'] ?? $row['id'],
+                    'record' => $updatedRow,
+                    'document_id' => $updatedRow['result_document_id'] ?? null,
+                ]
             );
         }
 
@@ -2399,6 +2405,26 @@ class AdditionalServicesController
             ['id' => $row['id']]
         ) ?: $sync['row'];
 
+        if (empty($row['result_document_id']) && !empty($fresh['result_document_id']) && ($fresh['status'] ?? '') === 'completed') {
+            $this->notifyCustomer(
+                (string)$row['user_id'],
+                "{$row['service_name']} Result Ready",
+                "Your official result document for {$row['service_name']} ({$row['request_number']}) is now available to preview and download in your dashboard.",
+                'success',
+                (string)$row['request_number'],
+                [
+                    'event' => 'result_available',
+                    'request_number' => $row['request_number'],
+                    'status' => 'completed',
+                    'service_name' => $row['service_name'],
+                    'record_id' => $fresh['id'],
+                    'record' => $fresh,
+                    'document_id' => $fresh['result_document_id'],
+                    'require_released_document' => true,
+                ]
+            );
+        }
+
         Response::success([
             'updated' => $sync['updated'],
             'request' => $this->formatRequestRow($fresh, true),
@@ -2442,6 +2468,7 @@ class AdditionalServicesController
         }
 
         $refundRes = null;
+        $docAudit = [];
         if (in_array($targetStatus, ['failed', 'rejected', 'refunded'], true) && $triggerRefund) {
             $refundRes = $this->issueSingleAtomicRefund(
                 $id,
@@ -2453,41 +2480,77 @@ class AdditionalServicesController
                 $this->db->execute('UPDATE modification_requests SET admin_notes = :an WHERE id = :id', ['an' => $adminNotes, 'id' => $id]);
             }
         } else {
-            $submittedFields = $this->decodeJsonColumn($row['submitted_fields'] ?? null, []);
-            if ($targetStatus === 'query_required') {
-                $submittedFields['query_review_status'] = 'awaiting_customer_response';
-                if ($requestedCorrections === '' && $remarks !== '') {
-                    $requestedCorrections = $remarks;
+            $txResult = $this->db->withTransaction(function (Database $db) use ($id, $admin, $targetStatus, $remarks, $adminNotes, &$requestedCorrections, $etaText) {
+                $locked = $db->fetchOne('SELECT * FROM modification_requests WHERE id = :id AND identity_type = "ADDITIONAL" LIMIT 1 FOR UPDATE', ['id' => $id]);
+                if (!$locked) {
+                    return ['error' => 'Service request not found.', 'code' => 404];
                 }
-            } elseif (in_array($targetStatus, ['processing', 'completed', 'under_review', 'assigned'], true) && !empty($submittedFields['query_review_status'])) {
-                $submittedFields['query_review_status'] = 'approved';
-            }
+                if (FulfilmentRouterService::isInternalManualOrder($locked)) {
+                    return ['error' => 'Internal manual orders must be transitioned through the Manual Fulfilment Desk workflow.', 'code' => 422];
+                }
+                $lockedPrev = (string)$locked['status'];
+                if ($lockedPrev === 'refunded' && $targetStatus !== 'refunded') {
+                    return ['error' => 'Refunded requests cannot be transitioned to another status.', 'code' => 422];
+                }
 
-            $this->db->execute(
-                'UPDATE modification_requests
-                 SET status = :st,
-                     submitted_fields = :sf,
-                     provider_remarks = :prem,
-                     admin_notes = :anotes,
-                     requested_corrections = :reqcorr,
-                     estimated_completion_text = :eta,
-                     reviewed_by = :rby,
-                     reviewed_at = NOW(),
-                     completed_at = CASE WHEN :st2 = "completed" AND completed_at IS NULL THEN NOW() ELSE completed_at END,
-                     updated_at = NOW()
-                 WHERE id = :id',
-                [
-                    'st' => $targetStatus,
-                    'sf' => json_encode($submittedFields),
-                    'prem' => $remarks,
-                    'anotes' => $adminNotes,
-                    'reqcorr' => $requestedCorrections !== '' ? $requestedCorrections : null,
-                    'eta' => $etaText,
-                    'rby' => $admin['full_name'] ?? $admin['email'] ?? $admin['id'],
-                    'st2' => $targetStatus,
-                    'id' => $id,
-                ]
-            );
+                $gateAudit = [];
+                if ($targetStatus === 'completed') {
+                    $gate = ResultDocumentService::validateAndReleaseForCompletion($db, 'modification', $locked, $admin, [
+                        'is_manual' => false,
+                    ]);
+                    if (empty($gate['ok'])) {
+                        return [
+                            'error' => (string)($gate['error'] ?? 'Completion gate requirements not met.'),
+                            'code' => (int)($gate['code'] ?? 422),
+                        ];
+                    }
+                    $gateAudit = $gate['audit'] ?? [];
+                }
+
+                $submittedFields = $this->decodeJsonColumn($locked['submitted_fields'] ?? null, []);
+                if ($targetStatus === 'query_required') {
+                    $submittedFields['query_review_status'] = 'awaiting_customer_response';
+                    if ($requestedCorrections === '' && $remarks !== '') {
+                        $requestedCorrections = $remarks;
+                    }
+                } elseif (in_array($targetStatus, ['processing', 'completed', 'under_review', 'assigned'], true) && !empty($submittedFields['query_review_status'])) {
+                    $submittedFields['query_review_status'] = 'approved';
+                }
+
+                $db->execute(
+                    'UPDATE modification_requests
+                     SET status = :st,
+                         submitted_fields = :sf,
+                         provider_remarks = :prem,
+                         admin_notes = :anotes,
+                         requested_corrections = :reqcorr,
+                         estimated_completion_text = :eta,
+                         reviewed_by = :rby,
+                         reviewed_at = NOW(),
+                         completed_at = CASE WHEN :st2 = "completed" AND completed_at IS NULL THEN NOW() ELSE completed_at END,
+                         updated_at = NOW()
+                     WHERE id = :id',
+                    [
+                        'st' => $targetStatus,
+                        'sf' => json_encode($submittedFields),
+                        'prem' => $remarks,
+                        'anotes' => $adminNotes,
+                        'reqcorr' => $requestedCorrections !== '' ? $requestedCorrections : null,
+                        'eta' => $etaText,
+                        'rby' => $admin['full_name'] ?? $admin['email'] ?? $admin['id'],
+                        'st2' => $targetStatus,
+                        'id' => $id,
+                    ]
+                );
+
+                return ['ok' => true, 'prev_status' => $lockedPrev, 'audit' => $gateAudit];
+            });
+
+            if (empty($txResult['ok'])) {
+                Response::error((string)($txResult['error'] ?? 'Unable to update service request.'), (int)($txResult['code'] ?? 422));
+            }
+            $prevStatus = (string)($txResult['prev_status'] ?? $prevStatus);
+            $docAudit = is_array($txResult['audit'] ?? null) ? $txResult['audit'] : [];
         }
 
         $fresh = $this->db->fetchOne(
@@ -2507,13 +2570,27 @@ class AdditionalServicesController
                 $remarks !== '' ? $remarks : 'Administrator updated request status to ' . strtoupper(str_replace('_', ' ', $finalStatus)),
                 true
             );
+            $docReadyNote = ($finalStatus === 'completed' && !empty($fresh['result_document_id']))
+                ? ' Your official PDF result is now ready to view and download in your dashboard.'
+                : '';
             $this->notifyCustomer(
                 (string)$row['user_id'],
                 "{$row['service_name']} Update: " . strtoupper(str_replace('_', ' ', $finalStatus)),
-                "Your {$row['service_name']} request ({$row['request_number']}) status is now " . strtoupper(str_replace('_', ' ', $finalStatus)) . '.' . (!empty($refundRes['refunded']) ? ' Wallet refund has been issued.' : '') . ($remarks ? " Remarks: {$remarks}" : ''),
+                "Your {$row['service_name']} request ({$row['request_number']}) status is now " . strtoupper(str_replace('_', ' ', $finalStatus)) . '.' . $docReadyNote . (!empty($refundRes['refunded']) ? ' Wallet refund has been issued.' : '') . ($remarks ? " Remarks: {$remarks}" : ''),
                 $finalStatus === 'completed' ? 'success' : (in_array($finalStatus, ['query_required', 'refunded', 'failed', 'rejected'], true) ? 'warning' : 'info'),
                 (string)$row['request_number'],
-                ['request_number' => $row['request_number'], 'status' => $finalStatus, 'service_name' => $row['service_name']]
+                [
+                    'request_number' => $row['request_number'],
+                    'status' => $finalStatus,
+                    'service_name' => $row['service_name'],
+                    'record_id' => $id,
+                    'record' => $fresh,
+                    'document_id' => $fresh['result_document_id'] ?? ($docAudit['document_id'] ?? null),
+                    'document_version' => $docAudit['version_number'] ?? null,
+                    'event_key' => $finalStatus === 'completed'
+                        ? "application_completed:additional_service:{$id}"
+                        : "admin_update:additional_service:{$id}:{$finalStatus}:" . substr(hash('sha256', $remarks), 0, 12),
+                ]
             );
         }
 
@@ -2523,6 +2600,13 @@ class AdditionalServicesController
             'previous_status' => $prevStatus,
             'new_status' => $finalStatus,
             'refunded' => !empty($refundRes['refunded']),
+            'document_id' => $docAudit['document_id'] ?? ($fresh['result_document_id'] ?? null),
+            'document_version' => $docAudit['version_number'] ?? null,
+            'sha256_hash' => $docAudit['sha256_hash'] ?? null,
+            'uploaded_by' => $docAudit['uploaded_by'] ?? null,
+            'verified_by' => $docAudit['verified_by'] ?? null,
+            'approved_by' => $docAudit['approved_by'] ?? null,
+            'released_at' => $docAudit['released_at'] ?? null,
         ], $request);
 
         Response::success([
@@ -2713,7 +2797,20 @@ class AdditionalServicesController
                 ['st' => $targetStatus, 'sf' => json_encode($submittedFields), 'aih' => json_encode($infoHistory), 'prem' => $remarks, 'rby' => $admin['full_name'] ?? $admin['email'] ?? $admin['id'], 'id' => $row['id']]
             );
             $this->appendStatusHistory((string)$row['id'], $prevStatus, $targetStatus, 'admin', (string)$admin['id'], $remarks ?: 'Clarification approved by administrator.', true);
-            $this->notifyCustomer((string)$row['user_id'], "{$row['service_name']} Clarification Approved", "Your clarification for {$row['request_number']} was approved and processing has resumed.", 'success', (string)$row['request_number']);
+            $this->notifyCustomer(
+                (string)$row['user_id'],
+                "{$row['service_name']} Clarification Approved",
+                "Your clarification for {$row['request_number']} was approved and processing has resumed.",
+                'success',
+                (string)$row['request_number'],
+                [
+                    'event' => 'clarification_approved',
+                    'status' => $targetStatus,
+                    'service_name' => $row['service_name'],
+                    'record_id' => $row['id'],
+                    'event_key' => "clarification_approved:additional_service:{$row['id']}:" . count($infoHistory),
+                ]
+            );
         } elseif ($decision === 'request_more') {
             if ($remarks === '') {
                 Response::error('Please specify what corrections or missing documents the customer should submit.', 422);
@@ -2726,7 +2823,20 @@ class AdditionalServicesController
                 ['sf' => json_encode($submittedFields), 'aih' => json_encode($infoHistory), 'reqcorr' => $remarks, 'prem' => $remarks, 'rby' => $admin['full_name'] ?? $admin['email'] ?? $admin['id'], 'id' => $row['id']]
             );
             $this->appendStatusHistory((string)$row['id'], $prevStatus, 'query_required', 'admin', (string)$admin['id'], 'Further correction requested: ' . $remarks, true);
-            $this->notifyCustomer((string)$row['user_id'], "{$row['service_name']} Further Correction Needed", "Action required on {$row['request_number']}: {$remarks}", 'warning', (string)$row['request_number']);
+            $this->notifyCustomer(
+                (string)$row['user_id'],
+                "{$row['service_name']} Further Correction Needed",
+                "Action required on {$row['request_number']}: {$remarks}",
+                'warning',
+                (string)$row['request_number'],
+                [
+                    'event' => 'additional_info_required',
+                    'status' => 'query_required',
+                    'service_name' => $row['service_name'],
+                    'record_id' => $row['id'],
+                    'event_key' => "additional_info_required:additional_service:{$row['id']}:" . count($infoHistory) . ':' . substr(hash('sha256', $remarks), 0, 10),
+                ]
+            );
         } else {
             $rowIsRefundable = !array_key_exists('is_refundable', $row) || (int)$row['is_refundable'] === 1;
             $rejectReason = $remarks ?: 'Clarification rejected by administrator';
@@ -2743,7 +2853,19 @@ class AdditionalServicesController
             $submittedFields['query_review_status'] = 'rejected';
             $this->db->execute('UPDATE modification_requests SET submitted_fields = :sf, additional_info_history = :aih WHERE id = :id', ['sf' => json_encode($submittedFields), 'aih' => json_encode($infoHistory), 'id' => $row['id']]);
             $this->appendStatusHistory((string)$row['id'], $prevStatus, $finalSt, 'admin', (string)$admin['id'], $rejectReason, true);
-            $this->notifyCustomer((string)$row['user_id'], "{$row['service_name']} Rejected", "Your request ({$row['request_number']}) was rejected ({$rejectReason})." . (!empty($refundRes['refunded']) ? ' Wallet refund issued.' : ''), 'warning', (string)$row['request_number']);
+            $this->notifyCustomer(
+                (string)$row['user_id'],
+                "{$row['service_name']} Rejected",
+                "Your request ({$row['request_number']}) was rejected ({$rejectReason})." . (!empty($refundRes['refunded']) ? ' Wallet refund issued.' : ''),
+                'warning',
+                (string)$row['request_number'],
+                [
+                    'event' => $finalSt === 'refunded' ? 'application_refunded' : 'application_rejected',
+                    'status' => $finalSt,
+                    'service_name' => $row['service_name'],
+                    'record_id' => $row['id'],
+                ]
+            );
         }
 
         $this->recordAudit($admin, 'ADMIN_ADDITIONAL_CLARIFICATION_REVIEWED', ['request_id' => $row['id'], 'decision' => $decision], $request);
@@ -2814,6 +2936,10 @@ class AdditionalServicesController
             Response::forbidden('Access denied. Missing required services permission.');
         }
 
+        if ($isManualOrder && in_array(strtolower(trim((string)($row['status'] ?? ''))), ['completed', 'rejected', 'refunded', 'cancelled'], true)) {
+            Response::error('Cannot upload result documents for completed, rejected, refunded, or cancelled manual orders.', 422);
+        }
+
         $file = $_FILES['file'] ?? $_FILES['result_pdf'] ?? [];
         $trackingId = trim((string)($request->input('tracking_id', '')));
         $remarks = trim((string)($request->input('provider_remarks', '')));
@@ -2823,6 +2949,7 @@ class AdditionalServicesController
         $doc = ResultDocumentService::storeAdminUploadedPdf($this->db, 'modification', $row, $file, (string)$admin['id'], $trackingId !== '' ? $trackingId : null);
 
         $prevStatus = (string)$row['status'];
+        $docAudit = [];
         if ($isManualOrder) {
             $this->db->execute(
                 'UPDATE modification_requests
@@ -2837,10 +2964,34 @@ class AdditionalServicesController
                 ['prem' => $remarks, 'id' => $row['id']]
             );
         } elseif ($markCompleted && $prevStatus !== 'refunded') {
-            $this->db->execute(
-                'UPDATE modification_requests SET status = "completed", provider_remarks = COALESCE(NULLIF(:prem, ""), provider_remarks), reviewed_by = :rby, reviewed_at = NOW(), completed_at = COALESCE(completed_at, NOW()), updated_at = NOW() WHERE id = :id AND status != "refunded"',
-                ['prem' => $remarks, 'rby' => $admin['full_name'] ?? $admin['email'] ?? $admin['id'], 'id' => $row['id']]
-            );
+            $uploadTx = $this->db->withTransaction(function (Database $db) use ($row, $admin, $remarks) {
+                $locked = $db->fetchOne('SELECT * FROM modification_requests WHERE id = :id AND identity_type = "ADDITIONAL" LIMIT 1 FOR UPDATE', ['id' => $row['id']]);
+                if (!$locked) {
+                    return ['error' => 'Service request not found.', 'code' => 404];
+                }
+                if (($locked['status'] ?? '') === 'refunded') {
+                    return ['error' => 'Refunded requests cannot be marked completed.', 'code' => 422];
+                }
+                $gate = ResultDocumentService::validateAndReleaseForCompletion($db, 'modification', $locked, $admin, [
+                    'is_manual' => false,
+                    'auto_verify_non_manual' => true,
+                ]);
+                if (empty($gate['ok'])) {
+                    return [
+                        'error' => (string)($gate['error'] ?? 'Uploaded document failed completion gate validation.'),
+                        'code' => (int)($gate['code'] ?? 422),
+                    ];
+                }
+                $db->execute(
+                    'UPDATE modification_requests SET status = "completed", provider_remarks = COALESCE(NULLIF(:prem, ""), provider_remarks), reviewed_by = :rby, reviewed_at = NOW(), completed_at = COALESCE(completed_at, NOW()), updated_at = NOW() WHERE id = :id AND status != "refunded"',
+                    ['prem' => $remarks, 'rby' => $admin['full_name'] ?? $admin['email'] ?? $admin['id'], 'id' => $row['id']]
+                );
+                return ['ok' => true, 'audit' => $gate['audit'] ?? []];
+            });
+            if (empty($uploadTx['ok'])) {
+                Response::error((string)($uploadTx['error'] ?? 'Unable to release uploaded result document.'), (int)($uploadTx['code'] ?? 422));
+            }
+            $docAudit = is_array($uploadTx['audit'] ?? null) ? $uploadTx['audit'] : [];
         } elseif ($remarks !== '') {
             $this->db->execute('UPDATE modification_requests SET provider_remarks = :prem, updated_at = NOW() WHERE id = :id', ['prem' => $remarks, 'id' => $row['id']]);
         }
@@ -2851,17 +3002,36 @@ class AdditionalServicesController
             ['id' => $row['id']]
         ) ?: $row;
 
-        $this->appendStatusHistory((string)$row['id'], $prevStatus, (string)($fresh['status'] ?? $prevStatus), 'admin', (string)$admin['id'], $remarks ?: 'Official result PDF uploaded by administrator', true);
-        $this->recordAudit($admin, 'ADMIN_ADDITIONAL_RESULT_UPLOADED', ['request_id' => $row['id'], 'document_id' => $doc['id']], $request);
+        $this->appendStatusHistory((string)$row['id'], $prevStatus, (string)($fresh['status'] ?? $prevStatus), 'admin', (string)$admin['id'], $remarks ?: 'Official result PDF uploaded by administrator', !$isManualOrder);
+        $this->recordAudit($admin, 'ADMIN_ADDITIONAL_RESULT_UPLOADED', [
+            'request_id' => $row['id'],
+            'request_number' => $row['request_number'],
+            'document_id' => $doc['id'],
+            'document_version' => $doc['version_number'] ?? ($docAudit['version_number'] ?? null),
+            'sha256_hash' => $doc['sha256_hash'] ?? ($docAudit['sha256_hash'] ?? null),
+            'mark_completed' => $markCompleted,
+            'released_at' => $docAudit['released_at'] ?? null,
+        ], $request);
 
-        if ($notifyCustomerFlag) {
+        if (!$isManualOrder && $notifyCustomerFlag && (($fresh['status'] ?? '') === 'completed')) {
             $this->notifyCustomer(
                 (string)$row['user_id'],
                 "{$row['service_name']} Result Ready",
                 "Your official result document for {$row['service_name']} ({$row['request_number']}) is now available to preview and download.",
                 'success',
                 (string)$row['request_number'],
-                ['request_number' => $row['request_number'], 'status' => $fresh['status'] ?? 'completed', 'service_name' => $row['service_name']]
+                [
+                    'event' => 'result_available',
+                    'request_number' => $row['request_number'],
+                    'status' => $fresh['status'],
+                    'service_name' => $row['service_name'],
+                    'record_id' => $row['id'],
+                    'record' => $fresh,
+                    'document_id' => $doc['id'],
+                    'document_version' => $doc['version_number'] ?? ($docAudit['version_number'] ?? null),
+                    'require_released_document' => true,
+                    'event_key' => "result_available:additional_service:{$row['id']}:" . ($doc['id'] ?? ''),
+                ]
             );
         }
 

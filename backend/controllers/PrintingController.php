@@ -20,6 +20,7 @@ use HambakTech\Services\PrintingService;
 use HambakTech\Services\WalletService;
 use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\FootprintService;
+use HambakTech\Services\ResultDocumentService;
 use HambakTech\Adapters\Payment\PaystackAdapter;
 
 class PrintingController
@@ -115,6 +116,19 @@ class PrintingController
     public function uploadFile(Request $request): void
     {
         $user = Auth::requireAuth($request);
+        $rawOrderId = trim((string)($request->input('order_id') ?? $request->input('application_id', '')));
+        $linkedOrderId = null;
+        if ($rawOrderId !== '') {
+            $ordRow = $this->db->fetchOne(
+                'SELECT id, user_id FROM printing_orders WHERE id = :id OR order_reference = :ref LIMIT 1',
+                ['id' => $rawOrderId, 'ref' => $rawOrderId]
+            );
+            $isStaff = Auth::hasPermission($user, 'printing') || Auth::hasPermission($user, 'printing_pricing');
+            if (!$ordRow || ((string)$ordRow['user_id'] !== (string)$user['id'] && !$isStaff)) {
+                Response::forbidden('Referenced printing order was not found or belongs to another customer.');
+            }
+            $linkedOrderId = (string)$ordRow['id'];
+        }
 
         $file = $_FILES['file'] ?? $_FILES['document'] ?? $_FILES['artwork'] ?? null;
         if (!$file || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
@@ -123,67 +137,43 @@ class PrintingController
 
         $settings = $this->printing->getSettings();
         $maxBytes = max(2, (int)($settings['max_upload_mb'] ?? 15)) * 1024 * 1024;
-        if (($file['size'] ?? 0) > $maxBytes) {
-            Response::error('Uploaded file exceeds maximum allowed size of ' . ($settings['max_upload_mb'] ?? 15) . 'MB.', 422);
-        }
-
         $allowedExts = ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'webp', 'tiff', 'tif', 'cdr', 'ai', 'psd', 'zip'];
-        $ext = strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION));
-        if (!in_array($ext, $allowedExts, true)) {
-            Response::error('Unsupported file format. Accepted: PDF, DOCX, JPG, PNG, WEBP, TIFF, CDR, AI, PSD, ZIP.', 422);
-        }
+        $docType = trim((string)$request->input('purpose', 'printing_artwork')) ?: 'printing_artwork';
 
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = $finfo ? (string)finfo_file($finfo, (string)$file['tmp_name']) : 'application/octet-stream';
-        if ($finfo) {
-            finfo_close($finfo);
-        }
-
-        $blockedMimes = ['application/x-php', 'text/x-php', 'application/x-httpd-php', 'text/html', 'application/javascript'];
-        if (in_array($mime, $blockedMimes, true)) {
-            Response::error('Executable or script files are blocked for security.', 422);
-        }
-
-        $storageDir = dirname(__DIR__) . '/storage/printing';
-        if (!is_dir($storageDir)) {
-            @mkdir($storageDir, 0755, true);
-            @file_put_contents($storageDir . '/.htaccess', "Deny from all\n");
-        }
-
-        $docId = Security::generateUuid();
-        $storedName = 'prt_' . date('YmdHis') . '_' . bin2hex(random_bytes(5)) . '.' . $ext;
-        $destPath = $storageDir . '/' . $storedName;
-
-        if (!move_uploaded_file((string)$file['tmp_name'], $destPath)) {
+        try {
+            $stored = ResultDocumentService::storeUploadedDocument($this->db, $file, (string)$user['id'], [
+                'document_type' => substr($docType, 0, 60),
+                'application_domain' => $linkedOrderId !== null ? 'printing' : null,
+                'application_id' => $linkedOrderId,
+                'subdir' => 'printing',
+                'prefix' => 'prt',
+                'file_url_prefix' => '/api/printing/files/',
+                'max_bytes' => $maxBytes,
+                'allowed_exts' => $allowedExts,
+                'allow_printing_formats' => true,
+            ]);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            Security::logPrivateError('PrintingFileUpload', $e, ['user_id' => $user['id'], 'order_id' => $linkedOrderId]);
             Response::error('Unable to store uploaded file on the server.', 500);
         }
 
-        $fileUrl = '/api/printing/files/' . $docId;
-        $docType = trim((string)$request->input('purpose', 'printing_artwork')) ?: 'printing_artwork';
-
-        $this->db->execute(
-            'INSERT INTO uploaded_documents
-             (id, user_id, document_type, original_name, stored_name, mime_type, file_size, file_path, file_url, created_at)
-             VALUES (:id, :uid, :dtype, :oname, :sname, :mime, :sz, :fpath, :furl, NOW())',
-            [
-                'id' => $docId,
-                'uid' => $user['id'],
-                'dtype' => substr($docType, 0, 60),
-                'oname' => substr((string)$file['name'], 0, 250),
-                'sname' => $storedName,
-                'mime' => $mime ?: 'application/octet-stream',
-                'sz' => (int)($file['size'] ?? 0),
-                'fpath' => $destPath,
-                'furl' => $fileUrl,
-            ]
-        );
+        ResultDocumentService::recordDocumentAudit($this->db, $user, 'PRINTING_FILE_UPLOADED', [
+            'document_id' => $stored['id'],
+            'document_type' => $stored['document_type'],
+            'order_id' => $linkedOrderId,
+            'sha256_hash' => $stored['sha256_hash'],
+            'file_size' => $stored['file_size'],
+        ], $request->getIp());
 
         Response::success([
-            'id' => $docId,
-            'file_name' => (string)$file['name'],
-            'file_url' => $fileUrl,
-            'mime_type' => $mime,
-            'file_size' => (int)($file['size'] ?? 0),
+            'id' => $stored['id'],
+            'file_name' => $stored['original_name'],
+            'file_url' => $stored['file_url'],
+            'mime_type' => $stored['mime_type'],
+            'file_size' => $stored['file_size'],
+            'sha256_hash' => $stored['sha256_hash'],
         ], 'File uploaded securely.', 201);
     }
 
@@ -201,23 +191,28 @@ class PrintingController
         }
 
         $isAuthorizedStaff = Auth::hasPermission($user, 'printing') || Auth::hasPermission($user, 'printing_pricing');
-        if ($doc['user_id'] !== $user['id'] && !$isAuthorizedStaff) {
+        $isAllowedCustomerOrder = false;
+        if ((string)$doc['user_id'] !== (string)$user['id'] && !$isAuthorizedStaff) {
+            if (($doc['application_domain'] ?? '') === 'printing' && !empty($doc['application_id'])) {
+                $orderRow = $this->db->fetchOne(
+                    'SELECT user_id FROM printing_orders WHERE id = :oid LIMIT 1',
+                    ['oid' => $doc['application_id']]
+                );
+                if ($orderRow && (string)$orderRow['user_id'] === (string)$user['id']) {
+                    $isAllowedCustomerOrder = true;
+                }
+            }
+        }
+        if ((string)$doc['user_id'] !== (string)$user['id'] && !$isAuthorizedStaff && !$isAllowedCustomerOrder) {
             Response::forbidden('You do not have permission to view this file.');
         }
 
-        $path = (string)$doc['file_path'];
-        if (!file_exists($path)) {
+        $resolved = ResultDocumentService::resolveStoredFilePath($doc);
+        if ($resolved === null) {
             Response::notFound('Uploaded file not found in server storage.');
         }
 
-        header('Content-Type: ' . ($doc['mime_type'] ?: 'application/octet-stream'));
-        header('Content-Length: ' . filesize($path));
-        header('Content-Disposition: inline; filename="' . basename((string)$doc['original_name']) . '"');
-        header('Cache-Control: private, no-store, no-cache, must-revalidate');
-        header('Pragma: no-cache');
-        header('X-Content-Type-Options: nosniff');
-        readfile($path);
-        exit;
+        ResultDocumentService::streamUploadedFile($doc, $resolved['path'], 'inline');
     }
 
     /**
@@ -371,6 +366,47 @@ class PrintingController
         }
 
         $uploadedFiles = is_array($body['uploaded_files'] ?? null) ? $body['uploaded_files'] : [];
+        $printingDocIds = [];
+        foreach ($uploadedFiles as $ufEntry) {
+            $did = ResultDocumentService::extractDocumentIdFromValue($ufEntry);
+            if ($did === null && (is_string($ufEntry) || is_array($ufEntry))) {
+                $hasRef = is_string($ufEntry) ? trim($ufEntry) !== '' : (!empty($ufEntry['id']) || !empty($ufEntry['file_url']) || !empty($ufEntry['url']));
+                if ($hasRef) {
+                    Response::error('One or more uploaded printing file references are invalid.', 422);
+                    return;
+                }
+            }
+            if ($did !== null && !in_array($did, $printingDocIds, true)) {
+                $printingDocIds[] = $did;
+            }
+        }
+        if (is_array($body['document_ids'] ?? null)) {
+            foreach ($body['document_ids'] as $ufEntry) {
+                $did = ResultDocumentService::extractDocumentIdFromValue($ufEntry);
+                if ($did !== null && !in_array($did, $printingDocIds, true)) {
+                    $printingDocIds[] = $did;
+                }
+            }
+        }
+        if (!empty($printingDocIds)) {
+            try {
+                ResultDocumentService::validateDocumentsForLinking(
+                    $this->db,
+                    (string)$user['id'],
+                    $printingDocIds,
+                    'printing',
+                    null,
+                    true
+                );
+            } catch (\InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
+                return;
+            } catch (\RuntimeException $e) {
+                Response::error($e->getMessage(), 409);
+                return;
+            }
+        }
+
         $finishingReq = is_array($body['finishing_requirements'] ?? null) ? $body['finishing_requirements'] : [];
         $specs = is_array($body['specs'] ?? null) ? $body['specs'] : [];
         $specs['page_count'] = (int)($body['page_count'] ?? ($specs['page_count'] ?? 1));
@@ -453,6 +489,22 @@ class PrintingController
                 'icost' => $internalCostEst,
             ]
         );
+
+        if (!empty($printingDocIds)) {
+            ResultDocumentService::linkUploadedDocuments(
+                $this->db,
+                (string)$user['id'],
+                $printingDocIds,
+                'printing',
+                $orderId,
+                true
+            );
+            ResultDocumentService::recordDocumentAudit($this->db, $user, 'PRINTING_ORDER_DOCUMENTS_LINKED', [
+                'order_id' => $orderId,
+                'order_reference' => $orderRef,
+                'document_ids' => $printingDocIds,
+            ], $request->getIp());
+        }
 
         $this->printing->recordStatusHistory(
             $orderId,
@@ -908,6 +960,45 @@ class PrintingController
             Response::notFound('Printing order not found.');
         }
 
+        $msgDocIds = [];
+        if ($attachmentUrl !== '') {
+            $extractedId = ResultDocumentService::extractDocumentIdFromValue($attachmentUrl);
+            if ($extractedId === null) {
+                Response::error('Invalid printing attachment reference. Please upload the file securely first.', 422);
+                return;
+            }
+            $msgDocIds[] = $extractedId;
+        }
+        $explicitAttId = trim((string)$request->input('attachment_id', ''));
+        if ($explicitAttId !== '') {
+            $extractedExplicit = ResultDocumentService::extractDocumentIdFromValue($explicitAttId);
+            if ($extractedExplicit === null) {
+                Response::error('Invalid attachment identifier.', 422);
+                return;
+            }
+            if (!in_array($extractedExplicit, $msgDocIds, true)) {
+                $msgDocIds[] = $extractedExplicit;
+            }
+        }
+        if (!empty($msgDocIds)) {
+            try {
+                ResultDocumentService::validateDocumentsForLinking(
+                    $this->db,
+                    (string)$user['id'],
+                    $msgDocIds,
+                    'printing',
+                    (string)$order['id'],
+                    true
+                );
+            } catch (\InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
+                return;
+            } catch (\RuntimeException $e) {
+                Response::error($e->getMessage(), 409);
+                return;
+            }
+        }
+
         $msgId = Security::generateUuid();
         $this->db->execute(
             'INSERT INTO printing_order_messages (id, order_id, sender_id, sender_name, sender_role, message, attachment_url, is_internal, created_at)
@@ -921,6 +1012,22 @@ class PrintingController
                 'att' => $attachmentUrl ?: null,
             ]
         );
+
+        if (!empty($msgDocIds)) {
+            ResultDocumentService::linkUploadedDocuments(
+                $this->db,
+                (string)$user['id'],
+                $msgDocIds,
+                'printing',
+                (string)$order['id'],
+                true
+            );
+            ResultDocumentService::recordDocumentAudit($this->db, $user, 'PRINTING_MESSAGE_DOCUMENT_LINKED', [
+                'order_id' => $order['id'],
+                'message_id' => $msgId,
+                'document_ids' => $msgDocIds,
+            ], $request->getIp());
+        }
 
         $this->printing->notifyPrintingAdmins(
             "Message on {$order['order_reference']}",

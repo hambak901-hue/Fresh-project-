@@ -389,7 +389,7 @@ class PrintingService
     }
 
     /**
-     * Reuses notifications, customer_messages, and MailService to notify customer (and optionally staff).
+     * Reuses CustomerNotificationDispatcher (notifications, customer_messages, MailService) to notify customer.
      */
     public function notifyCustomerLifecycle(
         array $order,
@@ -398,81 +398,46 @@ class PrintingService
         string $type = 'info',
         bool $sendEmail = true
     ): void {
-        $userId = (string)($order['user_id'] ?? '');
-        $ref = (string)($order['order_reference'] ?? '');
+        $userId = trim((string)($order['user_id'] ?? ''));
+        $ref = trim((string)($order['order_reference'] ?? ''));
         if ($userId === '') {
             return;
         }
 
+        $orderId = trim((string)($order['id'] ?? $ref));
+        $statusRaw = trim((string)($order['status'] ?? 'Updated'));
+        $statusSlug = preg_replace('/[^a-z0-9_]+/', '_', strtolower($statusRaw)) ?: 'updated';
+        $event = match (strtolower($statusRaw)) {
+            'completed' => 'order_completed',
+            'rejected' => 'application_rejected',
+            'cancelled' => 'application_cancelled',
+            'refunded' => 'application_refunded',
+            default => 'status_updated',
+        };
         $actionLink = '#printing?order=' . urlencode($ref);
 
-        try {
-            $this->db->execute(
-                'INSERT INTO notifications (id, user_id, title, message, type, is_read, action_link, created_at)
-                 VALUES (:id, :uid, :title, :msg, :type, 0, :link, NOW())',
-                [
-                    'id' => Security::generateUuid(),
-                    'uid' => $userId,
-                    'title' => $title,
-                    'msg' => "[{$ref}] {$message}",
-                    'type' => in_array($type, ['info', 'success', 'warning', 'alert', 'security'], true) ? $type : 'info',
-                    'link' => $actionLink,
-                ]
-            );
-        } catch (Throwable) {
-        }
-
-        try {
-            $this->db->execute(
-                'INSERT INTO customer_messages (id, user_id, title, category, body, is_read, reference, action_label, action_link, created_at)
-                 VALUES (:id, :uid, :title, "service", :body, 0, :ref, "View Order", :link, NOW())',
-                [
-                    'id' => Security::generateUuid(),
-                    'uid' => $userId,
-                    'title' => "{$title} ({$ref})",
-                    'body' => $message,
-                    'ref' => $ref,
-                    'link' => $actionLink,
-                ]
-            );
-        } catch (Throwable) {
-        }
-
-        if ($sendEmail && !empty($order['customer_email'])) {
-            try {
-                $mailer = new MailService();
-                $safeName = htmlspecialchars((string)($order['customer_name'] ?? 'Customer'), ENT_QUOTES, 'UTF-8');
-                $safeRef = htmlspecialchars($ref, ENT_QUOTES, 'UTF-8');
-                $safeMsg = nl2br(htmlspecialchars($message, ENT_QUOTES, 'UTF-8'));
-                $safeStatus = htmlspecialchars((string)($order['status'] ?? ''), ENT_QUOTES, 'UTF-8');
-                $html = "
-                <div style='font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;'>
-                  <div style='background:#0f172a;color:#fff;padding:20px 24px;'>
-                    <h2 style='margin:0;font-size:18px;'>HAMBAK TECH &amp; SERVICES — Printing Update</h2>
-                    <p style='margin:4px 0 0;font-size:13px;color:#cbd5e1;'>Order Reference: <strong>{$safeRef}</strong></p>
-                  </div>
-                  <div style='padding:24px;color:#1e293b;'>
-                    <p>Hello {$safeName},</p>
-                    <p>{$safeMsg}</p>
-                    <div style='margin:16px 0;padding:12px 16px;background:#f8fafc;border-left:4px solid #1d4ed8;border-radius:6px;'>
-                      <strong>Current Status:</strong> {$safeStatus}
-                    </div>
-                    <p style='margin-top:20px;'>
-                      <a href='https://hambaktech.com.ng/dashboard#printing' style='display:inline-block;background:#1d4ed8;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;'>Track Printing Order</a>
-                    </p>
-                  </div>
-                </div>";
-                $mailer->send(
-                    (string)$order['customer_email'],
-                    (string)($order['customer_name'] ?? 'Customer'),
-                    "[{$ref}] {$title} — HambakTech Printing",
-                    $html,
-                    null,
-                    ['audit_action' => 'PRINTING_NOTIFICATION_EMAIL']
-                );
-            } catch (Throwable) {
-            }
-        }
+        CustomerNotificationDispatcher::dispatch($this->db, [
+            'user_id' => $userId,
+            'event' => $event,
+            'event_key' => "printing:{$orderId}:{$statusSlug}:" . substr(hash('sha256', $title . '|' . $message), 0, 12),
+            'domain' => 'printing',
+            'record_id' => $orderId !== '' ? $orderId : null,
+            'reference' => $ref,
+            'title' => $title,
+            'message' => $ref !== '' ? "[{$ref}] {$message}" : $message,
+            'notif_type' => $type,
+            'category' => 'service',
+            'action_link' => $actionLink,
+            'action_label' => 'View Order',
+            'service_name' => (string)($order['category_name'] ?? 'Printing & Document Services'),
+            'status_label' => strtoupper($statusRaw),
+            'email_subject' => ($ref !== '' ? "[{$ref}] " : '') . "{$title} — HambakTech Printing",
+            'email_heading' => 'HAMBAK TECH & SERVICES — Printing Update',
+            'audit_action' => 'PRINTING_NOTIFICATION_EMAIL',
+            'send_in_app' => true,
+            'send_message' => true,
+            'send_email' => $sendEmail,
+        ]);
     }
 
     public function notifyPrintingAdmins(string $title, string $message, string $orderRef = ''): void

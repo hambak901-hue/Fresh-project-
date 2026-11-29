@@ -17,6 +17,7 @@ use HambakTech\Core\Response;
 use HambakTech\Core\Security;
 use HambakTech\Core\Auth;
 use HambakTech\Services\MailService;
+use HambakTech\Services\ResultDocumentService;
 
 class SupportController
 {
@@ -112,6 +113,62 @@ class SupportController
             $priority = 'medium';
         }
 
+        $attDocIds = [];
+        if ($attachmentUrl !== '') {
+            $extractedId = ResultDocumentService::extractDocumentIdFromValue($attachmentUrl);
+            if ($extractedId === null) {
+                Response::error('Invalid attachment reference. Please upload the attachment securely first.', 422);
+                return;
+            }
+            $attDocIds[] = $extractedId;
+        }
+        $explicitAttId = trim((string)$request->input('attachment_id', ''));
+        if ($explicitAttId !== '') {
+            $extractedExplicit = ResultDocumentService::extractDocumentIdFromValue($explicitAttId);
+            if ($extractedExplicit === null) {
+                Response::error('Invalid attachment identifier.', 422);
+                return;
+            }
+            if (!in_array($extractedExplicit, $attDocIds, true)) {
+                $attDocIds[] = $extractedExplicit;
+            }
+        }
+        if (is_array($rawAttachments)) {
+            foreach ($rawAttachments as $entry) {
+                $did = ResultDocumentService::extractDocumentIdFromValue($entry);
+                if ($did !== null && !in_array($did, $attDocIds, true)) {
+                    $attDocIds[] = $did;
+                }
+            }
+        }
+        $rawDocIds = $request->input('document_ids', []);
+        if (is_array($rawDocIds)) {
+            foreach ($rawDocIds as $entry) {
+                $did = ResultDocumentService::extractDocumentIdFromValue($entry);
+                if ($did !== null && !in_array($did, $attDocIds, true)) {
+                    $attDocIds[] = $did;
+                }
+            }
+        }
+        if (!empty($attDocIds)) {
+            try {
+                ResultDocumentService::validateDocumentsForLinking(
+                    $this->db,
+                    (string)$user['id'],
+                    $attDocIds,
+                    'support_ticket',
+                    null,
+                    true
+                );
+            } catch (\InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
+                return;
+            } catch (\RuntimeException $e) {
+                Response::error($e->getMessage(), 409);
+                return;
+            }
+        }
+
         $ticketId = 'TCK-' . strtoupper(substr(md5(uniqid((string)mt_rand(), true)), 0, 8));
 
         try {
@@ -155,6 +212,21 @@ class SupportController
                 'att' => !empty($attachmentUrl) ? $attachmentUrl : null,
             ]
         );
+
+        if (!empty($attDocIds)) {
+            ResultDocumentService::linkUploadedDocuments(
+                $this->db,
+                (string)$user['id'],
+                $attDocIds,
+                'support_ticket',
+                $ticketId,
+                true
+            );
+            ResultDocumentService::recordDocumentAudit($this->db, $user, 'SUPPORT_TICKET_DOCUMENTS_LINKED', [
+                'ticket_id' => $ticketId,
+                'document_ids' => $attDocIds,
+            ], $request->getIp());
+        }
 
         // Notify admins in audit logs
         $this->db->execute(
@@ -231,70 +303,51 @@ class SupportController
     public function uploadAttachment(Request $request): void
     {
         $user = Auth::requireAuth($request);
+        $rawTicketId = trim((string)($request->input('ticket_id') ?? $request->input('application_id', '')));
+        $linkedTicketId = null;
+        if ($rawTicketId !== '') {
+            $tRow = $this->db->fetchOne('SELECT id, user_id FROM support_tickets WHERE id = :tid LIMIT 1', ['tid' => $rawTicketId]);
+            if (!$tRow || ((string)$tRow['user_id'] !== (string)$user['id'] && !$this->hasStaffSupportAccess($user))) {
+                Response::forbidden('Referenced support ticket was not found or belongs to another customer.');
+            }
+            $linkedTicketId = (string)$tRow['id'];
+        }
 
         if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
             Response::error('Valid attachment file is required.', 422);
         }
 
-        $file = $_FILES['file'];
-        if ((int)$file['size'] > 5 * 1024 * 1024) {
-            Response::error('Attachment file must not exceed 5MB.', 422);
-        }
-
-        $ext = strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION));
-        $allowedExts = ['jpg', 'jpeg', 'png', 'webp', 'pdf'];
-        if (!in_array($ext, $allowedExts, true)) {
-            Response::error('Invalid file format. Allowed: JPG, PNG, WEBP, PDF.', 422);
-        }
-
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = finfo_file($finfo, $file['tmp_name']);
-        finfo_close($finfo);
-
-        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
-        if (!in_array($mime, $allowedMimes, true)) {
-            Response::error('File content validation failed.', 422);
-        }
-
-        $storageDir = dirname(__DIR__) . '/storage/uploads';
-        if (!is_dir($storageDir)) {
-            @mkdir($storageDir, 0755, true);
-            @file_put_contents($storageDir . '/.htaccess', "Deny from all\n");
-        }
-
-        $docId = Security::generateUuid();
-        $storedName = 'support_' . time() . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
-        $destPath = $storageDir . '/' . $storedName;
-
-        if (!move_uploaded_file($file['tmp_name'], $destPath)) {
+        try {
+            $stored = ResultDocumentService::storeUploadedDocument($this->db, $_FILES['file'], (string)$user['id'], [
+                'document_type' => 'support_attachment',
+                'application_domain' => $linkedTicketId !== null ? 'support_ticket' : null,
+                'application_id' => $linkedTicketId,
+                'subdir' => 'uploads',
+                'prefix' => 'support',
+                'file_url_prefix' => '/api/customer/document/',
+                'max_bytes' => 5 * 1024 * 1024,
+                'allowed_exts' => ['jpg', 'jpeg', 'png', 'webp', 'pdf'],
+            ]);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            Security::logPrivateError('SupportAttachmentUpload', $e, ['user_id' => $user['id'], 'ticket_id' => $linkedTicketId]);
             Response::error('Failed to securely store support attachment.', 500);
         }
 
-        $fileUrl = '/api/customer/document/' . $docId;
-
-        try {
-            $this->db->execute(
-                'INSERT INTO uploaded_documents (id, user_id, document_type, original_name, stored_name, mime_type, file_size, file_path, file_url, created_at)
-                 VALUES (:id, :uid, "support_attachment", :oname, :sname, :mime, :sz, :fpath, :furl, NOW())',
-                [
-                    'id' => $docId,
-                    'uid' => $user['id'],
-                    'oname' => (string)$file['name'],
-                    'sname' => $storedName,
-                    'mime' => $mime,
-                    'sz' => (int)$file['size'],
-                    'fpath' => $destPath,
-                    'furl' => $fileUrl,
-                ]
-            );
-        } catch (Throwable) {
-        }
+        ResultDocumentService::recordDocumentAudit($this->db, $user, 'SUPPORT_ATTACHMENT_UPLOADED', [
+            'document_id' => $stored['id'],
+            'ticket_id' => $linkedTicketId,
+            'sha256_hash' => $stored['sha256_hash'],
+            'file_size' => $stored['file_size'],
+        ], $request->getIp());
 
         Response::success([
-            'id' => $docId,
-            'file_url' => $fileUrl,
-            'file_name' => (string)$file['name'],
-            'mime_type' => $mime,
+            'id' => $stored['id'],
+            'file_url' => $stored['file_url'],
+            'file_name' => $stored['original_name'],
+            'mime_type' => $stored['mime_type'],
+            'sha256_hash' => $stored['sha256_hash'],
         ], 'Support attachment uploaded securely.');
     }
 
@@ -397,6 +450,62 @@ class SupportController
             Response::error('Unauthorized access to this support ticket.', 403);
         }
 
+        $replyDocIds = [];
+        if ($attachmentUrl !== '') {
+            $extractedId = ResultDocumentService::extractDocumentIdFromValue($attachmentUrl);
+            if ($extractedId === null) {
+                Response::error('Invalid attachment reference. Please upload the attachment securely first.', 422);
+                return;
+            }
+            $replyDocIds[] = $extractedId;
+        }
+        $explicitAttId = trim((string)$request->input('attachment_id', ''));
+        if ($explicitAttId !== '') {
+            $extractedExplicit = ResultDocumentService::extractDocumentIdFromValue($explicitAttId);
+            if ($extractedExplicit === null) {
+                Response::error('Invalid attachment identifier.', 422);
+                return;
+            }
+            if (!in_array($extractedExplicit, $replyDocIds, true)) {
+                $replyDocIds[] = $extractedExplicit;
+            }
+        }
+        if (is_array($rawAttachments)) {
+            foreach ($rawAttachments as $entry) {
+                $did = ResultDocumentService::extractDocumentIdFromValue($entry);
+                if ($did !== null && !in_array($did, $replyDocIds, true)) {
+                    $replyDocIds[] = $did;
+                }
+            }
+        }
+        $rawDocIds = $request->input('document_ids', []);
+        if (is_array($rawDocIds)) {
+            foreach ($rawDocIds as $entry) {
+                $did = ResultDocumentService::extractDocumentIdFromValue($entry);
+                if ($did !== null && !in_array($did, $replyDocIds, true)) {
+                    $replyDocIds[] = $did;
+                }
+            }
+        }
+        if (!empty($replyDocIds)) {
+            try {
+                ResultDocumentService::validateDocumentsForLinking(
+                    $this->db,
+                    (string)$user['id'],
+                    $replyDocIds,
+                    'support_ticket',
+                    (string)$ticket['id'],
+                    true
+                );
+            } catch (\InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
+                return;
+            } catch (\RuntimeException $e) {
+                Response::error($e->getMessage(), 409);
+                return;
+            }
+        }
+
         $replyId = Security::generateUuid();
         $isStaff = $isAdmin ? 1 : 0;
 
@@ -427,6 +536,22 @@ class SupportController
                     'att' => !empty($attachmentUrl) ? $attachmentUrl : null,
                 ]
             );
+        }
+
+        if (!empty($replyDocIds)) {
+            ResultDocumentService::linkUploadedDocuments(
+                $this->db,
+                (string)$user['id'],
+                $replyDocIds,
+                'support_ticket',
+                (string)$ticket['id'],
+                true
+            );
+            ResultDocumentService::recordDocumentAudit($this->db, $user, 'SUPPORT_REPLY_DOCUMENTS_LINKED', [
+                'ticket_id' => $ticket['id'],
+                'reply_id' => $replyId,
+                'document_ids' => $replyDocIds,
+            ], $request->getIp());
         }
 
         // Update ticket status if not merely an internal note (or if status explicitly requested)

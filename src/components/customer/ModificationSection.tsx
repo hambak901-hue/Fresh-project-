@@ -2032,7 +2032,8 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                         </p>
                       ) : isCompleted ? (
                         <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                          Your modification is marked <strong>Completed</strong>. No downloadable provider PDF document is available for this request.
+                          {req.result_availability_message ||
+                            'Your modification is marked Completed. No downloadable provider PDF document is available for this request.'}
                         </p>
                       ) : null}
                     </div>

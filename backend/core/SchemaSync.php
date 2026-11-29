@@ -484,7 +484,9 @@ class SchemaSync
                 type ENUM("info", "success", "warning", "alert", "security") NOT NULL DEFAULT "info",
                 is_read TINYINT(1) NOT NULL DEFAULT 0,
                 action_link VARCHAR(255) NULL,
+                event_key VARCHAR(160) NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_notif_user_event (user_id, event_key),
                 INDEX idx_notif_user_read (user_id, is_read)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
@@ -498,7 +500,9 @@ class SchemaSync
                 reference VARCHAR(100) NULL,
                 action_label VARCHAR(50) NULL,
                 action_link VARCHAR(255) NULL,
+                event_key VARCHAR(160) NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_cm_user_event (user_id, event_key),
                 INDEX idx_cm_user (user_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
@@ -779,8 +783,16 @@ class SchemaSync
                 file_size INT NOT NULL DEFAULT 0,
                 file_path VARCHAR(500) NOT NULL,
                 file_url VARCHAR(500) NOT NULL,
+                application_domain VARCHAR(40) NULL,
+                application_id VARCHAR(36) NULL,
+                sha256_hash VARCHAR(64) NULL,
+                storage_root_key VARCHAR(40) NOT NULL DEFAULT "legacy_abs",
+                relative_path VARCHAR(500) NULL,
+                linked_at DATETIME NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                INDEX idx_ud_user (user_id)
+                INDEX idx_ud_user (user_id),
+                INDEX idx_ud_app (application_domain, application_id),
+                INDEX idx_ud_sha256 (sha256_hash)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
             'store_items' => 'CREATE TABLE IF NOT EXISTS store_items (
@@ -1125,12 +1137,26 @@ class SchemaSync
                 retrieval_status ENUM("ready", "pending", "failed", "unavailable") NOT NULL DEFAULT "ready",
                 retrieval_error TEXT NULL,
                 retrieved_at DATETIME NULL,
+                version_number INT UNSIGNED NOT NULL DEFAULT 1,
+                is_current TINYINT(1) NOT NULL DEFAULT 1,
+                supersedes_document_id VARCHAR(36) NULL,
+                verification_status ENUM("pending_verification", "verified", "rejected", "superseded", "provider_ready") NOT NULL DEFAULT "provider_ready",
+                verified_by VARCHAR(36) NULL,
+                verified_at DATETIME NULL,
+                verification_notes TEXT NULL,
+                release_status ENUM("locked", "released", "revoked") NOT NULL DEFAULT "locked",
+                released_at DATETIME NULL,
+                storage_root_key VARCHAR(40) NOT NULL DEFAULT "legacy_abs",
+                relative_path VARCHAR(500) NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 INDEX idx_ird_domain_record (domain, record_id),
                 INDEX idx_ird_user (user_id),
                 INDEX idx_ird_sha256 (sha256_hash),
-                INDEX idx_ird_tracking (tracking_id)
+                INDEX idx_ird_tracking (tracking_id),
+                INDEX idx_ird_domain_record_ver (domain, record_id, version_number),
+                INDEX idx_ird_current_release (domain, record_id, is_current, release_status),
+                INDEX idx_ird_supersedes (supersedes_document_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
             'verification_status_history' => 'CREATE TABLE IF NOT EXISTS verification_status_history (
@@ -1665,6 +1691,15 @@ class SchemaSync
             $errors[] = 'syncPrintingModuleSchema => ' . $e->getMessage();
         }
 
+        // Ensure Phase 6B Secure Document Management foundation columns, indexes, and conservative backfill are synced
+        try {
+            $p6bSync = self::syncSecureDocumentsPhase6BSchema($db, true);
+            $applied = array_merge($applied, $p6bSync['applied'] ?? []);
+            $errors = array_merge($errors, $p6bSync['errors'] ?? []);
+        } catch (Throwable $e) {
+            $errors[] = 'syncSecureDocumentsPhase6BSchema => ' . $e->getMessage();
+        }
+
         return [
             'applied_count' => count($applied),
             'applied' => $applied,
@@ -1972,12 +2007,26 @@ class SchemaSync
                     retrieval_status ENUM("ready", "pending", "failed", "unavailable") NOT NULL DEFAULT "ready",
                     retrieval_error TEXT NULL,
                     retrieved_at DATETIME NULL,
+                    version_number INT UNSIGNED NOT NULL DEFAULT 1,
+                    is_current TINYINT(1) NOT NULL DEFAULT 1,
+                    supersedes_document_id VARCHAR(36) NULL,
+                    verification_status ENUM("pending_verification", "verified", "rejected", "superseded", "provider_ready") NOT NULL DEFAULT "provider_ready",
+                    verified_by VARCHAR(36) NULL,
+                    verified_at DATETIME NULL,
+                    verification_notes TEXT NULL,
+                    release_status ENUM("locked", "released", "revoked") NOT NULL DEFAULT "locked",
+                    released_at DATETIME NULL,
+                    storage_root_key VARCHAR(40) NOT NULL DEFAULT "legacy_abs",
+                    relative_path VARCHAR(500) NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                     INDEX idx_ird_domain_record (domain, record_id),
                     INDEX idx_ird_user (user_id),
                     INDEX idx_ird_sha256 (sha256_hash),
-                    INDEX idx_ird_tracking (tracking_id)
+                    INDEX idx_ird_tracking (tracking_id),
+                    INDEX idx_ird_domain_record_ver (domain, record_id, version_number),
+                    INDEX idx_ird_current_release (domain, record_id, is_current, release_status),
+                    INDEX idx_ird_supersedes (supersedes_document_id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
             );
             $modResultCols = [
@@ -5069,6 +5118,231 @@ class SchemaSync
         } catch (Throwable) {
         }
     }
+
+    /**
+     * Phase 6B Secure Document Management Schema Synchronization (idempotent, procedure-free).
+     * Mirrors 2026_12_secure_documents_phase6b_upgrade.sql without dropping or altering historical files.
+     */
+    public static function syncSecureDocumentsPhase6BSchema(Database $db, bool $force = false): array
+    {
+        static $syncedP6b = false;
+        if ($syncedP6b && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $syncedP6b = true;
+
+        $applied = [];
+        $errors = [];
+
+        try {
+            $hadReleaseCol = (bool)$db->fetchOne(
+                'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "identity_result_documents" AND COLUMN_NAME = "release_status" LIMIT 1'
+            );
+
+            $irdCols = [
+                'version_number' => 'ADD COLUMN version_number INT UNSIGNED NOT NULL DEFAULT 1',
+                'is_current' => 'ADD COLUMN is_current TINYINT(1) NOT NULL DEFAULT 1',
+                'supersedes_document_id' => 'ADD COLUMN supersedes_document_id VARCHAR(36) NULL',
+                'verification_status' => 'ADD COLUMN verification_status ENUM("pending_verification", "verified", "rejected", "superseded", "provider_ready") NOT NULL DEFAULT "provider_ready"',
+                'verified_by' => 'ADD COLUMN verified_by VARCHAR(36) NULL',
+                'verified_at' => 'ADD COLUMN verified_at DATETIME NULL',
+                'verification_notes' => 'ADD COLUMN verification_notes TEXT NULL',
+                'release_status' => 'ADD COLUMN release_status ENUM("locked", "released", "revoked") NOT NULL DEFAULT "locked"',
+                'released_at' => 'ADD COLUMN released_at DATETIME NULL',
+                'storage_root_key' => 'ADD COLUMN storage_root_key VARCHAR(40) NOT NULL DEFAULT "legacy_abs"',
+                'relative_path' => 'ADD COLUMN relative_path VARCHAR(500) NULL',
+            ];
+            foreach ($irdCols as $col => $clause) {
+                $exists = $db->fetchOne(
+                    'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "identity_result_documents" AND COLUMN_NAME = :col LIMIT 1',
+                    ['col' => $col]
+                );
+                if (!$exists) {
+                    $db->execute("ALTER TABLE `identity_result_documents` {$clause}");
+                    $applied[] = "col:identity_result_documents.{$col}";
+                }
+            }
+
+            $irdIndexes = [
+                'idx_ird_domain_record_ver' => 'CREATE INDEX idx_ird_domain_record_ver ON identity_result_documents (domain, record_id, version_number)',
+                'idx_ird_current_release' => 'CREATE INDEX idx_ird_current_release ON identity_result_documents (domain, record_id, is_current, release_status)',
+                'idx_ird_supersedes' => 'CREATE INDEX idx_ird_supersedes ON identity_result_documents (supersedes_document_id)',
+            ];
+            foreach ($irdIndexes as $idxName => $idxSql) {
+                $idxExists = $db->fetchOne(
+                    'SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "identity_result_documents" AND INDEX_NAME = :idx LIMIT 1',
+                    ['idx' => $idxName]
+                );
+                if (!$idxExists) {
+                    $db->execute($idxSql);
+                    $applied[] = "idx:identity_result_documents.{$idxName}";
+                }
+            }
+
+            $udCols = [
+                'application_domain' => 'ADD COLUMN application_domain VARCHAR(40) NULL',
+                'application_id' => 'ADD COLUMN application_id VARCHAR(36) NULL',
+                'sha256_hash' => 'ADD COLUMN sha256_hash VARCHAR(64) NULL',
+                'storage_root_key' => 'ADD COLUMN storage_root_key VARCHAR(40) NOT NULL DEFAULT "legacy_abs"',
+                'relative_path' => 'ADD COLUMN relative_path VARCHAR(500) NULL',
+                'linked_at' => 'ADD COLUMN linked_at DATETIME NULL',
+            ];
+            foreach ($udCols as $col => $clause) {
+                $exists = $db->fetchOne(
+                    'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "uploaded_documents" AND COLUMN_NAME = :col LIMIT 1',
+                    ['col' => $col]
+                );
+                if (!$exists) {
+                    $db->execute("ALTER TABLE `uploaded_documents` {$clause}");
+                    $applied[] = "col:uploaded_documents.{$col}";
+                }
+            }
+
+            $udIndexes = [
+                'idx_ud_app' => 'CREATE INDEX idx_ud_app ON uploaded_documents (application_domain, application_id)',
+                'idx_ud_sha256' => 'CREATE INDEX idx_ud_sha256 ON uploaded_documents (sha256_hash)',
+            ];
+            foreach ($udIndexes as $idxName => $idxSql) {
+                $idxExists = $db->fetchOne(
+                    'SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "uploaded_documents" AND INDEX_NAME = :idx LIMIT 1',
+                    ['idx' => $idxName]
+                );
+                if (!$idxExists) {
+                    $db->execute($idxSql);
+                    $applied[] = "idx:uploaded_documents.{$idxName}";
+                }
+            }
+
+            foreach ([
+                'notifications' => 'uniq_notif_user_event',
+                'customer_messages' => 'uniq_cm_user_event',
+            ] as $tbl => $uniqIdx) {
+                $colExists = $db->fetchOne(
+                    'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl AND COLUMN_NAME = "event_key" LIMIT 1',
+                    ['tbl' => $tbl]
+                );
+                if (!$colExists) {
+                    $db->execute("ALTER TABLE `{$tbl}` ADD COLUMN event_key VARCHAR(160) NULL");
+                    $applied[] = "col:{$tbl}.event_key";
+                }
+                $idxExists = $db->fetchOne(
+                    'SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl AND INDEX_NAME = :idx LIMIT 1',
+                    ['tbl' => $tbl, 'idx' => $uniqIdx]
+                );
+                if (!$idxExists) {
+                    $db->execute("CREATE UNIQUE INDEX `{$uniqIdx}` ON `{$tbl}` (user_id, event_key)");
+                    $applied[] = "idx:{$tbl}.{$uniqIdx}";
+                }
+            }
+
+            // Conservative initial backfill only if Phase 6B columns were added on this sync
+            if (!$hadReleaseCol) {
+                $db->execute(
+                    "UPDATE identity_result_documents
+                     SET verification_status = CASE
+                             WHEN document_source = 'admin_uploaded' THEN 'pending_verification'
+                             WHEN retrieval_status = 'ready' THEN 'provider_ready'
+                             ELSE 'pending_verification'
+                         END,
+                         release_status = 'locked',
+                         released_at = NULL,
+                         storage_root_key = 'legacy_abs'"
+                );
+
+                $domainTables = [
+                    'modification' => ['table' => 'modification_requests', 'prov_col' => 'provider_id', 'done_statuses' => "'completed'", 'has_sec' => true],
+                    'enrolment' => ['table' => 'enrolment_orders', 'prov_col' => 'provider_id', 'done_statuses' => "'completed'", 'has_sec' => false],
+                    'verification' => ['table' => 'verification_records', 'prov_col' => 'provider', 'done_statuses' => "'completed', 'verified', 'successful'", 'has_sec' => false],
+                ];
+                foreach ($domainTables as $dom => $meta) {
+                    $tblExists = $db->fetchOne(
+                        'SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl LIMIT 1',
+                        ['tbl' => $meta['table']]
+                    );
+                    if (!$tblExists) {
+                        continue;
+                    }
+                    $t = $meta['table'];
+                    $pCol = $meta['prov_col'];
+                    $doneList = $meta['done_statuses'];
+                    $secWhenClause = $meta['has_sec']
+                        ? "WHEN p.result_payload IS NOT NULL AND JSON_VALID(p.result_payload) AND ird.id = JSON_UNQUOTE(JSON_EXTRACT(p.result_payload, '$.secondary_document_id')) THEN 1"
+                        : '';
+                    $secBoolExpr = $meta['has_sec']
+                        ? "(p.result_payload IS NOT NULL AND JSON_VALID(p.result_payload) AND ird.id = JSON_UNQUOTE(JSON_EXTRACT(p.result_payload, '$.secondary_document_id')))"
+                        : '(1 = 0)';
+                    $secCond = $meta['has_sec']
+                        ? "OR {$secBoolExpr}"
+                        : '';
+                    $db->execute(
+                        "UPDATE identity_result_documents ird
+                         INNER JOIN `{$t}` p ON p.id = ird.record_id AND ird.domain = :dom
+                         SET
+                             ird.is_current = CASE
+                                 WHEN p.result_document_id IS NOT NULL AND ird.id = p.result_document_id THEN 1
+                                 {$secWhenClause}
+                                 WHEN p.result_document_id IS NULL THEN 1
+                                 ELSE 0
+                             END,
+                             ird.verification_status = CASE
+                                 WHEN p.result_document_id IS NOT NULL AND ird.id <> p.result_document_id
+                                      AND NOT {$secBoolExpr} THEN 'superseded'
+                                 WHEN p.result_verification_status = 'verified' THEN 'verified'
+                                 WHEN p.result_verification_status = 'rejected' THEN 'rejected'
+                                 WHEN p.result_verification_status = 'pending_verification' THEN 'pending_verification'
+                                 WHEN ird.document_source IN ('provider_base64', 'provider_url', 'provider_binary')
+                                      AND ird.retrieval_status = 'ready' THEN 'provider_ready'
+                                 ELSE 'pending_verification'
+                             END,
+                             ird.verified_by = CASE
+                                 WHEN p.result_verification_status IN ('verified', 'rejected')
+                                      AND (p.result_document_id IS NULL OR ird.id = p.result_document_id) THEN p.result_verified_by
+                                 ELSE NULL
+                             END,
+                             ird.verified_at = CASE
+                                 WHEN p.result_verification_status IN ('verified', 'rejected')
+                                      AND (p.result_document_id IS NULL OR ird.id = p.result_document_id) THEN p.result_verified_at
+                                 ELSE NULL
+                             END,
+                             ird.verification_notes = CASE
+                                 WHEN p.result_verification_status IN ('verified', 'rejected')
+                                      AND (p.result_document_id IS NULL OR ird.id = p.result_document_id) THEN p.result_verification_notes
+                                 ELSE NULL
+                             END,
+                             ird.release_status = CASE
+                                 WHEN p.status IN ({$doneList})
+                                      AND ird.retrieval_status = 'ready'
+                                      AND (ird.id = p.result_document_id {$secCond})
+                                      AND (
+                                          ((COALESCE(p.fulfilment_mode, '') = 'internal_manual' OR COALESCE(p.`{$pCol}`, '') IN ('hambak_manual', 'internal_manual')) AND p.result_verification_status = 'verified')
+                                          OR (COALESCE(p.fulfilment_mode, '') <> 'internal_manual' AND COALESCE(p.`{$pCol}`, '') NOT IN ('hambak_manual', 'internal_manual') AND ird.document_source IN ('provider_base64', 'provider_url', 'provider_binary') AND COALESCE(p.result_verification_status, 'none') IN ('none', 'verified'))
+                                          OR (COALESCE(p.fulfilment_mode, '') <> 'internal_manual' AND COALESCE(p.`{$pCol}`, '') NOT IN ('hambak_manual', 'internal_manual') AND ird.document_source = 'admin_uploaded' AND p.result_verification_status = 'verified')
+                                      ) THEN 'released'
+                                 ELSE 'locked'
+                             END,
+                             ird.released_at = CASE
+                                 WHEN p.status IN ({$doneList})
+                                      AND ird.retrieval_status = 'ready'
+                                      AND (ird.id = p.result_document_id {$secCond})
+                                      AND (
+                                          ((COALESCE(p.fulfilment_mode, '') = 'internal_manual' OR COALESCE(p.`{$pCol}`, '') IN ('hambak_manual', 'internal_manual')) AND p.result_verification_status = 'verified')
+                                          OR (COALESCE(p.fulfilment_mode, '') <> 'internal_manual' AND COALESCE(p.`{$pCol}`, '') NOT IN ('hambak_manual', 'internal_manual') AND ird.document_source IN ('provider_base64', 'provider_url', 'provider_binary') AND COALESCE(p.result_verification_status, 'none') IN ('none', 'verified'))
+                                          OR (COALESCE(p.fulfilment_mode, '') <> 'internal_manual' AND COALESCE(p.`{$pCol}`, '') NOT IN ('hambak_manual', 'internal_manual') AND ird.document_source = 'admin_uploaded' AND p.result_verification_status = 'verified')
+                                      ) THEN COALESCE(p.completed_at, p.result_verified_at, p.updated_at, ird.created_at)
+                                 ELSE NULL
+                             END",
+                        ['dom' => $dom]
+                    );
+                }
+                $applied[] = 'backfill:phase6b_conservative_release';
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'phase6b_sync => ' . $e->getMessage();
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
 }
+
 
 

@@ -26,7 +26,7 @@ use HambakTech\Core\Auth;
 use HambakTech\Core\SchemaSync;
 use HambakTech\Services\WalletService;
 use HambakTech\Services\FootprintService;
-use HambakTech\Services\MailService;
+use HambakTech\Services\CustomerNotificationDispatcher;
 use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\ReferralEngineService;
 use HambakTech\Services\ResultDocumentService;
@@ -462,80 +462,47 @@ class EnrolmentController
 
     private function notifyCustomer(string $userId, string $title, string $body, string $notifType, string $reference, array $emailMeta = []): void
     {
-        try {
-            $this->db->execute(
-                'INSERT INTO notifications (id, user_id, title, message, type, is_read, action_link, created_at)
-                 VALUES (:id, :uid, :title, :msg, :type, 0, "#services", NOW())',
-                [
-                    'id' => Security::generateUuid(),
-                    'uid' => $userId,
-                    'title' => $title,
-                    'msg' => $body,
-                    'type' => in_array($notifType, ['info', 'success', 'warning', 'alert'], true) ? $notifType : 'info',
-                ]
-            );
-        } catch (Throwable) {
-        }
+        $statusVal = strtolower(trim((string)($emailMeta['status'] ?? 'pending')));
+        $event = strtolower(trim((string)($emailMeta['event'] ?? match ($statusVal) {
+            'completed' => 'application_completed',
+            'query_required' => 'additional_info_required',
+            'rejected' => 'application_rejected',
+            'refunded' => 'application_refunded',
+            'failed' => 'application_failed',
+            'processing', 'under_review', 'assigned' => 'status_updated',
+            default => 'application_received',
+        })));
+        $rec = is_array($emailMeta['record'] ?? null) ? $emailMeta['record'] : null;
+        $recordId = trim((string)($emailMeta['record_id'] ?? ($rec['id'] ?? '')));
+        $scope = $recordId !== '' ? $recordId : $reference;
+        $defaultKey = "{$event}:enrolment:{$scope}" . ($event === 'status_updated' ? ":{$statusVal}" : '');
 
-        try {
-            $this->db->execute(
-                'INSERT INTO customer_messages (id, user_id, title, category, body, is_read, reference, action_label, action_link, created_at)
-                 VALUES (:id, :uid, :title, "service", :body, 0, :ref, "View Order", "#services", NOW())',
-                [
-                    'id' => Security::generateUuid(),
-                    'uid' => $userId,
-                    'title' => $title,
-                    'body' => $body,
-                    'ref' => $reference,
-                ]
-            );
-        } catch (Throwable) {
-        }
-
-        try {
-            $u = $this->db->fetchOne('SELECT email, full_name FROM users WHERE id = :uid LIMIT 1', ['uid' => $userId]);
-            if ($u && !empty($u['email']) && filter_var($u['email'], FILTER_VALIDATE_EMAIL)) {
-                $safeTitle = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
-                $safeName = htmlspecialchars((string)($u['full_name'] ?: 'Valued Customer'), ENT_QUOTES, 'UTF-8');
-                $safeBody = nl2br(htmlspecialchars($body, ENT_QUOTES, 'UTF-8'));
-                $ordNo = htmlspecialchars((string)($emailMeta['order_number'] ?? $reference), ENT_QUOTES, 'UTF-8');
-                $statusLbl = htmlspecialchars(strtoupper((string)($emailMeta['status'] ?? 'PENDING')), ENT_QUOTES, 'UTF-8');
-                $srvName = htmlspecialchars((string)($emailMeta['service_name'] ?? 'NIN Enrolment'), ENT_QUOTES, 'UTF-8');
-
-                $html = "<div style=\"font-family:'Plus Jakarta Sans',Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#f8fafc;border-radius:16px;\">"
-                    . "<div style=\"background:#0f172a;color:#fff;padding:20px 24px;border-radius:12px 12px 0 0;\">"
-                    . "<h2 style=\"margin:0;font-size:18px;\">HAMBAKTECH Enrolment Centre</h2>"
-                    . "<p style=\"margin:4px 0 0;color:#94a3b8;font-size:12px;\">Order Reference: {$ordNo}</p>"
-                    . "</div>"
-                    . "<div style=\"background:#ffffff;padding:24px;border:1px solid #e2e8f0;border-top:none;border-radius:0 0 12px 12px;\">"
-                    . "<p style=\"margin:0 0 12px;color:#0f172a;font-size:14px;\">Hello {$safeName},</p>"
-                    . "<h3 style=\"margin:0 0 10px;color:#0f172a;font-size:16px;\">{$safeTitle}</h3>"
-                    . "<p style=\"margin:0 0 16px;color:#334155;font-size:14px;line-height:1.6;\">{$safeBody}</p>"
-                    . "<div style=\"background:#f1f5f9;padding:12px 16px;border-radius:8px;font-size:12px;color:#334155;margin-bottom:16px;\">"
-                    . "<div><strong>Service:</strong> {$srvName}</div>"
-                    . "<div><strong>Order Number:</strong> {$ordNo}</div>"
-                    . "<div><strong>Current Status:</strong> {$statusLbl}</div>"
-                    . "</div>"
-                    . "<p style=\"margin:0;color:#64748b;font-size:12px;\">Need assistance? Reply to this email and our support team at support@hambaktech.com.ng will assist you.</p>"
-                    . "</div></div>";
-
-                $mailer = new MailService();
-                $mailer->send(
-                    (string)$u['email'],
-                    (string)($u['full_name'] ?: 'Customer'),
-                    "HAMBAKTECH: {$title} ({$ordNo})",
-                    $html,
-                    null,
-                    [
-                        'from_email' => 'notification@hambaktech.com.ng',
-                        'from_name' => 'HAMBAKTECH Notifications',
-                        'reply_to' => 'support@hambaktech.com.ng',
-                        'audit_action' => 'ENROLMENT_NOTIFICATION_EMAIL',
-                    ]
-                );
-            }
-        } catch (Throwable) {
-        }
+        CustomerNotificationDispatcher::dispatch($this->db, [
+            'user_id' => $userId,
+            'event' => $event,
+            'event_key' => (string)($emailMeta['event_key'] ?? $defaultKey),
+            'domain' => 'enrolment',
+            'record_id' => $recordId !== '' ? $recordId : null,
+            'reference' => (string)($emailMeta['order_number'] ?? $reference),
+            'title' => $title,
+            'message' => $body,
+            'notif_type' => $notifType,
+            'category' => 'service',
+            'action_link' => (string)($emailMeta['action_link'] ?? ($reference !== '' ? '#services?ref=' . urlencode($reference) : '#services')),
+            'action_label' => (string)($emailMeta['action_label'] ?? 'View Order'),
+            'service_name' => (string)($emailMeta['service_name'] ?? 'NIN Enrolment'),
+            'status_label' => strtoupper(str_replace('_', ' ', $statusVal ?: 'PENDING')),
+            'email_subject' => "HAMBAKTECH: {$title} (" . (string)($emailMeta['order_number'] ?? $reference) . ")",
+            'email_heading' => 'HAMBAKTECH Enrolment Centre',
+            'audit_action' => 'ENROLMENT_NOTIFICATION_EMAIL',
+            'document_id' => $emailMeta['document_id'] ?? ($rec['result_document_id'] ?? null),
+            'document_version' => $emailMeta['document_version'] ?? null,
+            'record' => $rec,
+            'require_released_document' => !empty($emailMeta['require_released_document']),
+            'send_in_app' => !array_key_exists('send_in_app', $emailMeta) || !empty($emailMeta['send_in_app']),
+            'send_message' => !array_key_exists('send_message', $emailMeta) || !empty($emailMeta['send_message']),
+            'send_email' => !array_key_exists('send_email', $emailMeta) || !empty($emailMeta['send_email']),
+        ]);
     }
 
     /**
@@ -692,9 +659,25 @@ class EnrolmentController
         $user = Auth::requireAuth($request);
         $docKey = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)$request->input('doc_key', 'enrolment_doc')) ?: 'enrolment_doc';
         $serviceKey = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)$request->input('service_key', ''));
+        $rawAppId = trim((string)($request->input('application_id', $request->input('order_id', ''))));
 
-        if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
+        if (!isset($_FILES['file']) || ($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
             Response::error('Please attach a valid supporting document file.', 422);
+        }
+
+        $linkedAppId = null;
+        if ($rawAppId !== '') {
+            $appRow = $this->db->fetchOne(
+                'SELECT id, user_id FROM enrolment_orders WHERE id = :id1 OR order_number = :id2 LIMIT 1',
+                ['id1' => $rawAppId, 'id2' => $rawAppId]
+            );
+            if (!$appRow) {
+                Response::notFound('Referenced enrolment order not found.');
+            }
+            if ((string)$appRow['user_id'] !== (string)$user['id']) {
+                Response::forbidden('You do not have permission to attach documents to this enrolment order.');
+            }
+            $linkedAppId = (string)$appRow['id'];
         }
 
         $maxSizeMb = 5;
@@ -723,102 +706,60 @@ class EnrolmentController
             }
         }
 
-        $safeExtMimeMap = [
-            'jpg'  => ['exts' => ['jpg', 'jpeg'], 'mime' => 'image/jpeg'],
-            'jpeg' => ['exts' => ['jpg', 'jpeg'], 'mime' => 'image/jpeg'],
-            'png'  => ['exts' => ['png'], 'mime' => 'image/png'],
-            'webp' => ['exts' => ['webp'], 'mime' => 'image/webp'],
-            'pdf'  => ['exts' => ['pdf'], 'mime' => 'application/pdf'],
+        $safeExtMap = [
+            'jpg'  => ['jpg', 'jpeg'],
+            'jpeg' => ['jpg', 'jpeg'],
+            'png'  => ['png'],
+            'webp' => ['webp'],
+            'pdf'  => ['pdf'],
         ];
         $allowedExts = [];
-        $allowedMimes = [];
         foreach ($configuredFormats as $fmt) {
             $lf = strtolower(trim((string)$fmt));
-            if (isset($safeExtMimeMap[$lf])) {
-                foreach ($safeExtMimeMap[$lf]['exts'] as $e) {
+            if (isset($safeExtMap[$lf])) {
+                foreach ($safeExtMap[$lf] as $e) {
                     $allowedExts[] = $e;
                 }
-                $allowedMimes[] = $safeExtMimeMap[$lf]['mime'];
             }
         }
         $allowedExts = array_values(array_unique($allowedExts ?: ['jpg', 'jpeg', 'png', 'webp', 'pdf']));
-        $allowedMimes = array_values(array_unique($allowedMimes ?: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']));
 
-        $file = $_FILES['file'];
-        if ((int)$file['size'] > $maxSizeMb * 1024 * 1024) {
-            Response::error("Document file must not exceed {$maxSizeMb}MB.", 422);
-        }
-
-        $originalName = basename((string)$file['name']);
-        $dangerousExts = ['php', 'phtml', 'phar', 'exe', 'sh', 'bash', 'js', 'mjs', 'cjs', 'svg', 'html', 'htm', 'bat', 'cmd', 'com', 'msi', 'asp', 'aspx', 'jsp', 'cgi', 'pl', 'py', 'rb'];
-        $nameParts = explode('.', strtolower($originalName));
-        if (count($nameParts) > 1) {
-            array_shift($nameParts);
-            foreach ($nameParts as $seg) {
-                if (in_array(trim($seg), $dangerousExts, true)) {
-                    Response::error('Executable or active script file types are strictly blocked.', 422);
-                }
-            }
-        }
-
-        $ext = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-        if (!in_array($ext, $allowedExts, true)) {
-            Response::error('Invalid file format. Accepted formats: ' . implode(', ', $configuredFormats) . '.', 422);
-        }
-
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = finfo_file($finfo, $file['tmp_name']);
-        finfo_close($finfo);
-
-        if (!in_array($mime, $allowedMimes, true)) {
-            Response::error('Document file signature validation failed.', 422);
-        }
-
-        $storageDir = dirname(__DIR__) . '/storage/uploads';
-        if (!is_dir($storageDir)) {
-            @mkdir($storageDir, 0755, true);
-        }
-        $htaccessPath = $storageDir . '/.htaccess';
-        if (!is_file($htaccessPath)) {
-            @file_put_contents(
-                $htaccessPath,
-                "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n"
-            );
-        }
-
-        $docId = Security::generateUuid();
-        $storedName = 'enr_' . $docKey . '_' . time() . '_' . bin2hex(random_bytes(5)) . '.' . $ext;
-        $destPath = $storageDir . '/' . $storedName;
-
-        if (!move_uploaded_file($file['tmp_name'], $destPath)) {
+        try {
+            $stored = ResultDocumentService::storeUploadedDocument($this->db, $_FILES['file'], (string)$user['id'], [
+                'document_type' => 'enrolment_' . $docKey,
+                'application_domain' => $linkedAppId !== null ? 'enrolment' : null,
+                'application_id' => $linkedAppId,
+                'subdir' => 'uploads',
+                'prefix' => 'enr_' . $docKey,
+                'file_url_prefix' => '/api/enrolments/document/',
+                'max_bytes' => $maxSizeMb * 1024 * 1024,
+                'allowed_exts' => $allowedExts,
+            ]);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            Security::logPrivateError('EnrolmentDocUpload', $e, ['user_id' => $user['id'], 'doc_key' => $docKey]);
             Response::error('Failed to store uploaded document securely.', 500);
         }
 
-        $fileUrl = '/api/enrolments/document/' . $docId;
-        $this->db->execute(
-            'INSERT INTO uploaded_documents (id, user_id, document_type, original_name, stored_name, mime_type, file_size, file_path, file_url, created_at)
-             VALUES (:id, :uid, :dtype, :oname, :sname, :mime, :sz, :fpath, :furl, NOW())',
-            [
-                'id' => $docId,
-                'uid' => $user['id'],
-                'dtype' => 'enrolment_' . $docKey,
-                'oname' => basename((string)$file['name']),
-                'sname' => $storedName,
-                'mime' => $mime,
-                'sz' => (int)$file['size'],
-                'fpath' => $destPath,
-                'furl' => $fileUrl,
-            ]
-        );
+        ResultDocumentService::recordDocumentAudit($this->db, $user, 'ENROLMENT_DOCUMENT_UPLOADED', [
+            'document_id' => $stored['id'],
+            'doc_key' => $docKey,
+            'service_key' => $serviceKey ?: null,
+            'application_id' => $linkedAppId,
+            'sha256_hash' => $stored['sha256_hash'],
+            'file_size' => $stored['file_size'],
+        ], $request->getIp());
 
         Response::success([
             'document' => [
-                'id' => $docId,
+                'id' => $stored['id'],
                 'doc_key' => $docKey,
-                'original_name' => basename((string)$file['name']),
-                'mime_type' => $mime,
-                'file_size' => (int)$file['size'],
-                'file_url' => $fileUrl,
+                'original_name' => $stored['original_name'],
+                'mime_type' => $stored['mime_type'],
+                'file_size' => $stored['file_size'],
+                'sha256_hash' => $stored['sha256_hash'],
+                'file_url' => $stored['file_url'],
             ],
         ], 'Supporting document uploaded securely.');
     }
@@ -843,15 +784,27 @@ class EnrolmentController
                 if (Auth::hasPermission($user, 'services') || Auth::isManualFulfilmentSupervisor($user)) {
                     $authorizedStaff = true;
                 } elseif (Auth::hasPermission($user, 'manual_fulfilment.view')) {
-                    $enrRows = $this->db->fetchAll(
-                        'SELECT id, user_id, fulfilment_mode, provider_id, assigned_to, claimed_by, result_verification_status
-                         FROM enrolment_orders WHERE user_id = :uid AND supporting_documents LIKE :doclike LIMIT 10',
-                        ['uid' => $doc['user_id'], 'doclike' => '%' . $docId . '%']
-                    );
-                    foreach ($enrRows as $er) {
-                        if (Auth::canAccessManualRecord($user, $er)) {
+                    if (!empty($doc['application_id']) && ($doc['application_domain'] ?? '') === 'enrolment') {
+                        $linkedRec = $this->db->fetchOne(
+                            'SELECT id, user_id, fulfilment_mode, provider_id, assigned_to, claimed_by, result_verification_status
+                             FROM enrolment_orders WHERE id = :id LIMIT 1',
+                            ['id' => $doc['application_id']]
+                        );
+                        if ($linkedRec && Auth::canAccessManualRecord($user, $linkedRec)) {
                             $authorizedStaff = true;
-                            break;
+                        }
+                    }
+                    if (!$authorizedStaff) {
+                        $enrRows = $this->db->fetchAll(
+                            'SELECT id, user_id, fulfilment_mode, provider_id, assigned_to, claimed_by, result_verification_status
+                             FROM enrolment_orders WHERE user_id = :uid AND supporting_documents LIKE :doclike LIMIT 10',
+                            ['uid' => $doc['user_id'], 'doclike' => '%' . $docId . '%']
+                        );
+                        foreach ($enrRows as $er) {
+                            if (Auth::canAccessManualRecord($user, $er)) {
+                                $authorizedStaff = true;
+                                break;
+                            }
                         }
                     }
                 }
@@ -861,23 +814,12 @@ class EnrolmentController
             }
         }
 
-        $storageBase = realpath(dirname(__DIR__) . '/storage');
-        $path = realpath((string)($doc['file_path'] ?? ''));
-        if ($storageBase === false || $path === false || !str_starts_with($path, $storageBase . DIRECTORY_SEPARATOR) || !is_file($path)) {
+        $resolved = ResultDocumentService::resolveStoredFilePath($doc);
+        if ($resolved === null) {
             Response::notFound('Document file missing from storage.');
         }
 
-        $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', basename((string)($doc['original_name'] ?? 'document'))) ?: 'document';
-
-        header('Content-Type: ' . ($doc['mime_type'] ?: 'application/octet-stream'));
-        header('Content-Length: ' . filesize($path));
-        header('Content-Disposition: inline; filename="' . $safeName . '"');
-        header('Cache-Control: private, no-store, no-cache, must-revalidate');
-        header('Pragma: no-cache');
-        header('X-Content-Type-Options: nosniff');
-        header('X-Frame-Options: SAMEORIGIN');
-        readfile($path);
-        exit;
+        ResultDocumentService::streamUploadedFile($doc, $resolved['path'], 'inline');
     }
 
     /**
@@ -905,23 +847,12 @@ class EnrolmentController
             Response::notFound('Sample document not found.');
         }
 
-        $storageBase = realpath(dirname(__DIR__) . '/storage');
-        $path = realpath((string)($sample['file_path'] ?? ''));
-        if ($storageBase === false || $path === false || !str_starts_with($path, $storageBase . DIRECTORY_SEPARATOR) || !is_file($path)) {
+        $resolved = ResultDocumentService::resolveStoredFilePath(['file_path' => (string)($sample['file_path'] ?? '')]);
+        if ($resolved === null) {
             Response::notFound('Sample document file missing from storage.');
         }
 
-        $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', basename((string)($sample['original_name'] ?? 'sample'))) ?: 'sample';
-
-        header('Content-Type: ' . ($sample['mime_type'] ?: 'application/octet-stream'));
-        header('Content-Length: ' . filesize($path));
-        header('Content-Disposition: inline; filename="' . $safeName . '"');
-        header('Cache-Control: private, no-store, no-cache, must-revalidate');
-        header('Pragma: no-cache');
-        header('X-Content-Type-Options: nosniff');
-        header('X-Frame-Options: SAMEORIGIN');
-        readfile($path);
-        exit;
+        ResultDocumentService::streamUploadedFile($sample, $resolved['path'], 'inline');
     }
 
     /**
@@ -1069,22 +1000,22 @@ class EnrolmentController
         $attachedFiles = [];
         $storedDocsMeta = [];
         if (!empty($docIds)) {
-            $placeholders = [];
-            $qParams = ['uid' => $user['id']];
-            foreach ($docIds as $idx => $did) {
-                $ph = ':edid_' . $idx;
-                $placeholders[] = $ph;
-                $qParams['edid_' . $idx] = $did;
+            try {
+                $docRows = ResultDocumentService::validateDocumentsForLinking(
+                    $this->db,
+                    (string)$user['id'],
+                    $docIds,
+                    'enrolment',
+                    null,
+                    true
+                );
+            } catch (\RuntimeException $e) {
+                Response::error($e->getMessage(), 409);
+            } catch (\InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
             }
-            $docRows = $this->db->fetchAll(
-                'SELECT * FROM uploaded_documents WHERE user_id = :uid AND id IN (' . implode(', ', $placeholders) . ')',
-                $qParams
-            );
             foreach ($docRows as $dr) {
-                $filePath = (string)($dr['file_path'] ?? '');
-                if ($filePath === '' || !is_file($filePath) || !is_readable($filePath)) {
-                    Response::error('One or more uploaded documents are missing from secure storage. Please re-upload and retry.', 422);
-                }
+                $filePath = (string)($dr['_resolved_path'] ?? '');
                 $dKey = $docKeyMap[$dr['id']] ?? str_replace('enrolment_', '', (string)$dr['document_type']);
                 $attachedFiles[] = [
                     'id' => $dr['id'],
@@ -1209,6 +1140,7 @@ class EnrolmentController
                 $serviceKey,
                 $submittedFields,
                 $storedDocsMeta,
+                $docIds,
                 $isManualRoute,
                 $expectedWholesale,
                 $initialProfit,
@@ -1305,8 +1237,19 @@ class EnrolmentController
                     );
                 }
 
+                if (!empty($docIds)) {
+                    ResultDocumentService::linkUploadedDocuments($db, (string)$user['id'], $docIds, 'enrolment', $orderId, true);
+                }
+
                 return $debitRes;
             });
+        } catch (\RuntimeException $e) {
+            if (str_contains($e->getMessage(), 'already linked')) {
+                Response::error($e->getMessage(), 409);
+            }
+            $errMsg = Security::sanitizeWalletDebitError($e);
+            $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
+            Response::error($errMsg, $status);
         } catch (Throwable $e) {
             $errMsg = Security::sanitizeWalletDebitError($e);
             $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
@@ -1342,7 +1285,7 @@ class EnrolmentController
                 "Your {$displayServiceName} order ({$orderNumber}) for {$applicantName} has been received by our internal fulfilment desk. Estimated turnaround: {$etaText}.",
                 'info',
                 $orderNumber,
-                ['order_number' => $orderNumber, 'status' => 'pending', 'service_name' => $displayServiceName]
+                ['order_number' => $orderNumber, 'status' => 'pending', 'service_name' => $displayServiceName, 'record_id' => $orderId, 'event' => 'application_received']
             );
 
             $savedRow = $this->db->fetchOne('SELECT * FROM enrolment_orders WHERE id = :id LIMIT 1', ['id' => $orderId]);
@@ -1439,7 +1382,7 @@ class EnrolmentController
                 "Your {$displayServiceName} order ({$orderNumber}) for {$applicantName} has been submitted for Manual Processing. Estimated turnaround: {$etaText}.",
                 'info',
                 $orderNumber,
-                ['order_number' => $orderNumber, 'status' => 'pending', 'service_name' => $displayServiceName]
+                ['order_number' => $orderNumber, 'status' => 'pending', 'service_name' => $displayServiceName, 'record_id' => $orderId, 'event' => 'application_received']
             );
 
             $savedRow = $this->db->fetchOne('SELECT * FROM enrolment_orders WHERE id = :id LIMIT 1', ['id' => $orderId]);
@@ -1503,7 +1446,7 @@ class EnrolmentController
                 : "Your {$displayServiceName} order ({$orderNumber}) could not be accepted. Your refund is being processed.",
             'warning',
             $orderNumber,
-            ['order_number' => $orderNumber, 'status' => $refundConfirmed ? 'refunded' : 'failed', 'service_name' => $displayServiceName]
+            ['order_number' => $orderNumber, 'status' => $refundConfirmed ? 'refunded' : 'failed', 'service_name' => $displayServiceName, 'record_id' => $orderId]
         );
 
         $errMsg = $refundConfirmed ? Security::ERR_TXN_REFUNDED : Security::ERR_TXN_REFUND_PENDING;
@@ -1599,12 +1542,14 @@ class EnrolmentController
         if (!$row) {
             Response::notFound('Enrolment order not found.');
         }
-        if (!$isAdmin && $row['user_id'] !== $user['id']) {
+        $isOwner = ((string)($row['user_id'] ?? '') === (string)($user['id'] ?? ''));
+        $canStaffAccess = $isAdmin && Auth::canAccessManualRecord($user, $row);
+        if (!$isOwner && !$canStaffAccess) {
             Response::forbidden('Unauthorized access to enrolment order.');
         }
 
         Response::success([
-            'order' => $this->formatOrderRow($row, $isAdmin),
+            'order' => $this->formatOrderRow($row, $canStaffAccess),
         ]);
     }
 
@@ -1760,7 +1705,14 @@ class EnrolmentController
                 $msgMap[$newStatus] ?? "Status changed to {$newStatus}.",
                 $newStatus === 'completed' ? 'success' : (in_array($newStatus, ['query_required', 'refunded', 'failed'], true) ? 'warning' : 'info'),
                 (string)$row['order_number'],
-                ['order_number' => $row['order_number'], 'status' => $newStatus, 'service_name' => $row['service_name']]
+                [
+                    'order_number' => $row['order_number'],
+                    'status' => $newStatus,
+                    'service_name' => $row['service_name'],
+                    'record_id' => $updatedRow['id'] ?? $row['id'],
+                    'record' => $updatedRow,
+                    'document_id' => $updatedRow['result_document_id'] ?? null,
+                ]
             );
             try {
                 $refEngine = new ReferralEngineService($this->db);
@@ -1808,7 +1760,9 @@ class EnrolmentController
         if (!$row) {
             Response::notFound('Enrolment order not found.');
         }
-        if (!$isStaff && $row['user_id'] !== $user['id']) {
+        $isOwner = ((string)($row['user_id'] ?? '') === (string)($user['id'] ?? ''));
+        $canStaffAccess = $isStaff && Auth::canAccessManualRecord($user, $row);
+        if (!$isOwner && !$canStaffAccess) {
             Response::forbidden('Unauthorized access to enrolment order.');
         }
 
@@ -1816,11 +1770,11 @@ class EnrolmentController
             Response::error('Manual processing orders cannot be polled against external providers.', 422);
         }
 
-        $sync = $this->syncProviderStatusForRow($row, $isStaff ? (string)$user['id'] : null);
+        $sync = $this->syncProviderStatusForRow($row, $canStaffAccess ? (string)$user['id'] : null);
 
         Response::success([
             'updated' => $sync['updated'],
-            'order' => $this->formatOrderRow($sync['row'], $isStaff),
+            'order' => $this->formatOrderRow($sync['row'], $canStaffAccess),
             'refund' => $sync['refund'] ?? null,
         ], $sync['message']);
     }
@@ -1891,16 +1845,20 @@ class EnrolmentController
         $attachedDocMeta = [];
         if (!empty($newDocIds)) {
             $onlyIds = array_values(array_unique(array_column($newDocIds, 'id')));
-            $phs = [];
-            $qParams = ['uid' => $user['id']];
-            foreach ($onlyIds as $idx => $did) {
-                $phs[] = ':eqid_' . $idx;
-                $qParams['eqid_' . $idx] = $did;
+            try {
+                $docRows = ResultDocumentService::linkUploadedDocuments(
+                    $this->db,
+                    (string)$user['id'],
+                    $onlyIds,
+                    'enrolment',
+                    (string)$row['id'],
+                    true
+                );
+            } catch (\RuntimeException $e) {
+                Response::error($e->getMessage(), 409);
+            } catch (\InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
             }
-            $docRows = $this->db->fetchAll(
-                'SELECT * FROM uploaded_documents WHERE user_id = :uid AND id IN (' . implode(', ', $phs) . ')',
-                $qParams
-            );
             $existingDocIds = array_column($existingDocs, 'id');
             foreach ($docRows as $dr) {
                 $docEntry = [
@@ -2130,6 +2088,26 @@ class EnrolmentController
             }
             if ($prevStatus === 'completed' && empty($row['result_document_id'])) {
                 ResultDocumentService::syncFromProviderPayload($this->db, 'enrolment', $row, $body, $adapter->getAuthHeaders());
+                $recoveredRow = $this->db->fetchOne('SELECT * FROM enrolment_orders WHERE id = :id LIMIT 1', ['id' => $row['id']]);
+                if ($recoveredRow && !empty($recoveredRow['result_document_id'])) {
+                    $this->notifyCustomer(
+                        (string)$row['user_id'],
+                        "{$row['service_name']} Result Ready",
+                        "Your official result document for {$row['service_name']} ({$row['order_number']}) is now available to preview and download in your dashboard.",
+                        'success',
+                        (string)$row['order_number'],
+                        [
+                            'event' => 'result_available',
+                            'order_number' => $row['order_number'],
+                            'status' => 'completed',
+                            'service_name' => $row['service_name'],
+                            'record_id' => $recoveredRow['id'],
+                            'record' => $recoveredRow,
+                            'document_id' => $recoveredRow['result_document_id'],
+                            'require_released_document' => true,
+                        ]
+                    );
+                }
             }
             return ['matched' => true, 'processed' => false, 'record_id' => $row['id'], 'status' => $prevStatus, 'message' => 'Terminal state preserved.'];
         }
@@ -2229,7 +2207,14 @@ class EnrolmentController
                     : "Update on order {$row['order_number']} ({$row['service_name']}): " . ($safeRemarks ?: "Status changed to {$newStatus}."),
                 $newStatus === 'completed' ? 'success' : ($newStatus === 'refunded' || $newStatus === 'query_required' ? 'warning' : 'info'),
                 (string)$row['order_number'],
-                ['order_number' => $row['order_number'], 'status' => $newStatus, 'service_name' => $row['service_name']]
+                [
+                    'order_number' => $row['order_number'],
+                    'status' => $newStatus,
+                    'service_name' => $row['service_name'],
+                    'record_id' => $updatedRow['id'] ?? $row['id'],
+                    'record' => $updatedRow,
+                    'document_id' => $updatedRow['result_document_id'] ?? null,
+                ]
             );
             try {
                 $refEngine = new ReferralEngineService($this->db);
@@ -2493,6 +2478,7 @@ class EnrolmentController
 
         $prevStatus = (string)$row['status'];
         $refundRes = null;
+        $docAudit = [];
 
         if ($prevStatus === 'completed' && in_array($targetStatus, ['failed', 'rejected', 'refunded'], true)) {
             Response::error('A completed enrolment order cannot be transitioned to failed/refunded via quick status update.', 422);
@@ -2509,40 +2495,76 @@ class EnrolmentController
                 $this->db->execute('UPDATE enrolment_orders SET admin_notes = :an WHERE id = :id', ['an' => $adminNotes, 'id' => $id]);
             }
         } else {
-            $submittedFields = $this->decodeJsonColumn($row['submitted_fields'] ?? null, []);
-            if ($targetStatus === 'query_required') {
-                $submittedFields['query_review_status'] = 'awaiting_customer_response';
-                if ($requestedCorrections === '' && $remarks !== '') {
-                    $requestedCorrections = $remarks;
+            $txResult = $this->db->withTransaction(function (Database $db) use ($id, $admin, $targetStatus, $remarks, $adminNotes, &$requestedCorrections, $etaText) {
+                $locked = $db->fetchOne('SELECT * FROM enrolment_orders WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $id]);
+                if (!$locked) {
+                    return ['error' => 'Enrolment order not found.', 'code' => 404];
                 }
-            } elseif (in_array($targetStatus, ['processing', 'completed', 'under_review', 'assigned'], true) && !empty($submittedFields['query_review_status'])) {
-                $submittedFields['query_review_status'] = 'approved';
+                if (FulfilmentRouterService::isInternalManualOrder($locked)) {
+                    return ['error' => 'Internal manual orders must be transitioned through the Manual Fulfilment Desk workflow.', 'code' => 422];
+                }
+                $lockedPrev = (string)$locked['status'];
+                if ($lockedPrev === 'refunded' && $targetStatus !== 'refunded') {
+                    return ['error' => 'Refunded orders cannot be transitioned to another status.', 'code' => 422];
+                }
+
+                $gateAudit = [];
+                if ($targetStatus === 'completed') {
+                    $gate = ResultDocumentService::validateAndReleaseForCompletion($db, 'enrolment', $locked, $admin, [
+                        'is_manual' => false,
+                    ]);
+                    if (empty($gate['ok'])) {
+                        return [
+                            'error' => (string)($gate['error'] ?? 'Completion gate requirements not met.'),
+                            'code' => (int)($gate['code'] ?? 422),
+                        ];
+                    }
+                    $gateAudit = $gate['audit'] ?? [];
+                }
+
+                $submittedFields = $this->decodeJsonColumn($locked['submitted_fields'] ?? null, []);
+                if ($targetStatus === 'query_required') {
+                    $submittedFields['query_review_status'] = 'awaiting_customer_response';
+                    if ($requestedCorrections === '' && $remarks !== '') {
+                        $requestedCorrections = $remarks;
+                    }
+                } elseif (in_array($targetStatus, ['processing', 'completed', 'under_review', 'assigned'], true) && !empty($submittedFields['query_review_status'])) {
+                    $submittedFields['query_review_status'] = 'approved';
+                }
+                $db->execute(
+                    'UPDATE enrolment_orders
+                     SET status = :st,
+                         submitted_fields = :sf,
+                         provider_remarks = :prem,
+                         admin_notes = :anotes,
+                         requested_corrections = :reqcorr,
+                         estimated_completion_text = :eta,
+                         reviewed_by = :rby,
+                         reviewed_at = NOW(),
+                         completed_at = CASE WHEN :st2 = "completed" AND completed_at IS NULL THEN NOW() ELSE completed_at END,
+                         updated_at = NOW()
+                     WHERE id = :id',
+                    [
+                        'st' => $targetStatus,
+                        'sf' => json_encode($submittedFields),
+                        'prem' => $remarks,
+                        'anotes' => $adminNotes,
+                        'reqcorr' => $requestedCorrections !== '' ? $requestedCorrections : null,
+                        'eta' => $etaText,
+                        'rby' => $admin['full_name'] ?? $admin['email'] ?? $admin['id'],
+                        'st2' => $targetStatus,
+                        'id' => $id,
+                    ]
+                );
+
+                return ['ok' => true, 'prev_status' => $lockedPrev, 'audit' => $gateAudit];
+            });
+
+            if (empty($txResult['ok'])) {
+                Response::error((string)($txResult['error'] ?? 'Unable to update enrolment order.'), (int)($txResult['code'] ?? 422));
             }
-            $this->db->execute(
-                'UPDATE enrolment_orders
-                 SET status = :st,
-                     submitted_fields = :sf,
-                     provider_remarks = :prem,
-                     admin_notes = :anotes,
-                     requested_corrections = :reqcorr,
-                     estimated_completion_text = :eta,
-                     reviewed_by = :rby,
-                     reviewed_at = NOW(),
-                     completed_at = CASE WHEN :st2 = "completed" AND completed_at IS NULL THEN NOW() ELSE completed_at END,
-                     updated_at = NOW()
-                 WHERE id = :id',
-                [
-                    'st' => $targetStatus,
-                    'sf' => json_encode($submittedFields),
-                    'prem' => $remarks,
-                    'anotes' => $adminNotes,
-                    'reqcorr' => $requestedCorrections !== '' ? $requestedCorrections : null,
-                    'eta' => $etaText,
-                    'rby' => $admin['full_name'] ?? $admin['email'] ?? $admin['id'],
-                    'st2' => $targetStatus,
-                    'id' => $id,
-                ]
-            );
+            $prevStatus = (string)($txResult['prev_status'] ?? $prevStatus);
+            $docAudit = is_array($txResult['audit'] ?? null) ? $txResult['audit'] : [];
         }
 
         $fresh = $this->db->fetchOne(
@@ -2554,6 +2576,18 @@ class EnrolmentController
         );
 
         $finalStatus = (string)($fresh['status'] ?? $targetStatus);
+
+        if ($finalStatus !== $prevStatus || $remarks !== (string)($row['provider_remarks'] ?? '')) {
+            $this->appendStatusHistory(
+                (string)$id,
+                $prevStatus,
+                $finalStatus,
+                'admin',
+                (string)$admin['id'],
+                $remarks !== '' ? $remarks : 'Administrator updated order status to ' . strtoupper(str_replace('_', ' ', $finalStatus)),
+                true
+            );
+        }
 
         $footprintStatus = in_array($finalStatus, ['pending', 'processing', 'successful', 'failed'], true)
             ? $finalStatus
@@ -2569,7 +2603,7 @@ class EnrolmentController
             'reference' => $row['order_number'],
             'status' => $footprintStatus,
             'amount' => (float)$row['customer_price'],
-            'metadata' => ['previous_status' => $prevStatus, 'new_status' => $finalStatus, 'refund' => $refundRes],
+            'metadata' => ['previous_status' => $prevStatus, 'new_status' => $finalStatus, 'refund' => $refundRes, 'document' => $docAudit],
         ]);
         $this->recordAudit($admin, 'ADMIN_ENROLMENT_ORDER_UPDATED', [
             'order_id' => $id,
@@ -2577,11 +2611,21 @@ class EnrolmentController
             'previous_status' => $prevStatus,
             'new_status' => $finalStatus,
             'refunded' => !empty($refundRes['refunded']),
+            'document_id' => $docAudit['document_id'] ?? ($fresh['result_document_id'] ?? null),
+            'document_version' => $docAudit['version_number'] ?? null,
+            'sha256_hash' => $docAudit['sha256_hash'] ?? null,
+            'uploaded_by' => $docAudit['uploaded_by'] ?? null,
+            'verified_by' => $docAudit['verified_by'] ?? null,
+            'approved_by' => $docAudit['approved_by'] ?? null,
+            'released_at' => $docAudit['released_at'] ?? null,
         ], $request);
 
         if ($finalStatus !== $prevStatus || $remarks !== (string)($row['provider_remarks'] ?? '')) {
             $title = "{$row['service_name']} Update: " . strtoupper(str_replace('_', ' ', $finalStatus));
             $bodyMsg = "Your {$row['service_name']} order ({$row['order_number']}) status is now " . strtoupper(str_replace('_', ' ', $finalStatus)) . ".";
+            if ($finalStatus === 'completed' && !empty($fresh['result_document_id'])) {
+                $bodyMsg .= ' Your official PDF result is now ready to view and download in your dashboard.';
+            }
             if ($finalStatus === 'refunded') {
                 $bodyMsg .= ' ₦' . number_format((float)$row['customer_price'], 2) . ' has been refunded to your wallet.';
             }
@@ -2594,7 +2638,18 @@ class EnrolmentController
                 $bodyMsg,
                 $finalStatus === 'completed' ? 'success' : ($finalStatus === 'query_required' || $finalStatus === 'refunded' ? 'warning' : 'info'),
                 (string)$row['order_number'],
-                ['order_number' => $row['order_number'], 'status' => $finalStatus, 'service_name' => $row['service_name']]
+                [
+                    'order_number' => $row['order_number'],
+                    'status' => $finalStatus,
+                    'service_name' => $row['service_name'],
+                    'record_id' => $id,
+                    'record' => $fresh,
+                    'document_id' => $fresh['result_document_id'] ?? ($docAudit['document_id'] ?? null),
+                    'document_version' => $docAudit['version_number'] ?? null,
+                    'event_key' => $finalStatus === 'completed'
+                        ? "application_completed:enrolment:{$id}"
+                        : "admin_update:enrolment:{$id}:{$finalStatus}:" . substr(hash('sha256', $remarks), 0, 12),
+                ]
             );
         }
 
@@ -2654,6 +2709,26 @@ class EnrolmentController
             ['id' => $row['id']]
         ) ?: $sync['row'];
 
+        if (empty($row['result_document_id']) && !empty($fresh['result_document_id']) && ($fresh['status'] ?? '') === 'completed') {
+            $this->notifyCustomer(
+                (string)$row['user_id'],
+                "{$row['service_name']} Result Ready",
+                "Your official result document for {$row['service_name']} ({$row['order_number']}) is now available to preview and download in your dashboard.",
+                'success',
+                (string)$row['order_number'],
+                [
+                    'event' => 'result_available',
+                    'order_number' => $row['order_number'],
+                    'status' => 'completed',
+                    'service_name' => $row['service_name'],
+                    'record_id' => $fresh['id'],
+                    'record' => $fresh,
+                    'document_id' => $fresh['result_document_id'],
+                    'require_released_document' => true,
+                ]
+            );
+        }
+
         FootprintService::record([
             'user_id' => $admin['id'],
             'user_email' => $admin['email'] ?? null,
@@ -2706,6 +2781,10 @@ class EnrolmentController
             Response::forbidden('Access denied. Missing required services permission.');
         }
 
+        if ($isManualOrder && in_array(strtolower(trim((string)($row['status'] ?? ''))), ['completed', 'rejected', 'refunded', 'cancelled'], true)) {
+            Response::error('Cannot upload result documents for completed, rejected, refunded, or cancelled manual orders.', 422);
+        }
+
         $file = $_FILES['file'] ?? $_FILES['result_pdf'] ?? [];
         $trackingId = trim((string)($request->input('tracking_id', '')));
         $remarks = trim((string)($request->input('provider_remarks', '')));
@@ -2722,6 +2801,7 @@ class EnrolmentController
         );
 
         $prevStatus = (string)$row['status'];
+        $docAudit = [];
         if ($isManualOrder) {
             $this->db->execute(
                 'UPDATE enrolment_orders
@@ -2736,21 +2816,45 @@ class EnrolmentController
                 ['prem' => $remarks, 'id' => $row['id']]
             );
         } elseif ($markCompleted && $prevStatus !== 'refunded') {
-            $this->db->execute(
-                'UPDATE enrolment_orders
-                 SET status = "completed",
-                     provider_remarks = COALESCE(NULLIF(:prem, ""), provider_remarks),
-                     reviewed_by = :rby,
-                     reviewed_at = NOW(),
-                     completed_at = COALESCE(completed_at, NOW()),
-                     updated_at = NOW()
-                 WHERE id = :id AND status != "refunded"',
-                [
-                    'prem' => $remarks,
-                    'rby' => $admin['full_name'] ?? $admin['email'] ?? $admin['id'],
-                    'id' => $row['id'],
-                ]
-            );
+            $uploadTx = $this->db->withTransaction(function (Database $db) use ($row, $admin, $remarks) {
+                $locked = $db->fetchOne('SELECT * FROM enrolment_orders WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $row['id']]);
+                if (!$locked) {
+                    return ['error' => 'Enrolment order not found.', 'code' => 404];
+                }
+                if (($locked['status'] ?? '') === 'refunded') {
+                    return ['error' => 'Refunded orders cannot be marked completed.', 'code' => 422];
+                }
+                $gate = ResultDocumentService::validateAndReleaseForCompletion($db, 'enrolment', $locked, $admin, [
+                    'is_manual' => false,
+                    'auto_verify_non_manual' => true,
+                ]);
+                if (empty($gate['ok'])) {
+                    return [
+                        'error' => (string)($gate['error'] ?? 'Uploaded document failed completion gate validation.'),
+                        'code' => (int)($gate['code'] ?? 422),
+                    ];
+                }
+                $db->execute(
+                    'UPDATE enrolment_orders
+                     SET status = "completed",
+                         provider_remarks = COALESCE(NULLIF(:prem, ""), provider_remarks),
+                         reviewed_by = :rby,
+                         reviewed_at = NOW(),
+                         completed_at = COALESCE(completed_at, NOW()),
+                         updated_at = NOW()
+                     WHERE id = :id AND status != "refunded"',
+                    [
+                        'prem' => $remarks,
+                        'rby' => $admin['full_name'] ?? $admin['email'] ?? $admin['id'],
+                        'id' => $row['id'],
+                    ]
+                );
+                return ['ok' => true, 'audit' => $gate['audit'] ?? []];
+            });
+            if (empty($uploadTx['ok'])) {
+                Response::error((string)($uploadTx['error'] ?? 'Unable to release uploaded result document.'), (int)($uploadTx['code'] ?? 422));
+            }
+            $docAudit = is_array($uploadTx['audit'] ?? null) ? $uploadTx['audit'] : [];
         } elseif ($remarks !== '') {
             $this->db->execute(
                 'UPDATE enrolment_orders SET provider_remarks = :prem, updated_at = NOW() WHERE id = :id',
@@ -2766,6 +2870,16 @@ class EnrolmentController
             ['id' => $row['id']]
         ) ?: $row;
 
+        $this->appendStatusHistory(
+            (string)$row['id'],
+            $prevStatus,
+            (string)($fresh['status'] ?? $prevStatus),
+            'admin',
+            (string)$admin['id'],
+            $remarks !== '' ? $remarks : 'Official result PDF document uploaded by administrator',
+            !$isManualOrder
+        );
+
         FootprintService::record([
             'user_id' => $admin['id'],
             'user_email' => $admin['email'] ?? null,
@@ -2777,6 +2891,8 @@ class EnrolmentController
             'status' => 'successful',
             'metadata' => [
                 'document_id' => $doc['id'],
+                'document_version' => $doc['version_number'] ?? ($docAudit['version_number'] ?? null),
+                'sha256_hash' => $doc['sha256_hash'] ?? ($docAudit['sha256_hash'] ?? null),
                 'document_source' => 'admin_uploaded',
                 'is_provider_issued' => false,
                 'tracking_id' => $trackingId !== '' ? $trackingId : null,
@@ -2786,17 +2902,31 @@ class EnrolmentController
             'order_id' => $row['id'],
             'order_number' => $row['order_number'],
             'document_id' => $doc['id'],
+            'document_version' => $doc['version_number'] ?? ($docAudit['version_number'] ?? null),
+            'sha256_hash' => $doc['sha256_hash'] ?? ($docAudit['sha256_hash'] ?? null),
             'mark_completed' => $markCompleted,
+            'released_at' => $docAudit['released_at'] ?? null,
         ], $request);
 
-        if ($notifyCustomerFlag) {
+        if (!$isManualOrder && $notifyCustomerFlag && (($fresh['status'] ?? '') === 'completed')) {
             $this->notifyCustomer(
                 (string)$row['user_id'],
                 "{$row['service_name']} Result Ready",
                 "Your official result document for {$row['service_name']} ({$row['order_number']}) is now available to preview and download in your dashboard.",
                 'success',
                 (string)$row['order_number'],
-                ['order_number' => $row['order_number'], 'status' => $fresh['status'] ?? 'completed', 'service_name' => $row['service_name']]
+                [
+                    'event' => 'result_available',
+                    'order_number' => $row['order_number'],
+                    'status' => $fresh['status'],
+                    'service_name' => $row['service_name'],
+                    'record_id' => $row['id'],
+                    'record' => $fresh,
+                    'document_id' => $doc['id'],
+                    'document_version' => $doc['version_number'] ?? ($docAudit['version_number'] ?? null),
+                    'require_released_document' => true,
+                    'event_key' => "result_available:enrolment:{$row['id']}:" . ($doc['id'] ?? ''),
+                ]
             );
         }
 
@@ -3048,68 +3178,30 @@ class EnrolmentController
             Response::error('Invalid enrolment service key.', 422);
         }
 
-        if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
+        if (!isset($_FILES['file']) || ($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
             Response::error('Please choose a sample document file (JPG, PNG, WEBP, or PDF).', 422);
         }
 
-        $file = $_FILES['file'];
-        if ((int)$file['size'] > 10 * 1024 * 1024) {
-            Response::error('Sample document must not exceed 10MB.', 422);
-        }
+        $title = trim((string)$request->input('title', ''));
+        $description = trim((string)$request->input('description', ''));
 
-        $ext = strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION));
-        if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'pdf'], true)) {
-            Response::error('Sample document must be JPG, PNG, WEBP, or PDF.', 422);
-        }
-
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = finfo_file($finfo, $file['tmp_name']);
-        finfo_close($finfo);
-
-        if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], true)) {
-            Response::error('Sample document signature validation failed.', 422);
-        }
-
-        $storageDir = dirname(__DIR__) . '/storage/enrolment_samples';
-        if (!is_dir($storageDir)) {
-            @mkdir($storageDir, 0755, true);
-        }
-        $htaccessPath = $storageDir . '/.htaccess';
-        if (!is_file($htaccessPath)) {
-            @file_put_contents(
-                $htaccessPath,
-                "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n"
+        try {
+            $sample = ResultDocumentService::storeEnrolmentSampleFile(
+                $this->db,
+                $_FILES['file'],
+                $key,
+                $title,
+                $description,
+                (string)$admin['id']
             );
-        }
-
-        $sampleId = Security::generateUuid();
-        $storedName = 'sample_' . $key . '_' . time() . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
-        $destPath = $storageDir . '/' . $storedName;
-
-        if (!move_uploaded_file($file['tmp_name'], $destPath)) {
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            Security::logPrivateError('EnrolmentSampleUpload', $e, ['service_key' => $key, 'admin_id' => $admin['id']]);
             Response::error('Failed to store sample document securely.', 500);
         }
 
-        $title = trim((string)$request->input('title', '')) ?: pathinfo((string)$file['name'], PATHINFO_FILENAME);
-        $description = trim((string)$request->input('description', ''));
-
-        $this->db->execute(
-            'INSERT INTO enrolment_sample_documents (id, service_key, title, description, original_name, stored_name, mime_type, file_size, file_path, is_active, created_by, created_at)
-             VALUES (:id, :sk, :title, :desc, :oname, :sname, :mime, :sz, :fpath, 1, :cby, NOW())',
-            [
-                'id' => $sampleId,
-                'sk' => $key,
-                'title' => $title,
-                'desc' => $description,
-                'oname' => basename((string)$file['name']),
-                'sname' => $storedName,
-                'mime' => $mime,
-                'sz' => (int)$file['size'],
-                'fpath' => $destPath,
-                'cby' => $admin['id'],
-            ]
-        );
-
+        $sampleId = (string)$sample['id'];
         FootprintService::record([
             'user_id' => $admin['id'],
             'user_email' => $admin['email'] ?? null,
@@ -3120,20 +3212,13 @@ class EnrolmentController
             'reference' => $sampleId,
             'status' => 'successful',
         ]);
+        ResultDocumentService::recordDocumentAudit($this->db, $admin, 'ADMIN_ENROLMENT_SAMPLE_UPLOADED', [
+            'sample_id' => $sampleId,
+            'service_key' => $key,
+            'file_size' => $sample['file_size'],
+        ], $request->getIp());
 
-        Response::success([
-            'sample' => [
-                'id' => $sampleId,
-                'service_key' => $key,
-                'title' => $title,
-                'description' => $description,
-                'original_name' => basename((string)$file['name']),
-                'mime_type' => $mime,
-                'file_size' => (int)$file['size'],
-                'is_active' => true,
-                'file_url' => '/api/enrolments/sample/' . $sampleId,
-            ],
-        ], 'Sample guide document uploaded.');
+        Response::success(['sample' => $sample], 'Sample guide document uploaded.');
     }
 
     /**
@@ -3149,9 +3234,9 @@ class EnrolmentController
             Response::notFound('Sample document not found.');
         }
 
-        $path = (string)($sample['file_path'] ?? '');
-        if ($path !== '' && is_file($path)) {
-            @unlink($path);
+        $resolved = ResultDocumentService::resolveStoredFilePath(['file_path' => (string)($sample['file_path'] ?? '')]);
+        if ($resolved !== null && is_file($resolved['path'])) {
+            @unlink($resolved['path']);
         }
 
         $this->db->execute('DELETE FROM enrolment_sample_documents WHERE id = :id', ['id' => $id]);
@@ -3487,7 +3572,14 @@ class EnrolmentController
                 "{$row['service_name']} Clarification Approved",
                 "Your additional information for {$row['order_number']} was approved and enrolment processing has resumed.",
                 'success',
-                (string)$row['order_number']
+                (string)$row['order_number'],
+                [
+                    'event' => 'clarification_approved',
+                    'status' => $targetStatus,
+                    'service_name' => $row['service_name'],
+                    'record_id' => $row['id'],
+                    'event_key' => "clarification_approved:enrolment:{$row['id']}:" . count($infoHistory),
+                ]
             );
         } elseif ($decision === 'request_more') {
             if ($remarks === '') {
@@ -3514,7 +3606,14 @@ class EnrolmentController
                 "{$row['service_name']} Correction Needed",
                 "Further information is required for {$row['order_number']}: {$remarks}",
                 'warning',
-                (string)$row['order_number']
+                (string)$row['order_number'],
+                [
+                    'event' => 'additional_info_required',
+                    'status' => 'query_required',
+                    'service_name' => $row['service_name'],
+                    'record_id' => $row['id'],
+                    'event_key' => "additional_info_required:enrolment:{$row['id']}:" . count($infoHistory) . ':' . substr(hash('sha256', $remarks), 0, 10),
+                ]
             );
         } else {
             $rejectReason = $remarks ?: 'Clarification rejected by administrator';
@@ -3531,7 +3630,13 @@ class EnrolmentController
                 "{$row['service_name']} Order Rejected",
                 "Your order {$row['order_number']} was rejected ({$rejectReason})." . (!empty($refundRes['refunded']) ? ' Your wallet has been refunded.' : ''),
                 'warning',
-                (string)$row['order_number']
+                (string)$row['order_number'],
+                [
+                    'event' => $finalSt === 'refunded' ? 'application_refunded' : 'application_rejected',
+                    'status' => $finalSt,
+                    'service_name' => $row['service_name'],
+                    'record_id' => $row['id'],
+                ]
             );
         }
 

@@ -19,6 +19,7 @@ use HambakTech\Core\Auth;
 use HambakTech\Core\SchemaSync;
 use HambakTech\Services\WalletService;
 use HambakTech\Services\FootprintService;
+use HambakTech\Services\CustomerNotificationDispatcher;
 use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\ReferralEngineService;
 use HambakTech\Services\ResultDocumentService;
@@ -740,6 +741,7 @@ class VerificationController
         $record['cost'] = (float)($record['cost'] ?? 0);
         $record['has_slip'] = (bool)($record['has_slip'] ?? false);
         $record['fulfilment_mode'] = (string)($record['fulfilment_mode'] ?? 'provider_instant');
+        $customerResultReleased = $isAdmin || ResultDocumentService::isCustomerResultReleased($record);
 
         $rawResult = $record['result'] ?? $record['result_data'] ?? null;
         $decodedRes = null;
@@ -753,7 +755,12 @@ class VerificationController
                 if (!$isAdmin) {
                     $decodedRes = $this->sanitizeResultForCustomer($decodedRes, (string)($record['service_key'] ?? ''), (string)($record['type'] ?? ''));
                 }
-                $hasLegacyPdf = !empty($decodedRes['pdf_base64']) || !empty($decodedRes['pdf_url']);
+                if (!$customerResultReleased) {
+                    unset($decodedRes['pdf_base64'], $decodedRes['pdf_url']);
+                    $hasLegacyPdf = false;
+                } else {
+                    $hasLegacyPdf = !empty($decodedRes['pdf_base64']) || !empty($decodedRes['pdf_url']);
+                }
                 $hasPhoto = !empty($decodedRes['photo']);
                 unset($decodedRes['pdf_base64']);
                 if ($stripPhotoForList) {
@@ -774,6 +781,9 @@ class VerificationController
         $record = array_merge($record, $resultMeta);
         $record['has_result_document'] = !empty($resultMeta['has_result_document']);
         $record['has_original_pdf'] = !empty($resultMeta['has_result_document']) || $hasLegacyPdf;
+        if (!$customerResultReleased) {
+            $record['has_slip'] = false;
+        }
 
         $docs = $this->decodeJsonValue($record['supporting_documents'] ?? null, []);
         $record['supporting_documents'] = $docs;
@@ -912,7 +922,7 @@ class VerificationController
         $record['result_availability_state'] = $this->resolveResultAvailabilityState(
             (string)($record['status'] ?? ''),
             (bool)$record['has_original_pdf'],
-            !empty($record['result'])
+            $customerResultReleased && !empty($record['result'])
         );
 
         return $record;
@@ -1426,6 +1436,38 @@ class VerificationController
         $wholesaleCost = (float)$service['wholesale_cost'];
         $endpoint = trim((string)($route['endpoint'] ?? $service['endpoint'] ?? $serviceKey));
 
+        $supportingDocIds = [];
+        foreach ([$allInputs['document_ids'] ?? null, $allInputs['supporting_documents'] ?? null] as $rawDocList) {
+            if (is_array($rawDocList)) {
+                foreach ($rawDocList as $entry) {
+                    $did = ResultDocumentService::extractDocumentIdFromValue($entry);
+                    if ($did !== null && !in_array($did, $supportingDocIds, true)) {
+                        $supportingDocIds[] = $did;
+                    }
+                }
+            }
+        }
+
+        $validatedSupportingDocs = [];
+        if (!empty($supportingDocIds)) {
+            try {
+                $validatedSupportingDocs = ResultDocumentService::validateDocumentsForLinking(
+                    $this->db,
+                    (string)$user['id'],
+                    $supportingDocIds,
+                    'verification',
+                    null,
+                    true
+                );
+            } catch (\InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
+                return;
+            } catch (\RuntimeException $e) {
+                Response::error($e->getMessage(), 409);
+                return;
+            }
+        }
+
         // Enforce compulsory Transaction PIN verification BEFORE touching wallet
         $pinService = new PinSecurityService($this->db);
         $pinService->requireValidPin($user, $allInputs, 'identity_verification', $serviceKey);
@@ -1522,6 +1564,41 @@ class VerificationController
             );
         }
 
+        if (!empty($supportingDocIds)) {
+            $linkedDocs = ResultDocumentService::linkUploadedDocuments(
+                $this->db,
+                (string)$user['id'],
+                $supportingDocIds,
+                'verification',
+                $recordId,
+                true
+            );
+            $formattedSuppDocs = [];
+            foreach ($linkedDocs as $dr) {
+                $formattedSuppDocs[] = [
+                    'id' => $dr['id'],
+                    'doc_key' => str_replace('verification_', '', (string)($dr['document_type'] ?? 'supporting_doc')),
+                    'original_name' => $dr['original_name'],
+                    'mime_type' => $dr['mime_type'],
+                    'file_size' => (int)($dr['file_size'] ?? 0),
+                    'sha256_hash' => $dr['sha256_hash'] ?? null,
+                    'file_url' => '/api/verification/document/' . $dr['id'],
+                ];
+            }
+            try {
+                $this->db->execute(
+                    'UPDATE verification_records SET supporting_documents = :sd WHERE id = :id',
+                    ['sd' => json_encode($formattedSuppDocs, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'id' => $recordId]
+                );
+            } catch (Throwable) {
+            }
+            ResultDocumentService::recordDocumentAudit($this->db, $user, 'VERIFICATION_DOCUMENTS_LINKED', [
+                'record_id' => $recordId,
+                'reference' => $reference,
+                'document_ids' => array_column($linkedDocs, 'id'),
+            ], $request->getIp());
+        }
+
         // 5B. Internal Manual Path: Zero external calls, stay pending in HAMBAK MANUAL queue
         if ($isManualRoute) {
             FootprintService::record([
@@ -1540,6 +1617,26 @@ class VerificationController
                     'sla_due_at' => $orderMeta['sla_due_at'],
                     'slip_type' => $resolvedSlipCode,
                 ],
+            ]);
+
+            CustomerNotificationDispatcher::dispatch($this->db, [
+                'user_id' => (string)$user['id'],
+                'event' => 'application_received',
+                'event_key' => 'application_received:verification:' . $recordId,
+                'domain' => 'verification',
+                'record_id' => $recordId,
+                'reference' => $reference,
+                'title' => ($service['name'] ?? 'Verification') . ' Request Queued',
+                'message' => "Your {$service['name']} request ({$reference}) has been received by our internal fulfilment desk.",
+                'notif_type' => 'info',
+                'category' => 'service',
+                'action_link' => '#verification?ref=' . urlencode($reference),
+                'action_label' => 'View Verification',
+                'service_name' => (string)($service['name'] ?? 'Identity Verification'),
+                'status_label' => 'PENDING',
+                'send_in_app' => true,
+                'send_message' => true,
+                'send_email' => false,
             ]);
 
             Response::success([
@@ -1961,7 +2058,7 @@ class VerificationController
 
         $selectCols = $isAdmin
             ? 'id, user_id, type, service_key, search_value, provider, cost, provider_cost, internal_fulfilment_cost, fulfilment_mode, sla_due_at, result_document_id, result_source, provider_tracking_id, result_payload, result_retrieval_status, result_retrieval_error, result_retrieved_at, awaiting_admin_review, provider_status, supporting_documents, requested_corrections, clarification_deadline, additional_info_history, document_review_checklist, assigned_to, assigned_by, assigned_staff_name, assigned_at, assignment_accepted_at, claimed_by, claimed_at, result_verification_status, result_verified_by, result_verified_at, result_verification_notes, completion_approved_by, completion_approved_at, cancelled_at, cancelled_by, cancellation_reason, admin_notes, status, reference, slip_type, has_slip, result_data as result, created_at, completed_at, updated_at'
-            : 'id, user_id, type, service_key, search_value, cost, fulfilment_mode, sla_due_at, result_document_id, result_source, provider_tracking_id, result_payload, result_retrieval_status, result_retrieved_at, supporting_documents, requested_corrections, clarification_deadline, additional_info_history, document_review_checklist, cancelled_at, cancellation_reason, status, reference, slip_type, has_slip, result_data as result, created_at, completed_at, updated_at';
+            : 'id, user_id, type, service_key, search_value, cost, fulfilment_mode, sla_due_at, result_document_id, result_source, provider_tracking_id, result_payload, result_retrieval_status, result_retrieved_at, result_verification_status, supporting_documents, requested_corrections, clarification_deadline, additional_info_history, document_review_checklist, cancelled_at, cancellation_reason, status, reference, slip_type, has_slip, result_data as result, created_at, completed_at, updated_at';
 
         $whereSql = 'WHERE user_id = :uid ';
         $params = ['uid' => $user['id']];
@@ -2314,6 +2411,28 @@ class VerificationController
                     } catch (Throwable) {
                     }
 
+                    $freshVerRec = $this->db->fetchOne('SELECT * FROM verification_records WHERE id = :id LIMIT 1', ['id' => $record['id']]);
+                    CustomerNotificationDispatcher::dispatch($this->db, [
+                        'user_id' => (string)$record['user_id'],
+                        'event' => 'application_completed',
+                        'event_key' => 'application_completed:verification:' . (string)$record['id'],
+                        'domain' => 'verification',
+                        'record_id' => (string)$record['id'],
+                        'reference' => (string)$record['reference'],
+                        'title' => 'Verification Completed',
+                        'message' => "Your verification request ({$record['reference']}) is completed and ready to view.",
+                        'notif_type' => 'success',
+                        'category' => 'service',
+                        'action_link' => '#verification?ref=' . urlencode((string)$record['reference']),
+                        'action_label' => 'View Result',
+                        'service_name' => (string)($record['type'] ?? 'Identity Verification'),
+                        'status_label' => 'COMPLETED',
+                        'record' => $freshVerRec ?: null,
+                        'send_in_app' => true,
+                        'send_message' => true,
+                        'send_email' => false,
+                    ]);
+
                     $out = $isAdmin ? $normalized : $this->sanitizeResultForCustomer($normalized, (string)$record['service_key'], (string)$record['type']);
                     Response::success([
                         'status' => 'completed',
@@ -2358,6 +2477,27 @@ class VerificationController
                     ]
                 );
                 $routerService->releaseDispatchLock('verification_records', (string)$record['id'], $rawMsg);
+                CustomerNotificationDispatcher::dispatch($this->db, [
+                    'user_id' => (string)$record['user_id'],
+                    'event' => $refundConfirmed ? 'application_refunded' : 'application_failed',
+                    'event_key' => ($refundConfirmed ? 'application_refunded' : 'application_failed') . ':verification:' . (string)$record['id'],
+                    'domain' => 'verification',
+                    'record_id' => (string)$record['id'],
+                    'reference' => (string)$record['reference'],
+                    'title' => $refundConfirmed ? 'Verification Failed & Refunded' : 'Verification Failed',
+                    'message' => $refundConfirmed
+                        ? "Your verification request ({$record['reference']}) could not be completed and your wallet has been refunded."
+                        : "Your verification request ({$record['reference']}) could not be completed. Your refund is being processed.",
+                    'notif_type' => 'warning',
+                    'category' => 'service',
+                    'action_link' => '#verification?ref=' . urlencode((string)$record['reference']),
+                    'action_label' => 'View Verification',
+                    'service_name' => (string)($record['type'] ?? 'Identity Verification'),
+                    'status_label' => $refundConfirmed ? 'REFUNDED' : 'FAILED',
+                    'send_in_app' => true,
+                    'send_message' => true,
+                    'send_email' => false,
+                ]);
                 Response::success([
                     'status' => 'failed',
                     'pending' => false,
@@ -2543,6 +2683,18 @@ class VerificationController
         $user = Auth::requireAuth($request);
         $docKey = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)$request->input('doc_key', 'supporting_doc')) ?: 'supporting_doc';
         $serviceKey = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)$request->input('service_key', ''));
+        $rawAppId = trim((string)($request->input('application_id') ?? $request->input('record_id', '')));
+        $linkedAppId = null;
+        if ($rawAppId !== '') {
+            $recRow = $this->db->fetchOne(
+                'SELECT id, user_id FROM verification_records WHERE id = :id OR reference = :ref LIMIT 1',
+                ['id' => $rawAppId, 'ref' => $rawAppId]
+            );
+            if (!$recRow || ((string)$recRow['user_id'] !== (string)$user['id'] && !Auth::isAdmin($user))) {
+                Response::forbidden('Referenced verification order was not found or belongs to another customer.');
+            }
+            $linkedAppId = (string)$recRow['id'];
+        }
 
         if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
             Response::error('Please attach a valid supporting document file.', 422);
@@ -2571,102 +2723,60 @@ class VerificationController
             }
         }
 
-        $safeExtMimeMap = [
-            'jpg'  => ['exts' => ['jpg', 'jpeg'], 'mime' => 'image/jpeg'],
-            'jpeg' => ['exts' => ['jpg', 'jpeg'], 'mime' => 'image/jpeg'],
-            'png'  => ['exts' => ['png'], 'mime' => 'image/png'],
-            'webp' => ['exts' => ['webp'], 'mime' => 'image/webp'],
-            'pdf'  => ['exts' => ['pdf'], 'mime' => 'application/pdf'],
+        $safeExtMap = [
+            'jpg'  => ['jpg', 'jpeg'],
+            'jpeg' => ['jpg', 'jpeg'],
+            'png'  => ['png'],
+            'webp' => ['webp'],
+            'pdf'  => ['pdf'],
         ];
         $allowedExts = [];
-        $allowedMimes = [];
         foreach ($configuredFormats as $fmt) {
             $lf = strtolower(trim((string)$fmt));
-            if (isset($safeExtMimeMap[$lf])) {
-                foreach ($safeExtMimeMap[$lf]['exts'] as $e) {
+            if (isset($safeExtMap[$lf])) {
+                foreach ($safeExtMap[$lf] as $e) {
                     $allowedExts[] = $e;
                 }
-                $allowedMimes[] = $safeExtMimeMap[$lf]['mime'];
             }
         }
         $allowedExts = array_values(array_unique($allowedExts ?: ['jpg', 'jpeg', 'png', 'webp', 'pdf']));
-        $allowedMimes = array_values(array_unique($allowedMimes ?: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']));
 
-        $file = $_FILES['file'];
-        if ((int)$file['size'] > $maxSizeMb * 1024 * 1024) {
-            Response::error("Supporting document file must not exceed {$maxSizeMb}MB.", 422);
-        }
-
-        $originalName = basename((string)$file['name']);
-        $dangerousExts = ['php', 'phtml', 'phar', 'exe', 'sh', 'bash', 'js', 'mjs', 'cjs', 'svg', 'html', 'htm', 'bat', 'cmd', 'com', 'msi', 'asp', 'aspx', 'jsp', 'cgi', 'pl', 'py', 'rb'];
-        $nameParts = explode('.', strtolower($originalName));
-        if (count($nameParts) > 1) {
-            array_shift($nameParts);
-            foreach ($nameParts as $seg) {
-                if (in_array(trim($seg), $dangerousExts, true)) {
-                    Response::error('Executable or active script file types are strictly blocked.', 422);
-                }
-            }
-        }
-
-        $ext = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-        if (!in_array($ext, $allowedExts, true)) {
-            Response::error('Invalid file format. Accepted formats: ' . implode(', ', $configuredFormats) . '.', 422);
-        }
-
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = finfo_file($finfo, $file['tmp_name']);
-        finfo_close($finfo);
-
-        if (!in_array($mime, $allowedMimes, true)) {
-            Response::error('Document file signature validation failed.', 422);
-        }
-
-        $storageDir = dirname(__DIR__) . '/storage/uploads';
-        if (!is_dir($storageDir)) {
-            @mkdir($storageDir, 0755, true);
-        }
-        $htaccessPath = $storageDir . '/.htaccess';
-        if (!is_file($htaccessPath)) {
-            @file_put_contents(
-                $htaccessPath,
-                "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n"
-            );
-        }
-
-        $docId = Security::generateUuid();
-        $storedName = 'ver_' . $docKey . '_' . time() . '_' . bin2hex(random_bytes(5)) . '.' . $ext;
-        $destPath = $storageDir . '/' . $storedName;
-
-        if (!move_uploaded_file($file['tmp_name'], $destPath)) {
+        try {
+            $stored = ResultDocumentService::storeUploadedDocument($this->db, $_FILES['file'], (string)$user['id'], [
+                'document_type' => 'verification_' . $docKey,
+                'application_domain' => $linkedAppId !== null ? 'verification' : null,
+                'application_id' => $linkedAppId,
+                'subdir' => 'uploads',
+                'prefix' => 'ver_' . $docKey,
+                'file_url_prefix' => '/api/verification/document/',
+                'max_bytes' => $maxSizeMb * 1024 * 1024,
+                'allowed_exts' => $allowedExts,
+            ]);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            Security::logPrivateError('VerificationDocUpload', $e, ['user_id' => $user['id'], 'doc_key' => $docKey]);
             Response::error('Failed to store uploaded document securely.', 500);
         }
 
-        $fileUrl = '/api/verification/document/' . $docId;
-        $this->db->execute(
-            'INSERT INTO uploaded_documents (id, user_id, document_type, original_name, stored_name, mime_type, file_size, file_path, file_url, created_at)
-             VALUES (:id, :uid, :dtype, :oname, :sname, :mime, :sz, :fpath, :furl, NOW())',
-            [
-                'id' => $docId,
-                'uid' => $user['id'],
-                'dtype' => 'verification_' . $docKey,
-                'oname' => $originalName,
-                'sname' => $storedName,
-                'mime' => $mime,
-                'sz' => (int)$file['size'],
-                'fpath' => $destPath,
-                'furl' => $fileUrl,
-            ]
-        );
+        ResultDocumentService::recordDocumentAudit($this->db, $user, 'VERIFICATION_DOCUMENT_UPLOADED', [
+            'document_id' => $stored['id'],
+            'doc_key' => $docKey,
+            'service_key' => $serviceKey ?: null,
+            'application_id' => $linkedAppId,
+            'sha256_hash' => $stored['sha256_hash'],
+            'file_size' => $stored['file_size'],
+        ], $request->getIp());
 
         Response::success([
             'document' => [
-                'id' => $docId,
+                'id' => $stored['id'],
                 'doc_key' => $docKey,
-                'original_name' => $originalName,
-                'mime_type' => $mime,
-                'file_size' => (int)$file['size'],
-                'file_url' => $fileUrl,
+                'original_name' => $stored['original_name'],
+                'mime_type' => $stored['mime_type'],
+                'file_size' => $stored['file_size'],
+                'sha256_hash' => $stored['sha256_hash'],
+                'file_url' => $stored['file_url'],
             ],
         ], 'Supporting document uploaded securely.');
     }
@@ -2693,15 +2803,27 @@ class VerificationController
                 if (Auth::hasPermission($user, 'services') || Auth::isManualFulfilmentSupervisor($user)) {
                     $authorizedStaff = true;
                 } elseif (Auth::hasPermission($user, 'manual_fulfilment.view')) {
-                    $vrRows = $this->db->fetchAll(
-                        'SELECT id, user_id, fulfilment_mode, provider, assigned_to, claimed_by, result_verification_status
-                         FROM verification_records WHERE user_id = :uid AND supporting_documents LIKE :doclike LIMIT 10',
-                        ['uid' => $doc['user_id'], 'doclike' => '%' . $docId . '%']
-                    );
-                    foreach ($vrRows as $vr) {
-                        if (Auth::canAccessManualRecord($user, $vr)) {
+                    if (!empty($doc['application_id']) && ($doc['application_domain'] ?? '') === 'verification') {
+                        $linkedRec = $this->db->fetchOne(
+                            'SELECT id, user_id, fulfilment_mode, provider, assigned_to, claimed_by, result_verification_status
+                             FROM verification_records WHERE id = :id LIMIT 1',
+                            ['id' => $doc['application_id']]
+                        );
+                        if ($linkedRec && Auth::canAccessManualRecord($user, $linkedRec)) {
                             $authorizedStaff = true;
-                            break;
+                        }
+                    }
+                    if (!$authorizedStaff) {
+                        $vrRows = $this->db->fetchAll(
+                            'SELECT id, user_id, fulfilment_mode, provider, assigned_to, claimed_by, result_verification_status
+                             FROM verification_records WHERE user_id = :uid AND supporting_documents LIKE :doclike LIMIT 10',
+                            ['uid' => $doc['user_id'], 'doclike' => '%' . $docId . '%']
+                        );
+                        foreach ($vrRows as $vr) {
+                            if (Auth::canAccessManualRecord($user, $vr)) {
+                                $authorizedStaff = true;
+                                break;
+                            }
                         }
                     }
                 }
@@ -2711,23 +2833,12 @@ class VerificationController
             }
         }
 
-        $storageBase = realpath(dirname(__DIR__) . '/storage');
-        $path = realpath((string)($doc['file_path'] ?? ''));
-        if ($storageBase === false || $path === false || !str_starts_with($path, $storageBase . DIRECTORY_SEPARATOR) || !is_file($path)) {
+        $resolved = ResultDocumentService::resolveStoredFilePath($doc);
+        if ($resolved === null) {
             Response::notFound('Document file missing from storage.');
         }
 
-        $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', basename((string)($doc['original_name'] ?? 'document'))) ?: 'document';
-
-        header('Content-Type: ' . ($doc['mime_type'] ?: 'application/octet-stream'));
-        header('Content-Length: ' . filesize($path));
-        header('Content-Disposition: inline; filename="' . $safeName . '"');
-        header('Cache-Control: private, no-store, no-cache, must-revalidate');
-        header('Pragma: no-cache');
-        header('X-Content-Type-Options: nosniff');
-        header('X-Frame-Options: SAMEORIGIN');
-        readfile($path);
-        exit;
+        ResultDocumentService::streamUploadedFile($doc, $resolved['path'], 'inline');
     }
 
     /**
@@ -2792,16 +2903,22 @@ class VerificationController
         $attachedDocMeta = [];
         if (!empty($newDocIds)) {
             $onlyIds = array_values(array_unique(array_column($newDocIds, 'id')));
-            $phs = [];
-            $qParams = ['uid' => $user['id']];
-            foreach ($onlyIds as $idx => $did) {
-                $phs[] = ':vqid_' . $idx;
-                $qParams['vqid_' . $idx] = $did;
+            try {
+                $docRows = ResultDocumentService::linkUploadedDocuments(
+                    $this->db,
+                    (string)$user['id'],
+                    $onlyIds,
+                    'verification',
+                    (string)$row['id'],
+                    true
+                );
+            } catch (\InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
+                return;
+            } catch (\RuntimeException $e) {
+                Response::error($e->getMessage(), 409);
+                return;
             }
-            $docRows = $this->db->fetchAll(
-                'SELECT * FROM uploaded_documents WHERE user_id = :uid AND id IN (' . implode(', ', $phs) . ')',
-                $qParams
-            );
             $existingDocIds = array_column($existingDocs, 'id');
             foreach ($docRows as $dr) {
                 $docEntry = [
@@ -2810,6 +2927,7 @@ class VerificationController
                     'original_name' => $dr['original_name'],
                     'mime_type' => $dr['mime_type'],
                     'file_size' => (int)($dr['file_size'] ?? 0),
+                    'sha256_hash' => $dr['sha256_hash'] ?? null,
                     'file_url' => '/api/verification/document/' . $dr['id'],
                 ];
                 $attachedDocMeta[] = ['id' => $dr['id'], 'original_name' => $dr['original_name']];
@@ -2817,6 +2935,10 @@ class VerificationController
                     $existingDocs[] = $docEntry;
                 }
             }
+            ResultDocumentService::recordDocumentAudit($this->db, $user, 'VERIFICATION_QUERY_DOCUMENTS_SUBMITTED', [
+                'record_id' => $row['id'],
+                'document_ids' => array_column($docRows, 'id'),
+            ], $request->getIp());
         }
 
         $infoHistory = $this->decodeJsonValue($row['additional_info_history'] ?? null, []);
@@ -2919,7 +3041,7 @@ class VerificationController
         $isStaff = Auth::isAdmin($user) && (Auth::hasPermission($user, 'services') || Auth::hasPermission($user, 'manual_fulfilment'));
 
         $record = $this->db->fetchOne(
-            'SELECT id, user_id, type, service_key, reference, result_document_id, result_data,
+            'SELECT id, user_id, type, service_key, reference, status, result_document_id, result_data,
                     fulfilment_mode, provider, assigned_to, claimed_by, result_verification_status
              FROM verification_records WHERE id = :id OR reference = :ref LIMIT 1',
             ['id' => $id, 'ref' => $id]
@@ -2928,8 +3050,12 @@ class VerificationController
             Response::notFound('Verification record not found.');
         }
         $isOwner = (string)$record['user_id'] === (string)$user['id'];
-        if (!$isOwner && (!$isStaff || !Auth::canAccessManualRecord($user, $record))) {
+        $hasStaffAccess = $isStaff && Auth::canAccessManualRecord($user, $record);
+        if (!$isOwner && !$hasStaffAccess) {
             Response::forbidden('Unauthorized access to verification document.');
+        }
+        if (!$hasStaffAccess && !ResultDocumentService::isCustomerResultReleased($record)) {
+            Response::forbidden('Official result document is not released until verification and final completion approval are complete.');
         }
 
         if (!empty($record['result_document_id'])) {

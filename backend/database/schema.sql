@@ -37,6 +37,8 @@ DROP TABLE IF EXISTS telecom_plans;
 DROP TABLE IF EXISTS modification_bvn_types;
 DROP TABLE IF EXISTS modification_requests;
 DROP TABLE IF EXISTS verification_records;
+DROP TABLE IF EXISTS identity_result_documents;
+DROP TABLE IF EXISTS uploaded_documents;
 DROP TABLE IF EXISTS manual_fulfilment_assignment_history;
 DROP TABLE IF EXISTS manual_fulfilment_notes;
 DROP TABLE IF EXISTS verification_status_history;
@@ -548,6 +550,48 @@ CREATE TABLE verification_status_history (
     INDEX idx_vsh_record (record_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE identity_result_documents (
+    id VARCHAR(36) PRIMARY KEY,
+    domain ENUM('modification', 'enrolment', 'verification') NOT NULL,
+    record_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36) NOT NULL,
+    document_source ENUM('provider_base64', 'provider_url', 'provider_binary', 'admin_uploaded') NOT NULL,
+    is_provider_issued TINYINT(1) NOT NULL DEFAULT 1,
+    original_name VARCHAR(255) NOT NULL,
+    stored_name VARCHAR(255) NOT NULL,
+    file_path VARCHAR(500) NOT NULL,
+    mime_type VARCHAR(100) NOT NULL DEFAULT 'application/pdf',
+    file_size INT NOT NULL DEFAULT 0,
+    sha256_hash VARCHAR(64) NOT NULL,
+    provider_document_ref VARCHAR(150) NULL,
+    provider_reference VARCHAR(150) NULL,
+    tracking_id VARCHAR(150) NULL,
+    uploaded_by VARCHAR(36) NULL,
+    retrieval_status ENUM('ready', 'pending', 'failed', 'unavailable') NOT NULL DEFAULT 'ready',
+    retrieval_error TEXT NULL,
+    retrieved_at DATETIME NULL,
+    version_number INT UNSIGNED NOT NULL DEFAULT 1,
+    is_current TINYINT(1) NOT NULL DEFAULT 1,
+    supersedes_document_id VARCHAR(36) NULL,
+    verification_status ENUM('pending_verification', 'verified', 'rejected', 'superseded', 'provider_ready') NOT NULL DEFAULT 'provider_ready',
+    verified_by VARCHAR(36) NULL,
+    verified_at DATETIME NULL,
+    verification_notes TEXT NULL,
+    release_status ENUM('locked', 'released', 'revoked') NOT NULL DEFAULT 'locked',
+    released_at DATETIME NULL,
+    storage_root_key VARCHAR(40) NOT NULL DEFAULT 'legacy_abs',
+    relative_path VARCHAR(500) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_ird_domain_record (domain, record_id),
+    INDEX idx_ird_user (user_id),
+    INDEX idx_ird_sha256 (sha256_hash),
+    INDEX idx_ird_tracking (tracking_id),
+    INDEX idx_ird_domain_record_ver (domain, record_id, version_number),
+    INDEX idx_ird_current_release (domain, record_id, is_current, release_status),
+    INDEX idx_ird_supersedes (supersedes_document_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE manual_fulfilment_notes (
     id VARCHAR(36) PRIMARY KEY,
     domain VARCHAR(40) NOT NULL,
@@ -779,6 +823,28 @@ CREATE TABLE kyc_submissions (
     INDEX idx_kyc_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE uploaded_documents (
+    id VARCHAR(36) PRIMARY KEY,
+    user_id VARCHAR(36) NOT NULL,
+    document_type VARCHAR(64) NOT NULL DEFAULT 'kyc_document',
+    original_name VARCHAR(255) NOT NULL,
+    stored_name VARCHAR(255) NOT NULL,
+    mime_type VARCHAR(100) NOT NULL,
+    file_size INT NOT NULL DEFAULT 0,
+    file_path VARCHAR(500) NOT NULL,
+    file_url VARCHAR(500) NOT NULL,
+    application_domain VARCHAR(40) NULL,
+    application_id VARCHAR(36) NULL,
+    sha256_hash VARCHAR(64) NULL,
+    storage_root_key VARCHAR(40) NOT NULL DEFAULT 'legacy_abs',
+    relative_path VARCHAR(500) NULL,
+    linked_at DATETIME NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_ud_user (user_id),
+    INDEX idx_ud_app (application_domain, application_id),
+    INDEX idx_ud_sha256 (sha256_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- -----------------------------------------------------------------------------
 -- 7. MESSAGING & NOTIFICATIONS
 -- -----------------------------------------------------------------------------
@@ -790,8 +856,10 @@ CREATE TABLE notifications (
     type ENUM('info', 'success', 'warning', 'alert') NOT NULL DEFAULT 'info',
     is_read TINYINT(1) NOT NULL DEFAULT 0,
     action_link VARCHAR(255) NULL,
+    event_key VARCHAR(160) NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_notif_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    UNIQUE KEY uniq_notif_user_event (user_id, event_key),
     INDEX idx_notif_user_read (user_id, is_read)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -805,7 +873,9 @@ CREATE TABLE customer_messages (
     reference VARCHAR(100) NULL,
     action_label VARCHAR(50) NULL,
     action_link VARCHAR(255) NULL,
+    event_key VARCHAR(160) NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_cm_user_event (user_id, event_key),
     INDEX idx_cm_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

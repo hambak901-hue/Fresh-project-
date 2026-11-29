@@ -12,51 +12,31 @@ if (!defined('HAMBAKTECH_ROOT')) {
     define('HAMBAKTECH_ROOT', dirname(__DIR__));
 }
 
-// Environment Detection - Check multiple standard paths (including cPanel home directory)
-$possibleEnvFiles = array_filter([
-    getenv('ENV_FILE') ?: null,
-    getenv('HOME') ? rtrim((string)getenv('HOME'), '/') . '/.env' : null,
-    dirname(HAMBAKTECH_ROOT, 3) . '/.env',
-    dirname(HAMBAKTECH_ROOT, 2) . '/.env',
-    dirname(HAMBAKTECH_ROOT) . '/.env',
-    HAMBAKTECH_ROOT . '/.env',
-    (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT'] !== '') ? dirname($_SERVER['DOCUMENT_ROOT']) . '/.env' : null,
-    (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT'] !== '') ? $_SERVER['DOCUMENT_ROOT'] . '/.env' : null,
-    dirname(__DIR__, 2) . '/.env',
-    dirname(__DIR__) . '/.env',
-]);
-
-foreach ($possibleEnvFiles as $envFile) {
-    if (!empty($envFile) && file_exists($envFile)) {
-        $lines = file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-        foreach ($lines as $line) {
-            $line = trim($line);
-            if ($line === '' || str_starts_with($line, '#')) {
-                continue;
-            }
-            $parts = explode('=', $line, 2);
-            if (count($parts) === 2) {
-                $key = trim($parts[0]);
-                $val = trim($parts[1]);
-                $val = trim($val, '"\'');
-                if (!getenv($key)) {
-                    putenv("{$key}={$val}");
-                    $_ENV[$key] = $val;
-                }
-            }
-        }
-        break;
-    }
-}
+// Environment Detection - Authoritative staging-isolated loader
+require_once __DIR__ . '/env.php';
 
 return [
     'app' => [
         'name' => getenv('APP_NAME') ?: 'HambakTech Enterprise',
-        'env' => getenv('APP_ENV') ?: 'production',
+        'env' => getenv('APP_ENV') ?: (defined('HAMBAKTECH_ENV_IS_STAGING') && HAMBAKTECH_ENV_IS_STAGING ? 'staging' : 'production'),
         'debug' => getenv('APP_DEBUG') === 'true',
         'url' => getenv('APP_URL') ?: 'https://hambaktech.com.ng',
         'timezone' => 'Africa/Lagos',
         'version' => '2.8.0-STAGE8',
+    ],
+    'storage' => [
+        'private_root' => trim((string)(getenv('PRIVATE_STORAGE_ROOT') ?: '')),
+        'staging_private_root' => trim((string)(getenv('STAGING_PRIVATE_STORAGE_ROOT') ?: '')),
+        'max_result_pdf_bytes' => 15728640, // 15 MB
+        'max_supporting_doc_bytes' => 5242880, // 5 MB
+        'legacy_roots' => array_values(array_filter([
+            HAMBAKTECH_ROOT . '/storage',
+            HAMBAKTECH_ROOT . '/storage/results',
+            HAMBAKTECH_ROOT . '/storage/uploads',
+            HAMBAKTECH_ROOT . '/storage/enrolment_samples',
+            HAMBAKTECH_ROOT . '/storage/printing',
+            HAMBAKTECH_ROOT . '/storage/receipts',
+        ])),
     ],
     'security' => [
         'jwt_secret' => getenv('JWT_SECRET') ?: '',

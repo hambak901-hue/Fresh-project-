@@ -1538,6 +1538,13 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
               </div>
             )}
 
+            {String(detailReq.status || '').toLowerCase() === 'completed' && !detailReq.has_result_document && (
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300">
+                {detailReq.result_availability_message ||
+                  'This service request is marked Completed. No downloadable PDF document is currently attached for this order.'}
+              </div>
+            )}
+
             {/* Submitted Parameters & Checklist */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {Object.entries(detailReq.submitted_fields || {})
