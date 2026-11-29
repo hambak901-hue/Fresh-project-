@@ -503,4 +503,15 @@ class AccountingController
             Response::error($e->getMessage(), 422);
         }
     }
+
+    public function reconciliationDiagnostics(Request $request): void
+    {
+        $this->authorizeAny($request, ['accounting', 'reports']);
+        try {
+            $data = $this->service->diagnoseHistoricalAccountingReconciliation();
+            Response::success($data);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
 }

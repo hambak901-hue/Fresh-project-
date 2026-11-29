@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace HambakTech\Controllers;
 
+use RuntimeException;
 use Throwable;
 use HambakTech\Core\Database;
 use HambakTech\Core\Request;
@@ -384,6 +385,32 @@ class CustomerController
     public function submitKycFull(Request $request): void
     {
         $user = Auth::requireVerifiedEmail($request);
+        $rawIdempKey = trim((string)($request->header('x-idempotency-key') ?? $request->input('idempotency_key') ?? $request->input('idempotencyKey') ?? ''));
+        $idempKeyNorm = $rawIdempKey !== '' ? mb_substr($rawIdempKey, 0, 120) : null;
+        if ($idempKeyNorm !== null) {
+            $existingSub = $this->db->fetchOne(
+                'SELECT * FROM kyc_submissions WHERE user_id = :uid AND idempotency_key = :ikey LIMIT 1',
+                ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
+            );
+            if ($existingSub) {
+                if (!empty($existingSub['automated_verification_result']) && is_string($existingSub['automated_verification_result'])) {
+                    $dec = json_decode($existingSub['automated_verification_result'], true);
+                    if (is_array($dec)) {
+                        unset($dec['provider'], $dec['provider_id'], $dec['provider_cost'], $dec['raw_error']);
+                    }
+                    $existingSub['automated_verification_result'] = $dec;
+                }
+                Response::success([
+                    'idempotent_replay' => true,
+                    'submission_id' => $existingSub['id'],
+                    'submission' => $existingSub,
+                    'instant_verified' => ($existingSub['status'] ?? '') === 'verified',
+                    'verification_reference' => $existingSub['verification_reference'] ?? null,
+                ], 'KYC submission already received.');
+                return;
+            }
+        }
+
         $targetLevel = max(2, min(3, (int)$request->input('target_level', 2)));
         $fullLegalName = trim((string)$request->input('full_legal_name', $user['full_name'] ?? ''));
         $dob = trim((string)$request->input('date_of_birth', ''));
@@ -491,251 +518,411 @@ class CustomerController
         $verifRef = null;
         $autoResult = null;
         $feeCharged = 0.0;
-        $feeRef = 'KYC_FEE_' . strtoupper(bin2hex(random_bytes(5)));
+        $needsAutoPaidLookup = ($autoVerify && ($nin !== '' || $bvn !== '') && $targetLevel < 3);
+        $feeRef = $needsAutoPaidLookup
+            ? ($idempKeyNorm !== null
+                ? 'KYC_FEE_' . strtoupper(substr(hash('sha256', (string)$user['id'] . '|kyc|' . $idempKeyNorm), 0, 12))
+                : 'KYC_FEE_' . strtoupper(bin2hex(random_bytes(5))))
+            : null;
+        $txIdempKey = ($needsAutoPaidLookup && $idempKeyNorm !== null)
+            ? 'kyc:' . hash('sha256', (string)$user['id'] . '|' . $idempKeyNorm)
+            : null;
 
-        // Instant self-approval is strictly forbidden for Level 3 (requires manual selfie/POA audit)
-        // and for Level 2 requires wallet verification fee payment + strict identity matching.
-        if ($autoVerify && ($nin || $bvn)) {
-            if ($targetLevel >= 3) {
-                $autoResult = [
-                    'verified' => false,
-                    'status' => 'pending_manual_review',
-                    'reason' => 'Level 3 Enhanced KYC requires manual compliance inspection of selfie and proof of address.',
-                ];
-            } else {
-                // Determine configured verification fee (never free bypass)
-                $feeKey = $nin !== '' ? 'nin_v1' : 'bvn_v1';
-                $feeRow = $this->db->fetchOne(
-                    'SELECT selling_price FROM service_catalogue WHERE service_key = :sk AND is_active = 1 LIMIT 1',
-                    ['sk' => $feeKey]
-                );
-                $kycFee = ($feeRow && (float)$feeRow['selling_price'] > 0)
-                    ? (float)$feeRow['selling_price']
-                    : ($nin !== '' ? 200.00 : 250.00);
+        if ($autoVerify && ($nin !== '' || $bvn !== '') && $targetLevel >= 3) {
+            $autoResult = [
+                'verified' => false,
+                'status' => 'pending_manual_review',
+                'reason' => 'Level 3 Enhanced KYC requires manual compliance inspection of selfie and proof of address.',
+            ];
+        }
 
-                $walletService = new \HambakTech\Services\WalletService();
-                try {
-                    $walletService->debit(
-                        (string)$user['id'],
-                        $kycFee,
-                        'verification',
-                        $feeRef,
-                        'Automated KYC Identity Verification Fee (' . ($nin !== '' ? 'NIN' : 'BVN') . ')',
-                        'internal',
-                        ['kyc_id' => $kycId, 'target_level' => $targetLevel]
-                    );
-                    $feeCharged = $kycFee;
-                } catch (Throwable $walletErr) {
-                    if (Security::isCustomerWalletInsufficient($walletErr)) {
-                        Response::error(Security::ERR_CUSTOMER_WALLET, 400);
-                        return;
-                    }
-                    Security::logPrivateError('KycWalletDebit', $walletErr, ['user_id' => $user['id'], 'kyc_id' => $kycId]);
-                    Response::error(Security::ERR_PROVIDER_UNAVAILABLE, 500);
-                    return;
-                }
-
-                try {
-                    $veripine = new VeripineAdapter();
-                    $twoSure = new TwoSureVerifyAdapter();
-                    $actRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "active_verification_provider"');
-                    $primary = strtolower(trim((string)($actRow['setting_value'] ?? '2sureverify')));
-                    $order = ($primary === 'veripine') ? ['veripine', '2sureverify'] : ['2sureverify', 'veripine'];
-
-                    $res = null;
-                    foreach ($order as $prov) {
-                        if ($prov === 'veripine' && $veripine->hasCredentials()) {
-                            $endpoint = $nin ? '/nin-verification' : '/bvn-verification';
-                            $payload = $nin ? ['nin' => $nin] : ['bvn' => $bvn];
-                            $attempt = $veripine->verify($endpoint, $payload);
-                        } elseif ($prov === '2sureverify' && $twoSure->hasCredentials()) {
-                            $endpoint = $nin ? 'api/v1/nin_v1.php' : 'api/v1/bvn_v1.php';
-                            $payload = $nin ? ['nin' => $nin, 'slip_type' => 'ninStandard'] : ['bvn' => $bvn, 'slip_type' => 'bvnBasic'];
-                            $attempt = $twoSure->verify($endpoint, $payload);
-                        } else {
-                            continue;
-                        }
-                        if (!empty($attempt['success']) && empty($attempt['is_simulated'])) {
-                            $res = $attempt;
-                            break;
-                        }
-                        $res = $res ?? $attempt;
-                    }
-
-                    if (is_array($res) && !empty($res['success']) && empty($res['is_simulated'])) {
-                        $verifRef = $res['reference'] ?? $feeRef;
-                        $rawData = is_array($res['data'] ?? null) ? $res['data'] : $res;
-
-                        $registryName = strtolower(trim(implode(' ', array_filter([
-                            (string)($rawData['firstname'] ?? $rawData['first_name'] ?? ''),
-                            (string)($rawData['middlename'] ?? $rawData['middle_name'] ?? ''),
-                            (string)($rawData['surname'] ?? $rawData['last_name'] ?? $rawData['lastname'] ?? ''),
-                        ]))));
-
-                        $matchNameTokens = static function (string $candidate, string $registry): bool {
-                            $cand = strtolower(trim($candidate));
-                            if ($cand === '' || $registry === '') {
-                                return false;
-                            }
-                            $parts = array_values(array_filter(preg_split('/\s+/', $cand) ?: [], static fn($p) => strlen($p) > 1));
-                            if (empty($parts)) {
-                                return false;
-                            }
-                            $hits = 0;
-                            foreach ($parts as $p) {
-                                if (str_contains($registry, $p)) {
-                                    $hits++;
-                                }
-                            }
-                            return $hits >= min(2, count($parts));
-                        };
-
-                        $legalMatched = $matchNameTokens($fullLegalName, $registryName);
-                        $accountMatched = $matchNameTokens((string)($user['full_name'] ?? $fullLegalName), $registryName);
-
-                        $dobMatched = true;
-                        $registryDobRaw = (string)($rawData['birthdate'] ?? $rawData['dob'] ?? $rawData['date_of_birth'] ?? '');
-                        if ($dob !== '' && $registryDobRaw !== '') {
-                            $subTs = strtotime($dob);
-                            $regTs = strtotime($registryDobRaw);
-                            $dobMatched = ($subTs !== false && $regTs !== false && date('Y-m-d', $subTs) === date('Y-m-d', $regTs));
-                        }
-
-                        $identityMatched = $legalMatched && $accountMatched && $dobMatched;
-
-                        $safeSummary = [
-                            'verified' => $identityMatched,
-                            'legal_name_matched' => $legalMatched,
-                            'account_name_matched' => $accountMatched,
-                            'dob_matched' => $dobMatched,
-                            'fee_paid' => $feeCharged,
-                            'fee_reference' => $feeRef,
-                            'reference' => $verifRef,
-                            'timestamp' => date('c'),
-                        ];
-                        $autoResult = $safeSummary;
-
-                        if ($identityMatched) {
-                            $status = 'verified';
-                            $instantVerified = true;
-                        } else {
-                            $status = 'pending';
-                            $instantVerified = false;
-                            $autoResult['reason'] = 'Identity details returned by registry do not match your account profile / submitted legal details. Escalated for manual compliance review.';
-                        }
-                    } else {
-                        // Provider lookup failed/unavailable — refund KYC fee immediately and route to manual review
-                        if ($feeCharged > 0) {
-                            $refundCheck = $walletService->attemptConfirmedRefund(
-                                (string)$user['id'],
-                                $feeCharged,
-                                'manual_adjustment',
-                                'REFUND_' . $feeRef,
-                                'Refund for unavailable automated KYC lookup'
-                            );
-                            if (!empty($refundCheck['confirmed'])) {
-                                $feeCharged = 0.0;
-                            }
-                        }
-                        $autoResult = ['error' => 'Automated verification unavailable; routed to manual review'];
-                    }
-                } catch (Throwable $e) {
-                    Security::logPrivateError('KycAutoVerify', $e, ['user_id' => $user['id'], 'kyc_id' => $kycId]);
-                    if ($feeCharged > 0) {
-                        $refundCheck = $walletService->attemptConfirmedRefund(
-                            (string)$user['id'],
-                            $feeCharged,
-                            'manual_adjustment',
-                            'REFUND_' . $feeRef,
-                            'Refund for failed automated KYC lookup'
-                        );
-                        if (!empty($refundCheck['confirmed'])) {
-                            $feeCharged = 0.0;
-                        }
-                    }
-                    $autoResult = ['error' => 'Automated verification unavailable; routed to manual review.'];
-                }
-            }
+        $kycFee = 0.0;
+        if ($needsAutoPaidLookup) {
+            $feeKey = $nin !== '' ? 'nin_v1' : 'bvn_v1';
+            $feeRow = $this->db->fetchOne(
+                'SELECT selling_price FROM service_catalogue WHERE service_key = :sk AND is_active = 1 LIMIT 1',
+                ['sk' => $feeKey]
+            );
+            $kycFee = ($feeRow && (float)$feeRow['selling_price'] > 0)
+                ? (float)$feeRow['selling_price']
+                : ($nin !== '' ? 200.00 : 250.00);
         }
 
         $historyEntry = [[
             'action' => 'submitted',
-            'status' => $status,
+            'status' => 'pending',
             'by' => $user['full_name'] ?? $user['email'],
-            'notes' => $instantVerified
-                ? 'Submitted, paid, and identity-matched via live verification gateway.'
-                : 'Submitted for compliance review.',
+            'notes' => 'Submitted for compliance review.',
             'timestamp' => date('c'),
         ]];
 
+        $walletService = new \HambakTech\Services\WalletService();
+
+        // Atomically reserve KYC submission record + debit wallet fee (if applicable) BEFORE any external provider call
         try {
-            $this->db->execute(
-                'INSERT INTO kyc_submissions
-                 (id, user_id, target_level, verification_method, verification_reference, full_legal_name, date_of_birth,
-                  phone_number, email, residential_address, state, lga, nin, bvn, id_type, id_number, doc_url,
-                  id_document_url, selfie_url, proof_of_address_url, consent_obtained, consent_timestamp,
-                  automated_verification_result, status, review_history, submitted_at, created_at)
-                 VALUES
-                 (:id, :uid, :lvl, :meth, :vref, :fname, :dob,
-                  :phone, :email, :addr, :state, :lga, :nin, :bvn, :itype, :inum, :doc,
-                  :idoc, :selfie, :poa, :cons, NOW(),
-                  :autores, :st, :hist, NOW(), NOW())',
-                [
-                    'id' => $kycId,
-                    'uid' => $user['id'],
-                    'lvl' => $targetLevel,
-                    'meth' => strtolower($idType),
-                    'vref' => $verifRef,
-                    'fname' => $fullLegalName,
-                    'dob' => $dob ?: null,
-                    'phone' => $phone,
-                    'email' => $email,
-                    'addr' => $resAddress,
-                    'state' => $state,
-                    'lga' => $lga,
-                    'nin' => $nin ?: null,
-                    'bvn' => $bvn ?: null,
-                    'itype' => $idType,
-                    'inum' => $idNumber,
-                    'doc' => $idDocUrl,
-                    'idoc' => $idDocUrl,
-                    'selfie' => $selfieUrl ?: null,
-                    'poa' => $poaUrl ?: null,
-                    'cons' => $consent ? 1 : 0,
-                    'autores' => $autoResult ? json_encode($autoResult) : null,
-                    'st' => $status,
-                    'hist' => json_encode($historyEntry),
-                ]
+            $txResult = $this->db->withTransaction(function (Database $db) use (
+                $user,
+                $idempKeyNorm,
+                $needsAutoPaidLookup,
+                $walletService,
+                $kycFee,
+                $feeRef,
+                $txIdempKey,
+                $kycId,
+                $targetLevel,
+                $nin,
+                $bvn,
+                $idType,
+                $idNumber,
+                $fullLegalName,
+                $dob,
+                $phone,
+                $email,
+                $resAddress,
+                $state,
+                $lga,
+                $idDocUrl,
+                $selfieUrl,
+                $poaUrl,
+                $consent,
+                $autoResult,
+                $historyEntry,
+                $kycDocIds
+            ) {
+                if ($idempKeyNorm !== null) {
+                    $lockedExisting = $db->fetchOne(
+                        'SELECT * FROM kyc_submissions WHERE user_id = :uid AND idempotency_key = :ikey LIMIT 1 FOR UPDATE',
+                        ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
+                    );
+                    if ($lockedExisting) {
+                        return ['existing_submission' => $lockedExisting];
+                    }
+                }
+
+                $debited = 0.0;
+                if ($needsAutoPaidLookup) {
+                    $walletService->debit(
+                        (string)$user['id'],
+                        $kycFee,
+                        'verification',
+                        (string)$feeRef,
+                        'Automated KYC Identity Verification Fee (' . ($nin !== '' ? 'NIN' : 'BVN') . ')',
+                        'internal',
+                        ['kyc_id' => $kycId, 'target_level' => $targetLevel],
+                        $txIdempKey
+                    );
+                    $debited = $kycFee;
+                }
+
+                try {
+                    $db->execute(
+                        'INSERT INTO kyc_submissions
+                         (id, user_id, target_level, verification_method, verification_reference, idempotency_key, payment_reference, full_legal_name, date_of_birth,
+                          phone_number, email, residential_address, state, lga, nin, bvn, id_type, id_number, doc_url,
+                          id_document_url, selfie_url, proof_of_address_url, consent_obtained, consent_timestamp,
+                          automated_verification_result, status, review_history, submitted_at, created_at)
+                         VALUES
+                         (:id, :uid, :lvl, :meth, :vref, :ikey, :pref, :fname, :dob,
+                          :phone, :email, :addr, :state, :lga, :nin, :bvn, :itype, :inum, :doc,
+                          :idoc, :selfie, :poa, :cons, NOW(),
+                          :autores, "pending", :hist, NOW(), NOW())',
+                        [
+                            'id' => $kycId,
+                            'uid' => $user['id'],
+                            'lvl' => $targetLevel,
+                            'meth' => strtolower($idType),
+                            'vref' => null,
+                            'ikey' => $idempKeyNorm,
+                            'pref' => $feeRef,
+                            'fname' => $fullLegalName,
+                            'dob' => $dob ?: null,
+                            'phone' => $phone,
+                            'email' => $email,
+                            'addr' => $resAddress,
+                            'state' => $state,
+                            'lga' => $lga,
+                            'nin' => $nin ?: null,
+                            'bvn' => $bvn ?: null,
+                            'itype' => $idType,
+                            'inum' => $idNumber,
+                            'doc' => $idDocUrl,
+                            'idoc' => $idDocUrl,
+                            'selfie' => $selfieUrl ?: null,
+                            'poa' => $poaUrl ?: null,
+                            'cons' => $consent ? 1 : 0,
+                            'autores' => $autoResult ? json_encode($autoResult) : null,
+                            'hist' => json_encode($historyEntry),
+                        ]
+                    );
+                } catch (Throwable $insEx) {
+                    $isDup = ($insEx instanceof \PDOException && ((string)$insEx->getCode() === '23000' || (int)($insEx->errorInfo[1] ?? 0) === 1062))
+                        || str_contains(strtolower($insEx->getMessage()), 'duplicate entry');
+                    if ($isDup) {
+                        throw $insEx;
+                    }
+                    $db->execute(
+                        'INSERT INTO kyc_submissions (id, user_id, id_type, id_number, doc_url, status, created_at)
+                         VALUES (:id, :uid, :type, :num, :doc, "pending", NOW())',
+                        [
+                            'id' => $kycId,
+                            'uid' => $user['id'],
+                            'type' => $idType,
+                            'num' => $idNumber,
+                            'doc' => $idDocUrl,
+                        ]
+                    );
+                }
+
+                if (!empty($kycDocIds)) {
+                    ResultDocumentService::linkUploadedDocuments(
+                        $db,
+                        (string)$user['id'],
+                        $kycDocIds,
+                        'kyc_submission',
+                        $kycId,
+                        true
+                    );
+                }
+
+                return ['fee_charged' => $debited];
+            });
+        } catch (RuntimeException $e) {
+            if ((int)$e->getCode() === 409) {
+                Response::error($e->getMessage(), 409);
+                return;
+            }
+            if (Security::isCustomerWalletInsufficient($e)) {
+                Response::error(Security::ERR_CUSTOMER_WALLET, 400);
+                return;
+            }
+            if (str_contains($e->getMessage(), 'already linked')) {
+                Response::error($e->getMessage(), 409);
+                return;
+            }
+            Security::logPrivateError('KycWalletDebit', $e, ['user_id' => $user['id'], 'kyc_id' => $kycId]);
+            Response::error(Security::ERR_PROVIDER_UNAVAILABLE, 500);
+            return;
+        } catch (Throwable $e) {
+            $isDupRace = $idempKeyNorm !== null && (
+                ($e instanceof \PDOException && ((string)$e->getCode() === '23000' || (int)($e->errorInfo[1] ?? 0) === 1062))
+                || str_contains(strtolower($e->getMessage()), 'duplicate entry')
             );
-        } catch (Throwable) {
-            $this->db->execute(
-                'INSERT INTO kyc_submissions (id, user_id, id_type, id_number, doc_url, status, created_at)
-                 VALUES (:id, :uid, :type, :num, :doc, :st, NOW())',
-                [
-                    'id' => $kycId,
-                    'uid' => $user['id'],
-                    'type' => $idType,
-                    'num' => $idNumber,
-                    'doc' => $idDocUrl,
-                    'st' => $status,
-                ]
-            );
+            if ($isDupRace) {
+                $existingSub = $this->db->fetchOne(
+                    'SELECT * FROM kyc_submissions WHERE user_id = :uid AND idempotency_key = :ikey LIMIT 1',
+                    ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
+                );
+                if ($existingSub) {
+                    if (!empty($existingSub['automated_verification_result']) && is_string($existingSub['automated_verification_result'])) {
+                        $dec = json_decode($existingSub['automated_verification_result'], true);
+                        if (is_array($dec)) {
+                            unset($dec['provider'], $dec['provider_id'], $dec['provider_cost'], $dec['raw_error']);
+                        }
+                        $existingSub['automated_verification_result'] = $dec;
+                    }
+                    Response::success([
+                        'idempotent_replay' => true,
+                        'submission_id' => $existingSub['id'],
+                        'submission' => $existingSub,
+                        'instant_verified' => ($existingSub['status'] ?? '') === 'verified',
+                        'verification_reference' => $existingSub['verification_reference'] ?? null,
+                    ], 'KYC submission already received.');
+                    return;
+                }
+            }
+            if (Security::isCustomerWalletInsufficient($e)) {
+                Response::error(Security::ERR_CUSTOMER_WALLET, 400);
+                return;
+            }
+            Security::logPrivateError('KycWalletDebit', $e, ['user_id' => $user['id'], 'kyc_id' => $kycId]);
+            Response::error(Security::ERR_PROVIDER_UNAVAILABLE, 500);
+            return;
         }
 
+        if (!empty($txResult['existing_submission'])) {
+            $existingSub = $txResult['existing_submission'];
+            if (!empty($existingSub['automated_verification_result']) && is_string($existingSub['automated_verification_result'])) {
+                $dec = json_decode($existingSub['automated_verification_result'], true);
+                if (is_array($dec)) {
+                    unset($dec['provider'], $dec['provider_id'], $dec['provider_cost'], $dec['raw_error']);
+                }
+                $existingSub['automated_verification_result'] = $dec;
+            }
+            Response::success([
+                'idempotent_replay' => true,
+                'submission_id' => $existingSub['id'],
+                'submission' => $existingSub,
+                'instant_verified' => ($existingSub['status'] ?? '') === 'verified',
+                'verification_reference' => $existingSub['verification_reference'] ?? null,
+            ], 'KYC submission already received.');
+            return;
+        }
+
+        $feeCharged = (float)($txResult['fee_charged'] ?? 0.0);
+
         if (!empty($kycDocIds)) {
-            ResultDocumentService::linkUploadedDocuments(
-                $this->db,
-                (string)$user['id'],
-                $kycDocIds,
-                'kyc_submission',
-                $kycId,
-                true
-            );
             ResultDocumentService::recordDocumentAudit($this->db, $user, 'KYC_DOCUMENTS_LINKED', [
                 'kyc_id' => $kycId,
                 'target_level' => $targetLevel,
                 'document_ids' => $kycDocIds,
             ], $request->getIp());
+        }
+
+        // External provider auto-verification executes strictly outside DB transaction
+        if ($needsAutoPaidLookup) {
+            try {
+                $veripine = new VeripineAdapter();
+                $twoSure = new TwoSureVerifyAdapter();
+                $actRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "active_verification_provider"');
+                $primary = strtolower(trim((string)($actRow['setting_value'] ?? '2sureverify')));
+                $order = ($primary === 'veripine') ? ['veripine', '2sureverify'] : ['2sureverify', 'veripine'];
+
+                $res = null;
+                foreach ($order as $prov) {
+                    if ($prov === 'veripine' && $veripine->hasCredentials()) {
+                        $endpoint = $nin ? '/nin-verification' : '/bvn-verification';
+                        $payload = $nin ? ['nin' => $nin] : ['bvn' => $bvn];
+                        $attempt = $veripine->verify($endpoint, $payload);
+                    } elseif ($prov === '2sureverify' && $twoSure->hasCredentials()) {
+                        $endpoint = $nin ? 'api/v1/nin_v1.php' : 'api/v1/bvn_v1.php';
+                        $payload = $nin ? ['nin' => $nin, 'slip_type' => 'ninStandard'] : ['bvn' => $bvn, 'slip_type' => 'bvnBasic'];
+                        $attempt = $twoSure->verify($endpoint, $payload);
+                    } else {
+                        continue;
+                    }
+                    if (!empty($attempt['success']) && empty($attempt['is_simulated'])) {
+                        $res = $attempt;
+                        break;
+                    }
+                    $res = $res ?? $attempt;
+                }
+
+                if (is_array($res) && !empty($res['success']) && empty($res['is_simulated'])) {
+                    $verifRef = $res['reference'] ?? $feeRef;
+                    $rawData = is_array($res['data'] ?? null) ? $res['data'] : $res;
+
+                    $registryName = strtolower(trim(implode(' ', array_filter([
+                        (string)($rawData['firstname'] ?? $rawData['first_name'] ?? ''),
+                        (string)($rawData['middlename'] ?? $rawData['middle_name'] ?? ''),
+                        (string)($rawData['surname'] ?? $rawData['last_name'] ?? $rawData['lastname'] ?? ''),
+                    ]))));
+
+                    $matchNameTokens = static function (string $candidate, string $registry): bool {
+                        $cand = strtolower(trim($candidate));
+                        if ($cand === '' || $registry === '') {
+                            return false;
+                        }
+                        $parts = array_values(array_filter(preg_split('/\s+/', $cand) ?: [], static fn($p) => strlen($p) > 1));
+                        if (empty($parts)) {
+                            return false;
+                        }
+                        $hits = 0;
+                        foreach ($parts as $p) {
+                            if (str_contains($registry, $p)) {
+                                $hits++;
+                            }
+                        }
+                        return $hits >= min(2, count($parts));
+                    };
+
+                    $legalMatched = $matchNameTokens($fullLegalName, $registryName);
+                    $accountMatched = $matchNameTokens((string)($user['full_name'] ?? $fullLegalName), $registryName);
+
+                    $dobMatched = true;
+                    $registryDobRaw = (string)($rawData['birthdate'] ?? $rawData['dob'] ?? $rawData['date_of_birth'] ?? '');
+                    if ($dob !== '' && $registryDobRaw !== '') {
+                        $subTs = strtotime($dob);
+                        $regTs = strtotime($registryDobRaw);
+                        $dobMatched = ($subTs !== false && $regTs !== false && date('Y-m-d', $subTs) === date('Y-m-d', $regTs));
+                    }
+
+                    $identityMatched = $legalMatched && $accountMatched && $dobMatched;
+
+                    $safeSummary = [
+                        'verified' => $identityMatched,
+                        'legal_name_matched' => $legalMatched,
+                        'account_name_matched' => $accountMatched,
+                        'dob_matched' => $dobMatched,
+                        'fee_paid' => $feeCharged,
+                        'fee_reference' => $feeRef,
+                        'reference' => $verifRef,
+                        'timestamp' => date('c'),
+                    ];
+                    $autoResult = $safeSummary;
+
+                    if ($identityMatched) {
+                        $status = 'verified';
+                        $instantVerified = true;
+                        $historyEntry[0]['status'] = 'verified';
+                        $historyEntry[0]['notes'] = 'Submitted, paid, and identity-matched via live verification gateway.';
+                    } else {
+                        $status = 'pending';
+                        $instantVerified = false;
+                        $autoResult['reason'] = 'Identity details returned by registry do not match your account profile / submitted legal details. Escalated for manual compliance review.';
+                    }
+                } else {
+                    // Provider lookup failed/unavailable — refund KYC fee immediately and route to manual review
+                    if ($feeCharged > 0 && $feeRef !== null) {
+                        $refundCheck = $walletService->attemptConfirmedRefund(
+                            (string)$user['id'],
+                            $feeCharged,
+                            'manual_adjustment',
+                            'REFUND_' . $feeRef,
+                            'Refund for unavailable automated KYC lookup',
+                            ['submission_id' => $kycId, 'original_reference' => $feeRef],
+                            ['original_reference' => $feeRef, 'idempotency_key' => 'refund:' . $feeRef]
+                        );
+                        if (!empty($refundCheck['confirmed'])) {
+                            $feeCharged = 0.0;
+                        }
+                    }
+                    $autoResult = ['error' => 'Automated verification unavailable; routed to manual review'];
+                }
+            } catch (Throwable $e) {
+                Security::logPrivateError('KycAutoVerify', $e, ['user_id' => $user['id'], 'kyc_id' => $kycId]);
+                if ($feeCharged > 0 && $feeRef !== null) {
+                    $refundCheck = $walletService->attemptConfirmedRefund(
+                        (string)$user['id'],
+                        $feeCharged,
+                        'manual_adjustment',
+                        'REFUND_' . $feeRef,
+                        'Refund for failed automated KYC lookup',
+                        ['submission_id' => $kycId, 'original_reference' => $feeRef],
+                        ['original_reference' => $feeRef, 'idempotency_key' => 'refund:' . $feeRef]
+                    );
+                    if (!empty($refundCheck['confirmed'])) {
+                        $feeCharged = 0.0;
+                    }
+                }
+                $autoResult = ['error' => 'Automated verification unavailable; routed to manual review.'];
+            }
+
+            try {
+                $this->db->execute(
+                    'UPDATE kyc_submissions
+                     SET verification_reference = :vref,
+                         automated_verification_result = :autores,
+                         status = :st,
+                         review_history = :hist,
+                         updated_at = NOW()
+                     WHERE id = :id',
+                    [
+                        'vref' => $verifRef,
+                        'autores' => $autoResult ? json_encode($autoResult) : null,
+                        'st' => $status,
+                        'hist' => json_encode($historyEntry),
+                        'id' => $kycId,
+                    ]
+                );
+            } catch (Throwable) {
+                try {
+                    $this->db->execute(
+                        'UPDATE kyc_submissions SET status = :st WHERE id = :id',
+                        ['st' => $status, 'id' => $kycId]
+                    );
+                } catch (Throwable) {
+                }
+            }
         }
 
         // Update user KYC status/tier ONLY on genuine verified match — NEVER downgrade an already-verified customer

@@ -27,6 +27,9 @@ use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\ReferralEngineService;
 use HambakTech\Services\ResultDocumentService;
 use HambakTech\Services\FulfilmentRouterService;
+use HambakTech\Services\StatusNormalizationService;
+use HambakTech\Services\ProviderCostExtractor;
+use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 
 class AdditionalServicesController
@@ -393,14 +396,18 @@ class AdditionalServicesController
             $item['completion_approved_by'] = $row['completion_approved_by'] ?? null;
             $item['completion_approved_at'] = $row['completion_approved_at'] ?? null;
             $item['cancelled_by'] = $row['cancelled_by'] ?? null;
-            $item['provider_response'] = $this->decodeJsonColumn($row['provider_response'] ?? null, []);
+            $decodedProvResp = $this->decodeJsonColumn($row['provider_response'] ?? null, []);
+            $item['provider_response'] = !empty($decodedProvResp)
+                ? ProviderResponseSanitizer::sanitizePayload($decodedProvResp)
+                : [];
+            $item['cost_breakdown'] = ProviderCostExtractor::buildOrderCostBreakdown($row, 'additional_services');
         } else {
             if (!empty($item['provider_remarks'])) {
                 $item['provider_remarks'] = $this->sanitizeCustomerError((string)$item['provider_remarks']);
             }
         }
 
-        return $item;
+        return StatusNormalizationService::attachStatusFields($item, 'additional_services', $row, $isAdmin);
     }
 
     private function appendStatusHistory(
@@ -524,48 +531,40 @@ class AdditionalServicesController
             $refundRef = 'REFUND_' . $req['payment_reference'];
             $amount = (float)$req['customer_price'];
 
-            $existingTx = $db->fetchOne('SELECT id, balance_after FROM transactions WHERE reference = :ref LIMIT 1', ['ref' => $refundRef]);
-            $balanceAfter = null;
-            $refundConfirmed = false;
+            $refundRes = $this->walletService->attemptConfirmedRefund(
+                (string)$req['user_id'],
+                $amount,
+                'additional_service_refund',
+                $refundRef,
+                "Refund for {$req['service_name']} ({$req['request_number']})",
+                [
+                    'modification_request_id' => $req['id'],
+                    'request_number' => $req['request_number'],
+                    'payment_reference' => $req['payment_reference'],
+                    'actor_id' => $actorId,
+                ],
+                [
+                    'original_reference' => (string)$req['payment_reference'],
+                    'idempotency_key' => 'refund:' . mb_substr((string)$req['payment_reference'], 0, 90),
+                ]
+            );
 
-            if ($existingTx) {
-                $balanceAfter = (float)$existingTx['balance_after'];
-                $refundConfirmed = true;
-            } elseif ($amount > 0) {
-                try {
-                    $creditRes = $this->walletService->credit(
-                        (string)$req['user_id'],
-                        $amount,
-                        'additional_service_refund',
-                        $refundRef,
-                        "Refund for {$req['service_name']} ({$req['request_number']})",
-                        'internal',
-                        [
-                            'modification_request_id' => $req['id'],
-                            'request_number' => $req['request_number'],
-                            'payment_reference' => $req['payment_reference'],
-                            'actor_id' => $actorId,
-                        ]
-                    );
-                    $verifiedTx = $db->fetchOne(
-                        'SELECT id, balance_after FROM transactions WHERE reference = :ref AND user_id = :uid AND type = "credit" AND status = "successful" LIMIT 1',
-                        ['ref' => $refundRef, 'uid' => (string)$req['user_id']]
-                    );
-                    if ($verifiedTx) {
-                        $balanceAfter = (float)$verifiedTx['balance_after'];
-                        $refundConfirmed = true;
-                    } elseif (isset($creditRes['balance_after'])) {
-                        $balanceAfter = (float)$creditRes['balance_after'];
-                        $refundConfirmed = true;
-                    }
-                } catch (Throwable $refundEx) {
-                    Security::logPrivateError('AdditionalServiceRefund', $refundEx, [
-                        'request_id' => $req['id'],
-                        'refund_reference' => $refundRef,
-                        'user_id' => $req['user_id'],
-                    ]);
-                    $refundConfirmed = false;
-                }
+            if (!empty($refundRes['blocked'])) {
+                $wallet = $db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $req['user_id']]);
+                return [
+                    'refunded' => false,
+                    'blocked' => true,
+                    'already_reversed' => !empty($refundRes['already_reversed']),
+                    'already_refunded' => !empty($refundRes['already_refunded']),
+                    'refund_reference' => $refundRes['refund_reference'] ?? null,
+                    'balance_after' => $wallet ? (float)$wallet['balance'] : null,
+                ];
+            }
+
+            $refundConfirmed = !empty($refundRes['confirmed']);
+            $balanceAfter = $refundRes['balance_after'] ?? null;
+            if ($refundConfirmed && !empty($refundRes['refund_reference'])) {
+                $refundRef = (string)$refundRes['refund_reference'];
             }
 
             $finalStatus = $refundConfirmed
@@ -833,11 +832,12 @@ class AdditionalServicesController
             Response::error('You must accept the legal authorization and declaration checkbox before submitting.', 422);
         }
 
-        $idempotencyKey = trim((string)($body['idempotency_key'] ?? ''));
-        if ($idempotencyKey !== '') {
+        $rawIdempotencyKey = trim((string)($request->header('x-idempotency-key') ?? $body['idempotency_key'] ?? $body['idempotencyKey'] ?? ''));
+        $idempKeyNorm = $rawIdempotencyKey !== '' ? mb_substr($rawIdempotencyKey, 0, 120) : null;
+        if ($idempKeyNorm !== null) {
             $existingIdemp = $this->db->fetchOne(
-                'SELECT * FROM modification_requests WHERE user_id = :uid AND identity_type = "ADDITIONAL" AND idempotency_key = :ikey LIMIT 1',
-                ['uid' => $user['id'], 'ikey' => substr($idempotencyKey, 0, 120)]
+                'SELECT * FROM modification_requests WHERE user_id = :uid AND idempotency_key = :ikey LIMIT 1',
+                ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
             );
             if ($existingIdemp) {
                 $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
@@ -846,6 +846,7 @@ class AdditionalServicesController
                     'request' => $this->formatRequestRow($existingIdemp, $isAdmin),
                     'balance_after' => $wallet ? (float)$wallet['balance'] : null,
                 ], 'Service request already submitted.');
+                return;
             }
         }
 
@@ -1080,7 +1081,12 @@ class AdditionalServicesController
 
         $requestId = Security::generateUuid();
         $requestNumber = 'ADD-' . strtoupper(substr(preg_replace('/[^A-Za-z]/', '', $serviceKey), 0, 4)) . '-' . date('ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
-        $paymentRef = 'ADDPAY_' . date('YmdHis') . '_' . strtoupper(bin2hex(random_bytes(4)));
+        $paymentRef = $idempKeyNorm !== null
+            ? 'ADDPAY_' . strtoupper(substr(hash('sha256', (string)$user['id'] . '|add|' . $idempKeyNorm), 0, 12))
+            : 'ADDPAY_' . date('YmdHis') . '_' . strtoupper(bin2hex(random_bytes(4)));
+        $txIdempKey = $idempKeyNorm !== null
+            ? 'add:' . hash('sha256', (string)$user['id'] . '|' . $idempKeyNorm)
+            : null;
         $etaText = (string)(!empty($serviceRow['estimated_turnaround']) ? $serviceRow['estimated_turnaround'] : '24 – 72 Hours');
         $endpoint = (string)($orderMeta['endpoint'] ?: $mappingSpec['endpoint']);
         $providerId = (string)$orderMeta['provider_id'];
@@ -1092,6 +1098,7 @@ class AdditionalServicesController
                 $user,
                 $customerPrice,
                 $paymentRef,
+                $txIdempKey,
                 $serviceRow,
                 $maskedIdentifier,
                 $requestNumber,
@@ -1106,10 +1113,20 @@ class AdditionalServicesController
                 $isRefundable,
                 $providerId,
                 $endpoint,
-                $idempotencyKey,
+                $idempKeyNorm,
                 $etaText,
                 $orderMeta
             ) {
+                if ($idempKeyNorm !== null) {
+                    $lockedExisting = $db->fetchOne(
+                        'SELECT * FROM modification_requests WHERE user_id = :uid AND idempotency_key = :ikey LIMIT 1 FOR UPDATE',
+                        ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
+                    );
+                    if ($lockedExisting) {
+                        return ['existing_record' => $lockedExisting];
+                    }
+                }
+
                 $debitRes = $this->walletService->debit(
                     (string)$user['id'],
                     $customerPrice,
@@ -1123,7 +1140,8 @@ class AdditionalServicesController
                         'service_key' => $serviceKey,
                         'identity_type' => 'ADDITIONAL',
                         'fulfilment_mode' => $orderMeta['fulfilment_mode'],
-                    ]
+                    ],
+                    $txIdempKey
                 );
 
                 try {
@@ -1158,11 +1176,16 @@ class AdditionalServicesController
                             'rsnap' => $orderMeta['routing_snapshot_json'],
                             'sladue' => $orderMeta['sla_due_at'],
                             'pref' => $paymentRef,
-                            'ikey' => $idempotencyKey !== '' ? substr($idempotencyKey, 0, 120) : null,
+                            'ikey' => $idempKeyNorm,
                             'eta' => $etaText,
                         ]
                     );
-                } catch (Throwable) {
+                } catch (Throwable $insEx) {
+                    $isDup = ($insEx instanceof \PDOException && ((string)$insEx->getCode() === '23000' || (int)($insEx->errorInfo[1] ?? 0) === 1062))
+                        || str_contains(strtolower($insEx->getMessage()), 'duplicate entry');
+                    if ($isDup) {
+                        throw $insEx;
+                    }
                     $db->execute(
                         'INSERT INTO modification_requests
                          (id, request_number, user_id, identity_type, service_key, service_name, masked_identifier, submitted_fields, supporting_documents,
@@ -1186,7 +1209,7 @@ class AdditionalServicesController
                             'pid' => $providerId,
                             'ep' => $endpoint,
                             'pref' => $paymentRef,
-                            'ikey' => $idempotencyKey !== '' ? substr($idempotencyKey, 0, 120) : null,
+                            'ikey' => $idempKeyNorm,
                             'eta' => $etaText,
                         ]
                     );
@@ -1199,6 +1222,9 @@ class AdditionalServicesController
                 return $debitRes;
             });
         } catch (\RuntimeException $e) {
+            if ((int)$e->getCode() === 409) {
+                Response::error($e->getMessage(), 409);
+            }
             if (str_contains($e->getMessage(), 'already linked')) {
                 Response::error($e->getMessage(), 409);
             }
@@ -1206,9 +1232,38 @@ class AdditionalServicesController
             $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
             Response::error($errMsg, $status);
         } catch (Throwable $e) {
+            $isDupRace = $idempKeyNorm !== null && (
+                ($e instanceof \PDOException && ((string)$e->getCode() === '23000' || (int)($e->errorInfo[1] ?? 0) === 1062))
+                || str_contains(strtolower($e->getMessage()), 'duplicate entry')
+            );
+            if ($isDupRace) {
+                $existingIdemp = $this->db->fetchOne(
+                    'SELECT * FROM modification_requests WHERE user_id = :uid AND idempotency_key = :ikey LIMIT 1',
+                    ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
+                );
+                if ($existingIdemp) {
+                    $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+                    Response::success([
+                        'idempotent_replay' => true,
+                        'request' => $this->formatRequestRow($existingIdemp, $isAdmin),
+                        'balance_after' => $wallet ? (float)$wallet['balance'] : null,
+                    ], 'Service order already submitted.');
+                    return;
+                }
+            }
             $errMsg = Security::sanitizeWalletDebitError($e);
             $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
             Response::error($errMsg, $status);
+        }
+
+        if (!empty($debitResult['existing_record'])) {
+            $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+            Response::success([
+                'idempotent_replay' => true,
+                'request' => $this->formatRequestRow($debitResult['existing_record'], $isAdmin),
+                'balance_after' => $wallet ? (float)$wallet['balance'] : null,
+            ], 'Service order already submitted.');
+            return;
         }
 
         // Internal Manual Path: Queue directly for HAMBAK MANUAL desk without calling external APIs
@@ -1266,7 +1321,19 @@ class AdditionalServicesController
         }
 
         // Dispatch to 2SureVerify official endpoint
-        $routerService->acquireDispatchLock('modification_requests', $requestId);
+        if (!$routerService->acquireDispatchLock('modification_requests', $requestId)) {
+            $savedRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $requestId]);
+            Response::success([
+                'request' => $savedRow ? $this->formatRequestRow($savedRow, $isAdmin) : null,
+                'pending' => true,
+                'dispatch_locked' => true,
+                'status' => $savedRow['status'] ?? 'pending',
+                'balance_after' => $debitResult['balance_after'] ?? null,
+                'newBalance' => $debitResult['balance_after'] ?? null,
+                'payment_reference' => $paymentRef,
+            ], 'Service request recorded and awaiting upstream dispatch.');
+            return;
+        }
         $adapter = new TwoSureVerifyAdapter();
         $providerRes = $adapter->submitAdditionalService(
             $serviceKey,
@@ -1282,16 +1349,24 @@ class AdditionalServicesController
 
         $provRef = (string)($providerRes['reference'] ?? $paymentRef);
         $provTxId = !empty($providerRes['provider_transaction_id']) ? (string)$providerRes['provider_transaction_id'] : null;
-        $actualCost = !empty($providerRes['provider_cost']) && (float)$providerRes['provider_cost'] > 0
-            ? (float)$providerRes['provider_cost']
-            : $expectedWholesale;
-        $actualProfit = round($customerPrice - $actualCost, 2);
+        $costInfo = ProviderCostExtractor::extract($providerId, $providerRes, $expectedWholesale, $customerPrice, $orderMeta);
+        $actualCost = (float)$costInfo['external_provider_cost'];
+        $actualProfit = (float)$costInfo['hambak_margin'];
         $provMsg = (string)($providerRes['message'] ?? '');
         $provRefunded = $providerRes['provider_refunded'] ?? null;
+        $sanitizedInitResp = ProviderResponseSanitizer::appendEventHistory(
+            null,
+            'initial_submit',
+            $providerRes['raw'] ?? $providerRes,
+            (string)($providerRes['provider_status'] ?? $providerRes['status'] ?? 'pending')
+        );
 
         if (!empty($providerRes['pending']) || !empty($providerRes['success'])) {
-            $mappedSt = (string)($providerRes['status'] ?? 'pending');
-            $newStatus = in_array($mappedSt, ['completed', 'processing', 'pending'], true) ? $mappedSt : 'pending';
+            $normSubmit = StatusNormalizationService::normalizeFromProvider(
+                (string)($providerRes['status'] ?? $providerRes['provider_status'] ?? 'pending'),
+                ['pending' => !empty($providerRes['pending'])]
+            );
+            $newStatus = in_array($normSubmit, ['completed', 'processing', 'pending'], true) ? $normSubmit : 'pending';
             $provStatus = (string)($providerRes['provider_status'] ?? $newStatus);
 
             $this->db->execute(
@@ -1312,7 +1387,7 @@ class AdditionalServicesController
                     'ptx' => $provTxId,
                     'pst' => $provStatus,
                     'prem' => $provMsg,
-                    'pres' => json_encode($providerRes['raw'] ?? $providerRes),
+                    'pres' => $sanitizedInitResp,
                     'pcost' => $actualCost,
                     'profit' => $actualProfit,
                     'st' => $newStatus,
@@ -1415,9 +1490,9 @@ class AdditionalServicesController
         }
 
         // Immediate failure: if provider NEVER accepted/charged ($accepted === false), ALWAYS refund safely.
-        // Only hold non-refundable when upstream explicitly accepted/charged the request and failed upstream without refunding.
+        // When upstream accepted/charged the attempt, enforce strict local is_refundable=1 before auto-refunding customer wallet.
         $wasAccepted = !empty($providerRes['accepted']);
-        $shouldRefund = !$wasAccepted || ($isRefundable === 1) || ($provRefunded === true);
+        $shouldRefund = !$wasAccepted || ($isRefundable === 1);
 
         if ($shouldRefund) {
             $refundRes = $this->issueSingleAtomicRefund(
@@ -1469,7 +1544,7 @@ class AdditionalServicesController
              SET provider_reference = :pr,
                  provider_transaction_id = COALESCE(:ptx, provider_transaction_id),
                  provider_status = "failed",
-                 provider_refunded = 0,
+                 provider_refunded = :pref,
                  provider_remarks = :prem,
                  provider_response = :pres,
                  status = "failed",
@@ -1478,8 +1553,9 @@ class AdditionalServicesController
             [
                 'pr' => $provRef,
                 'ptx' => $provTxId,
+                'pref' => $provRefunded !== null ? ($provRefunded ? 1 : 0) : 0,
                 'prem' => $provMsg ?: 'Failed upstream (Non-refundable service)',
-                'pres' => json_encode($providerRes['raw'] ?? $providerRes),
+                'pres' => $sanitizedInitResp,
                 'id' => $requestId,
             ]
         );
@@ -1633,28 +1709,52 @@ class AdditionalServicesController
         }
 
         $prevStatus = (string)$row['status'];
-        $isTerminal = in_array($prevStatus, ['completed', 'refunded'], true);
+        $isTerminal = StatusNormalizationService::isTerminalStatus($prevStatus);
         $newStatus = $prevStatus;
 
-        if (!$isTerminal) {
-            if (in_array($rawStatus, ['completed', 'complete', 'approved', 'success', 'successful', 'done', 'delivered'], true)) {
+        if (!$isTerminal && $rawStatus !== '') {
+            $normProv = StatusNormalizationService::normalizeFromProvider($rawStatus);
+            if ($normProv === StatusNormalizationService::STATUS_COMPLETED) {
                 $newStatus = 'completed';
-            } elseif (in_array($rawStatus, ['processing', 'in_progress', 'in-progress', 'reviewing'], true)) {
+            } elseif ($normProv === StatusNormalizationService::STATUS_PROCESSING) {
                 $newStatus = 'processing';
-            } elseif (in_array($rawStatus, ['query', 'query_required', 'info_required', 'action_required'], true)) {
+            } elseif ($normProv === StatusNormalizationService::STATUS_QUERY_REQUIRED) {
                 $newStatus = 'query_required';
-            } elseif (in_array($rawStatus, ['pending', 'queued', 'submitted'], true)) {
+            } elseif ($normProv === StatusNormalizationService::STATUS_PENDING) {
                 $newStatus = 'pending';
-            } elseif ($rawStatus === 'refunded' || in_array($rawStatus, ['failed', 'rejected', 'declined', 'cancelled', 'canceled', 'error'], true)) {
-                $newStatus = $rawStatus === 'failed' ? 'failed' : 'rejected';
+            } elseif (in_array($normProv, [
+                StatusNormalizationService::STATUS_REFUNDED,
+                StatusNormalizationService::STATUS_FAILED,
+                StatusNormalizationService::STATUS_REJECTED,
+                StatusNormalizationService::STATUS_CANCELLED,
+            ], true)) {
+                $newStatus = $normProv === StatusNormalizationService::STATUS_FAILED ? 'failed' : 'rejected';
             }
         }
 
+        $pollCostInfo = ProviderCostExtractor::extract(
+            (string)($row['provider_id'] ?? '2sureverify'),
+            $res,
+            (float)($row['provider_cost'] ?? 0),
+            (float)($row['customer_price'] ?? 0)
+        );
+        $updatedProvCost = !empty($pollCostInfo['actual_cost_available'])
+            ? (float)$pollCostInfo['external_provider_cost']
+            : (float)($row['provider_cost'] ?? 0);
+        $updatedProfit = round((float)($row['customer_price'] ?? 0) - $updatedProvCost, 2);
+        $sanitizedPollResp = ProviderResponseSanitizer::appendEventHistory(
+            is_string($row['provider_response'] ?? null) ? $row['provider_response'] : null,
+            'status_poll',
+            $res['raw'] ?? $res,
+            $rawStatus ?: ($row['provider_status'] ?? null)
+        );
+
         $refundInfo = null;
         $rowIsRefundable = !array_key_exists('is_refundable', $row) || (int)$row['is_refundable'] === 1;
+        // Strict local policy: NEVER credit customer wallet automatically when is_refundable = 0
         $shouldRefund = in_array($newStatus, ['failed', 'rejected'], true)
             && empty($row['refund_reference'])
-            && ($rowIsRefundable || $provRefundedVal === 1 || $rawStatus === 'refunded');
+            && $rowIsRefundable;
 
         if (!$isTerminal && $shouldRefund) {
             $refundInfo = $this->issueSingleAtomicRefund(
@@ -1665,8 +1765,8 @@ class AdditionalServicesController
             );
             $newStatus = !empty($refundInfo['refunded']) ? 'refunded' : 'failed';
             $this->db->execute(
-                'UPDATE modification_requests SET provider_transaction_id = COALESCE(NULLIF(:ptx, ""), provider_transaction_id), provider_refunded = COALESCE(:pref, provider_refunded), provider_refunded_amount = CASE WHEN :prefa > 0 THEN :prefa2 ELSE provider_refunded_amount END WHERE id = :id',
-                ['ptx' => $resolvedTxId, 'pref' => $provRefundedVal, 'prefa' => $provRefundedAmt, 'prefa2' => $provRefundedAmt, 'id' => $row['id']]
+                'UPDATE modification_requests SET provider_transaction_id = COALESCE(NULLIF(:ptx, ""), provider_transaction_id), provider_status = COALESCE(NULLIF(:pst, ""), provider_status), provider_response = :pres, provider_refunded = COALESCE(:pref, provider_refunded), provider_refunded_amount = CASE WHEN :prefa > 0 THEN :prefa2 ELSE provider_refunded_amount END WHERE id = :id',
+                ['ptx' => $resolvedTxId, 'pst' => $rawStatus ?: ($row['provider_status'] ?? ''), 'pres' => $sanitizedPollResp, 'pref' => $provRefundedVal, 'prefa' => $provRefundedAmt, 'prefa2' => $provRefundedAmt, 'id' => $row['id']]
             );
         } elseif (!$isTerminal) {
             $this->db->execute(
@@ -1678,9 +1778,11 @@ class AdditionalServicesController
                      provider_refunded_amount = CASE WHEN :prefa > 0 THEN :prefa2 ELSE provider_refunded_amount END,
                      provider_remarks = COALESCE(NULLIF(:prem, ""), provider_remarks),
                      provider_response = :pres,
+                     provider_cost = :pcost,
+                     profit = :profit,
                      completed_at = CASE WHEN :st2 = "completed" AND completed_at IS NULL THEN NOW() ELSE completed_at END,
                      updated_at = NOW()
-                 WHERE id = :id AND status NOT IN ("completed", "refunded")',
+                 WHERE id = :id AND status NOT IN ("completed", "refunded", "cancelled")',
                 [
                     'st' => $newStatus,
                     'pst' => $rawStatus ?: $row['provider_status'],
@@ -1689,13 +1791,15 @@ class AdditionalServicesController
                     'prefa' => $provRefundedAmt,
                     'prefa2' => $provRefundedAmt,
                     'prem' => $remarks,
-                    'pres' => json_encode($res),
+                    'pres' => $sanitizedPollResp,
+                    'pcost' => $updatedProvCost,
+                    'profit' => $updatedProfit,
                     'st2' => $newStatus,
                     'id' => $row['id'],
                 ]
             );
         } elseif ($resolvedTxId !== '' && empty($row['provider_transaction_id'])) {
-            $this->db->execute('UPDATE modification_requests SET provider_transaction_id = :ptx WHERE id = :id', ['ptx' => $resolvedTxId, 'id' => $row['id']]);
+            $this->db->execute('UPDATE modification_requests SET provider_transaction_id = :ptx, provider_response = :pres WHERE id = :id', ['ptx' => $resolvedTxId, 'pres' => $sanitizedPollResp, 'id' => $row['id']]);
         }
 
         if ($newStatus === 'completed' || $prevStatus === 'completed') {
@@ -1966,10 +2070,12 @@ class AdditionalServicesController
     /**
      * Reusable webhook processor called by ModificationController::webhook or directly by /api/additional-services/webhook.
      */
-    public function handleWebhookPayload(array $body, ?array $preloadedRow = null): array
+    public function handleWebhookPayload(array $body, ?array $preloadedRow = null, string $deliveryId = '', string $rawInput = ''): array
     {
         $ref = trim((string)($body['reference'] ?? $body['data']['reference'] ?? $body['request_id'] ?? $body['data']['request_id'] ?? ''));
         $txId = trim((string)($body['transaction_id'] ?? $body['data']['transaction_id'] ?? ''));
+        $eventType = trim((string)($body['event'] ?? $body['event_type'] ?? ''));
+        $statusRawPre = strtolower(trim((string)($body['status'] ?? $body['data']['status'] ?? '')));
 
         $row = $preloadedRow;
         if (!$row) {
@@ -1994,6 +2100,47 @@ class AdditionalServicesController
             return ['matched' => false, 'processed' => false];
         }
 
+        if ($deliveryId !== '') {
+            try {
+                $claimed = (bool)$this->db->withTransaction(function (Database $db) use ($deliveryId, $ref, $txId, $eventType, $statusRawPre, $rawInput, $row) {
+                    $exists = $db->fetchOne(
+                        'SELECT id FROM identity_webhook_deliveries WHERE delivery_id = :did LIMIT 1 FOR UPDATE',
+                        ['did' => $deliveryId]
+                    );
+                    if ($exists) {
+                        return false;
+                    }
+                    $db->execute(
+                        'INSERT INTO identity_webhook_deliveries
+                            (id, delivery_id, provider_id, reference, transaction_id, event_type, status_received, payload_hash, domain, record_id, created_at)
+                         VALUES (:id, :did, "2sureverify", :ref, :tx, :ev, :st, :ph, "additional", :rid, NOW())',
+                        [
+                            'id' => Security::generateUuid(),
+                            'did' => $deliveryId,
+                            'ref' => $ref !== '' ? $ref : null,
+                            'tx' => $txId !== '' ? $txId : null,
+                            'ev' => $eventType !== '' ? $eventType : null,
+                            'st' => $statusRawPre !== '' ? $statusRawPre : null,
+                            'ph' => hash('sha256', $rawInput !== '' ? $rawInput : (json_encode($body) ?: '')),
+                            'rid' => $row['id'],
+                        ]
+                    );
+                    return true;
+                });
+                if (!$claimed) {
+                    return [
+                        'matched' => true,
+                        'processed' => false,
+                        'duplicate_delivery' => true,
+                        'delivery_id' => $deliveryId,
+                        'record_id' => $row['id'],
+                        'status' => (string)$row['status'],
+                    ];
+                }
+            } catch (Throwable) {
+            }
+        }
+
         if (FulfilmentRouterService::isInternalManualOrder($row)) {
             return [
                 'matched' => true,
@@ -2006,7 +2153,13 @@ class AdditionalServicesController
 
         $adapter = new TwoSureVerifyAdapter();
         $prevStatus = (string)$row['status'];
-        $isTerminal = in_array($prevStatus, ['completed', 'refunded'], true);
+        $isTerminal = StatusNormalizationService::isTerminalStatus($prevStatus);
+        $sanitizedWebhookResp = ProviderResponseSanitizer::appendEventHistory(
+            is_string($row['provider_response'] ?? null) ? $row['provider_response'] : null,
+            'webhook',
+            $body,
+            $statusRawPre !== '' ? $statusRawPre : ($row['provider_status'] ?? null)
+        );
         if ($isTerminal) {
             if ($txId !== '' && empty($row['provider_transaction_id'])) {
                 $this->db->execute('UPDATE modification_requests SET provider_transaction_id = :ptx WHERE id = :id', ['ptx' => $txId, 'id' => $row['id']]);
@@ -2037,7 +2190,7 @@ class AdditionalServicesController
             return ['matched' => true, 'processed' => false, 'status' => $prevStatus, 'record_id' => $row['id']];
         }
 
-        $statusRaw = strtolower(trim((string)($body['status'] ?? $body['data']['status'] ?? '')));
+        $statusRaw = $statusRawPre;
         $remarks = trim((string)($body['message'] ?? $body['remarks'] ?? $body['data']['remarks'] ?? $body['data']['admin_note'] ?? ''));
         $rawRefunded = $body['refunded'] ?? $body['data']['refunded'] ?? null;
         $provRefundedVal = $rawRefunded !== null ? (filter_var($rawRefunded, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ? 1 : 0) : null;
@@ -2046,27 +2199,47 @@ class AdditionalServicesController
             : 0.0;
 
         $newStatus = $prevStatus;
-        if (in_array($statusRaw, ['completed', 'complete', 'approved', 'success', 'successful', 'done', 'delivered'], true)) {
-            $newStatus = 'completed';
-        } elseif (in_array($statusRaw, ['processing', 'in_progress', 'in-progress', 'reviewing'], true)) {
-            $newStatus = 'processing';
-        } elseif (in_array($statusRaw, ['query', 'query_required', 'info_required', 'action_required'], true)) {
-            $newStatus = 'query_required';
-        } elseif ($statusRaw === 'refunded' || in_array($statusRaw, ['failed', 'rejected', 'declined', 'error'], true)) {
-            $newStatus = $statusRaw === 'failed' ? 'failed' : 'rejected';
+        if ($statusRaw !== '') {
+            $normProv = StatusNormalizationService::normalizeFromProvider($statusRaw);
+            if ($normProv === StatusNormalizationService::STATUS_COMPLETED) {
+                $newStatus = 'completed';
+            } elseif ($normProv === StatusNormalizationService::STATUS_PROCESSING) {
+                $newStatus = 'processing';
+            } elseif ($normProv === StatusNormalizationService::STATUS_QUERY_REQUIRED) {
+                $newStatus = 'query_required';
+            } elseif (in_array($normProv, [
+                StatusNormalizationService::STATUS_REFUNDED,
+                StatusNormalizationService::STATUS_FAILED,
+                StatusNormalizationService::STATUS_REJECTED,
+                StatusNormalizationService::STATUS_CANCELLED,
+            ], true)) {
+                $newStatus = $normProv === StatusNormalizationService::STATUS_FAILED ? 'failed' : 'rejected';
+            }
         }
 
+        $whCostInfo = ProviderCostExtractor::extract(
+            (string)($row['provider_id'] ?? '2sureverify'),
+            $body,
+            (float)($row['provider_cost'] ?? 0),
+            (float)($row['customer_price'] ?? 0)
+        );
+        $updatedProvCost = !empty($whCostInfo['actual_cost_available'])
+            ? (float)$whCostInfo['external_provider_cost']
+            : (float)($row['provider_cost'] ?? 0);
+        $updatedProfit = round((float)($row['customer_price'] ?? 0) - $updatedProvCost, 2);
+
         $rowIsRefundable = !array_key_exists('is_refundable', $row) || (int)$row['is_refundable'] === 1;
+        // Strict local policy: NEVER credit customer wallet automatically when is_refundable = 0
         $shouldRefund = in_array($newStatus, ['failed', 'rejected'], true)
             && empty($row['refund_reference'])
-            && ($rowIsRefundable || $provRefundedVal === 1 || $statusRaw === 'refunded');
+            && $rowIsRefundable;
 
         if ($shouldRefund) {
             $refundRes = $this->issueSingleAtomicRefund((string)$row['id'], $remarks ?: 'Provider webhook reported failure', null, 'refunded');
             $newStatus = !empty($refundRes['refunded']) ? 'refunded' : 'failed';
             $this->db->execute(
-                'UPDATE modification_requests SET provider_transaction_id = COALESCE(NULLIF(:ptx, ""), provider_transaction_id), provider_refunded = COALESCE(:pref, provider_refunded), provider_refunded_amount = CASE WHEN :prefa > 0 THEN :prefa2 ELSE provider_refunded_amount END WHERE id = :id',
-                ['ptx' => $txId, 'pref' => $provRefundedVal, 'prefa' => $provRefundedAmt, 'prefa2' => $provRefundedAmt, 'id' => $row['id']]
+                'UPDATE modification_requests SET provider_transaction_id = COALESCE(NULLIF(:ptx, ""), provider_transaction_id), provider_status = COALESCE(NULLIF(:pst, ""), provider_status), provider_response = :pres, provider_refunded = COALESCE(:pref, provider_refunded), provider_refunded_amount = CASE WHEN :prefa > 0 THEN :prefa2 ELSE provider_refunded_amount END WHERE id = :id',
+                ['ptx' => $txId, 'pst' => $statusRaw, 'pres' => $sanitizedWebhookResp, 'pref' => $provRefundedVal, 'prefa' => $provRefundedAmt, 'prefa2' => $provRefundedAmt, 'id' => $row['id']]
             );
         } else {
             $this->db->execute(
@@ -2078,9 +2251,11 @@ class AdditionalServicesController
                      provider_refunded_amount = CASE WHEN :prefa > 0 THEN :prefa2 ELSE provider_refunded_amount END,
                      provider_remarks = COALESCE(NULLIF(:prem, ""), provider_remarks),
                      provider_response = :pres,
+                     provider_cost = :pcost,
+                     profit = :profit,
                      completed_at = CASE WHEN :st2 = "completed" AND completed_at IS NULL THEN NOW() ELSE completed_at END,
                      updated_at = NOW()
-                 WHERE id = :id AND status NOT IN ("completed", "refunded")',
+                 WHERE id = :id AND status NOT IN ("completed", "refunded", "cancelled")',
                 [
                     'st' => $newStatus,
                     'pst' => $statusRaw,
@@ -2089,7 +2264,9 @@ class AdditionalServicesController
                     'prefa' => $provRefundedAmt,
                     'prefa2' => $provRefundedAmt,
                     'prem' => $remarks,
-                    'pres' => json_encode($body),
+                    'pres' => $sanitizedWebhookResp,
+                    'pcost' => $updatedProvCost,
+                    'profit' => $updatedProfit,
                     'st2' => $newStatus,
                     'id' => $row['id'],
                 ]
@@ -2140,6 +2317,24 @@ class AdditionalServicesController
                     'document_id' => $updatedRow['result_document_id'] ?? null,
                 ]
             );
+            try {
+                $refEngine = new ReferralEngineService($this->db);
+                $srcRef = (string)($row['payment_reference'] ?: $row['request_number']);
+                if ($newStatus === 'completed') {
+                    $refEngine->recordQualifyingTransaction([
+                        'user_id' => (string)$row['user_id'],
+                        'service_category' => 'additional_services',
+                        'service_key' => (string)$row['service_key'],
+                        'source_reference' => $srcRef,
+                        'gross_amount' => (float)$row['customer_price'],
+                        'wholesale_cost' => (float)($updatedRow['provider_cost'] ?? $updatedProvCost),
+                        'gateway_fee' => 0.0,
+                    ]);
+                } elseif ($newStatus === 'refunded') {
+                    $refEngine->reverseRewardsForSource($srcRef, 'Additional service refunded via webhook');
+                }
+            } catch (Throwable) {
+            }
         }
 
         return ['matched' => true, 'processed' => true, 'status' => $newStatus, 'record_id' => $row['id']];
@@ -2204,30 +2399,12 @@ class AdditionalServicesController
             }
         }
 
-        $res = $this->handleWebhookPayload($body, null);
+        $res = $this->handleWebhookPayload($body, null, $deliveryId, $rawInput);
         if (empty($res['matched'])) {
             Response::notFound('No matching additional service request found.');
         }
-
-        if ($deliveryId !== '') {
-            try {
-                $this->db->execute(
-                    'INSERT IGNORE INTO identity_webhook_deliveries
-                        (id, delivery_id, provider_id, reference, transaction_id, event_type, status_received, payload_hash, domain, record_id, created_at)
-                     VALUES (:id, :did, "2sureverify", :ref, :tx, :ev, :st, :ph, "additional", :rid, NOW())',
-                    [
-                        'id' => Security::generateUuid(),
-                        'did' => $deliveryId,
-                        'ref' => $body['reference'] ?? $body['data']['reference'] ?? null,
-                        'tx' => $body['transaction_id'] ?? $body['data']['transaction_id'] ?? null,
-                        'ev' => $body['event'] ?? $body['event_type'] ?? null,
-                        'st' => $body['status'] ?? $body['data']['status'] ?? null,
-                        'ph' => hash('sha256', $rawInput),
-                        'rid' => $res['record_id'] ?? null,
-                    ]
-                );
-            } catch (Throwable) {
-            }
+        if (!empty($res['duplicate_delivery'])) {
+            Response::success($res, 'Duplicate webhook delivery safely ignored.');
         }
 
         Response::success($res);
@@ -2316,6 +2493,8 @@ class AdditionalServicesController
                 SUM(CASE WHEN status IN ("failed", "rejected") THEN 1 ELSE 0 END) as failed_count,
                 SUM(CASE WHEN status = "refunded" THEN 1 ELSE 0 END) as refunded_count,
                 COALESCE(SUM(CASE WHEN status = "completed" THEN customer_price ELSE 0 END), 0) as total_revenue,
+                COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN 0 ELSE COALESCE(provider_cost, 0) END ELSE 0 END), 0) as total_external_provider_cost,
+                COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE 0 END ELSE 0 END), 0) as total_internal_fulfilment_cost,
                 COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE COALESCE(provider_cost, 0) END ELSE 0 END), 0) as total_provider_cost,
                 COALESCE(SUM(CASE WHEN status = "completed" THEN customer_price - (CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE COALESCE(provider_cost, 0) END) ELSE 0 END), 0) as total_margin
              FROM modification_requests
@@ -2339,6 +2518,8 @@ class AdditionalServicesController
                 'failed_count' => (int)($statsRow['failed_count'] ?? 0),
                 'refunded_count' => (int)($statsRow['refunded_count'] ?? 0),
                 'total_revenue' => (float)($statsRow['total_revenue'] ?? 0),
+                'total_external_provider_cost' => (float)($statsRow['total_external_provider_cost'] ?? 0),
+                'total_internal_fulfilment_cost' => (float)($statsRow['total_internal_fulfilment_cost'] ?? 0),
                 'total_provider_cost' => (float)($statsRow['total_provider_cost'] ?? 0),
                 'total_margin' => (float)($statsRow['total_margin'] ?? 0),
             ],
@@ -2449,7 +2630,7 @@ class AdditionalServicesController
             Response::forbidden('Access denied. Missing required services permission.');
         }
 
-        $allowedStatuses = ['pending', 'under_review', 'assigned', 'processing', 'query_required', 'completed', 'failed', 'rejected', 'refunded'];
+        $allowedStatuses = ['pending', 'under_review', 'assigned', 'processing', 'query_required', 'completed', 'failed', 'rejected', 'cancelled', 'refunded'];
         $targetStatus = strtolower(trim((string)($body['status'] ?? $row['status'])));
         if (!in_array($targetStatus, $allowedStatuses, true)) {
             Response::error('Invalid target status specified.', 422);
@@ -2460,11 +2641,11 @@ class AdditionalServicesController
         $requestedCorrections = array_key_exists('requested_corrections', $body) ? trim((string)$body['requested_corrections']) : (string)($row['requested_corrections'] ?? '');
         $etaText = array_key_exists('estimated_completion_text', $body) ? trim((string)$body['estimated_completion_text']) : (string)($row['estimated_completion_text'] ?? '');
         $rowIsRefundable = !array_key_exists('is_refundable', $row) || (int)$row['is_refundable'] === 1;
-        $triggerRefund = array_key_exists('trigger_refund', $body) ? (bool)$body['trigger_refund'] : $rowIsRefundable;
+        $triggerRefund = array_key_exists('trigger_refund', $body) ? ((bool)$body['trigger_refund'] && $rowIsRefundable) : $rowIsRefundable;
 
         $prevStatus = (string)$row['status'];
-        if ($prevStatus === 'completed' && in_array($targetStatus, ['failed', 'rejected', 'refunded'], true)) {
-            Response::error('Completed requests cannot be marked failed or refunded.', 422);
+        if (!StatusNormalizationService::canTransition($prevStatus, $targetStatus)) {
+            Response::error('This request is in a terminal state (' . strtoupper($prevStatus) . ') and cannot transition to ' . strtoupper($targetStatus) . '.', 422);
         }
 
         $refundRes = null;
@@ -2489,8 +2670,8 @@ class AdditionalServicesController
                     return ['error' => 'Internal manual orders must be transitioned through the Manual Fulfilment Desk workflow.', 'code' => 422];
                 }
                 $lockedPrev = (string)$locked['status'];
-                if ($lockedPrev === 'refunded' && $targetStatus !== 'refunded') {
-                    return ['error' => 'Refunded requests cannot be transitioned to another status.', 'code' => 422];
+                if (!StatusNormalizationService::canTransition($lockedPrev, $targetStatus)) {
+                    return ['error' => 'Terminal requests (' . strtoupper($lockedPrev) . ') cannot be transitioned to another status.', 'code' => 422];
                 }
 
                 $gateAudit = [];

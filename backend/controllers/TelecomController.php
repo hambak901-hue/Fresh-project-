@@ -422,13 +422,281 @@ class TelecomController
             return $this->db->fetchOne(
                 'SELECT id, service_type, network, phone, plan, amount, status, provider_ref, metadata, created_at
                  FROM telecom_orders
-                 WHERE user_id = :uid AND service_type = :st AND idempotency_key = :ikey AND status IN ("successful", "pending")
+                 WHERE user_id = :uid AND idempotency_key = :ikey
                  ORDER BY created_at DESC LIMIT 1',
-                ['uid' => $userId, 'st' => $serviceType, 'ikey' => $idempotencyKey]
+                ['uid' => $userId, 'ikey' => mb_substr($idempotencyKey, 0, 95)]
             );
         } catch (Throwable) {
             return null;
         }
+    }
+
+    private function handleExistingIdempotentOrder(string $userId, string $expectedServiceType, array $existingOrder, string $successMessage, string $cardNameFallback = ''): void
+    {
+        $existingSvc = (string)($existingOrder['service_type'] ?? '');
+        if ($existingSvc !== '' && $existingSvc !== $expectedServiceType) {
+            Response::error('Idempotency key has already been used for a different telecom service.', 409);
+            return;
+        }
+
+        $status = strtolower((string)($existingOrder['status'] ?? ''));
+        if (in_array($status, ['failed', 'refunded'], true)) {
+            Response::error('This idempotency key belongs to a previously failed or refunded order. Please submit a new request to retry.', 409);
+            return;
+        }
+
+        if (in_array($expectedServiceType, ['airtime_pin', 'data_pin'], true)) {
+            $walletRow = $this->db->fetchOne('SELECT wallet_balance FROM users WHERE id = :uid LIMIT 1', ['uid' => $userId]);
+            $bal = (float)($walletRow['wallet_balance'] ?? 0);
+            $savedVouchers = $status === 'successful'
+                ? $this->fetchOrderVouchers((string)$existingOrder['id'])
+                : [];
+            $safeRef = 'HT-' . strtoupper(substr(str_replace('-', '', (string)$existingOrder['id']), 0, 10));
+            $recipient = (string)($existingOrder['phone'] ?: $cardNameFallback);
+            Response::success([
+                'order_id' => $existingOrder['id'],
+                'reference' => $safeRef,
+                'status' => $existingOrder['status'],
+                'vouchers' => $savedVouchers,
+                'pins' => $savedVouchers,
+                'quantity' => count($savedVouchers),
+                'balance_after' => $bal,
+                'newBalance' => $bal,
+                'deduplicated' => true,
+                'order' => [
+                    'id' => $existingOrder['id'],
+                    'reference' => $safeRef,
+                    'provider_ref' => $safeRef,
+                    'service' => $expectedServiceType,
+                    'service_type' => $expectedServiceType,
+                    'network' => $existingOrder['network'],
+                    'recipient' => $recipient,
+                    'phone' => $existingOrder['phone'],
+                    'plan' => $existingOrder['plan'],
+                    'amount' => (float)$existingOrder['amount'],
+                    'status' => $existingOrder['status'],
+                    'voucher_count' => count($savedVouchers),
+                    'created_at' => $existingOrder['created_at'],
+                ],
+            ], $successMessage);
+            return;
+        }
+
+        $this->respondExistingOrder($userId, $existingOrder, $successMessage);
+    }
+
+    private function reserveOrderWithDebit(
+        array $user,
+        string $serviceType,
+        ?string $network,
+        string $phoneOrTarget,
+        string $planLabel,
+        float $customerAmount,
+        float $wholesaleCost,
+        string $txCategory,
+        string $refPrefix,
+        string $txDescription,
+        array $txMetadata,
+        array $initialOrderMetadata,
+        string $idempotencyKey,
+        string $lockKey,
+        string $dupMessage,
+        ?string $dupPlanFilter = null,
+        int $dupWindowSeconds = 15,
+        string $cardNameFallback = ''
+    ): ?array {
+        $userId = (string)$user['id'];
+        $idempNorm = $idempotencyKey !== '' ? mb_substr($idempotencyKey, 0, 95) : '';
+        $orderId = Security::generateUuid();
+        $reference = $idempNorm !== ''
+            ? $refPrefix . '_' . strtoupper(substr(hash('sha256', $userId . '|' . $serviceType . '|' . $idempNorm), 0, 12))
+            : $refPrefix . '_' . strtoupper(bin2hex(random_bytes(6)));
+        $txIdempKey = $idempNorm !== ''
+            ? 'tel:' . hash('sha256', $userId . '|' . $idempNorm)
+            : null;
+
+        $initialOrderMetadata['internal_reference'] = $reference;
+
+        try {
+            $txOut = $this->db->withTransaction(function (Database $db) use (
+                $userId,
+                $serviceType,
+                $network,
+                $phoneOrTarget,
+                $planLabel,
+                $customerAmount,
+                $wholesaleCost,
+                $txCategory,
+                $reference,
+                $txDescription,
+                $txMetadata,
+                $initialOrderMetadata,
+                $idempNorm,
+                $txIdempKey,
+                $orderId,
+                $dupMessage,
+                $dupPlanFilter,
+                $dupWindowSeconds
+            ) {
+                if ($idempNorm !== '') {
+                    $existing = $db->fetchOne(
+                        'SELECT id, service_type, network, phone, plan, amount, status, provider_ref, metadata, created_at
+                         FROM telecom_orders
+                         WHERE user_id = :uid AND idempotency_key = :ikey
+                         LIMIT 1 FOR UPDATE',
+                        ['uid' => $userId, 'ikey' => $idempNorm]
+                    );
+                    if ($existing) {
+                        return ['existing_order' => $existing];
+                    }
+                }
+
+                $dupSql = 'SELECT id FROM telecom_orders
+                           WHERE user_id = :uid AND service_type = :st AND phone = :ph
+                             AND ABS(amount - :amt) < 0.01
+                             AND status IN ("successful", "pending")
+                             AND created_at >= DATE_SUB(NOW(), INTERVAL :win SECOND)';
+                $dupParams = [
+                    'uid' => $userId,
+                    'st' => $serviceType,
+                    'ph' => $phoneOrTarget,
+                    'amt' => round($customerAmount, 2),
+                    'win' => max(1, $dupWindowSeconds),
+                ];
+                if ($dupPlanFilter !== null && $dupPlanFilter !== '') {
+                    $dupSql .= ' AND plan = :pl';
+                    $dupParams['pl'] = $dupPlanFilter;
+                }
+                $dupSql .= ' LIMIT 1 FOR UPDATE';
+                if ($db->fetchOne($dupSql, $dupParams)) {
+                    throw new RuntimeException($dupMessage, 409);
+                }
+
+                $debitResult = $this->walletService->debit(
+                    $userId,
+                    $customerAmount,
+                    $txCategory,
+                    $reference,
+                    $txDescription,
+                    'internal',
+                    $txMetadata,
+                    $txIdempKey
+                );
+
+                $db->execute(
+                    'INSERT INTO telecom_orders
+                     (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
+                     VALUES
+                     (:id, :uid, :st, :net, :phone, :plan, :amt, :cost, 0.00, :prov, :pref, :ikey, "pending", :meta, NOW())',
+                    [
+                        'id' => $orderId,
+                        'uid' => $userId,
+                        'st' => $serviceType,
+                        'net' => $network,
+                        'phone' => $phoneOrTarget,
+                        'plan' => $planLabel,
+                        'amt' => $customerAmount,
+                        'cost' => $wholesaleCost,
+                        'prov' => $this->activeProviderId,
+                        'pref' => $reference,
+                        'ikey' => $idempNorm !== '' ? $idempNorm : null,
+                        'meta' => json_encode($initialOrderMetadata),
+                    ]
+                );
+
+                return [
+                    'order_id' => $orderId,
+                    'reference' => $reference,
+                    'debit' => $debitResult,
+                ];
+            });
+        } catch (RuntimeException $e) {
+            if ((int)$e->getCode() === 409) {
+                $this->releaseOrderLock($lockKey);
+                Response::error($e->getMessage(), 409);
+                return null;
+            }
+            $this->releaseOrderLock($lockKey);
+            $errMsg = Security::sanitizeWalletDebitError($e);
+            $status = Security::isCustomerWalletInsufficient($e) ? 400 : 422;
+            Response::error($errMsg, $status);
+            return null;
+        } catch (Throwable $e) {
+            $isDupRace = $idempNorm !== '' && (
+                ($e instanceof \PDOException && ((string)$e->getCode() === '23000' || (int)($e->errorInfo[1] ?? 0) === 1062))
+                || str_contains(strtolower($e->getMessage()), 'duplicate entry')
+            );
+            if ($isDupRace) {
+                $existingOrder = $this->findIdempotentOrder($userId, $serviceType, $idempNorm);
+                if ($existingOrder) {
+                    $this->releaseOrderLock($lockKey);
+                    $this->handleExistingIdempotentOrder(
+                        $userId,
+                        $serviceType,
+                        $existingOrder,
+                        'Duplicate request prevented; returning existing order.',
+                        $cardNameFallback
+                    );
+                    return null;
+                }
+            }
+            $this->releaseOrderLock($lockKey);
+            $errMsg = Security::sanitizeWalletDebitError($e);
+            $status = Security::isCustomerWalletInsufficient($e) ? 400 : 422;
+            Response::error($errMsg, $status);
+            return null;
+        }
+
+        if (!empty($txOut['existing_order'])) {
+            $this->releaseOrderLock($lockKey);
+            $this->handleExistingIdempotentOrder(
+                $userId,
+                $serviceType,
+                $txOut['existing_order'],
+                'Duplicate request prevented; returning existing order.',
+                $cardNameFallback
+            );
+            return null;
+        }
+
+        return $txOut;
+    }
+
+    private function issueOrderRefund(array $orderRow, string $refundPrefix, string $description, ?string $fallbackOrigRef = null): array
+    {
+        $meta = [];
+        if (!empty($orderRow['metadata']) && is_string($orderRow['metadata'])) {
+            $dec = json_decode($orderRow['metadata'], true);
+            if (is_array($dec)) {
+                $meta = $dec;
+            }
+        } elseif (is_array($orderRow['metadata'] ?? null)) {
+            $meta = $orderRow['metadata'];
+        }
+
+        $origRef = trim((string)($meta['internal_reference'] ?? $fallbackOrigRef ?? $orderRow['provider_ref'] ?? $orderRow['id'] ?? ''));
+        $refundStem = $refundPrefix === 'REFUND_'
+            ? $origRef
+            : trim((string)($orderRow['provider_ref'] ?: $origRef ?: $orderRow['id']));
+        $refundRef = $refundPrefix . $refundStem;
+
+        return $this->walletService->attemptConfirmedRefund(
+            (string)$orderRow['user_id'],
+            (float)$orderRow['amount'],
+            'manual_adjustment',
+            $refundRef,
+            $description,
+            [
+                'order_id' => $orderRow['id'],
+                'original_reference' => $origRef,
+                'service_type' => $orderRow['service_type'] ?? null,
+            ],
+            [
+                'original_reference' => $origRef,
+                'max_refundable_amount' => (float)$orderRow['amount'],
+                'idempotency_key' => 'refund:' . mb_substr($origRef !== '' ? $origRef : $refundRef, 0, 90),
+            ]
+        );
     }
 
     private function respondExistingOrder(string $userId, array $existingOrder, string $message): void
@@ -471,8 +739,12 @@ class TelecomController
             if ((int)($row['acquired'] ?? 0) !== 1) {
                 Response::error('An identical order request is currently processing. Please wait a few seconds before retrying.', 409);
             }
-        } catch (Throwable) {
-            return '';
+        } catch (Throwable $e) {
+            Security::logPrivateError('TelecomOrderLock', $e, [
+                'user_id' => $userId,
+                'service_type' => $serviceType,
+            ]);
+            Response::error('Unable to safely serialize order request right now. Please try again shortly.', 503);
         }
         register_shutdown_function(function () use ($lockName): void {
             $this->releaseOrderLock($lockName);
@@ -879,7 +1151,7 @@ class TelecomController
         if ($idempotencyKey !== '') {
             $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'data', $idempotencyKey);
             if ($existingOrder) {
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing data bundle order.');
+                $this->handleExistingIdempotentOrder((string)$user['id'], 'data', $existingOrder, 'Duplicate request prevented; returning existing data bundle order.');
                 return;
             }
         }
@@ -919,42 +1191,34 @@ class TelecomController
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'data', $idempotencyKey !== '' ? $idempotencyKey : ($phone . '|' . $plan['id']));
 
-        // Re-check inside exclusive lock to eliminate concurrent double-spend/double-order race
-        if ($idempotencyKey !== '') {
-            $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'data', $idempotencyKey);
-            if ($existingOrder) {
-                $this->releaseOrderLock($lockKey);
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing data bundle order.');
-                return;
-            }
-        }
-        if ($this->hasRecentDuplicateOrder((string)$user['id'], 'data', $phone, $price, $planLabel, 15)) {
-            $this->releaseOrderLock($lockKey);
-            Response::error('An identical data bundle purchase for this number was just submitted. Please check your Order History before retrying.', 409);
+        // 1. Atomic Wallet Debit + Pending Order Pre-Reservation (commits BEFORE external provider HTTP call)
+        $reserved = $this->reserveOrderWithDebit(
+            $user,
+            'data',
+            (string)$plan['network'],
+            $phone,
+            $planLabel,
+            (float)$price,
+            (float)$wholesaleCost,
+            'data_purchase',
+            'HT_DAT',
+            "{$plan['network']} {$plan['size']} Data top-up to {$phone}",
+            ['plan_id' => $plan['id'], 'phone' => $phone],
+            ['plan_id' => $plan['id'], 'validity' => $plan['validity']],
+            $idempotencyKey,
+            $lockKey,
+            'An identical data bundle purchase for this number was just submitted. Please check your Order History before retrying.',
+            $planLabel,
+            15
+        );
+        if (!$reserved) {
             return;
         }
+        $orderId = $reserved['order_id'];
+        $reference = $reserved['reference'];
+        $debitResult = $reserved['debit'];
 
-        $reference = 'HT_DAT_' . strtoupper(bin2hex(random_bytes(6)));
-
-        // 1. Atomic Wallet Debit
-        try {
-            $debitResult = $this->walletService->debit(
-                $user['id'],
-                $price,
-                'data_purchase',
-                $reference,
-                "{$plan['network']} {$plan['size']} Data top-up to {$phone}",
-                'internal',
-                ['plan_id' => $plan['id'], 'phone' => $phone]
-            );
-        } catch (Throwable $e) {
-            $this->releaseOrderLock($lockKey);
-            Response::error(Security::sanitizeWalletDebitError($e), Security::isCustomerWalletInsufficient($e) ? 400 : 422);
-            return;
-        }
-
-        // 2. Dispatch to Live Provider
-        $orderId = Security::generateUuid();
+        // 2. Dispatch to Live Provider (strictly outside DB transaction)
         try {
             if ($this->adapter instanceof UlamaDataAdapter) {
                 $dispatchRes = $this->adapter->purchaseData($plan['network'], $phone, $plan['provider_plan_id'], $ported, $reference);
@@ -966,23 +1230,13 @@ class TelecomController
             $providerRef = (string)($dispatchRes['provider_reference'] ?? $reference);
 
             $this->db->execute(
-                'INSERT INTO telecom_orders
-                 (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES
-                 (:id, :uid, "data", :net, :phone, :plan, :amt, :cost, :profit, :prov, :pref, :ikey, :st, :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET status = :st, profit = :profit, provider_ref = :pref, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'net' => $plan['network'],
-                    'phone' => $phone,
-                    'plan' => $planLabel,
-                    'amt' => $price,
-                    'cost' => $wholesaleCost,
-                    'profit' => $profit,
-                    'prov' => $this->activeProviderId,
-                    'pref' => $providerRef,
-                    'ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
                     'st' => $orderStatus,
+                    'profit' => $orderStatus === 'successful' ? $profit : 0.00,
+                    'pref' => $providerRef,
                     'meta' => json_encode([
                         'internal_reference' => $reference,
                         'plan_id' => $plan['id'],
@@ -990,6 +1244,7 @@ class TelecomController
                         'api_response' => $dispatchRes['api_response'] ?? null,
                         'raw' => $dispatchRes['raw'] ?? $dispatchRes,
                     ]),
+                    'id' => $orderId,
                 ]
             );
 
@@ -1041,32 +1296,28 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
-            $refundCheck = $this->walletService->attemptConfirmedRefund(
-                (string)$user['id'],
-                (float)$price,
-                'manual_adjustment',
-                'REFUND_' . $reference,
-                "Refund for failed data order {$reference}"
+            $refundCheck = $this->issueOrderRefund(
+                [
+                    'id' => $orderId,
+                    'user_id' => $user['id'],
+                    'service_type' => 'data',
+                    'amount' => (float)$price,
+                    'provider_ref' => $reference,
+                    'metadata' => ['internal_reference' => $reference],
+                ],
+                'REFUND_',
+                "Refund for failed data order {$reference}",
+                $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
 
             $this->db->execute(
-                'INSERT INTO telecom_orders
-                 (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES
-                 (:id, :uid, "data", :net, :phone, :plan, :amt, :cost, 0.00, :prov, :pref, :ikey, "failed", :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'net' => $plan['network'],
-                    'phone' => $phone,
-                    'plan' => $planLabel,
-                    'amt' => $price,
-                    'cost' => $wholesaleCost,
-                    'prov' => $this->activeProviderId,
-                    'pref' => $reference,
-                    'ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
                     'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
+                    'id' => $orderId,
                 ]
             );
 
@@ -1111,7 +1362,7 @@ class TelecomController
         if ($idempotencyKey !== '') {
             $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'airtime', $idempotencyKey);
             if ($existingOrder) {
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing airtime order.');
+                $this->handleExistingIdempotentOrder((string)$user['id'], 'airtime', $existingOrder, 'Duplicate request prevented; returning existing airtime order.');
                 return;
             }
         }
@@ -1126,39 +1377,32 @@ class TelecomController
         $wholesaleCost = round($amount * (1 - ($wholesaleDiscountPct / 100)), 2);
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'airtime', $idempotencyKey !== '' ? $idempotencyKey : ($phone . '|' . round($discountedPrice, 2)));
-        if ($idempotencyKey !== '') {
-            $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'airtime', $idempotencyKey);
-            if ($existingOrder) {
-                $this->releaseOrderLock($lockKey);
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing airtime order.');
-                return;
-            }
-        }
-        if ($this->hasRecentDuplicateOrder((string)$user['id'], 'airtime', $phone, $discountedPrice, null, 15)) {
-            $this->releaseOrderLock($lockKey);
-            Response::error('An identical airtime recharge for this number was just submitted. Please check your Order History before retrying.', 409);
+        $reserved = $this->reserveOrderWithDebit(
+            $user,
+            'airtime',
+            $network,
+            $phone,
+            "₦{$amount} VTU Airtime",
+            (float)$discountedPrice,
+            (float)$wholesaleCost,
+            'airtime',
+            'UD_AIR',
+            "₦{$amount} {$network} Airtime recharge to {$phone} ({$discountPercent}% discount)",
+            ['network' => $network, 'phone' => $phone, 'face_value' => $amount, 'discount_percent' => $discountPercent],
+            ['network' => $network, 'face_value' => $amount, 'discount_percent' => $discountPercent],
+            $idempotencyKey,
+            $lockKey,
+            'An identical airtime recharge for this number was just submitted. Please check your Order History before retrying.',
+            null,
+            15
+        );
+        if (!$reserved) {
             return;
         }
+        $orderId = $reserved['order_id'];
+        $reference = $reserved['reference'];
+        $debitResult = $reserved['debit'];
 
-        $reference = 'UD_AIR_' . strtoupper(bin2hex(random_bytes(6)));
-
-        try {
-            $debitResult = $this->walletService->debit(
-                $user['id'],
-                $discountedPrice,
-                'airtime',
-                $reference,
-                "₦{$amount} {$network} Airtime recharge to {$phone} ({$discountPercent}% discount)",
-                'internal',
-                ['network' => $network, 'phone' => $phone, 'face_value' => $amount, 'discount_percent' => $discountPercent]
-            );
-        } catch (Throwable $e) {
-            $this->releaseOrderLock($lockKey);
-            Response::error(Security::sanitizeWalletDebitError($e), Security::isCustomerWalletInsufficient($e) ? 400 : 422);
-            return;
-        }
-
-        $orderId = Security::generateUuid();
         try {
             $dispatchRes = $this->adapter->topupAirtime($network, $phone, $amount);
             $orderStatus = ($dispatchRes['status'] ?? 'successful') === 'pending' ? 'pending' : 'successful';
@@ -1166,26 +1410,19 @@ class TelecomController
                 $wholesaleCost = round((float)$dispatchRes['cost_price'], 2);
             }
             $profit = round($discountedPrice - $wholesaleCost, 2);
+            $metaMerged = array_merge($dispatchRes, ['internal_reference' => $reference]);
 
             $this->db->execute(
-                'INSERT INTO telecom_orders
-                 (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES
-                 (:id, :uid, "airtime", :net, :phone, :plan, :amt, :cost, :profit, :prov, :pref, :ikey, :st, :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET status = :st, cost_price = :cost, profit = :profit, provider_ref = :pref, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'net' => $network,
-                    'phone' => $phone,
-                    'plan' => "₦{$amount} VTU Airtime",
-                    'amt' => $discountedPrice,
-                    'cost' => $wholesaleCost,
-                    'profit' => $profit,
-                    'prov' => $this->activeProviderId,
-                    'pref' => $dispatchRes['provider_reference'] ?? $reference,
-                    'ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
                     'st' => $orderStatus,
-                    'meta' => json_encode($dispatchRes),
+                    'cost' => $wholesaleCost,
+                    'profit' => $orderStatus === 'successful' ? $profit : 0.00,
+                    'pref' => $dispatchRes['provider_reference'] ?? $reference,
+                    'meta' => json_encode($metaMerged),
+                    'id' => $orderId,
                 ]
             );
 
@@ -1232,32 +1469,28 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
-            $refundCheck = $this->walletService->attemptConfirmedRefund(
-                (string)$user['id'],
-                (float)$discountedPrice,
-                'manual_adjustment',
-                'REFUND_' . $reference,
-                "Refund for failed airtime {$reference}"
+            $refundCheck = $this->issueOrderRefund(
+                [
+                    'id' => $orderId,
+                    'user_id' => $user['id'],
+                    'service_type' => 'airtime',
+                    'amount' => (float)$discountedPrice,
+                    'provider_ref' => $reference,
+                    'metadata' => ['internal_reference' => $reference],
+                ],
+                'REFUND_',
+                "Refund for failed airtime {$reference}",
+                $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
 
             $this->db->execute(
-                'INSERT INTO telecom_orders
-                 (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES
-                 (:id, :uid, "airtime", :net, :phone, :plan, :amt, :cost, 0.00, :prov, :pref, :ikey, "failed", :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'net' => $network,
-                    'phone' => $phone,
-                    'plan' => "₦{$amount} Airtime",
-                    'amt' => $discountedPrice,
-                    'cost' => $wholesaleCost,
-                    'prov' => $this->activeProviderId,
-                    'pref' => $reference,
-                    'ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
                     'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
+                    'id' => $orderId,
                 ]
             );
 
@@ -1429,7 +1662,7 @@ class TelecomController
         $quantity = (int)$request->input('quantity', 1);
         $rawCardName = trim((string)($request->input('card_name') ?? $request->input('businessName') ?? $request->input('business_name') ?? 'HambakTech'));
         $cardName = $rawCardName !== '' ? mb_substr($rawCardName, 0, 50) : 'HambakTech';
-        $idempotencyKey = trim((string)($request->header('x-idempotency-key') ?? $request->input('idempotency_key') ?? $request->input('idempotencyKey') ?? ''));
+        $idempotencyKey = $this->extractIdempotencyKey($request);
 
         if ($quantity < 1) {
             Response::error('Quantity must be at least 1 card.', 422);
@@ -1438,46 +1671,9 @@ class TelecomController
 
         // Idempotency deduplication before any stock check or wallet debit
         if ($idempotencyKey !== '') {
-            $existingOrder = $this->db->fetchOne(
-                'SELECT id, service_type, network, phone, plan, amount, status, created_at
-                 FROM telecom_orders
-                 WHERE user_id = :uid AND service_type = "airtime_pin" AND idempotency_key = :ikey AND status IN ("successful", "pending")
-                 ORDER BY created_at DESC LIMIT 1',
-                ['uid' => $user['id'], 'ikey' => mb_substr($idempotencyKey, 0, 95)]
-            );
+            $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'airtime_pin', $idempotencyKey);
             if ($existingOrder) {
-                $walletRow = $this->db->fetchOne('SELECT wallet_balance FROM users WHERE id = :uid', ['uid' => $user['id']]);
-                $bal = (float)($walletRow['wallet_balance'] ?? 0);
-                $savedVouchers = $existingOrder['status'] === 'successful'
-                    ? $this->fetchOrderVouchers((string)$existingOrder['id'])
-                    : [];
-                $safeRef = 'HT-' . strtoupper(substr(str_replace('-', '', (string)$existingOrder['id']), 0, 10));
-                Response::success([
-                    'order_id' => $existingOrder['id'],
-                    'reference' => $safeRef,
-                    'status' => $existingOrder['status'],
-                    'vouchers' => $savedVouchers,
-                    'pins' => $savedVouchers,
-                    'quantity' => count($savedVouchers),
-                    'balance_after' => $bal,
-                    'newBalance' => $bal,
-                    'deduplicated' => true,
-                    'order' => [
-                        'id' => $existingOrder['id'],
-                        'reference' => $safeRef,
-                        'provider_ref' => $safeRef,
-                        'service' => 'airtime_pin',
-                        'service_type' => 'airtime_pin',
-                        'network' => $existingOrder['network'],
-                        'recipient' => $cardName,
-                        'phone' => $existingOrder['phone'],
-                        'plan' => $existingOrder['plan'],
-                        'amount' => (float)$existingOrder['amount'],
-                        'status' => $existingOrder['status'],
-                        'voucher_count' => count($savedVouchers),
-                        'created_at' => $existingOrder['created_at'],
-                    ],
-                ], 'Duplicate request prevented; returning existing Airtime PIN order.');
+                $this->handleExistingIdempotentOrder((string)$user['id'], 'airtime_pin', $existingOrder, 'Duplicate request prevented; returning existing Airtime PIN order.', $cardName);
                 return;
             }
         }
@@ -1579,38 +1775,38 @@ class TelecomController
         $profit = round($totalPrice - $totalCost, 2);
         $planLabel = "{$quantity}x {$network} ₦" . number_format($faceValue) . " Airtime PINs";
 
-        // 12-second accidental rapid double-submit guard
-        $recentDup = $this->db->fetchOne(
-            'SELECT id FROM telecom_orders
-             WHERE user_id = :uid AND service_type = "airtime_pin" AND network = :net AND plan = :pl
-               AND status IN ("successful", "pending")
-               AND created_at >= (NOW() - INTERVAL 12 SECOND)
-             LIMIT 1',
-            ['uid' => $user['id'], 'net' => $network, 'pl' => $planLabel]
+        $lockKey = $this->acquireOrderLock((string)$user['id'], 'airtime_pin', $idempotencyKey !== '' ? $idempotencyKey : ($denom['id'] . '|' . $quantity));
+        $reserved = $this->reserveOrderWithDebit(
+            $user,
+            'airtime_pin',
+            $network,
+            $cardName,
+            $planLabel,
+            (float)$totalPrice,
+            (float)$totalCost,
+            'airtime',
+            'HT_APIN',
+            "{$planLabel} ({$cardName})",
+            ['denomination_id' => $denom['id'], 'quantity' => $quantity, 'card_name' => $cardName],
+            [
+                'denomination_id' => $denom['id'],
+                'face_value' => $faceValue,
+                'quantity' => $quantity,
+                'card_name' => $cardName,
+            ],
+            $idempotencyKey,
+            $lockKey,
+            'An identical Airtime PIN order was just submitted. Please check your Order History before retrying.',
+            $planLabel,
+            12,
+            $cardName
         );
-        if ($recentDup) {
-            Response::error('An identical Airtime PIN order was just submitted. Please check your Order History before retrying.', 409);
+        if (!$reserved) {
             return;
         }
-
-        $reference = 'HT_APIN_' . strtoupper(bin2hex(random_bytes(6)));
-
-        try {
-            $debitResult = $this->walletService->debit(
-                $user['id'],
-                $totalPrice,
-                'airtime',
-                $reference,
-                "{$planLabel} ({$cardName})",
-                'internal',
-                ['denomination_id' => $denom['id'], 'quantity' => $quantity, 'card_name' => $cardName]
-            );
-        } catch (Throwable $e) {
-            Response::error(Security::sanitizeWalletDebitError($e), Security::isCustomerWalletInsufficient($e) ? 400 : 422);
-            return;
-        }
-
-        $orderId = Security::generateUuid();
+        $orderId = $reserved['order_id'];
+        $reference = $reserved['reference'];
+        $debitResult = $reserved['debit'];
         $customerSafeRef = 'HT-' . strtoupper(substr(str_replace('-', '', $orderId), 0, 10));
 
         try {
@@ -1628,21 +1824,11 @@ class TelecomController
             if ($dispatchStatus === 'pending' || $incomplete) {
                 $integrityErr = (string)($dispatch['integrity_error'] ?? 'Provider order is pending voucher delivery.');
                 $this->db->execute(
-                    'INSERT INTO telecom_orders
-                     (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                     VALUES
-                     (:id, :uid, "airtime_pin", :net, :phone, :plan, :amt, :cost, 0.00, :prov, :pref, :ikey, "pending", :meta, NOW())',
+                    'UPDATE telecom_orders
+                     SET provider_ref = :pref, status = "pending", profit = 0.00, metadata = :meta, updated_at = NOW()
+                     WHERE id = :id',
                     [
-                        'id' => $orderId,
-                        'uid' => $user['id'],
-                        'net' => $network,
-                        'phone' => $cardName,
-                        'plan' => $planLabel,
-                        'amt' => $totalPrice,
-                        'cost' => $totalCost,
-                        'prov' => $this->activeProviderId,
                         'pref' => $providerRef,
-                        'ikey' => $idempotencyKey !== '' ? mb_substr($idempotencyKey, 0, 95) : null,
                         'meta' => json_encode([
                             'internal_reference' => $reference,
                             'denomination_id' => $denom['id'],
@@ -1653,6 +1839,7 @@ class TelecomController
                             'integrity_error' => $integrityErr,
                             'raw' => $dispatch['raw'] ?? $dispatch,
                         ]),
+                        'id' => $orderId,
                     ]
                 );
 
@@ -1678,6 +1865,7 @@ class TelecomController
                     'created_at' => date('Y-m-d H:i:s'),
                 ];
 
+                $this->releaseOrderLock($lockKey);
                 Response::success([
                     'order_id' => $orderId,
                     'reference' => $customerSafeRef,
@@ -1697,24 +1885,25 @@ class TelecomController
                 return;
             }
 
-            // Persist order first, then save & verify 100% unique vouchers
+            // Persist verified vouchers first, then finalize order
+            $savedVouchers = $this->saveVerifiedVouchers(
+                $orderId,
+                (string)$user['id'],
+                'airtime_pin',
+                $network,
+                "₦" . number_format($faceValue) . " Airtime PIN",
+                $faceValue,
+                $rawVouchers,
+                $providerRef
+            );
+
             $this->db->execute(
-                'INSERT INTO telecom_orders
-                 (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES
-                 (:id, :uid, "airtime_pin", :net, :phone, :plan, :amt, :cost, :profit, :prov, :pref, :ikey, "successful", :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET provider_ref = :pref, status = "successful", profit = :profit, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'net' => $network,
-                    'phone' => $cardName,
-                    'plan' => $planLabel,
-                    'amt' => $totalPrice,
-                    'cost' => $totalCost,
-                    'profit' => $profit,
-                    'prov' => $this->activeProviderId,
                     'pref' => $providerRef,
-                    'ikey' => $idempotencyKey !== '' ? mb_substr($idempotencyKey, 0, 95) : null,
+                    'profit' => $profit,
                     'meta' => json_encode([
                         'internal_reference' => $reference,
                         'denomination_id' => $denom['id'],
@@ -1725,27 +1914,9 @@ class TelecomController
                         'check_balance' => $dispatch['check_balance'] ?? '',
                         'raw' => $dispatch['raw'] ?? $dispatch,
                     ]),
+                    'id' => $orderId,
                 ]
             );
-
-            try {
-                $savedVouchers = $this->saveVerifiedVouchers(
-                    $orderId,
-                    (string)$user['id'],
-                    'airtime_pin',
-                    $network,
-                    "₦" . number_format($faceValue) . " Airtime PIN",
-                    $faceValue,
-                    $rawVouchers,
-                    $providerRef
-                );
-            } catch (Throwable $voucherEx) {
-                $this->db->execute(
-                    'UPDATE telecom_orders SET status = "pending", profit = 0.00 WHERE id = :id',
-                    ['id' => $orderId]
-                );
-                throw new RuntimeException($voucherEx->getMessage());
-            }
 
             // Decrement cached stock cleanly
             try {
@@ -1780,6 +1951,7 @@ class TelecomController
 
             $this->triggerReferralReward((string)$user['id'], 'airtime_pin', 'airtime_pin', 'TEL_' . $orderId, $totalPrice, $totalCost);
 
+            $this->releaseOrderLock($lockKey);
             Response::success([
                 'order_id' => $orderId,
                 'reference' => $customerSafeRef,
@@ -1799,37 +1971,29 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
-            $refundCheck = $this->walletService->attemptConfirmedRefund(
-                (string)$user['id'],
-                (float)$totalPrice,
-                'manual_adjustment',
-                'REFUND_' . $reference,
-                "Refund for failed Airtime PIN order {$reference}"
+            $refundCheck = $this->issueOrderRefund(
+                [
+                    'id' => $orderId,
+                    'user_id' => $user['id'],
+                    'service_type' => 'airtime_pin',
+                    'amount' => (float)$totalPrice,
+                    'provider_ref' => $reference,
+                    'metadata' => ['internal_reference' => $reference],
+                ],
+                'REFUND_',
+                "Refund for failed Airtime PIN order {$reference}",
+                $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
-            $existingFailed = $this->db->fetchOne('SELECT id FROM telecom_orders WHERE id = :id LIMIT 1', ['id' => $orderId]);
-            if (!$existingFailed) {
-                $this->db->execute(
-                    'INSERT INTO telecom_orders (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                     VALUES (:id, :uid, "airtime_pin", :net, :phone, :plan, :amt, :cost, 0.00, :prov, :pref, :ikey, "failed", :meta, NOW())',
-                    [
-                        'id' => $orderId,
-                        'uid' => $user['id'],
-                        'net' => $network,
-                        'phone' => $cardName,
-                        'plan' => $planLabel,
-                        'amt' => $totalPrice,
-                        'cost' => $totalCost,
-                        'prov' => $this->activeProviderId,
-                        'pref' => $reference,
-                        'ikey' => $idempotencyKey !== '' ? mb_substr($idempotencyKey, 0, 95) : null,
-                        'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
-                    ]
-                );
-            } else {
-                $this->db->execute('UPDATE telecom_orders SET status = "failed", profit = 0.00 WHERE id = :id', ['id' => $orderId]);
-            }
+            $this->db->execute(
+                'UPDATE telecom_orders SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW() WHERE id = :id',
+                [
+                    'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
+                    'id' => $orderId,
+                ]
+            );
             $this->logFootprint($user, 'airtime_pin', 'AIRTIME_PIN_FAILED', $reference, $totalPrice, 'failed', $this->activeProviderId, $safeMetaErr);
+            $this->releaseOrderLock($lockKey);
             $classified = Security::classifyProviderError($e);
             $userMsg = !empty($refundCheck['confirmed']) ? Security::ERR_TXN_REFUNDED : Security::ERR_TXN_REFUND_PENDING;
             Response::error($userMsg, $classified['http_status'] >= 500 ? $classified['http_status'] : 502);
@@ -1855,7 +2019,7 @@ class TelecomController
         $quantity = (int)$request->input('quantity', 1);
         $rawCardName = trim((string)($request->input('card_name') ?? $request->input('businessName') ?? $request->input('business_name') ?? 'HambakTech'));
         $cardName = $rawCardName !== '' ? mb_substr($rawCardName, 0, 50) : 'HambakTech';
-        $idempotencyKey = trim((string)($request->header('x-idempotency-key') ?? $request->input('idempotency_key') ?? $request->input('idempotencyKey') ?? ''));
+        $idempotencyKey = $this->extractIdempotencyKey($request);
 
         if ($quantity < 1) {
             Response::error('Quantity must be at least 1 card.', 422);
@@ -1863,46 +2027,9 @@ class TelecomController
         }
 
         if ($idempotencyKey !== '') {
-            $existingOrder = $this->db->fetchOne(
-                'SELECT id, service_type, network, phone, plan, amount, status, created_at
-                 FROM telecom_orders
-                 WHERE user_id = :uid AND service_type = "data_pin" AND idempotency_key = :ikey AND status IN ("successful", "pending")
-                 ORDER BY created_at DESC LIMIT 1',
-                ['uid' => $user['id'], 'ikey' => mb_substr($idempotencyKey, 0, 95)]
-            );
+            $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'data_pin', $idempotencyKey);
             if ($existingOrder) {
-                $walletRow = $this->db->fetchOne('SELECT wallet_balance FROM users WHERE id = :uid', ['uid' => $user['id']]);
-                $bal = (float)($walletRow['wallet_balance'] ?? 0);
-                $savedVouchers = $existingOrder['status'] === 'successful'
-                    ? $this->fetchOrderVouchers((string)$existingOrder['id'])
-                    : [];
-                $safeRef = 'HT-' . strtoupper(substr(str_replace('-', '', (string)$existingOrder['id']), 0, 10));
-                Response::success([
-                    'order_id' => $existingOrder['id'],
-                    'reference' => $safeRef,
-                    'status' => $existingOrder['status'],
-                    'vouchers' => $savedVouchers,
-                    'pins' => $savedVouchers,
-                    'quantity' => count($savedVouchers),
-                    'balance_after' => $bal,
-                    'newBalance' => $bal,
-                    'deduplicated' => true,
-                    'order' => [
-                        'id' => $existingOrder['id'],
-                        'reference' => $safeRef,
-                        'provider_ref' => $safeRef,
-                        'service' => 'data_pin',
-                        'service_type' => 'data_pin',
-                        'network' => $existingOrder['network'],
-                        'recipient' => $cardName,
-                        'phone' => $existingOrder['phone'],
-                        'plan' => $existingOrder['plan'],
-                        'amount' => (float)$existingOrder['amount'],
-                        'status' => $existingOrder['status'],
-                        'voucher_count' => count($savedVouchers),
-                        'created_at' => $existingOrder['created_at'],
-                    ],
-                ], 'Duplicate request prevented; returning existing Data PIN order.');
+                $this->handleExistingIdempotentOrder((string)$user['id'], 'data_pin', $existingOrder, 'Duplicate request prevented; returning existing Data PIN order.', $cardName);
                 return;
             }
         }
@@ -1956,37 +2083,38 @@ class TelecomController
         $profit = round($totalPrice - $totalCost, 2);
         $planLabel = "{$quantity}x {$network} {$plan['size']} Data PINs";
 
-        $recentDup = $this->db->fetchOne(
-            'SELECT id FROM telecom_orders
-             WHERE user_id = :uid AND service_type = "data_pin" AND network = :net AND plan = :pl
-               AND status IN ("successful", "pending")
-               AND created_at >= (NOW() - INTERVAL 12 SECOND)
-             LIMIT 1',
-            ['uid' => $user['id'], 'net' => $network, 'pl' => $planLabel]
+        $lockKey = $this->acquireOrderLock((string)$user['id'], 'data_pin', $idempotencyKey !== '' ? $idempotencyKey : ($plan['id'] . '|' . $quantity));
+        $reserved = $this->reserveOrderWithDebit(
+            $user,
+            'data_pin',
+            $network,
+            $cardName,
+            $planLabel,
+            (float)$totalPrice,
+            (float)$totalCost,
+            'data_purchase',
+            'HT_DPIN',
+            "{$planLabel} ({$cardName})",
+            ['data_pin_id' => $plan['id'], 'quantity' => $quantity, 'card_name' => $cardName],
+            [
+                'data_pin_id' => $plan['id'],
+                'size' => $plan['size'],
+                'quantity' => $quantity,
+                'card_name' => $cardName,
+            ],
+            $idempotencyKey,
+            $lockKey,
+            'An identical Data PIN order was just submitted. Please check your Order History before retrying.',
+            $planLabel,
+            12,
+            $cardName
         );
-        if ($recentDup) {
-            Response::error('An identical Data PIN order was just submitted. Please check your Order History before retrying.', 409);
+        if (!$reserved) {
             return;
         }
-
-        $reference = 'HT_DPIN_' . strtoupper(bin2hex(random_bytes(6)));
-
-        try {
-            $debitResult = $this->walletService->debit(
-                $user['id'],
-                $totalPrice,
-                'data_purchase',
-                $reference,
-                "{$planLabel} ({$cardName})",
-                'internal',
-                ['data_pin_id' => $plan['id'], 'quantity' => $quantity, 'card_name' => $cardName]
-            );
-        } catch (Throwable $e) {
-            Response::error(Security::sanitizeWalletDebitError($e), Security::isCustomerWalletInsufficient($e) ? 400 : 422);
-            return;
-        }
-
-        $orderId = Security::generateUuid();
+        $orderId = $reserved['order_id'];
+        $reference = $reserved['reference'];
+        $debitResult = $reserved['debit'];
         $customerSafeRef = 'HT-' . strtoupper(substr(str_replace('-', '', $orderId), 0, 10));
 
         try {
@@ -2004,21 +2132,11 @@ class TelecomController
             if ($dispatchStatus === 'pending' || $incomplete) {
                 $integrityErr = (string)($dispatch['integrity_error'] ?? 'Provider Data PIN order is pending delivery.');
                 $this->db->execute(
-                    'INSERT INTO telecom_orders
-                     (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                     VALUES
-                     (:id, :uid, "data_pin", :net, :phone, :plan, :amt, :cost, 0.00, :prov, :pref, :ikey, "pending", :meta, NOW())',
+                    'UPDATE telecom_orders
+                     SET provider_ref = :pref, status = "pending", profit = 0.00, metadata = :meta, updated_at = NOW()
+                     WHERE id = :id',
                     [
-                        'id' => $orderId,
-                        'uid' => $user['id'],
-                        'net' => $network,
-                        'phone' => $cardName,
-                        'plan' => $planLabel,
-                        'amt' => $totalPrice,
-                        'cost' => $totalCost,
-                        'prov' => $this->activeProviderId,
                         'pref' => $providerRef,
-                        'ikey' => $idempotencyKey !== '' ? mb_substr($idempotencyKey, 0, 95) : null,
                         'meta' => json_encode([
                             'internal_reference' => $reference,
                             'data_pin_id' => $plan['id'],
@@ -2029,11 +2147,13 @@ class TelecomController
                             'integrity_error' => $integrityErr,
                             'raw' => $dispatch['raw'] ?? $dispatch,
                         ]),
+                        'id' => $orderId,
                     ]
                 );
 
                 $this->logFootprint($user, 'data_pin', 'DATA_PIN_PENDING', $reference, $totalPrice, 'pending', $this->activeProviderId, $incomplete ? $integrityErr : null);
 
+                $this->releaseOrderLock($lockKey);
                 Response::success([
                     'order_id' => $orderId,
                     'reference' => $customerSafeRef,
@@ -2065,23 +2185,24 @@ class TelecomController
                 return;
             }
 
+            $savedVouchers = $this->saveVerifiedVouchers(
+                $orderId,
+                (string)$user['id'],
+                'data_pin',
+                $network,
+                (string)$plan['size'] . ' Data PIN',
+                null,
+                $rawVouchers,
+                $providerRef
+            );
+
             $this->db->execute(
-                'INSERT INTO telecom_orders
-                 (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES
-                 (:id, :uid, "data_pin", :net, :phone, :plan, :amt, :cost, :profit, :prov, :pref, :ikey, "successful", :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET provider_ref = :pref, status = "successful", profit = :profit, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'net' => $network,
-                    'phone' => $cardName,
-                    'plan' => $planLabel,
-                    'amt' => $totalPrice,
-                    'cost' => $totalCost,
-                    'profit' => $profit,
-                    'prov' => $this->activeProviderId,
                     'pref' => $providerRef,
-                    'ikey' => $idempotencyKey !== '' ? mb_substr($idempotencyKey, 0, 95) : null,
+                    'profit' => $profit,
                     'meta' => json_encode([
                         'internal_reference' => $reference,
                         'data_pin_id' => $plan['id'],
@@ -2090,24 +2211,9 @@ class TelecomController
                         'card_name' => $cardName,
                         'raw' => $dispatch['raw'] ?? $dispatch,
                     ]),
+                    'id' => $orderId,
                 ]
             );
-
-            try {
-                $savedVouchers = $this->saveVerifiedVouchers(
-                    $orderId,
-                    (string)$user['id'],
-                    'data_pin',
-                    $network,
-                    (string)$plan['size'] . ' Data PIN',
-                    null,
-                    $rawVouchers,
-                    $providerRef
-                );
-            } catch (Throwable $voucherEx) {
-                $this->db->execute('UPDATE telecom_orders SET status = "pending", profit = 0.00 WHERE id = :id', ['id' => $orderId]);
-                throw new RuntimeException($voucherEx->getMessage());
-            }
 
             try {
                 $this->db->execute(
@@ -2136,6 +2242,7 @@ class TelecomController
             $this->logFootprint($user, 'data_pin', 'DATA_PIN_VENDED', $reference, $totalPrice, 'successful', $this->activeProviderId);
             $this->triggerReferralReward((string)$user['id'], 'data_pin', 'data_pin', 'TEL_' . $orderId, $totalPrice, $totalCost);
 
+            $this->releaseOrderLock($lockKey);
             Response::success([
                 'order_id' => $orderId,
                 'reference' => $customerSafeRef,
@@ -2155,37 +2262,29 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
-            $refundCheck = $this->walletService->attemptConfirmedRefund(
-                (string)$user['id'],
-                (float)$totalPrice,
-                'manual_adjustment',
-                'REFUND_' . $reference,
-                "Refund for failed Data PIN order {$reference}"
+            $refundCheck = $this->issueOrderRefund(
+                [
+                    'id' => $orderId,
+                    'user_id' => $user['id'],
+                    'service_type' => 'data_pin',
+                    'amount' => (float)$totalPrice,
+                    'provider_ref' => $reference,
+                    'metadata' => ['internal_reference' => $reference],
+                ],
+                'REFUND_',
+                "Refund for failed Data PIN order {$reference}",
+                $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
-            $existingFailed = $this->db->fetchOne('SELECT id FROM telecom_orders WHERE id = :id LIMIT 1', ['id' => $orderId]);
-            if (!$existingFailed) {
-                $this->db->execute(
-                    'INSERT INTO telecom_orders (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                     VALUES (:id, :uid, "data_pin", :net, :phone, :plan, :amt, :cost, 0.00, :prov, :pref, :ikey, "failed", :meta, NOW())',
-                    [
-                        'id' => $orderId,
-                        'uid' => $user['id'],
-                        'net' => $network,
-                        'phone' => $cardName,
-                        'plan' => $planLabel,
-                        'amt' => $totalPrice,
-                        'cost' => $totalCost,
-                        'prov' => $this->activeProviderId,
-                        'pref' => $reference,
-                        'ikey' => $idempotencyKey !== '' ? mb_substr($idempotencyKey, 0, 95) : null,
-                        'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
-                    ]
-                );
-            } else {
-                $this->db->execute('UPDATE telecom_orders SET status = "failed", profit = 0.00 WHERE id = :id', ['id' => $orderId]);
-            }
+            $this->db->execute(
+                'UPDATE telecom_orders SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW() WHERE id = :id',
+                [
+                    'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
+                    'id' => $orderId,
+                ]
+            );
             $this->logFootprint($user, 'data_pin', 'DATA_PIN_FAILED', $reference, $totalPrice, 'failed', $this->activeProviderId, $safeMetaErr);
+            $this->releaseOrderLock($lockKey);
             $classified = Security::classifyProviderError($e);
             $userMsg = !empty($refundCheck['confirmed']) ? Security::ERR_TXN_REFUNDED : Security::ERR_TXN_REFUND_PENDING;
             Response::error($userMsg, $classified['http_status'] >= 500 ? $classified['http_status'] : 502);
@@ -2217,10 +2316,11 @@ class TelecomController
             return;
         }
 
-        if ($idempotencyKey !== '') {
-            $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'airtime_swap', $idempotencyKey);
+        $idempNorm = $idempotencyKey !== '' ? mb_substr($idempotencyKey, 0, 95) : '';
+        if ($idempNorm !== '') {
+            $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'airtime_swap', $idempNorm);
             if ($existingOrder) {
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing airtime swap request.');
+                $this->handleExistingIdempotentOrder((string)$user['id'], 'airtime_swap', $existingOrder, 'Duplicate request prevented; returning existing airtime swap request.');
                 return;
             }
         }
@@ -2245,12 +2345,12 @@ class TelecomController
         $wholesaleValue = round($amount * ($wholesaleRate / 100), 2);
         $expectedProfit = round(max(0.0, $wholesaleValue - $customerPayout), 2);
 
-        $lockKey = $this->acquireOrderLock((string)$user['id'], 'airtime_swap', $idempotencyKey !== '' ? $idempotencyKey : ($phone . '|' . round($amount, 2)));
-        if ($idempotencyKey !== '') {
-            $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'airtime_swap', $idempotencyKey);
+        $lockKey = $this->acquireOrderLock((string)$user['id'], 'airtime_swap', $idempNorm !== '' ? $idempNorm : ($phone . '|' . round($amount, 2)));
+        if ($idempNorm !== '') {
+            $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'airtime_swap', $idempNorm);
             if ($existingOrder) {
                 $this->releaseOrderLock($lockKey);
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing airtime swap request.');
+                $this->handleExistingIdempotentOrder((string)$user['id'], 'airtime_swap', $existingOrder, 'Duplicate request prevented; returning existing airtime swap request.');
                 return;
             }
         }
@@ -2304,7 +2404,7 @@ class TelecomController
                     'profit' => $expectedProfit,
                     'prov' => $this->activeProviderId,
                     'pref' => $dispatch['provider_reference'] ?? ('SWP_' . strtoupper(bin2hex(random_bytes(5)))),
-                    'ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
+                    'ikey' => $idempNorm !== '' ? $idempNorm : null,
                     'meta' => json_encode(array_merge($dispatch, [
                         'conversion_rate_percent' => $conversionRate,
                         'customer_payout' => $customerPayout,
@@ -2337,6 +2437,18 @@ class TelecomController
                 'swapDetails' => $dispatch,
             ], 'Airtime swap initiated! Please transfer airtime to complete.');
         } catch (Throwable $e) {
+            $isDupRace = $idempNorm !== '' && (
+                ($e instanceof \PDOException && ((string)$e->getCode() === '23000' || (int)($e->errorInfo[1] ?? 0) === 1062))
+                || str_contains(strtolower($e->getMessage()), 'duplicate entry')
+            );
+            if ($isDupRace) {
+                $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'airtime_swap', $idempNorm);
+                if ($existingOrder) {
+                    $this->releaseOrderLock($lockKey);
+                    $this->handleExistingIdempotentOrder((string)$user['id'], 'airtime_swap', $existingOrder, 'Duplicate request prevented; returning existing airtime swap request.');
+                    return;
+                }
+            }
             $this->releaseOrderLock($lockKey);
             Security::logPrivateError('TelecomAirtimeSwap', $e, [
                 'user_id' => $user['id'],
@@ -2408,7 +2520,7 @@ class TelecomController
         if ($idempotencyKey !== '') {
             $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'cable', $idempotencyKey);
             if ($existingOrder) {
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing cable subscription order.');
+                $this->handleExistingIdempotentOrder((string)$user['id'], 'cable', $existingOrder, 'Duplicate request prevented; returning existing cable subscription order.');
                 return;
             }
         }
@@ -2430,45 +2542,38 @@ class TelecomController
         $wholesaleCost = (float)($pkg['wholesale_cost'] ?? 0) > 0 ? (float)$pkg['wholesale_cost'] : $amount;
         $profit = round($amount - $wholesaleCost, 2);
         $planLabel = ($pkg['name'] ?? strtoupper($provider)) . ' Subscription';
+        $cableNetwork = strtoupper((string)($pkg['provider'] ?: $provider));
 
         // Enforce compulsory Transaction PIN before lock & debit
         $this->verifyTransactionPinOrFail($user, $request, 'telecom_bills', 'cable');
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'cable', $idempotencyKey !== '' ? $idempotencyKey : ($smartcard . '|' . $pkg['id']));
-        if ($idempotencyKey !== '') {
-            $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'cable', $idempotencyKey);
-            if ($existingOrder) {
-                $this->releaseOrderLock($lockKey);
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing cable subscription order.');
-                return;
-            }
-        }
-        if ($this->hasRecentDuplicateOrder((string)$user['id'], 'cable', $smartcard, $amount, $planLabel, 15)) {
-            $this->releaseOrderLock($lockKey);
-            Response::error('An identical cable subscription for this smartcard was just submitted. Please check your Order History.', 409);
+        $reserved = $this->reserveOrderWithDebit(
+            $user,
+            'cable',
+            $cableNetwork,
+            $smartcard,
+            $planLabel,
+            $amount,
+            $wholesaleCost,
+            'cable_tv',
+            'UD_CAB',
+            "Cable TV renewal for {$provider} (IUC: {$smartcard})",
+            ['package_id' => $pkg['id'], 'smartcard' => $smartcard],
+            ['provider' => $provider, 'package_id' => $pkg['id'], 'smartcard' => $smartcard],
+            $idempotencyKey,
+            $lockKey,
+            'An identical cable subscription for this smartcard was just submitted. Please check your Order History.',
+            $planLabel,
+            15
+        );
+        if (!$reserved) {
             return;
         }
+        $orderId = $reserved['order_id'];
+        $reference = $reserved['reference'];
+        $debitResult = $reserved['debit'];
 
-        $reference = 'UD_CAB_' . strtoupper(bin2hex(random_bytes(6)));
-        try {
-            $debitResult = $this->walletService->debit(
-                $user['id'],
-                $amount,
-                'cable_tv',
-                $reference,
-                "Cable TV renewal for {$provider} (IUC: {$smartcard})",
-                'internal',
-                ['package_id' => $pkg['id'], 'smartcard' => $smartcard]
-            );
-        } catch (Throwable $e) {
-            $this->releaseOrderLock($lockKey);
-            $errMsg = Security::sanitizeWalletDebitError($e);
-            $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
-            Response::error($errMsg, $status);
-            return;
-        }
-
-        $orderId = Security::generateUuid();
         try {
             $dispatch = $this->adapter->renewCable((string)($pkg['provider'] ?: $provider), $smartcard, (string)($pkg['code'] ?: $packageCode));
             $orderStatus = ($dispatch['status'] ?? 'successful') === 'pending' ? 'pending' : 'successful';
@@ -2476,26 +2581,19 @@ class TelecomController
                 $wholesaleCost = round((float)$dispatch['cost_price'], 2);
                 $profit = round($amount - $wholesaleCost, 2);
             }
+            $metaMerged = array_merge($dispatch, ['internal_reference' => $reference]);
 
             $this->db->execute(
-                'INSERT INTO telecom_orders
-                 (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES
-                 (:id, :uid, "cable", :net, :phone, :plan, :amt, :cost, :profit, :prov, :pref, :ikey, :st, :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET status = :st, cost_price = :cost, profit = :profit, provider_ref = :pref, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'net' => strtoupper((string)($pkg['provider'] ?: $provider)),
-                    'phone' => $smartcard,
-                    'plan' => $planLabel,
-                    'amt' => $amount,
-                    'cost' => $wholesaleCost,
-                    'profit' => $profit,
-                    'prov' => $this->activeProviderId,
-                    'pref' => $dispatch['provider_reference'] ?? $reference,
-                    'ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
                     'st' => $orderStatus,
-                    'meta' => json_encode($dispatch),
+                    'cost' => $wholesaleCost,
+                    'profit' => $orderStatus === 'successful' ? $profit : 0.00,
+                    'pref' => $dispatch['provider_reference'] ?? $reference,
+                    'meta' => json_encode($metaMerged),
+                    'id' => $orderId,
                 ]
             );
 
@@ -2532,29 +2630,27 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
-            $refundCheck = $this->walletService->attemptConfirmedRefund(
-                (string)$user['id'],
-                (float)$amount,
-                'manual_adjustment',
-                'REFUND_' . $reference,
-                "Refund for failed cable subscription {$reference}"
+            $refundCheck = $this->issueOrderRefund(
+                [
+                    'id' => $orderId,
+                    'user_id' => $user['id'],
+                    'service_type' => 'cable',
+                    'amount' => (float)$amount,
+                    'provider_ref' => $reference,
+                    'metadata' => ['internal_reference' => $reference],
+                ],
+                'REFUND_',
+                "Refund for failed cable subscription {$reference}",
+                $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
             $this->db->execute(
-                'INSERT INTO telecom_orders (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES (:id, :uid, "cable", :net, :phone, :plan, :amt, :cost, 0.00, :prov, :pref, :ikey, "failed", :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'net' => strtoupper((string)($pkg['provider'] ?: $provider)),
-                    'phone' => $smartcard,
-                    'plan' => $planLabel,
-                    'amt' => $amount,
-                    'cost' => $wholesaleCost,
-                    'prov' => $this->activeProviderId,
-                    'pref' => $reference,
-                    'ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
                     'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
+                    'id' => $orderId,
                 ]
             );
             $this->logFootprint($user, 'cable', 'CABLE_FAILED', $reference, $amount, 'failed', $this->activeProviderId, $safeMetaErr);
@@ -2627,7 +2723,7 @@ class TelecomController
         if ($idempotencyKey !== '') {
             $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'electricity', $idempotencyKey);
             if ($existingOrder) {
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing electricity token order.');
+                $this->handleExistingIdempotentOrder((string)$user['id'], 'electricity', $existingOrder, 'Duplicate request prevented; returning existing electricity token order.');
                 return;
             }
         }
@@ -2639,40 +2735,32 @@ class TelecomController
         $planLabel = strtoupper($discoCode) . ' Token';
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'electricity', $idempotencyKey !== '' ? $idempotencyKey : ($meterNumber . '|' . round($amount, 2)));
-        if ($idempotencyKey !== '') {
-            $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'electricity', $idempotencyKey);
-            if ($existingOrder) {
-                $this->releaseOrderLock($lockKey);
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing electricity token order.');
-                return;
-            }
-        }
-        if ($this->hasRecentDuplicateOrder((string)$user['id'], 'electricity', $meterNumber, $amount, $planLabel, 15)) {
-            $this->releaseOrderLock($lockKey);
-            Response::error('An identical electricity payment for this meter was just submitted. Please check your Order History.', 409);
+        $reserved = $this->reserveOrderWithDebit(
+            $user,
+            'electricity',
+            strtoupper($discoCode),
+            $meterNumber,
+            $planLabel,
+            $amount,
+            $wholesaleCost,
+            'electricity',
+            'UD_ELE',
+            "Electricity payment for {$discoCode} (Meter: {$meterNumber})",
+            ['disco' => $discoCode, 'meter_number' => $meterNumber, 'meter_type' => $meterType],
+            ['disco' => $discoCode, 'meter_number' => $meterNumber, 'meter_type' => $meterType],
+            $idempotencyKey,
+            $lockKey,
+            'An identical electricity payment for this meter was just submitted. Please check your Order History.',
+            $planLabel,
+            15
+        );
+        if (!$reserved) {
             return;
         }
+        $orderId = $reserved['order_id'];
+        $reference = $reserved['reference'];
+        $debitResult = $reserved['debit'];
 
-        $reference = 'UD_ELE_' . strtoupper(bin2hex(random_bytes(6)));
-        try {
-            $debitResult = $this->walletService->debit(
-                $user['id'],
-                $amount,
-                'electricity',
-                $reference,
-                "Electricity payment for {$discoCode} (Meter: {$meterNumber})",
-                'internal',
-                ['disco' => $discoCode, 'meter_number' => $meterNumber, 'meter_type' => $meterType]
-            );
-        } catch (Throwable $e) {
-            $this->releaseOrderLock($lockKey);
-            $errMsg = Security::sanitizeWalletDebitError($e);
-            $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
-            Response::error($errMsg, $status);
-            return;
-        }
-
-        $orderId = Security::generateUuid();
         try {
             $dispatch = $this->adapter->vendElectricity($discoCode, $meterNumber, $amount, $meterType);
             $orderStatus = ($dispatch['status'] ?? 'successful') === 'pending' ? 'pending' : 'successful';
@@ -2680,26 +2768,19 @@ class TelecomController
                 $wholesaleCost = round((float)$dispatch['cost_price'], 2);
             }
             $profit = round($amount - $wholesaleCost, 2);
+            $metaMerged = array_merge($dispatch, ['internal_reference' => $reference]);
 
             $this->db->execute(
-                'INSERT INTO telecom_orders
-                 (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES
-                 (:id, :uid, "electricity", :net, :phone, :plan, :amt, :cost, :profit, :prov, :pref, :ikey, :st, :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET status = :st, cost_price = :cost, profit = :profit, provider_ref = :pref, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'net' => strtoupper($discoCode),
-                    'phone' => $meterNumber,
-                    'plan' => $planLabel,
-                    'amt' => $amount,
-                    'cost' => $wholesaleCost,
-                    'profit' => $profit,
-                    'prov' => $this->activeProviderId,
-                    'pref' => $dispatch['provider_reference'] ?? $reference,
-                    'ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
                     'st' => $orderStatus,
-                    'meta' => json_encode($dispatch),
+                    'cost' => $wholesaleCost,
+                    'profit' => $orderStatus === 'successful' ? $profit : 0.00,
+                    'pref' => $dispatch['provider_reference'] ?? $reference,
+                    'meta' => json_encode($metaMerged),
+                    'id' => $orderId,
                 ]
             );
 
@@ -2743,29 +2824,27 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
-            $refundCheck = $this->walletService->attemptConfirmedRefund(
-                (string)$user['id'],
-                (float)$amount,
-                'manual_adjustment',
-                'REFUND_' . $reference,
-                "Refund for failed electricity token {$reference}"
+            $refundCheck = $this->issueOrderRefund(
+                [
+                    'id' => $orderId,
+                    'user_id' => $user['id'],
+                    'service_type' => 'electricity',
+                    'amount' => (float)$amount,
+                    'provider_ref' => $reference,
+                    'metadata' => ['internal_reference' => $reference],
+                ],
+                'REFUND_',
+                "Refund for failed electricity token {$reference}",
+                $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
             $this->db->execute(
-                'INSERT INTO telecom_orders (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES (:id, :uid, "electricity", :net, :phone, :plan, :amt, :cost, 0.00, :prov, :pref, :ikey, "failed", :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'net' => strtoupper($discoCode),
-                    'phone' => $meterNumber,
-                    'plan' => $planLabel,
-                    'amt' => $amount,
-                    'cost' => $wholesaleCost,
-                    'prov' => $this->activeProviderId,
-                    'pref' => $reference,
-                    'ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
                     'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
+                    'id' => $orderId,
                 ]
             );
             $this->logFootprint($user, 'electricity', 'ELECTRICITY_FAILED', $reference, $amount, 'failed', $this->activeProviderId, $safeMetaErr);
@@ -2790,7 +2869,7 @@ class TelecomController
         if ($idempotencyKey !== '') {
             $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'exam', $idempotencyKey);
             if ($existingOrder) {
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing exam PIN order.');
+                $this->handleExistingIdempotentOrder((string)$user['id'], 'exam', $existingOrder, 'Duplicate request prevented; returning existing exam PIN order.');
                 return;
             }
         }
@@ -2812,40 +2891,32 @@ class TelecomController
         $planLabel = "{$quantity}x {$exam['exam_name']} PINs";
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'exam', $idempotencyKey !== '' ? $idempotencyKey : ($exam['exam_name'] . '|' . $quantity));
-        if ($idempotencyKey !== '') {
-            $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'exam', $idempotencyKey);
-            if ($existingOrder) {
-                $this->releaseOrderLock($lockKey);
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing exam PIN order.');
-                return;
-            }
-        }
-        if ($this->hasRecentDuplicateOrder((string)$user['id'], 'exam', 'CARD_PRINT', $totalPrice, $planLabel, 15)) {
-            $this->releaseOrderLock($lockKey);
-            Response::error('An identical examination PIN purchase was just submitted. Please check your Order History.', 409);
+        $reserved = $this->reserveOrderWithDebit(
+            $user,
+            'exam',
+            strtoupper((string)$exam['exam_name']),
+            'CARD_PRINT',
+            $planLabel,
+            $totalPrice,
+            $wholesaleCost,
+            'exam_pin',
+            'UD_EXM',
+            "{$quantity}x {$exam['exam_name']} Result Checker Tokens",
+            ['exam_id' => $exam['id'], 'quantity' => $quantity],
+            ['exam_id' => $exam['id'], 'exam_name' => $exam['exam_name'], 'quantity' => $quantity],
+            $idempotencyKey,
+            $lockKey,
+            'An identical examination PIN purchase was just submitted. Please check your Order History.',
+            $planLabel,
+            15
+        );
+        if (!$reserved) {
             return;
         }
+        $orderId = $reserved['order_id'];
+        $reference = $reserved['reference'];
+        $debitResult = $reserved['debit'];
 
-        $reference = 'UD_EXM_' . strtoupper(bin2hex(random_bytes(6)));
-        try {
-            $debitResult = $this->walletService->debit(
-                $user['id'],
-                $totalPrice,
-                'exam_pin',
-                $reference,
-                "{$quantity}x {$exam['exam_name']} Result Checker Tokens",
-                'internal',
-                ['exam_id' => $exam['id'], 'quantity' => $quantity]
-            );
-        } catch (Throwable $e) {
-            $this->releaseOrderLock($lockKey);
-            $errMsg = Security::sanitizeWalletDebitError($e);
-            $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
-            Response::error($errMsg, $status);
-            return;
-        }
-
-        $orderId = Security::generateUuid();
         try {
             $examPlanId = !empty($exam['provider_plan_id']) ? (int)$exam['provider_plan_id'] : null;
             if ($this->adapter instanceof UlamaDataAdapter) {
@@ -2854,25 +2925,18 @@ class TelecomController
                 $dispatch = $this->adapter->vendExamPin($exam['exam_name'], $quantity);
             }
             $orderStatus = ($dispatch['status'] ?? 'successful') === 'pending' ? 'pending' : 'successful';
+            $metaMerged = array_merge($dispatch, ['internal_reference' => $reference]);
 
             $this->db->execute(
-                'INSERT INTO telecom_orders
-                 (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES
-                 (:id, :uid, "exam", :net, "CARD_PRINT", :plan, :amt, :cost, :profit, :prov, :pref, :ikey, :st, :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET status = :st, profit = :profit, provider_ref = :pref, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'net' => strtoupper((string)$exam['exam_name']),
-                    'plan' => $planLabel,
-                    'amt' => $totalPrice,
-                    'cost' => $wholesaleCost,
-                    'profit' => $profit,
-                    'prov' => $this->activeProviderId,
-                    'pref' => $dispatch['provider_reference'] ?? $reference,
-                    'ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
                     'st' => $orderStatus,
-                    'meta' => json_encode($dispatch),
+                    'profit' => $orderStatus === 'successful' ? $profit : 0.00,
+                    'pref' => $dispatch['provider_reference'] ?? $reference,
+                    'meta' => json_encode($metaMerged),
+                    'id' => $orderId,
                 ]
             );
 
@@ -2910,28 +2974,27 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
-            $refundCheck = $this->walletService->attemptConfirmedRefund(
-                (string)$user['id'],
-                (float)$totalPrice,
-                'manual_adjustment',
-                'REFUND_' . $reference,
-                "Refund for failed exam PIN {$reference}"
+            $refundCheck = $this->issueOrderRefund(
+                [
+                    'id' => $orderId,
+                    'user_id' => $user['id'],
+                    'service_type' => 'exam',
+                    'amount' => (float)$totalPrice,
+                    'provider_ref' => $reference,
+                    'metadata' => ['internal_reference' => $reference],
+                ],
+                'REFUND_',
+                "Refund for failed exam PIN {$reference}",
+                $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
             $this->db->execute(
-                'INSERT INTO telecom_orders (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES (:id, :uid, "exam", :net, "CARD_PRINT", :plan, :amt, :cost, 0.00, :prov, :pref, :ikey, "failed", :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'net' => strtoupper((string)$exam['exam_name']),
-                    'plan' => $planLabel,
-                    'amt' => $totalPrice,
-                    'cost' => $wholesaleCost,
-                    'prov' => $this->activeProviderId,
-                    'pref' => $reference,
-                    'ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
                     'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
+                    'id' => $orderId,
                 ]
             );
             $this->logFootprint($user, 'exam', 'EXAM_PIN_FAILED', $reference, $totalPrice, 'failed', $this->activeProviderId, $safeMetaErr);
@@ -2975,7 +3038,7 @@ class TelecomController
         if ($idempotencyKey !== '') {
             $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'bulksms', $idempotencyKey);
             if ($existingOrder) {
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing Bulk SMS dispatch.');
+                $this->handleExistingIdempotentOrder((string)$user['id'], 'bulksms', $existingOrder, 'Duplicate request prevented; returning existing Bulk SMS dispatch.');
                 return;
             }
         }
@@ -2991,62 +3054,47 @@ class TelecomController
         $planLabel = "Bulk SMS ({$units} units)";
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'bulksms', $idempotencyKey !== '' ? $idempotencyKey : hash('sha256', $recipientPreview . '|' . $message));
-        if ($idempotencyKey !== '') {
-            $existingOrder = $this->findIdempotentOrder((string)$user['id'], 'bulksms', $idempotencyKey);
-            if ($existingOrder) {
-                $this->releaseOrderLock($lockKey);
-                $this->respondExistingOrder((string)$user['id'], $existingOrder, 'Duplicate request prevented; returning existing Bulk SMS dispatch.');
-                return;
-            }
-        }
-        if ($this->hasRecentDuplicateOrder((string)$user['id'], 'bulksms', $recipientPreview, $totalCost, $planLabel, 15)) {
-            $this->releaseOrderLock($lockKey);
-            Response::error('An identical Bulk SMS dispatch was just submitted. Please check your Order History.', 409);
+        $reserved = $this->reserveOrderWithDebit(
+            $user,
+            'bulksms',
+            null,
+            $recipientPreview,
+            $planLabel,
+            $totalCost,
+            $wholesaleTotal,
+            'bulksms',
+            'UD_SMS',
+            'Bulk SMS to ' . count($recipients) . " recipients ({$units} units)",
+            ['sender_id' => $senderId, 'recipients_count' => count($recipients), 'units' => $units],
+            ['sender_id' => $senderId, 'recipients_count' => count($recipients), 'units' => $units],
+            $idempotencyKey,
+            $lockKey,
+            'An identical Bulk SMS dispatch was just submitted. Please check your Order History.',
+            $planLabel,
+            15
+        );
+        if (!$reserved) {
             return;
         }
+        $orderId = $reserved['order_id'];
+        $reference = $reserved['reference'];
+        $debitResult = $reserved['debit'];
 
-        $reference = 'UD_SMS_' . strtoupper(bin2hex(random_bytes(6)));
-        try {
-            $debitResult = $this->walletService->debit(
-                $user['id'],
-                $totalCost,
-                'bulksms',
-                $reference,
-                'Bulk SMS to ' . count($recipients) . " recipients ({$units} units)",
-                'internal',
-                ['sender_id' => $senderId, 'recipients_count' => count($recipients), 'units' => $units]
-            );
-        } catch (Throwable $e) {
-            $this->releaseOrderLock($lockKey);
-            $errMsg = Security::sanitizeWalletDebitError($e);
-            $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
-            Response::error($errMsg, $status);
-            return;
-        }
-
-        $orderId = Security::generateUuid();
         try {
             $dispatch = $this->adapter->sendBulkSms($senderId, $recipients, $message);
             $orderStatus = ($dispatch['status'] ?? 'successful') === 'pending' ? 'pending' : 'successful';
+            $metaMerged = array_merge($dispatch, ['internal_reference' => $reference]);
 
             $this->db->execute(
-                'INSERT INTO telecom_orders
-                 (id, user_id, service_type, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES
-                 (:id, :uid, "bulksms", :phone, :plan, :amt, :cost, :profit, :prov, :pref, :ikey, :st, :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET status = :st, profit = :profit, provider_ref = :pref, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'phone' => $recipientPreview,
-                    'plan' => $planLabel,
-                    'amt' => $totalCost,
-                    'cost' => $wholesaleTotal,
-                    'profit' => $profit,
-                    'prov' => $this->activeProviderId,
-                    'pref' => $dispatch['provider_reference'] ?? $reference,
-                    'ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
                     'st' => $orderStatus,
-                    'meta' => json_encode($dispatch),
+                    'profit' => $orderStatus === 'successful' ? $profit : 0.00,
+                    'pref' => $dispatch['provider_reference'] ?? $reference,
+                    'meta' => json_encode($metaMerged),
+                    'id' => $orderId,
                 ]
             );
 
@@ -3086,28 +3134,27 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
-            $refundCheck = $this->walletService->attemptConfirmedRefund(
-                (string)$user['id'],
-                (float)$totalCost,
-                'manual_adjustment',
-                'REFUND_' . $reference,
-                "Refund for failed Bulk SMS {$reference}"
+            $refundCheck = $this->issueOrderRefund(
+                [
+                    'id' => $orderId,
+                    'user_id' => $user['id'],
+                    'service_type' => 'bulksms',
+                    'amount' => (float)$totalCost,
+                    'provider_ref' => $reference,
+                    'metadata' => ['internal_reference' => $reference],
+                ],
+                'REFUND_',
+                "Refund for failed Bulk SMS {$reference}",
+                $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
             $this->db->execute(
-                'INSERT INTO telecom_orders (id, user_id, service_type, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
-                 VALUES (:id, :uid, "bulksms", :phone, :plan, :amt, :cost, 0.00, :prov, :pref, :ikey, "failed", :meta, NOW())',
+                'UPDATE telecom_orders
+                 SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
                 [
-                    'id' => $orderId,
-                    'uid' => $user['id'],
-                    'phone' => $recipientPreview,
-                    'plan' => $planLabel,
-                    'amt' => $totalCost,
-                    'cost' => $wholesaleTotal,
-                    'prov' => $this->activeProviderId,
-                    'pref' => $reference,
-                    'ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
                     'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
+                    'id' => $orderId,
                 ]
             );
             $this->logFootprint($user, 'bulksms', 'BULKSMS_FAILED', $reference, $totalCost, 'failed', $this->activeProviderId, $safeMetaErr);
@@ -3251,22 +3298,26 @@ class TelecomController
             }
 
             if ($isFailed) {
+                $refundCheck = $this->issueOrderRefund(
+                    $locked,
+                    'REFUND_WH_',
+                    "Automated refund for failed telecom order {$locked['id']}",
+                    (string)($existingMeta['internal_reference'] ?? $locked['provider_ref'] ?? $locked['id'])
+                );
+                if (!empty($refundCheck['blocked'])) {
+                    $existingMeta['refund_blocked'] = true;
+                    $existingMeta['refund_block_reason'] = $refundCheck['message'] ?? 'Original debit already reversed';
+                } elseif (!empty($refundCheck['confirmed'])) {
+                    $existingMeta['refund_confirmed'] = true;
+                    $existingMeta['refund_reference'] = $refundCheck['reference'] ?? null;
+                }
                 $db->execute(
                     'UPDATE telecom_orders SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW() WHERE id = :id',
                     ['id' => $locked['id'], 'meta' => json_encode($existingMeta)]
                 );
-                $refundRef = 'REFUND_WH_' . ($locked['provider_ref'] ?: $locked['id']);
-                $alreadyRefunded = $db->fetchOne('SELECT id FROM transactions WHERE reference = :ref LIMIT 1', ['ref' => $refundRef]);
-                if (!$alreadyRefunded) {
-                    $this->walletService->credit(
-                        $locked['user_id'],
-                        (float)$locked['amount'],
-                        'manual_adjustment',
-                        $refundRef,
-                        "Automated refund for failed telecom order {$locked['id']}"
-                    );
-                }
-                return 'failed_refunded';
+                return !empty($refundCheck['confirmed']) && empty($refundCheck['already_refunded'])
+                    ? 'failed_refunded'
+                    : 'failed';
             }
 
             return 'noop';
@@ -3721,13 +3772,26 @@ class TelecomController
                         if (!$locked || in_array($locked['status'], ['failed', 'refunded'], true)) {
                             return false;
                         }
-                        $db->execute('UPDATE telecom_orders SET status = "failed", profit = 0.00, updated_at = NOW() WHERE id = :id', ['id' => $locked['id']]);
-                        $refundRef = 'REFUND_VQ_' . ($locked['provider_ref'] ?: $locked['id']);
-                        $alreadyRefunded = $db->fetchOne('SELECT id FROM transactions WHERE reference = :ref LIMIT 1', ['ref' => $refundRef]);
-                        if (!$alreadyRefunded) {
-                            $this->walletService->credit($locked['user_id'], (float)$locked['amount'], 'manual_adjustment', $refundRef, "Refund for failed telecom order {$locked['id']}");
+                        $refundCheck = $this->issueOrderRefund(
+                            $locked,
+                            'REFUND_VQ_',
+                            "Refund for failed telecom order {$locked['id']}"
+                        );
+                        $meta = !empty($locked['metadata']) && is_string($locked['metadata'])
+                            ? (json_decode($locked['metadata'], true) ?: [])
+                            : [];
+                        if (!empty($refundCheck['blocked'])) {
+                            $meta['refund_blocked'] = true;
+                            $meta['refund_block_reason'] = $refundCheck['message'] ?? 'Original debit already reversed';
+                        } elseif (!empty($refundCheck['confirmed'])) {
+                            $meta['refund_confirmed'] = true;
+                            $meta['refund_reference'] = $refundCheck['reference'] ?? null;
                         }
-                        return true;
+                        $db->execute(
+                            'UPDATE telecom_orders SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW() WHERE id = :id',
+                            ['id' => $locked['id'], 'meta' => json_encode($meta)]
+                        );
+                        return !empty($refundCheck['confirmed']) && empty($refundCheck['already_refunded']);
                     });
                     if ($refunded) {
                         try {
@@ -4806,22 +4870,28 @@ class TelecomController
             }
 
             if ($isFailed) {
-                $db->execute(
-                    'UPDATE telecom_orders SET status = "failed", profit = 0.00, updated_at = NOW() WHERE id = :id',
-                    ['id' => $locked['id']]
+                $refundCheck = $this->issueOrderRefund(
+                    $locked,
+                    'REFUND_VT_',
+                    "Automated VTpass refund for {$locked['provider_ref']}"
                 );
-                $refundRef = 'REFUND_VT_' . ($locked['provider_ref'] ?: $locked['id']);
-                $alreadyRefunded = $db->fetchOne('SELECT id FROM transactions WHERE reference = :ref LIMIT 1', ['ref' => $refundRef]);
-                if (!$alreadyRefunded) {
-                    $this->walletService->credit(
-                        $locked['user_id'],
-                        (float)$locked['amount'],
-                        'manual_adjustment',
-                        $refundRef,
-                        "Automated VTpass refund for {$locked['provider_ref']}"
-                    );
+                $meta = !empty($locked['metadata']) && is_string($locked['metadata'])
+                    ? (json_decode($locked['metadata'], true) ?: [])
+                    : [];
+                if (!empty($refundCheck['blocked'])) {
+                    $meta['refund_blocked'] = true;
+                    $meta['refund_block_reason'] = $refundCheck['message'] ?? 'Original debit already reversed';
+                } elseif (!empty($refundCheck['confirmed'])) {
+                    $meta['refund_confirmed'] = true;
+                    $meta['refund_reference'] = $refundCheck['reference'] ?? null;
                 }
-                return 'failed_refunded';
+                $db->execute(
+                    'UPDATE telecom_orders SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW() WHERE id = :id',
+                    ['id' => $locked['id'], 'meta' => json_encode($meta)]
+                );
+                return !empty($refundCheck['confirmed']) && empty($refundCheck['already_refunded'])
+                    ? 'failed_refunded'
+                    : 'failed';
             }
 
             return 'noop';

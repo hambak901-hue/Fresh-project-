@@ -671,6 +671,7 @@ $router->put('/api/admin/accounting/inventory/items/:id', [AccountingController:
 $router->post('/api/admin/accounting/inventory/movements', [AccountingController::class, 'recordInventoryMovement']);
 $router->get('/api/admin/accounting/reconciliations', [AccountingController::class, 'listReconciliations']);
 $router->get('/api/admin/accounting/reconciliations/preview', [AccountingController::class, 'previewReconciliation']);
+$router->get('/api/admin/accounting/reconciliation-diagnostics', [AccountingController::class, 'reconciliationDiagnostics']);
 $router->post('/api/admin/accounting/reconciliations', [AccountingController::class, 'submitReconciliation']);
 $router->post('/api/admin/accounting/reconciliations/:id/approve', [AccountingController::class, 'approveReconciliation']);
 $router->get('/api/admin/accounting/ledger', [AccountingController::class, 'ledger']);

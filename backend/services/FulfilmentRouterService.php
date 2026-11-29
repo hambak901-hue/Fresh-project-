@@ -444,8 +444,12 @@ class FulfilmentRouterService
                 ['id' => $recordId]
             );
             return $affected > 0;
-        } catch (Throwable) {
-            return true; // Graceful when pre-Phase-3 column is absent in an unmigrated schema
+        } catch (Throwable $e) {
+            Security::logPrivateError('FulfilmentDispatchLock', $e, [
+                'table' => $table,
+                'record_id' => $recordId,
+            ]);
+            return false;
         }
     }
 

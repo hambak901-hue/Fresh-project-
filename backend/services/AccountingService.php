@@ -514,20 +514,123 @@ class AccountingService
 
         $txByRef = [];
         $txById = [];
-        $refundedOrigRefs = [];
         foreach ($txRows as $tr) {
             if (!empty($tr['id'])) {
                 $txById[(string)$tr['id']] = $tr;
             }
             if (!empty($tr['reference'])) {
-                $tRef = (string)$tr['reference'];
-                $txByRef[$tRef] = $tr;
-                $upperTRef = strtoupper($tRef);
-                if (str_starts_with($upperTRef, 'REFUND_VT_') || str_starts_with($upperTRef, 'REFUND_') || str_starts_with($upperTRef, 'REV_')) {
-                    $orig = preg_replace('/^(REFUND_VT_|REFUND_|REV_)/i', '', $tRef) ?? '';
-                    if ($orig !== '') {
-                        $refundedOrigRefs[$orig] = true;
+                $txByRef[(string)$tr['reference']] = $tr;
+            }
+        }
+
+        // Pre-verify genuine customer refunds across all documented prefixes before cost loop
+        $refundCategories = ['refund', 'modification_refund', 'enrolment_refund', 'printing_refund', 'reversal'];
+        $refundPrefixRegex = '/^(REFUND_VT_|REFUND_WH_|REFUND_VQ_|REFUND_|MREF_|PRT_REF_|REV_)/i';
+        $refundedOrigRefs = [];
+        $verifiedRefundByTxId = [];
+        foreach ($txRows as $tr) {
+            $tType = strtolower((string)($tr['type'] ?? ''));
+            if ($tType !== 'credit') {
+                continue;
+            }
+            $tRef = (string)($tr['reference'] ?? '');
+            $tCat = strtolower((string)($tr['category'] ?? ''));
+            $hasRefundPrefix = preg_match($refundPrefixRegex, $tRef) === 1;
+            if (!$hasRefundPrefix && !in_array($tCat, $refundCategories, true)) {
+                continue;
+            }
+
+            $tMeta = is_string($tr['metadata'] ?? null)
+                ? json_decode((string)$tr['metadata'], true)
+                : (is_array($tr['metadata'] ?? null) ? $tr['metadata'] : []);
+            $tMeta = is_array($tMeta) ? $tMeta : [];
+
+            $strippedRef = preg_replace($refundPrefixRegex, '', $tRef) ?? '';
+            $metaOrigRef = trim((string)($tMeta['original_reference'] ?? $tMeta['order_reference'] ?? $tMeta['request_number'] ?? $tMeta['order_number'] ?? ''));
+            $metaOrigTxId = trim((string)($tMeta['original_transaction_id'] ?? ''));
+            $metaOrderId = trim((string)($tMeta['order_id'] ?? $tMeta['record_id'] ?? ''));
+            $candRefs = array_values(array_unique(array_filter([$metaOrigRef, $strippedRef, $metaOrderId], static fn(string $v) => $v !== '')));
+
+            $matchedOrigTx = ($metaOrigTxId !== '' && isset($txById[$metaOrigTxId])) ? $txById[$metaOrigTxId] : null;
+            $matchedOrigRef = $candRefs[0] ?? $strippedRef;
+            if (!$matchedOrigTx) {
+                foreach ($candRefs as $cRef) {
+                    if (isset($txByRef[$cRef])) {
+                        $matchedOrigTx = $txByRef[$cRef];
+                        $matchedOrigRef = $cRef;
+                        break;
                     }
+                }
+            } else {
+                $matchedOrigRef = (string)($matchedOrigTx['reference'] ?? $matchedOrigRef);
+            }
+
+            $mTOrder = null;
+            $mVRec = null;
+            $mMReq = null;
+            $mEOrd = null;
+            $mPOrd = null;
+            foreach ($candRefs as $cRef) {
+                if (!$mTOrder && isset($telecomByRef[$cRef])) {
+                    $mTOrder = $telecomByRef[$cRef];
+                }
+                if (!$mVRec && isset($verifByRef[$cRef])) {
+                    $mVRec = $verifByRef[$cRef];
+                }
+                if (!$mMReq && isset($modByRef[$cRef])) {
+                    $mMReq = $modByRef[$cRef];
+                }
+                if (!$mEOrd && isset($enrByRef[$cRef])) {
+                    $mEOrd = $enrByRef[$cRef];
+                }
+                if (!$mPOrd && isset($printingByRef[$cRef])) {
+                    $mPOrd = $printingByRef[$cRef];
+                }
+            }
+
+            $refundAmt = round((float)($tr['amount'] ?? 0), 2);
+            $refundUserId = (string)($tr['user_id'] ?? '');
+            $txValid = $matchedOrigTx
+                && strtolower((string)($matchedOrigTx['type'] ?? '')) === 'debit'
+                && (string)($matchedOrigTx['user_id'] ?? '') === $refundUserId
+                && $refundAmt > 0
+                && $refundAmt <= (round((float)($matchedOrigTx['amount'] ?? 0), 2) + 0.01);
+
+            $matchedOrder = $mTOrder ?: ($mVRec ?: ($mMReq ?: ($mEOrd ?: $mPOrd)));
+            $orderPrice = 0.0;
+            if ($mTOrder) {
+                $orderPrice = (float)($mTOrder['amount'] ?? 0);
+            } elseif ($mVRec) {
+                $orderPrice = (float)($mVRec['cost'] ?? 0);
+            } elseif ($mMReq || $mEOrd) {
+                $orderPrice = (float)(($mMReq ?? $mEOrd)['customer_price'] ?? 0);
+            } elseif ($mPOrd) {
+                $orderPrice = max((float)($mPOrd['total_amount'] ?? 0), (float)($mPOrd['amount_paid'] ?? 0));
+            }
+            $orderValid = $matchedOrder
+                && (string)($matchedOrder['user_id'] ?? '') === $refundUserId
+                && $refundAmt > 0
+                && ($orderPrice <= 0 || $refundAmt <= ($orderPrice + 0.01));
+
+            $isGenuineRefund = $txValid || $orderValid;
+            $verifiedRefundByTxId[(string)$tr['id']] = [
+                'is_genuine' => $isGenuineRefund,
+                'orig_ref' => $matchedOrigRef,
+                'orig_tx' => $matchedOrigTx,
+                't_order' => $mTOrder,
+                'v_rec' => $mVRec,
+                'm_req' => $mMReq,
+                'e_ord' => $mEOrd,
+                'p_ord' => $mPOrd,
+                'tx_valid' => $txValid,
+                'order_valid' => $orderValid,
+            ];
+            if ($isGenuineRefund) {
+                foreach ($candRefs as $cRef) {
+                    $refundedOrigRefs[$cRef] = true;
+                }
+                if ($matchedOrigTx && !empty($matchedOrigTx['reference'])) {
+                    $refundedOrigRefs[(string)$matchedOrigTx['reference']] = true;
                 }
             }
         }
@@ -597,9 +700,12 @@ class AccountingService
             $reconcileStatus = 'na';
             $costVerified = true;
             $costSource = 'not_applicable';
+            $externalProviderCost = 0.0;
+            $internalFulfilmentCost = 0.0;
             $providerRawWalletDelta = null;
 
-            $isRefundRef = str_starts_with(strtoupper($ref), 'REFUND_') || str_starts_with(strtoupper($ref), 'REV_') || $cat === 'reversal';
+            $isRefundRef = preg_match($refundPrefixRegex, $ref) === 1
+                || in_array($cat, $refundCategories, true);
             $isDebitReversal = false;
             $tOrder = null;
             $vRec = null;
@@ -610,17 +716,17 @@ class AccountingService
 
             if ($type === 'credit') {
                 if ($isRefundRef) {
-                    // Identify original reference
-                    $origRef = preg_replace('/^(REFUND_VT_|REFUND_|REV_)/i', '', $ref) ?? $ref;
-                    $origTx = $txByRef[$origRef] ?? null;
-                    $tOrder = $telecomByRef[$origRef] ?? null;
-                    $vRec = $verifByRef[$origRef] ?? null;
-                    $mReq = $modByRef[$origRef] ?? null;
-                    $eOrd = $enrByRef[$origRef] ?? null;
-                    $pOrd = $printingByRef[$origRef] ?? null;
+                    $verInfo = $verifiedRefundByTxId[(string)$tx['id']] ?? null;
+                    $origRef = (string)($verInfo['orig_ref'] ?? (preg_replace($refundPrefixRegex, '', $ref) ?? $ref));
+                    $origTx = $verInfo['orig_tx'] ?? ($txByRef[$origRef] ?? null);
+                    $tOrder = $verInfo['t_order'] ?? ($telecomByRef[$origRef] ?? null);
+                    $vRec = $verInfo['v_rec'] ?? ($verifByRef[$origRef] ?? null);
+                    $mReq = $verInfo['m_req'] ?? ($modByRef[$origRef] ?? null);
+                    $eOrd = $verInfo['e_ord'] ?? ($enrByRef[$origRef] ?? null);
+                    $pOrd = $verInfo['p_ord'] ?? ($printingByRef[$origRef] ?? null);
                     $origFp = $footprintByRef[$origRef] ?? null;
 
-                    if (($origTx && strtolower((string)$origTx['type']) === 'debit') || $tOrder || $vRec || $mReq || $eOrd || $pOrd) {
+                    if (!empty($verInfo['is_genuine'])) {
                         $entryCategory = 'customer_refund';
                         $serviceDomain = $this->classifyServiceDomain((string)($origTx['category'] ?? $cat), $origRef, $tOrder, $vRec, $mReq, $eOrd, $origFp, $pOrd);
                         $revenue = -$amount;
@@ -633,6 +739,8 @@ class AccountingService
                         $entryCategory = 'wallet_refund_adjustment';
                         $serviceDomain = 'wallet_adjustment';
                         $revenue = 0.0;
+                        $costVerified = false;
+                        $costSource = 'unmatched_refund_credit';
                         $liabilityDelta = $isCustomer ? $amount : 0.0;
                         $paymentChannel = 'wallet';
                         $accountCode = 'LIABILITY_CUSTOMER_WALLETS';
@@ -709,7 +817,7 @@ class AccountingService
                 $isDebitReversal = ($cat === 'reversal' || str_starts_with(strtoupper($ref), 'REV_'));
                 if ($isDebitReversal) {
                     $origRefMeta = is_array($metaArr) ? (string)($metaArr['original_reference'] ?? '') : '';
-                    $origRef = $origRefMeta !== '' ? $origRefMeta : (preg_replace('/^(REFUND_VT_|REFUND_|REV_)/i', '', $ref) ?? $ref);
+                    $origRef = $origRefMeta !== '' ? $origRefMeta : (preg_replace($refundPrefixRegex, '', $ref) ?? $ref);
                     $origTxIdMeta = is_array($metaArr) ? (string)($metaArr['original_transaction_id'] ?? '') : '';
                     $origTx = ($origTxIdMeta !== '' && isset($txById[$origTxIdMeta])) ? $txById[$origTxIdMeta] : ($txByRef[$origRef] ?? null);
                     $origMeta = $origTx && is_string($origTx['metadata'] ?? null)
@@ -942,9 +1050,27 @@ class AccountingService
                 }
             }
 
+            // Track explicit separation: External provider cost vs Internal HAMBAK fulfilment cost
+            if ($entryCategory === 'website_service_sale' && $costVerified) {
+                if (
+                    ($vRec && (strtolower((string)($vRec['fulfilment_mode'] ?? '')) === 'internal_manual' || strtolower((string)($vRec['provider'] ?? '')) === 'hambak_manual'))
+                    || ($mReq && (strtolower((string)($mReq['fulfilment_mode'] ?? '')) === 'internal_manual' || strtolower((string)($mReq['provider_id'] ?? '')) === 'hambak_manual'))
+                    || ($eOrd && (strtolower((string)($eOrd['fulfilment_mode'] ?? '')) === 'internal_manual' || strtolower((string)($eOrd['provider_id'] ?? '')) === 'hambak_manual'))
+                    || ($pOrd && $costSource === 'printing_orders')
+                ) {
+                    $internalFulfilmentCost = round($cost, 2);
+                    $externalProviderCost = 0.0;
+                } else {
+                    $externalProviderCost = round($cost, 2);
+                    $internalFulfilmentCost = 0.0;
+                }
+            }
+
             // Never report unverified profit on completed sales lacking reliable provider cost records, or on in-flight non-completed orders
             if ($entryCategory === 'website_service_sale' && !$costVerified) {
                 $cost = 0.0;
+                $externalProviderCost = 0.0;
+                $internalFulfilmentCost = 0.0;
                 $netProfitImpact = 0.0;
             } else {
                 $netProfitImpact = round($revenue - $cost - $fee - $expense, 2);
@@ -973,10 +1099,12 @@ class AccountingService
                 $prevRevenue = round((float)($exists['revenue_amount'] ?? 0), 2);
                 $prevCost = round((float)($exists['cost_amount'] ?? 0), 2);
                 $prevProfit = round((float)($exists['net_profit_impact'] ?? 0), 2);
+                $hasCostSeparation = is_array($prevMeta) && array_key_exists('external_provider_cost', $prevMeta);
                 $recognitionChanged = ((string)$prevOrderStatus !== (string)$liveOrderStatus)
                     || abs($prevRevenue - round($revenue, 2)) >= 0.01
                     || abs($prevCost - round($cost, 2)) >= 0.01
-                    || abs($prevProfit - round($netProfitImpact, 2)) >= 0.01;
+                    || abs($prevProfit - round($netProfitImpact, 2)) >= 0.01
+                    || !$hasCostSeparation;
                 if (!$recognitionChanged && strtotime($utcStr) < (time() - 86400 * 7) && abs($prevCbFee - $customerBorneFee) < 0.01) {
                     $skipped++;
                     continue;
@@ -992,6 +1120,10 @@ class AccountingService
                 'order_status' => $liveOrderStatus,
                 'cost_verified' => $costVerified,
                 'cost_source' => $costSource,
+                'customer_selling_price' => $entryCategory === 'website_service_sale' ? round($grossOut, 2) : 0.0,
+                'external_provider_cost' => $externalProviderCost,
+                'internal_fulfilment_cost' => $internalFulfilmentCost,
+                'hambak_margin' => $netProfitImpact,
             ];
             if ($paymentChannel === 'paystack_dva' || $paymentChannel === 'paystack') {
                 $metaOut['customer_borne_fee'] = $customerBorneFee;
@@ -1119,6 +1251,8 @@ class AccountingService
                 COALESCE(SUM(CASE WHEN is_reversed = 0 AND source_origin = "physical" THEN revenue_amount ELSE 0 END), 0) AS physical_revenue,
                 COALESCE(SUM(CASE WHEN is_reversed = 0 AND source_origin = "income" THEN revenue_amount ELSE 0 END), 0) AS other_income,
                 COALESCE(SUM(CASE WHEN is_reversed = 0 AND entry_category = "website_service_sale" THEN cost_amount ELSE 0 END), 0) AS provider_costs,
+                COALESCE(SUM(CASE WHEN is_reversed = 0 AND entry_category = "website_service_sale" THEN COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, "$.external_provider_cost")) AS DECIMAL(15,2)), cost_amount) ELSE 0 END), 0) AS external_provider_costs,
+                COALESCE(SUM(CASE WHEN is_reversed = 0 AND entry_category = "website_service_sale" THEN COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, "$.internal_fulfilment_cost")) AS DECIMAL(15,2)), 0) ELSE 0 END), 0) AS internal_fulfilment_costs,
                 COALESCE(SUM(CASE WHEN is_reversed = 0 AND source_origin IN ("physical", "inventory") THEN cost_amount ELSE 0 END), 0) AS direct_inventory_cogs,
                 COALESCE(SUM(CASE WHEN is_reversed = 0 THEN fee_amount ELSE 0 END), 0) AS gateway_pos_fees,
                 COALESCE(SUM(CASE WHEN is_reversed = 0 AND (source_origin = "expense" OR entry_category = "referral_payout") THEN expense_amount ELSE 0 END), 0) AS operating_expenses,
@@ -1143,6 +1277,8 @@ class AccountingService
         $totalBusinessRevenue = round($websiteRev + $physicalRev + $otherIncome, 2);
 
         $providerCosts = round((float)($row['provider_costs'] ?? 0), 2);
+        $externalProviderCosts = round((float)($row['external_provider_costs'] ?? $providerCosts), 2);
+        $internalFulfilmentCosts = round((float)($row['internal_fulfilment_costs'] ?? 0), 2);
         $directCogs = round((float)($row['direct_inventory_cogs'] ?? 0), 2);
         $fees = round((float)($row['gateway_pos_fees'] ?? 0), 2);
         $opExpenses = round((float)($row['operating_expenses'] ?? 0), 2);
@@ -1204,6 +1340,8 @@ class AccountingService
                 COALESCE(SUM(CASE WHEN is_reversed = 0 AND entry_category = "customer_refund" THEN gross_amount ELSE 0 END), 0) AS refunds,
                 COALESCE(SUM(CASE WHEN is_reversed = 0 AND entry_category IN ("website_service_sale", "customer_refund") THEN revenue_amount ELSE 0 END), 0) AS net_revenue,
                 COALESCE(SUM(CASE WHEN is_reversed = 0 AND entry_category = "website_service_sale" THEN cost_amount ELSE 0 END), 0) AS provider_cost,
+                COALESCE(SUM(CASE WHEN is_reversed = 0 AND entry_category = "website_service_sale" THEN COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, "$.external_provider_cost")) AS DECIMAL(15,2)), cost_amount) ELSE 0 END), 0) AS external_provider_cost,
+                COALESCE(SUM(CASE WHEN is_reversed = 0 AND entry_category = "website_service_sale" THEN COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, "$.internal_fulfilment_cost")) AS DECIMAL(15,2)), 0) ELSE 0 END), 0) AS internal_fulfilment_cost,
                 COALESCE(SUM(CASE WHEN is_reversed = 0 AND entry_category IN ("website_service_sale", "customer_refund") THEN net_profit_impact ELSE 0 END), 0) AS net_profit
              FROM accounting_entries
              WHERE occurred_at >= :s1 AND occurred_at <= :e1
@@ -1227,6 +1365,8 @@ class AccountingService
             'other_income' => $otherIncome,
             'total_business_revenue' => $totalBusinessRevenue,
             'provider_costs' => $providerCosts,
+            'external_provider_costs' => $externalProviderCosts,
+            'internal_fulfilment_costs' => $internalFulfilmentCosts,
             'direct_inventory_cogs' => $directCogs,
             'gateway_pos_fees' => $fees,
             'operating_expenses' => $opExpenses,
@@ -1234,6 +1374,7 @@ class AccountingService
             'unverified_cost_count' => $unverifiedCostCount,
             'unverified_cost_revenue' => $unverifiedCostRevenue,
             'gross_margin' => $grossMargin,
+            'hambak_margin' => $netProfit,
             'net_profit' => $netProfit,
             'profit_margin_percent' => $profitMarginPct,
             'wallet_funding_inflow' => round((float)($row['wallet_funding_inflow'] ?? 0), 2),
@@ -1260,6 +1401,9 @@ class AccountingService
                 'refunds' => round((float)$d['refunds'], 2),
                 'net_revenue' => round((float)$d['net_revenue'], 2),
                 'provider_cost' => round((float)$d['provider_cost'], 2),
+                'external_provider_cost' => round((float)($d['external_provider_cost'] ?? $d['provider_cost']), 2),
+                'internal_fulfilment_cost' => round((float)($d['internal_fulfilment_cost'] ?? 0), 2),
+                'hambak_margin' => round((float)$d['net_profit'], 2),
                 'net_profit' => round((float)$d['net_profit'], 2),
             ], $domainRows),
         ];
@@ -1446,7 +1590,9 @@ class AccountingService
              LEFT JOIN (
                  SELECT user_id, SUM(amount) AS total_funded
                  FROM transactions
-                 WHERE type = "credit" AND status = "successful" AND reference NOT LIKE "REFUND_%" AND reference NOT LIKE "REV_%" AND category != "reversal"
+                 WHERE type = "credit" AND status = "successful"
+                   AND reference NOT LIKE "REFUND\_%" AND reference NOT LIKE "MREF\_%" AND reference NOT LIKE "PRT\_REF\_%" AND reference NOT LIKE "REV\_%"
+                   AND category NOT IN ("refund", "modification_refund", "enrolment_refund", "printing_refund", "reversal")
                  GROUP BY user_id
              ) dep ON dep.user_id = u.id
              LEFT JOIN (
@@ -1458,7 +1604,11 @@ class AccountingService
              LEFT JOIN (
                  SELECT user_id, SUM(amount) AS total_refunded
                  FROM transactions
-                 WHERE type = "credit" AND status = "successful" AND (reference LIKE "REFUND_%" OR reference LIKE "REV_%" OR category = "reversal")
+                 WHERE type = "credit" AND status = "successful"
+                   AND (
+                       reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR reference LIKE "REV\_%"
+                       OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund", "reversal")
+                   )
                  GROUP BY user_id
              ) rf ON rf.user_id = u.id
              WHERE u.role = "customer"
@@ -1497,6 +1647,94 @@ class AccountingService
             'mismatches' => $mismatches,
             'holders' => $holders,
             'recent_movements' => $recentMovements,
+        ];
+    }
+
+    /**
+     * Non-destructive diagnostic reporting historical accounting_entries affected by
+     * refund prefix classification changes or missing 4-way cost separation.
+     * Does NOT mutate or rewrite any existing accounting rows.
+     */
+    public function diagnoseHistoricalAccountingReconciliation(): array
+    {
+        $refundPrefixRegex = '/^(REFUND_VT_|REFUND_WH_|REFUND_VQ_|REFUND_|MREF_|PRT_REF_|REV_)/i';
+        $refundCats = ['refund', 'modification_refund', 'enrolment_refund', 'printing_refund', 'reversal'];
+
+        $entries = $this->db->fetchAll(
+            'SELECT id, entry_number, source_id, entry_category, service_domain, reference, gross_amount, revenue_amount, cost_amount, net_profit_impact, is_reversed, customer_id, metadata, occurred_at
+             FROM accounting_entries
+             WHERE source_origin = "website" AND source_table = "transactions"'
+        );
+
+        $txById = [];
+        foreach ($this->db->fetchAll('SELECT id, user_id, type, category, gateway, reference, amount, status, metadata FROM transactions WHERE status = "successful"') as $t) {
+            $txById[(string)$t['id']] = $t;
+        }
+
+        $misclassifiedRefundEntries = [];
+        $unverifiedCostEntries = [];
+        $missingCostSeparationEntries = [];
+
+        foreach ($entries as $ent) {
+            $tx = $txById[(string)($ent['source_id'] ?? '')] ?? null;
+            $meta = is_string($ent['metadata'] ?? null) ? json_decode((string)$ent['metadata'], true) : (is_array($ent['metadata'] ?? null) ? $ent['metadata'] : []);
+            $meta = is_array($meta) ? $meta : [];
+            $ref = (string)($ent['reference'] ?? ($tx['reference'] ?? ''));
+            $txType = strtolower((string)($tx['type'] ?? ($meta['original_type'] ?? '')));
+            $txCat = strtolower((string)($tx['category'] ?? ($meta['original_category'] ?? '')));
+            $entCat = (string)($ent['entry_category'] ?? '');
+
+            if ($txType === 'credit' && (preg_match($refundPrefixRegex, $ref) === 1 || in_array($txCat, $refundCats, true))) {
+                if ($entCat !== 'customer_refund') {
+                    $misclassifiedRefundEntries[] = [
+                        'entry_id' => $ent['id'],
+                        'entry_number' => $ent['entry_number'],
+                        'reference' => $ref,
+                        'current_entry_category' => $entCat,
+                        'expected_category' => 'customer_refund_if_original_verified',
+                        'amount' => round((float)$ent['gross_amount'], 2),
+                        'occurred_at' => $ent['occurred_at'],
+                    ];
+                }
+            }
+
+            if ($entCat === 'website_service_sale' && empty($ent['is_reversed'])) {
+                if (array_key_exists('cost_verified', $meta) && $meta['cost_verified'] === false) {
+                    $unverifiedCostEntries[] = [
+                        'entry_id' => $ent['id'],
+                        'entry_number' => $ent['entry_number'],
+                        'reference' => $ref,
+                        'service_domain' => $ent['service_domain'],
+                        'revenue_amount' => round((float)$ent['revenue_amount'], 2),
+                        'cost_source' => (string)($meta['cost_source'] ?? 'unknown'),
+                    ];
+                }
+                if (!array_key_exists('external_provider_cost', $meta) || !array_key_exists('internal_fulfilment_cost', $meta)) {
+                    $missingCostSeparationEntries[] = [
+                        'entry_id' => $ent['id'],
+                        'entry_number' => $ent['entry_number'],
+                        'reference' => $ref,
+                        'service_domain' => $ent['service_domain'],
+                        'cost_amount' => round((float)$ent['cost_amount'], 2),
+                    ];
+                }
+            }
+        }
+
+        return [
+            'non_destructive' => true,
+            'summary' => [
+                'total_website_entries_scanned' => count($entries),
+                'misclassified_refund_count' => count($misclassifiedRefundEntries),
+                'unverified_cost_count' => count($unverifiedCostEntries),
+                'missing_cost_separation_count' => count($missingCostSeparationEntries),
+            ],
+            'misclassified_refund_entries' => array_slice($misclassifiedRefundEntries, 0, 100),
+            'unverified_cost_entries' => array_slice($unverifiedCostEntries, 0, 100),
+            'missing_cost_separation_entries' => array_slice($missingCostSeparationEntries, 0, 100),
+            'recommended_action' => count($misclassifiedRefundEntries) > 0 || count($missingCostSeparationEntries) > 0
+                ? 'Review listed entries above; when ready, run POST /api/admin/accounting/sync with force_refresh=true to reconcile non-reversed entries.'
+                : 'No historical accounting discrepancies detected.',
         ];
     }
 

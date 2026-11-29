@@ -299,6 +299,22 @@ class PrintingController
         $user = Auth::requireVerifiedEmail($request);
         $body = $request->all();
 
+        $rawIdempKey = trim((string)($request->header('x-idempotency-key') ?? $body['idempotency_key'] ?? $body['idempotencyKey'] ?? ''));
+        $idempKeyNorm = $rawIdempKey !== '' ? mb_substr($rawIdempKey, 0, 120) : null;
+        if ($idempKeyNorm !== null) {
+            $existingOrder = $this->db->fetchOne(
+                'SELECT * FROM printing_orders WHERE user_id = :uid AND idempotency_key = :ikey LIMIT 1',
+                ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
+            );
+            if ($existingOrder) {
+                Response::success([
+                    'idempotent_replay' => true,
+                    'order' => $this->printing->sanitizeOrderForCustomer($existingOrder),
+                ], 'Printing request already submitted.');
+                return;
+            }
+        }
+
         $catKey = trim((string)($body['category_key'] ?? ''));
         if ($catKey === '') {
             Response::error('Printing service category is required.', 422);
@@ -425,70 +441,94 @@ class PrintingController
 
         $internalCostEst = round((float)($catDecoded['internal_cost_estimate'] ?? 0) * max(1.0, (float)$est['effective_units']), 2);
 
-        $this->db->execute(
-            'INSERT INTO printing_orders (
-                id, order_reference, user_id, customer_name, customer_email, customer_phone,
-                category_key, category_name, service_title, status,
-                specs, uploaded_files, quantity, color_mode, paper_size, width_ft, height_ft, sq_ft,
-                finishing_requirements, is_urgent, special_instructions,
-                estimated_printing_charge, printing_charge, finishing_charge, urgent_charge, discount_amount,
-                delivery_charge, total_amount, balance_due, payment_status, delivery_payment_status,
-                collection_method, delivery_zone_id, delivery_recipient_name, delivery_recipient_phone,
-                delivery_destination, delivery_lga_lcda, delivery_town, delivery_address, delivery_landmark,
-                internal_production_cost, created_at, updated_at
-             ) VALUES (
-                :id, :ref, :uid, :cname, :cemail, :cphone,
-                :ckey, :cname_cat, :title, "Pending Review",
-                :specs, :files, :qty, :cmode, :psize, :wft, :hft, :sqft,
-                :fin, :urg, :instr,
-                :est_print, :pcharge, :fcharge, :ucharge, :disc,
-                :dcharge, :tot, :bal, "unpaid", :del_pay_st,
-                :cmeth, :dzid, :drec_name, :drec_phone,
-                :ddest, :dlga, :dtown, :daddr, :dland,
-                :icost, NOW(), NOW()
-             )',
-            [
-                'id' => $orderId,
-                'ref' => $orderRef,
-                'uid' => $user['id'],
-                'cname' => $customerName,
-                'cemail' => $customerEmail,
-                'cphone' => $customerPhone,
-                'ckey' => $catDecoded['category_key'],
-                'cname_cat' => $catDecoded['name'],
-                'title' => $serviceTitle,
-                'specs' => json_encode($specs),
-                'files' => json_encode($uploadedFiles),
-                'qty' => $est['quantity'],
-                'cmode' => $colorMode,
-                'psize' => trim((string)($body['paper_size'] ?? '')) ?: null,
-                'wft' => $est['width_ft'] > 0 ? $est['width_ft'] : null,
-                'hft' => $est['height_ft'] > 0 ? $est['height_ft'] : null,
-                'sqft' => $est['sq_ft'] > 0 ? $est['sq_ft'] : null,
-                'fin' => json_encode($finishingReq),
-                'urg' => $est['is_urgent'] ? 1 : 0,
-                'instr' => trim((string)($body['special_instructions'] ?? '')) ?: null,
-                'est_print' => $est['printing_subtotal'],
-                'pcharge' => $est['printing_charge'],
-                'fcharge' => $est['finishing_charge'],
-                'ucharge' => $est['urgent_charge'],
-                'disc' => $est['discount_amount'],
-                'dcharge' => $est['delivery_charge'],
-                'tot' => $est['total_estimate'],
-                'bal' => $est['total_estimate'],
-                'del_pay_st' => $collectionMethod === 'paid_delivery' ? 'pending' : 'not_applicable',
-                'cmeth' => $collectionMethod,
-                'dzid' => $zone ? $zone['id'] : ($zoneId ?: null),
-                'drec_name' => $recipientName ?: null,
-                'drec_phone' => $recipientPhone ?: null,
-                'ddest' => $deliveryDest ?: null,
-                'dlga' => $deliveryLga ?: null,
-                'dtown' => $deliveryTown ?: null,
-                'daddr' => $deliveryAddress ?: null,
-                'dland' => $deliveryLandmark ?: null,
-                'icost' => $internalCostEst,
-            ]
-        );
+        try {
+            $this->db->execute(
+                'INSERT INTO printing_orders (
+                    id, order_reference, user_id, customer_name, customer_email, customer_phone,
+                    category_key, category_name, service_title, status,
+                    specs, uploaded_files, quantity, color_mode, paper_size, width_ft, height_ft, sq_ft,
+                    finishing_requirements, is_urgent, special_instructions,
+                    estimated_printing_charge, printing_charge, finishing_charge, urgent_charge, discount_amount,
+                    delivery_charge, total_amount, balance_due, payment_status, delivery_payment_status,
+                    idempotency_key,
+                    collection_method, delivery_zone_id, delivery_recipient_name, delivery_recipient_phone,
+                    delivery_destination, delivery_lga_lcda, delivery_town, delivery_address, delivery_landmark,
+                    internal_production_cost, created_at, updated_at
+                 ) VALUES (
+                    :id, :ref, :uid, :cname, :cemail, :cphone,
+                    :ckey, :cname_cat, :title, "Pending Review",
+                    :specs, :files, :qty, :cmode, :psize, :wft, :hft, :sqft,
+                    :fin, :urg, :instr,
+                    :est_print, :pcharge, :fcharge, :ucharge, :disc,
+                    :dcharge, :tot, :bal, "unpaid", :del_pay_st,
+                    :ikey,
+                    :cmeth, :dzid, :drec_name, :drec_phone,
+                    :ddest, :dlga, :dtown, :daddr, :dland,
+                    :icost, NOW(), NOW()
+                 )',
+                [
+                    'id' => $orderId,
+                    'ref' => $orderRef,
+                    'uid' => $user['id'],
+                    'cname' => $customerName,
+                    'cemail' => $customerEmail,
+                    'cphone' => $customerPhone,
+                    'ckey' => $catDecoded['category_key'],
+                    'cname_cat' => $catDecoded['name'],
+                    'title' => $serviceTitle,
+                    'specs' => json_encode($specs),
+                    'files' => json_encode($uploadedFiles),
+                    'qty' => $est['quantity'],
+                    'cmode' => $colorMode,
+                    'psize' => trim((string)($body['paper_size'] ?? '')) ?: null,
+                    'wft' => $est['width_ft'] > 0 ? $est['width_ft'] : null,
+                    'hft' => $est['height_ft'] > 0 ? $est['height_ft'] : null,
+                    'sqft' => $est['sq_ft'] > 0 ? $est['sq_ft'] : null,
+                    'fin' => json_encode($finishingReq),
+                    'urg' => $est['is_urgent'] ? 1 : 0,
+                    'instr' => trim((string)($body['special_instructions'] ?? '')) ?: null,
+                    'est_print' => $est['printing_subtotal'],
+                    'pcharge' => $est['printing_charge'],
+                    'fcharge' => $est['finishing_charge'],
+                    'ucharge' => $est['urgent_charge'],
+                    'disc' => $est['discount_amount'],
+                    'dcharge' => $est['delivery_charge'],
+                    'tot' => $est['total_estimate'],
+                    'bal' => $est['total_estimate'],
+                    'del_pay_st' => $collectionMethod === 'paid_delivery' ? 'pending' : 'not_applicable',
+                    'ikey' => $idempKeyNorm,
+                    'cmeth' => $collectionMethod,
+                    'dzid' => $zone ? $zone['id'] : ($zoneId ?: null),
+                    'drec_name' => $recipientName ?: null,
+                    'drec_phone' => $recipientPhone ?: null,
+                    'ddest' => $deliveryDest ?: null,
+                    'dlga' => $deliveryLga ?: null,
+                    'dtown' => $deliveryTown ?: null,
+                    'daddr' => $deliveryAddress ?: null,
+                    'dland' => $deliveryLandmark ?: null,
+                    'icost' => $internalCostEst,
+                ]
+            );
+        } catch (Throwable $insEx) {
+            $isDup = $idempKeyNorm !== null && (
+                ($insEx instanceof \PDOException && ((string)$insEx->getCode() === '23000' || (int)($insEx->errorInfo[1] ?? 0) === 1062))
+                || str_contains(strtolower($insEx->getMessage()), 'duplicate entry')
+            );
+            if ($isDup) {
+                $existingOrder = $this->db->fetchOne(
+                    'SELECT * FROM printing_orders WHERE user_id = :uid AND idempotency_key = :ikey LIMIT 1',
+                    ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
+                );
+                if ($existingOrder) {
+                    Response::success([
+                        'idempotent_replay' => true,
+                        'order' => $this->printing->sanitizeOrderForCustomer($existingOrder),
+                    ], 'Printing request already submitted.');
+                    return;
+                }
+            }
+            throw $insEx;
+        }
 
         if (!empty($printingDocIds)) {
             ResultDocumentService::linkUploadedDocuments(
@@ -690,8 +730,15 @@ class PrintingController
             return;
         }
 
-        $payRef = 'PRTPAY_' . strtoupper(bin2hex(random_bytes(5)));
+        $rawIdempKey = trim((string)($request->header('x-idempotency-key') ?? $body['idempotency_key'] ?? $body['idempotencyKey'] ?? ''));
+        $idempKeyNorm = $rawIdempKey !== '' ? mb_substr($rawIdempKey, 0, 95) : null;
+        $payRef = $idempKeyNorm !== null
+            ? 'PRTPAY_' . strtoupper(substr(hash('sha256', (string)$user['id'] . '|' . $order['id'] . '|' . $idempKeyNorm), 0, 12))
+            : 'PRTPAY_' . strtoupper(bin2hex(random_bytes(5)));
         $paymentId = Security::generateUuid();
+        $txIdempKey = $idempKeyNorm !== null
+            ? 'prt:' . hash('sha256', (string)$user['id'] . '|' . $order['id'] . '|' . $idempKeyNorm)
+            : null;
 
         if ($gateway === 'wallet') {
             // Enforce compulsory Transaction PIN
@@ -699,15 +746,118 @@ class PrintingController
             $pinService->requireValidPin($user, $body, 'printing_payment', 'printing');
 
             try {
-                $walletRes = $this->walletService->debit(
-                    $user['id'],
-                    $amountToPay,
-                    'printing',
+                $txOutcome = $this->db->withTransaction(function (Database $db) use (
+                    $user,
+                    $order,
+                    $scope,
                     $payRef,
-                    "Printing payment ({$scope}) for {$order['order_reference']}",
-                    'internal',
-                    ['order_id' => $order['id'], 'order_reference' => $order['order_reference'], 'scope' => $scope]
-                );
+                    $paymentId,
+                    $txIdempKey,
+                    $payableStatuses
+                ) {
+                    $lockedOrder = $db->fetchOne(
+                        'SELECT * FROM printing_orders WHERE id = :id AND user_id = :uid LIMIT 1 FOR UPDATE',
+                        ['id' => $order['id'], 'uid' => $user['id']]
+                    );
+                    if (!$lockedOrder) {
+                        throw new RuntimeException('Printing order not found.', 404);
+                    }
+
+                    // Check for idempotent payment replay first
+                    $existingPayment = $db->fetchOne(
+                        'SELECT * FROM printing_payments WHERE reference = :ref AND order_id = :oid AND user_id = :uid LIMIT 1 FOR UPDATE',
+                        ['ref' => $payRef, 'oid' => $lockedOrder['id'], 'uid' => $user['id']]
+                    );
+                    if ($existingPayment && $existingPayment['status'] === 'confirmed') {
+                        $walletRow = $db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid LIMIT 1', ['uid' => $user['id']]);
+                        return [
+                            'replay' => true,
+                            'payment_id' => $existingPayment['id'],
+                            'reference' => $existingPayment['reference'],
+                            'wallet_balance' => $walletRow ? (float)$walletRow['balance'] : null,
+                            'order' => $lockedOrder,
+                        ];
+                    }
+
+                    if (!in_array($lockedOrder['status'], $payableStatuses, true)) {
+                        throw new RuntimeException("Order is currently in '{$lockedOrder['status']}' and cannot accept payment.", 409);
+                    }
+
+                    $lockedTotal = (float)$lockedOrder['total_amount'];
+                    $lockedPaid = (float)$lockedOrder['amount_paid'];
+                    $lockedBalDue = max(0.0, round($lockedTotal - $lockedPaid, 2));
+                    if ($lockedTotal <= 0 || $lockedBalDue <= 0.01) {
+                        throw new RuntimeException('This order has already been fully paid or has no finalized quotation amount.', 409);
+                    }
+
+                    $lockedAmt = $lockedBalDue;
+                    if ($scope === 'deposit') {
+                        if (empty($lockedOrder['deposit_enabled']) || $lockedPaid > 0) {
+                            throw new RuntimeException('Deposit payment is either not enabled for this quotation or an initial payment has already been made.', 422);
+                        }
+                        $depAmt = (float)($lockedOrder['deposit_amount'] ?? 0);
+                        if ($depAmt <= 0 || $depAmt >= $lockedTotal) {
+                            $depAmt = round($lockedTotal * (((float)($lockedOrder['deposit_percent'] ?? 50)) / 100), 2);
+                        }
+                        $lockedAmt = min($lockedBalDue, $depAmt);
+                    } elseif ($scope === 'delivery') {
+                        $delCharge = (float)($lockedOrder['delivery_charge'] ?? 0);
+                        if ($delCharge <= 0 || !empty($lockedOrder['free_delivery_authorized']) || $lockedOrder['delivery_payment_status'] === 'paid') {
+                            throw new RuntimeException('No separate pending delivery fee is due on this order.', 422);
+                        }
+                        $lockedAmt = min($lockedBalDue, $delCharge);
+                    }
+
+                    $walletRes = $this->walletService->debit(
+                        (string)$user['id'],
+                        $lockedAmt,
+                        'printing',
+                        $payRef,
+                        "Printing payment ({$scope}) for {$lockedOrder['order_reference']}",
+                        'internal',
+                        ['order_id' => $lockedOrder['id'], 'order_reference' => $lockedOrder['order_reference'], 'scope' => $scope],
+                        $txIdempKey
+                    );
+
+                    $db->execute(
+                        'INSERT INTO printing_payments
+                         (id, order_id, user_id, reference, payment_scope, gateway, amount, status, payer_name, remarks, confirmed_by, confirmed_by_name, confirmed_at, created_at)
+                         VALUES (:id, :oid, :uid, :ref, :scope, "wallet", :amt, "confirmed", :pname, :rem, :cb, :cbn, NOW(), NOW())',
+                        [
+                            'id' => $paymentId,
+                            'oid' => $lockedOrder['id'],
+                            'uid' => $user['id'],
+                            'ref' => $payRef,
+                            'scope' => $scope,
+                            'amt' => $lockedAmt,
+                            'pname' => $user['full_name'] ?? $user['email'],
+                            'rem' => 'Instant wallet settlement',
+                            'cb' => $user['id'],
+                            'cbn' => 'Wallet Automated Settlement',
+                        ]
+                    );
+
+                    $updatedOrder = $this->applyConfirmedPayment($lockedOrder, $lockedAmt, $scope, $user, "Wallet payment confirmed ({$payRef})", false);
+
+                    return [
+                        'replay' => false,
+                        'payment_id' => $paymentId,
+                        'reference' => $payRef,
+                        'amount_paid_now' => $lockedAmt,
+                        'wallet_balance' => $walletRes['balance_after'] ?? null,
+                        'order' => $updatedOrder,
+                    ];
+                });
+            } catch (RuntimeException $e) {
+                $code = (int)$e->getCode();
+                if (in_array($code, [404, 409, 422], true)) {
+                    Response::error($e->getMessage(), $code);
+                    return;
+                }
+                $errMsg = Security::sanitizeWalletDebitError($e);
+                $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
+                Response::error($errMsg, $status);
+                return;
             } catch (Throwable $e) {
                 $errMsg = Security::sanitizeWalletDebitError($e);
                 $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
@@ -715,33 +865,18 @@ class PrintingController
                 return;
             }
 
-            $this->db->execute(
-                'INSERT INTO printing_payments
-                 (id, order_id, user_id, reference, payment_scope, gateway, amount, status, payer_name, remarks, confirmed_by, confirmed_by_name, confirmed_at, created_at)
-                 VALUES (:id, :oid, :uid, :ref, :scope, "wallet", :amt, "confirmed", :pname, :rem, :cb, :cbn, NOW(), NOW())',
-                [
-                    'id' => $paymentId,
-                    'oid' => $order['id'],
-                    'uid' => $user['id'],
-                    'ref' => $payRef,
-                    'scope' => $scope,
-                    'amt' => $amountToPay,
-                    'pname' => $user['full_name'] ?? $user['email'],
-                    'rem' => 'Instant wallet settlement',
-                    'cb' => $user['id'],
-                    'cbn' => 'Wallet Automated Settlement',
-                ]
-            );
-
-            $updatedOrder = $this->applyConfirmedPayment($order, $amountToPay, $scope, $user, "Wallet payment confirmed ({$payRef})");
+            if (empty($txOutcome['replay']) && !empty($txOutcome['order'])) {
+                $this->notifyConfirmedPayment($txOutcome['order'], (float)($txOutcome['amount_paid_now'] ?? $amountToPay));
+            }
 
             Response::success([
-                'payment_id' => $paymentId,
-                'reference' => $payRef,
+                'idempotent_replay' => !empty($txOutcome['replay']),
+                'payment_id' => $txOutcome['payment_id'],
+                'reference' => $txOutcome['reference'],
                 'status' => 'confirmed',
-                'wallet_balance' => $walletRes['balance_after'] ?? null,
-                'order' => $this->printing->sanitizeOrderForCustomer($updatedOrder),
-            ], 'Printing payment confirmed from wallet!');
+                'wallet_balance' => $txOutcome['wallet_balance'] ?? null,
+                'order' => $this->printing->sanitizeOrderForCustomer($txOutcome['order']),
+            ], !empty($txOutcome['replay']) ? 'Printing payment already confirmed.' : 'Printing payment confirmed from wallet!');
             return;
         }
 
@@ -874,13 +1009,50 @@ class PrintingController
                 Response::error('Payment amount mismatch detected.', 400);
             }
 
-            $this->db->execute(
-                'UPDATE printing_payments SET status = "confirmed", confirmed_by = :cb, confirmed_by_name = :cbn, confirmed_at = NOW() WHERE id = :id',
-                ['cb' => $user['id'], 'cbn' => 'Paystack Gateway', 'id' => $payment['id']]
-            );
+            $verifyOutcome = $this->db->withTransaction(function (Database $db) use ($order, $payment, $user, $reference) {
+                $lockedPayment = $db->fetchOne('SELECT * FROM printing_payments WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $payment['id']]);
+                $lockedOrder = $db->fetchOne('SELECT * FROM printing_orders WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $order['id']]);
+                if (!$lockedPayment || !$lockedOrder) {
+                    throw new RuntimeException('Payment or order record missing during settlement.');
+                }
+                if ($lockedPayment['status'] === 'confirmed') {
+                    return ['already_confirmed' => true, 'order' => $lockedOrder];
+                }
 
-            $updated = $this->applyConfirmedPayment($order, (float)$payment['amount'], (string)$payment['payment_scope'], $user, "Paystack payment verified ({$reference})");
-            Response::success(['order' => $this->printing->sanitizeOrderForCustomer($updated)], 'Payment verified and confirmed!');
+                $db->execute(
+                    'UPDATE printing_payments SET status = "confirmed", confirmed_by = :cb, confirmed_by_name = :cbn, confirmed_at = NOW() WHERE id = :id',
+                    ['cb' => $user['id'], 'cbn' => 'Paystack Gateway', 'id' => $lockedPayment['id']]
+                );
+
+                $updated = $this->applyConfirmedPayment(
+                    $lockedOrder,
+                    (float)$lockedPayment['amount'],
+                    (string)$lockedPayment['payment_scope'],
+                    $user,
+                    "Paystack payment verified ({$reference})",
+                    false
+                );
+
+                return [
+                    'already_confirmed' => false,
+                    'amount_paid_now' => (float)$lockedPayment['amount'],
+                    'order' => $updated,
+                ];
+            });
+
+            if (!empty($verifyOutcome['already_confirmed'])) {
+                Response::success([
+                    'already_confirmed' => true,
+                    'order' => $this->printing->sanitizeOrderForCustomer($verifyOutcome['order']),
+                ], 'Payment already verified.');
+                return;
+            }
+
+            if (!empty($verifyOutcome['order'])) {
+                $this->notifyConfirmedPayment($verifyOutcome['order'], (float)($verifyOutcome['amount_paid_now'] ?? $payment['amount']));
+            }
+
+            Response::success(['order' => $this->printing->sanitizeOrderForCustomer($verifyOutcome['order'])], 'Payment verified and confirmed!');
         } catch (Throwable $e) {
             Security::logPrivateError('PrintingPaystackVerify', $e, [
                 'user_id' => $user['id'],
@@ -1359,38 +1531,119 @@ class PrintingController
             }
         }
 
-        $extraSql = '';
-        $updateParams = ['st' => $newStatus, 'id' => $order['id']];
-        if ($trackingNote !== '') {
-            $extraSql .= ', tracking_note = :tn';
-            $updateParams['tn'] = $trackingNote;
-        }
-        if ($newStatus === 'Completed') {
-            $extraSql .= ', completed_at = NOW()';
+        try {
+            $statusOutcome = $this->db->withTransaction(function (Database $db) use ($order, $newStatus, $trackingNote, $refundToWallet, $actor, $note) {
+                $lockedOrder = $db->fetchOne('SELECT * FROM printing_orders WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $order['id']]);
+                if (!$lockedOrder) {
+                    throw new RuntimeException('Printing order not found.', 404);
+                }
+
+                $extraSql = '';
+                $updateParams = ['st' => $newStatus, 'id' => $lockedOrder['id']];
+                if ($trackingNote !== '') {
+                    $extraSql .= ', tracking_note = :tn';
+                    $updateParams['tn'] = $trackingNote;
+                }
+                if ($newStatus === 'Completed') {
+                    $extraSql .= ', completed_at = NOW()';
+                }
+
+                if ($newStatus === 'Refunded') {
+                    $paid = round((float)$lockedOrder['amount_paid'], 2);
+                    $existingRefRef = trim((string)($lockedOrder['refund_reference'] ?? ''));
+
+                    if ($paid > 0 && $refundToWallet && $lockedOrder['payment_status'] !== 'refunded' && $existingRefRef === '') {
+                        $confirmedPayments = $db->fetchAll(
+                            'SELECT reference, amount, gateway FROM printing_payments WHERE order_id = :oid AND status = "confirmed" ORDER BY confirmed_at ASC FOR UPDATE',
+                            ['oid' => $lockedOrder['id']]
+                        );
+                        $refundGuard = new \HambakTech\Services\RefundGuardService($db);
+                        foreach ($confirmedPayments as $cp) {
+                            $cpRef = trim((string)($cp['reference'] ?? ''));
+                            if ($cpRef !== '') {
+                                $prior = $refundGuard->findExistingRefundOrReversal(
+                                    $db,
+                                    (string)$lockedOrder['user_id'],
+                                    $cpRef,
+                                    null,
+                                    (string)$lockedOrder['id'],
+                                    (string)$lockedOrder['order_reference']
+                                );
+                                if ($prior !== null) {
+                                    $priorRef = (string)($prior['row']['reference'] ?? 'existing');
+                                    throw new RuntimeException(
+                                        ($prior['kind'] === 'reversal'
+                                            ? "Order payment was already reversed by administration ({$priorRef})."
+                                            : "Order payment was already refunded ({$priorRef})."),
+                                        409
+                                    );
+                                }
+                            }
+                        }
+
+                        $singleWalletRef = '';
+                        if (count($confirmedPayments) === 1
+                            && strtolower((string)($confirmedPayments[0]['gateway'] ?? '')) === 'wallet'
+                            && abs((float)($confirmedPayments[0]['amount'] ?? 0) - $paid) < 0.01
+                        ) {
+                            $singleWalletRef = trim((string)($confirmedPayments[0]['reference'] ?? ''));
+                        }
+
+                        $refRef = 'PRT_REF_' . strtoupper(substr(hash('sha256', (string)$lockedOrder['id'] . '|printing_refund'), 0, 12));
+                        $refundMeta = [
+                            'order_id' => $lockedOrder['id'],
+                            'printing_order_id' => $lockedOrder['id'],
+                            'order_number' => $lockedOrder['order_reference'],
+                            'refunded_by' => $actor['id'],
+                            'actor_id' => $actor['id'],
+                        ];
+                        if ($singleWalletRef !== '') {
+                            $refundMeta['original_reference'] = $singleWalletRef;
+                        }
+                        $refundOpts = [
+                            'max_refundable_amount' => $paid,
+                            'idempotency_key' => 'refund:prt:' . $lockedOrder['id'],
+                        ];
+                        if ($singleWalletRef !== '') {
+                            $refundOpts['original_reference'] = $singleWalletRef;
+                        }
+
+                        $refundRes = $this->walletService->attemptConfirmedRefund(
+                            (string)$lockedOrder['user_id'],
+                            $paid,
+                            'printing_refund',
+                            $refRef,
+                            "Printing refund for {$lockedOrder['order_reference']}",
+                            $refundMeta,
+                            $refundOpts
+                        );
+                        if (!empty($refundRes['blocked'])) {
+                            throw new RuntimeException((string)($refundRes['reason'] ?? 'Refund blocked because this payment was already reversed.'), 409);
+                        }
+                        if (empty($refundRes['confirmed'])) {
+                            throw new RuntimeException('Unable to confirm wallet refund credit at this time.', 500);
+                        }
+
+                        $confirmedRef = (string)($refundRes['refund_reference'] ?? $refRef);
+                        $extraSql .= ', refund_reference = :rref';
+                        $updateParams['rref'] = $confirmedRef;
+                        $db->execute('UPDATE printing_payments SET status = "refunded" WHERE order_id = :oid AND status = "confirmed"', ['oid' => $lockedOrder['id']]);
+                    }
+                    $extraSql .= ', payment_status = "refunded"';
+                }
+
+                $db->execute("UPDATE printing_orders SET status = :st {$extraSql}, updated_at = NOW() WHERE id = :id", $updateParams);
+                $this->printing->recordStatusHistory($lockedOrder['id'], $lockedOrder['status'], $newStatus, $actor, $note ?: "Status updated to {$newStatus}");
+
+                return $db->fetchOne('SELECT * FROM printing_orders WHERE id = :id LIMIT 1', ['id' => $lockedOrder['id']]);
+            });
+        } catch (RuntimeException $e) {
+            $code = (int)$e->getCode();
+            Response::error($e->getMessage(), in_array($code, [404, 409, 422], true) ? $code : 500);
+            return;
         }
 
-        if ($newStatus === 'Refunded') {
-            $paid = (float)$order['amount_paid'];
-            if ($paid > 0 && $refundToWallet && $order['payment_status'] !== 'refunded') {
-                $refRef = 'PRT_REF_' . strtoupper(bin2hex(random_bytes(5)));
-                $this->walletService->credit(
-                    $order['user_id'],
-                    $paid,
-                    'printing_refund',
-                    $refRef,
-                    "Printing refund for {$order['order_reference']}",
-                    'internal',
-                    ['order_id' => $order['id'], 'refunded_by' => $actor['id']]
-                );
-                $this->db->execute('UPDATE printing_payments SET status = "refunded" WHERE order_id = :oid AND status = "confirmed"', ['oid' => $order['id']]);
-            }
-            $extraSql .= ', payment_status = "refunded"';
-        }
-
-        $this->db->execute("UPDATE printing_orders SET status = :st {$extraSql}, updated_at = NOW() WHERE id = :id", $updateParams);
-        $this->printing->recordStatusHistory($order['id'], $order['status'], $newStatus, $actor, $note ?: "Status updated to {$newStatus}");
-
-        $updated = $this->db->fetchOne('SELECT * FROM printing_orders WHERE id = :id LIMIT 1', ['id' => $order['id']]);
+        $updated = $statusOutcome;
         if ($updated) {
             $notifMap = [
                 'Under Review' => ['Printing Review Started', 'Our printing team is reviewing your files and job specifications.', 'info'],
@@ -1986,7 +2239,7 @@ class PrintingController
     // D. INTERNAL FINANCIAL SETTLEMENT HELPER
     // =========================================================================
 
-    private function applyConfirmedPayment(array $order, float $amountPaidNow, string $scope, array $actor, string $historyNote): array
+    private function applyConfirmedPayment(array $order, float $amountPaidNow, string $scope, array $actor, string $historyNote, bool $sendNotifications = true): array
     {
         $total = (float)$order['total_amount'];
         $newPaid = round((float)$order['amount_paid'] + $amountPaidNow, 2);
@@ -2036,20 +2289,26 @@ class PrintingController
         $this->printing->recordStatusHistory($order['id'], $oldStatus, $newStatus, $actor, $historyNote);
 
         $updated = $this->db->fetchOne('SELECT * FROM printing_orders WHERE id = :id LIMIT 1', ['id' => $order['id']]);
-        if ($updated) {
-            $this->printing->notifyCustomerLifecycle(
-                $updated,
-                'Printing Payment Confirmed',
-                'Payment of ₦' . number_format($amountPaidNow, 2) . ' has been confirmed.' . ($newBalance > 0 ? ' Remaining balance: ₦' . number_format($newBalance, 2) . '.' : ' Your order is paid in full and ready for production.'),
-                'success'
-            );
-            $this->printing->notifyPrintingAdmins(
-                "Payment Confirmed: {$updated['order_reference']}",
-                "₦" . number_format($amountPaidNow, 2) . " confirmed for {$updated['customer_name']} ({$updated['order_reference']}).",
-                $updated['order_reference']
-            );
+        if ($updated && $sendNotifications) {
+            $this->notifyConfirmedPayment($updated, $amountPaidNow);
         }
 
         return $updated ?: $order;
+    }
+
+    private function notifyConfirmedPayment(array $updated, float $amountPaidNow): void
+    {
+        $newBalance = max(0.0, (float)($updated['balance_due'] ?? 0));
+        $this->printing->notifyCustomerLifecycle(
+            $updated,
+            'Printing Payment Confirmed',
+            'Payment of ₦' . number_format($amountPaidNow, 2) . ' has been confirmed.' . ($newBalance > 0 ? ' Remaining balance: ₦' . number_format($newBalance, 2) . '.' : ' Your order is paid in full and ready for production.'),
+            'success'
+        );
+        $this->printing->notifyPrintingAdmins(
+            "Payment Confirmed: {$updated['order_reference']}",
+            "₦" . number_format($amountPaidNow, 2) . " confirmed for {$updated['customer_name']} ({$updated['order_reference']}).",
+            $updated['order_reference']
+        );
     }
 }

@@ -910,10 +910,13 @@ class ReferralEngineService
         $ref = $idempotencyKey !== ''
             ? 'REFCONV_' . substr(preg_replace('/[^A-Za-z0-9_-]/', '', $idempotencyKey) ?? '', 0, 80)
             : 'REFCONV_' . strtoupper(bin2hex(random_bytes(6)));
+        $txIdempKey = $idempotencyKey !== '' ? 'refconv:' . hash('sha256', $userId . '|' . $idempotencyKey) : null;
 
-        $result = $this->db->withTransaction(function (Database $db) use ($userId, $amount, $fee, $netCredit, $ref) {
+        $result = $this->db->withTransaction(function (Database $db) use ($userId, $amount, $fee, $netCredit, $ref, $txIdempKey) {
             // Check duplicate wallet transaction first
-            $dupTx = $db->fetchOne('SELECT id, reference, balance_after FROM transactions WHERE reference = :ref LIMIT 1', ['ref' => $ref]);
+            $dupTx = $txIdempKey !== null
+                ? $db->fetchOne('SELECT id, reference, balance_after FROM transactions WHERE idempotency_key = :ikey OR reference = :ref LIMIT 1 FOR UPDATE', ['ikey' => $txIdempKey, 'ref' => $ref])
+                : $db->fetchOne('SELECT id, reference, balance_after FROM transactions WHERE reference = :ref LIMIT 1 FOR UPDATE', ['ref' => $ref]);
             if ($dupTx) {
                 $bal = $db->fetchOne('SELECT available_balance FROM referral_balances WHERE user_id = :uid', ['uid' => $userId]);
                 return [
@@ -949,11 +952,12 @@ class ReferralEngineService
                 $ref,
                 sprintf('Referral earnings converted to main wallet (Gross ₦%s, Fee ₦%s)', number_format($amount, 2), number_format($fee, 2)),
                 'internal',
-                ['gross_converted' => $amount, 'conversion_fee' => $fee]
+                ['gross_converted' => $amount, 'conversion_fee' => $fee],
+                $txIdempKey
             );
 
             return [
-                'duplicate' => false,
+                'duplicate' => !empty($creditRes['duplicate']),
                 'reference' => $ref,
                 'wallet_balance_after' => (float)$creditRes['balance_after'],
                 'available_referral_balance' => $newAvail,
@@ -975,7 +979,7 @@ class ReferralEngineService
         return $result;
     }
 
-    public function convertPointsToWallet(string $userId, int $points, string $ip = ''): array
+    public function convertPointsToWallet(string $userId, int $points, string $ip = '', string $idempotencyKey = ''): array
     {
         $cfg = $this->getConfig();
         if (empty($cfg['enabled']) || empty($cfg['wallet_conversion_enabled'])) {
@@ -994,9 +998,28 @@ class ReferralEngineService
             Response::error('Converted wallet value must be positive.', 422);
         }
 
-        $ref = 'PTSCONV_' . strtoupper(bin2hex(random_bytes(6)));
+        $cleanKey = trim($idempotencyKey);
+        $ref = $cleanKey !== ''
+            ? 'PTSCONV_' . strtoupper(substr(hash('sha256', $userId . '|' . $cleanKey), 0, 14))
+            : 'PTSCONV_' . strtoupper(bin2hex(random_bytes(6)));
+        $txIdempKey = $cleanKey !== '' ? 'ptsconv:' . hash('sha256', $userId . '|' . $cleanKey) : null;
 
-        $res = $this->db->withTransaction(function (Database $db) use ($userId, $points, $rate, $nairaValue, $ref) {
+        $res = $this->db->withTransaction(function (Database $db) use ($userId, $points, $rate, $nairaValue, $ref, $txIdempKey) {
+            $dupTx = $txIdempKey !== null
+                ? $db->fetchOne('SELECT id, reference, amount, balance_after FROM transactions WHERE idempotency_key = :ikey OR reference = :ref LIMIT 1 FOR UPDATE', ['ikey' => $txIdempKey, 'ref' => $ref])
+                : $db->fetchOne('SELECT id, reference, amount, balance_after FROM transactions WHERE reference = :ref LIMIT 1 FOR UPDATE', ['ref' => $ref]);
+            if ($dupTx) {
+                $bal = $db->fetchOne('SELECT points_balance FROM referral_balances WHERE user_id = :uid', ['uid' => $userId]);
+                return [
+                    'duplicate' => true,
+                    'reference' => $dupTx['reference'],
+                    'points_converted' => $points,
+                    'points_remaining' => (int)($bal['points_balance'] ?? 0),
+                    'naira_credited' => (float)$dupTx['amount'],
+                    'wallet_balance_after' => (float)$dupTx['balance_after'],
+                ];
+            }
+
             $this->ensureBalanceRow($userId);
             $bal = $db->fetchOne('SELECT * FROM referral_balances WHERE user_id = :uid FOR UPDATE', ['uid' => $userId]);
             $curPts = (int)($bal['points_balance'] ?? 0);
@@ -1036,10 +1059,12 @@ class ReferralEngineService
                 $ref,
                 "Referral points redemption ({$points} pts @ ₦{$rate}/pt)",
                 'internal',
-                ['points_redeemed' => $points, 'rate' => $rate]
+                ['points_redeemed' => $points, 'rate' => $rate],
+                $txIdempKey
             );
 
             return [
+                'duplicate' => !empty($walletRes['duplicate']),
                 'reference' => $ref,
                 'points_converted' => $points,
                 'points_remaining' => $newPts,
@@ -1048,11 +1073,13 @@ class ReferralEngineService
             ];
         });
 
-        $this->logAudit($userId, null, $userId, 'POINTS_WALLET_CONVERSION', 'referral_points', $ref, [
-            'points' => $points,
-            'naira_credited' => $nairaValue,
-            'ip' => $ip,
-        ]);
+        if (empty($res['duplicate'])) {
+            $this->logAudit($userId, null, $userId, 'POINTS_WALLET_CONVERSION', 'referral_points', $ref, [
+                'points' => $points,
+                'naira_credited' => $nairaValue,
+                'ip' => $ip,
+            ]);
+        }
 
         return $res;
     }

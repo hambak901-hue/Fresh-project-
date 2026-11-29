@@ -248,13 +248,19 @@ class VeripineAdapter implements VerificationAdapterInterface
         $inner['provider'] = 'veripine';
         $inner['verified_at'] = $inner['verified_at'] ?? date('c');
 
+        $rawReportedCost = $decoded['amount'] ?? $decoded['cost'] ?? null;
+        $reportedCost = ($rawReportedCost !== null && $rawReportedCost !== '' && is_numeric($rawReportedCost) && (float)$rawReportedCost > 0)
+            ? round((float)$rawReportedCost, 2)
+            : null;
+
         return [
             'status' => 'success',
             'success' => true,
             'code' => 200,
             'message' => (string)($decoded['message'] ?? 'Identity verified successfully.'),
             'reference' => (string)($decoded['reportID'] ?? $decoded['reference_id'] ?? $decoded['reference'] ?? $reference),
-            'provider_cost' => (float)($decoded['amount'] ?? $decoded['cost'] ?? 0),
+            'provider_cost' => $reportedCost,
+            'actual_cost_available' => $reportedCost !== null,
             'data' => $inner,
         ];
     }

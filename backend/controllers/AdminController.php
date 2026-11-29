@@ -196,7 +196,7 @@ class AdminController
         $txStats = $this->db->fetchOne(
             'SELECT 
                 COALESCE(SUM(CASE WHEN type = "credit" AND category = "funding" AND status = "successful" THEN amount ELSE 0 END), 0) as total_wallet_funding,
-                COALESCE(SUM(CASE WHEN type = "credit" AND (category = "manual_adjustment" OR reference LIKE "REFUND_%") AND status = "successful" THEN amount ELSE 0 END), 0) as total_refunds,
+                COALESCE(SUM(CASE WHEN type = "credit" AND (category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund") OR reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%") AND status = "successful" THEN amount ELSE 0 END), 0) as total_refunds,
                 COALESCE(SUM(CASE WHEN type = "debit" AND status = "successful" THEN amount ELSE 0 END), 0) as total_service_sales,
                 COUNT(CASE WHEN status = "successful" THEN 1 END) as successful_transactions,
                 COUNT(CASE WHEN status = "pending" THEN 1 END) as pending_transactions,
@@ -213,35 +213,41 @@ class AdminController
              WHERE status = "successful"'
         );
 
-        // 4. Verification, Modification & Enrolment Revenue & Effective Cost (external provider_cost OR internal_fulfilment_cost)
+        // 4. Verification, Modification & Enrolment Revenue & Separated Cost (external provider_cost vs internal_fulfilment_cost)
         $vrfStats = $this->db->fetchOne(
             'SELECT 
                 COALESCE(SUM(cost), 0) as vrf_revenue,
+                COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_instant") = "internal_manual" OR COALESCE(provider, "") = "hambak_manual" THEN 0 ELSE COALESCE(provider_cost, 0) END), 0) as vrf_external_cost,
+                COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_instant") = "internal_manual" OR COALESCE(provider, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE 0 END), 0) as vrf_internal_cost,
                 COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_instant") = "internal_manual" OR COALESCE(provider, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE COALESCE(provider_cost, 0) END), 0) as vrf_wholesale
              FROM verification_records 
              WHERE status = "completed"'
         );
-        $modOverview = ['rev' => 0.0, 'cost' => 0.0];
+        $modOverview = ['rev' => 0.0, 'cost' => 0.0, 'ext' => 0.0, 'int' => 0.0];
         try {
             $mr = $this->db->fetchOne(
                 'SELECT COALESCE(SUM(customer_price), 0) as rev,
+                        COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN 0 ELSE COALESCE(provider_cost, 0) END), 0) as ext_cost,
+                        COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE 0 END), 0) as int_cost,
                         COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE COALESCE(provider_cost, 0) END), 0) as cost
                  FROM modification_requests WHERE status = "completed"'
             );
             if ($mr) {
-                $modOverview = ['rev' => (float)$mr['rev'], 'cost' => (float)$mr['cost']];
+                $modOverview = ['rev' => (float)$mr['rev'], 'cost' => (float)$mr['cost'], 'ext' => (float)$mr['ext_cost'], 'int' => (float)$mr['int_cost']];
             }
         } catch (Throwable) {
         }
-        $enrOverview = ['rev' => 0.0, 'cost' => 0.0];
+        $enrOverview = ['rev' => 0.0, 'cost' => 0.0, 'ext' => 0.0, 'int' => 0.0];
         try {
             $er = $this->db->fetchOne(
                 'SELECT COALESCE(SUM(customer_price), 0) as rev,
+                        COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN 0 ELSE COALESCE(provider_cost, 0) END), 0) as ext_cost,
+                        COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE 0 END), 0) as int_cost,
                         COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE COALESCE(provider_cost, 0) END), 0) as cost
                  FROM enrolment_orders WHERE status = "completed"'
             );
             if ($er) {
-                $enrOverview = ['rev' => (float)$er['rev'], 'cost' => (float)$er['cost']];
+                $enrOverview = ['rev' => (float)$er['rev'], 'cost' => (float)$er['cost'], 'ext' => (float)$er['ext_cost'], 'int' => (float)$er['int_cost']];
             }
         } catch (Throwable) {
         }
@@ -318,8 +324,11 @@ class AdminController
         );
 
         $totalSales = (float)($txStats['total_service_sales'] ?? 0);
+        $identityExternalCost = (float)($vrfStats['vrf_external_cost'] ?? 0) + (float)$modOverview['ext'] + (float)$enrOverview['ext'];
+        $identityInternalCost = (float)($vrfStats['vrf_internal_cost'] ?? 0) + (float)$modOverview['int'] + (float)$enrOverview['int'];
         $identityWholesale = (float)($vrfStats['vrf_wholesale'] ?? 0) + (float)$modOverview['cost'] + (float)$enrOverview['cost'];
         $identityRevenue = (float)($vrfStats['vrf_revenue'] ?? 0) + (float)$modOverview['rev'] + (float)$enrOverview['rev'];
+        $totalExternalExpenditure = (float)($orderStats['provider_expenditure'] ?? 0) + $identityExternalCost;
         $totalExpenditure = (float)($orderStats['provider_expenditure'] ?? 0) + $identityWholesale;
         $grossProfit = (float)($orderStats['gross_profit'] ?? 0) + ($identityRevenue - $identityWholesale);
 
@@ -390,6 +399,9 @@ class AdminController
             'totalServiceSales' => $salesVal,
             'provider_expenditure' => $expenditureVal,
             'providerExpenditure' => $expenditureVal,
+            'external_provider_cost' => $canFinance ? $totalExternalExpenditure : 0.0,
+            'internal_fulfilment_cost' => $canFinance ? $identityInternalCost : 0.0,
+            'hambak_margin' => $profitVal,
             'gross_profit' => $profitVal,
             'grossProfit' => $profitVal,
             'successful_transactions' => $succTxVal,
@@ -722,11 +734,15 @@ class AdminController
     public function creditDebitUser(Request $request): void
     {
         $admin = Auth::requirePermission($request, 'wallet');
-        $customerId = (string)$request->input('user_id', '');
-        $type = strtolower((string)$request->input('type', 'credit'));
-        $amount = (float)$request->input('amount', 0);
+        $customerId = trim((string)$request->input('user_id', ''));
+        $type = strtolower(trim((string)$request->input('type', 'credit')));
+        $amount = round((float)$request->input('amount', 0), 2);
         $reason = trim((string)$request->input('reason', 'Administrative Balance Adjustment'));
+        $idempRaw = trim((string)($request->header('x-idempotency-key') ?? $request->input('idempotency_key') ?? $request->input('idempotencyKey') ?? ''));
 
+        if (!in_array($type, ['credit', 'debit'], true)) {
+            Response::error('Adjustment type must be either credit or debit.', 422);
+        }
         if (empty($customerId) || $amount <= 0) {
             Response::error('User ID and positive adjustment amount are required.', 422);
         }
@@ -739,28 +755,41 @@ class AdminController
             Response::forbidden('Only a Super Admin can adjust privileged administrator wallets.');
         }
 
-        $reference = 'ADMIN_ADJ_' . strtoupper(bin2hex(random_bytes(6)));
+        $txIdempKey = $idempRaw !== ''
+            ? 'adminadj:' . hash('sha256', (string)$admin['id'] . '|' . $customerId . '|' . $idempRaw)
+            : null;
+        $reference = $idempRaw !== ''
+            ? 'ADMIN_ADJ_' . strtoupper(substr(hash('sha256', $customerId . '|' . $idempRaw), 0, 12))
+            : 'ADMIN_ADJ_' . strtoupper(bin2hex(random_bytes(6)));
 
-        if ($type === 'credit') {
-            $res = $this->walletService->credit(
-                $customerId,
-                $amount,
-                'manual_adjustment',
-                $reference,
-                "Admin adjustment: {$reason}",
-                'internal',
-                ['admin_id' => $admin['id'], 'admin_email' => $admin['email']]
-            );
-        } else {
-            $res = $this->walletService->debit(
-                $customerId,
-                $amount,
-                'manual_adjustment',
-                $reference,
-                "Admin adjustment: {$reason}",
-                'internal',
-                ['admin_id' => $admin['id'], 'admin_email' => $admin['email']]
-            );
+        try {
+            if ($type === 'credit') {
+                $res = $this->walletService->credit(
+                    $customerId,
+                    $amount,
+                    'manual_adjustment',
+                    $reference,
+                    "Admin adjustment: {$reason}",
+                    'internal',
+                    ['admin_id' => $admin['id'], 'admin_email' => $admin['email']],
+                    $txIdempKey
+                );
+            } else {
+                $res = $this->walletService->debit(
+                    $customerId,
+                    $amount,
+                    'manual_adjustment',
+                    $reference,
+                    "Admin adjustment: {$reason}",
+                    'internal',
+                    ['admin_id' => $admin['id'], 'admin_email' => $admin['email']],
+                    $txIdempKey
+                );
+            }
+        } catch (Throwable $e) {
+            $code = (int)$e->getCode() === 409 ? 409 : 422;
+            Response::error($e->getMessage(), $code);
+            return;
         }
 
         Response::success($res, "Customer wallet successfully {$type}ed with ₦{$amount}");
@@ -1093,11 +1122,11 @@ class AdminController
                 COALESCE(SUM(CASE WHEN type = "credit" AND category = "funding" AND gateway = "flutterwave" AND status = "successful" THEN amount ELSE 0 END), 0) as flutterwave_funding,
                 COALESCE(SUM(CASE WHEN type = "credit" AND category = "funding" AND gateway = "manual_transfer" AND status = "successful" THEN amount ELSE 0 END), 0) as manual_funding,
                 COALESCE(SUM(CASE WHEN type = "credit" AND category = "funding" AND gateway NOT IN ("paystack", "flutterwave", "manual_transfer") AND status = "successful" THEN amount ELSE 0 END), 0) as other_gateway_funding,
-                COALESCE(SUM(CASE WHEN type = "credit" AND status = "successful" AND (reference LIKE "REFUND_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund")) THEN amount ELSE 0 END), 0) as total_refunds,
-                COUNT(CASE WHEN type = "credit" AND status = "successful" AND (reference LIKE "REFUND_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund")) THEN 1 END) as count_refunds,
-                COALESCE(SUM(CASE WHEN status = "successful" AND (category = "reversal" OR reference LIKE "REV_%") THEN amount ELSE 0 END), 0) as total_reversals,
-                COUNT(CASE WHEN status = "successful" AND (category = "reversal" OR reference LIKE "REV_%") THEN 1 END) as count_reversals,
-                COALESCE(SUM(CASE WHEN type = "credit" AND category = "manual_adjustment" AND reference NOT LIKE "REFUND_%" AND status = "successful" THEN amount ELSE 0 END), 0) as manual_adjustments,
+                COALESCE(SUM(CASE WHEN type = "credit" AND status = "successful" AND (reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund")) THEN amount ELSE 0 END), 0) as total_refunds,
+                COUNT(CASE WHEN type = "credit" AND status = "successful" AND (reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund")) THEN 1 END) as count_refunds,
+                COALESCE(SUM(CASE WHEN status = "successful" AND (category = "reversal" OR reference LIKE "REV\_%") THEN amount ELSE 0 END), 0) as total_reversals,
+                COUNT(CASE WHEN status = "successful" AND (category = "reversal" OR reference LIKE "REV\_%") THEN 1 END) as count_reversals,
+                COALESCE(SUM(CASE WHEN type = "credit" AND category = "manual_adjustment" AND reference NOT LIKE "REFUND\_%" AND reference NOT LIKE "MREF\_%" AND reference NOT LIKE "PRT\_REF\_%" AND status = "successful" THEN amount ELSE 0 END), 0) as manual_adjustments,
                 COALESCE(SUM(CASE WHEN type = "debit" AND category = "manual_adjustment" AND status = "successful" THEN amount ELSE 0 END), 0) as manual_adjustment_debits,
                 COUNT(CASE WHEN type = "credit" AND category = "funding" AND status = "successful" THEN 1 END) as count_funding
              FROM transactions'
@@ -1137,30 +1166,36 @@ class AdminController
         $vrfAgg = $this->db->fetchOne(
             'SELECT 
                 COALESCE(SUM(cost), 0) as vrf_sales,
+                COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_instant") = "internal_manual" OR COALESCE(provider, "") = "hambak_manual" THEN 0 ELSE COALESCE(provider_cost, 0) END), 0) as vrf_ext_cost,
+                COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_instant") = "internal_manual" OR COALESCE(provider, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE 0 END), 0) as vrf_int_cost,
                 COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_instant") = "internal_manual" OR COALESCE(provider, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE COALESCE(provider_cost, 0) END), 0) as vrf_cost
              FROM verification_records WHERE status = "completed"'
         );
-        $modAgg = ['sales' => 0.0, 'cost' => 0.0];
+        $modAgg = ['sales' => 0.0, 'cost' => 0.0, 'ext' => 0.0, 'int' => 0.0];
         try {
             $r = $this->db->fetchOne(
                 'SELECT COALESCE(SUM(customer_price), 0) as s,
+                        COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN 0 ELSE COALESCE(provider_cost, 0) END), 0) as ec,
+                        COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE 0 END), 0) as ic,
                         COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE COALESCE(provider_cost, 0) END), 0) as c
                  FROM modification_requests WHERE status = "completed"'
             );
             if ($r) {
-                $modAgg = ['sales' => (float)$r['s'], 'cost' => (float)$r['c']];
+                $modAgg = ['sales' => (float)$r['s'], 'cost' => (float)$r['c'], 'ext' => (float)$r['ec'], 'int' => (float)$r['ic']];
             }
         } catch (Throwable) {
         }
-        $enrAgg = ['sales' => 0.0, 'cost' => 0.0];
+        $enrAgg = ['sales' => 0.0, 'cost' => 0.0, 'ext' => 0.0, 'int' => 0.0];
         try {
             $r = $this->db->fetchOne(
                 'SELECT COALESCE(SUM(customer_price), 0) as s,
+                        COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN 0 ELSE COALESCE(provider_cost, 0) END), 0) as ec,
+                        COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE 0 END), 0) as ic,
                         COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE COALESCE(provider_cost, 0) END), 0) as c
                  FROM enrolment_orders WHERE status = "completed"'
             );
             if ($r) {
-                $enrAgg = ['sales' => (float)$r['s'], 'cost' => (float)$r['c']];
+                $enrAgg = ['sales' => (float)$r['s'], 'cost' => (float)$r['c'], 'ext' => (float)$r['ec'], 'int' => (float)$r['ic']];
             }
         } catch (Throwable) {
         }
@@ -1233,6 +1268,8 @@ class AdminController
         $telecomProfit = (float)($telecomAgg['telecom_profit'] ?? 0);
 
         $identitySales = (float)($vrfAgg['vrf_sales'] ?? 0) + $modAgg['sales'] + $enrAgg['sales'];
+        $identityExternalCost = (float)($vrfAgg['vrf_ext_cost'] ?? 0) + $modAgg['ext'] + $enrAgg['ext'];
+        $identityInternalCost = (float)($vrfAgg['vrf_int_cost'] ?? 0) + $modAgg['int'] + $enrAgg['int'];
         $identityCost = (float)($vrfAgg['vrf_cost'] ?? 0) + $modAgg['cost'] + $enrAgg['cost'];
 
         $printingSales = (float)$printingAgg['sales'];
@@ -1240,6 +1277,8 @@ class AdminController
         $printingProfit = round($printingSales - $printingCost, 2);
 
         $totalSales = $telecomSales + $identitySales + $printingSales;
+        $externalProviderCostTotal = $telecomCost + $identityExternalCost;
+        $internalFulfilmentCostTotal = $identityInternalCost + $printingCost;
         $totalExpenditure = $telecomCost + $identityCost + $printingCost;
         $grossProfit = $telecomProfit + ($identitySales - $identityCost) + $printingProfit;
         $profitMargin = $totalSales > 0 ? round(($grossProfit / $totalSales) * 100, 2) : 0;
@@ -1349,12 +1388,17 @@ class AdminController
                 ],
                 'expenditure' => [
                     'totalProviderExpenditure' => $totalExpenditure,
+                    'externalProviderCost' => $externalProviderCostTotal,
+                    'internalFulfilmentCost' => $internalFulfilmentCostTotal,
                     'telecomProviderCost' => $telecomCost,
                     'identityProviderCost' => $identityCost,
+                    'identityExternalProviderCost' => $identityExternalCost,
+                    'identityInternalFulfilmentCost' => $identityInternalCost,
                     'printingCost' => $printingCost,
                 ],
                 'profit' => [
                     'grossProfit' => $grossProfit,
+                    'hambakMargin' => $grossProfit,
                     'profitMarginPercent' => $profitMargin,
                     'printingProfit' => $printingProfit,
                 ],
@@ -1512,11 +1556,11 @@ class AdminController
                 SUM(CASE WHEN status = "failed" THEN 1 ELSE 0 END) as failed_count,
                 COALESCE(SUM(CASE WHEN status = "successful" THEN amount ELSE 0 END), 0) as successful_volume,
                 COALESCE(SUM(CASE WHEN status = "successful" AND type = "credit" AND category = "funding" THEN amount ELSE 0 END), 0) as credit_funding_volume,
-                COALESCE(SUM(CASE WHEN status = "successful" AND type = "credit" AND (reference LIKE "REFUND_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund")) THEN amount ELSE 0 END), 0) as refund_credit_volume,
-                SUM(CASE WHEN status = "successful" AND type = "credit" AND (reference LIKE "REFUND_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund")) THEN 1 ELSE 0 END) as refund_count,
-                COALESCE(SUM(CASE WHEN status = "successful" AND (category = "reversal" OR reference LIKE "REV_%") THEN amount ELSE 0 END), 0) as reversal_volume,
-                SUM(CASE WHEN status = "successful" AND (category = "reversal" OR reference LIKE "REV_%") THEN 1 ELSE 0 END) as reversal_count,
-                COALESCE(SUM(CASE WHEN status = "successful" AND type = "credit" AND category = "manual_adjustment" AND reference NOT LIKE "REFUND_%" THEN amount ELSE 0 END), 0) as manual_adjustment_credit_volume,
+                COALESCE(SUM(CASE WHEN status = "successful" AND type = "credit" AND (reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund")) THEN amount ELSE 0 END), 0) as refund_credit_volume,
+                SUM(CASE WHEN status = "successful" AND type = "credit" AND (reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund")) THEN 1 ELSE 0 END) as refund_count,
+                COALESCE(SUM(CASE WHEN status = "successful" AND (category = "reversal" OR reference LIKE "REV\_%") THEN amount ELSE 0 END), 0) as reversal_volume,
+                SUM(CASE WHEN status = "successful" AND (category = "reversal" OR reference LIKE "REV\_%") THEN 1 ELSE 0 END) as reversal_count,
+                COALESCE(SUM(CASE WHEN status = "successful" AND type = "credit" AND category = "manual_adjustment" AND reference NOT LIKE "REFUND\_%" AND reference NOT LIKE "MREF\_%" AND reference NOT LIKE "PRT\_REF\_%" THEN amount ELSE 0 END), 0) as manual_adjustment_credit_volume,
                 COALESCE(SUM(CASE WHEN status = "successful" AND type = "debit" AND category = "manual_adjustment" THEN amount ELSE 0 END), 0) as manual_adjustment_debit_volume,
                 COALESCE(SUM(CASE WHEN status = "successful" AND type = "debit" THEN amount ELSE 0 END), 0) as debit_sales_volume
              FROM transactions WHERE 1=1' . $txRange['sql'],
@@ -1727,6 +1771,8 @@ class AdminController
                 SUM(CASE WHEN status = "completed" THEN 1 ELSE 0 END) as completed_requests,
                 SUM(CASE WHEN status = "failed" THEN 1 ELSE 0 END) as failed_requests,
                 COALESCE(SUM(CASE WHEN status = "completed" THEN cost ELSE 0 END), 0) as total_revenue,
+                COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_instant") = "internal_manual" OR COALESCE(provider, "") = "hambak_manual" THEN 0 ELSE COALESCE(provider_cost, 0) END ELSE 0 END), 0) as external_provider_cost,
+                COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_instant") = "internal_manual" OR COALESCE(provider, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE 0 END ELSE 0 END), 0) as internal_fulfilment_cost,
                 COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_instant") = "internal_manual" OR COALESCE(provider, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE COALESCE(provider_cost, 0) END ELSE 0 END), 0) as total_wholesale_cost
              FROM verification_records WHERE 1=1' . $vrfRange['sql'],
             $vrfRange['params']
@@ -1737,6 +1783,8 @@ class AdminController
                 COALESCE(service_key, type) as service_code,
                 COUNT(*) as count,
                 COALESCE(SUM(CASE WHEN status = "completed" THEN cost ELSE 0 END), 0) as revenue,
+                COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_instant") = "internal_manual" OR COALESCE(provider, "") = "hambak_manual" THEN 0 ELSE COALESCE(provider_cost, 0) END ELSE 0 END), 0) as external_provider_cost,
+                COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_instant") = "internal_manual" OR COALESCE(provider, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE 0 END ELSE 0 END), 0) as internal_fulfilment_cost,
                 COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_instant") = "internal_manual" OR COALESCE(provider, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE COALESCE(provider_cost, 0) END ELSE 0 END), 0) as wholesale_cost,
                 SUM(CASE WHEN status = "completed" THEN 1 ELSE 0 END) as completed
              FROM verification_records WHERE 1=1' . $vrfRange['sql'] . ' 
@@ -1744,13 +1792,15 @@ class AdminController
             $vrfRange['params']
         );
 
-        $modStats = ['completed_requests' => 0, 'total_revenue' => 0.0, 'total_wholesale_cost' => 0.0];
+        $modStats = ['completed_requests' => 0, 'total_revenue' => 0.0, 'total_wholesale_cost' => 0.0, 'external_provider_cost' => 0.0, 'internal_fulfilment_cost' => 0.0];
         try {
             $modRange = $buildRange('created_at', 'mod');
             $modRow = $this->db->fetchOne(
                 'SELECT 
                     SUM(CASE WHEN status = "completed" THEN 1 ELSE 0 END) as completed_requests,
                     COALESCE(SUM(CASE WHEN status = "completed" THEN customer_price ELSE 0 END), 0) as total_revenue,
+                    COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN 0 ELSE COALESCE(provider_cost, 0) END ELSE 0 END), 0) as external_provider_cost,
+                    COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE 0 END ELSE 0 END), 0) as internal_fulfilment_cost,
                     COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE COALESCE(provider_cost, 0) END ELSE 0 END), 0) as total_wholesale_cost
                  FROM modification_requests WHERE 1=1' . $modRange['sql'],
                 $modRange['params']
@@ -1759,19 +1809,23 @@ class AdminController
                 $modStats = [
                     'completed_requests' => (int)($modRow['completed_requests'] ?? 0),
                     'total_revenue' => (float)($modRow['total_revenue'] ?? 0),
+                    'external_provider_cost' => (float)($modRow['external_provider_cost'] ?? 0),
+                    'internal_fulfilment_cost' => (float)($modRow['internal_fulfilment_cost'] ?? 0),
                     'total_wholesale_cost' => (float)($modRow['total_wholesale_cost'] ?? 0),
                 ];
             }
         } catch (Throwable) {
         }
 
-        $enrStats = ['completed_requests' => 0, 'total_revenue' => 0.0, 'total_wholesale_cost' => 0.0];
+        $enrStats = ['completed_requests' => 0, 'total_revenue' => 0.0, 'total_wholesale_cost' => 0.0, 'external_provider_cost' => 0.0, 'internal_fulfilment_cost' => 0.0];
         try {
             $enrRange = $buildRange('created_at', 'enr');
             $enrRow = $this->db->fetchOne(
                 'SELECT 
                     SUM(CASE WHEN status = "completed" THEN 1 ELSE 0 END) as completed_requests,
                     COALESCE(SUM(CASE WHEN status = "completed" THEN customer_price ELSE 0 END), 0) as total_revenue,
+                    COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN 0 ELSE COALESCE(provider_cost, 0) END ELSE 0 END), 0) as external_provider_cost,
+                    COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE 0 END ELSE 0 END), 0) as internal_fulfilment_cost,
                     COALESCE(SUM(CASE WHEN status = "completed" THEN CASE WHEN COALESCE(fulfilment_mode, "provider_async") = "internal_manual" OR COALESCE(provider_id, "") = "hambak_manual" THEN COALESCE(internal_fulfilment_cost, 0) ELSE COALESCE(provider_cost, 0) END ELSE 0 END), 0) as total_wholesale_cost
                  FROM enrolment_orders WHERE 1=1' . $enrRange['sql'],
                 $enrRange['params']
@@ -1780,6 +1834,8 @@ class AdminController
                 $enrStats = [
                     'completed_requests' => (int)($enrRow['completed_requests'] ?? 0),
                     'total_revenue' => (float)($enrRow['total_revenue'] ?? 0),
+                    'external_provider_cost' => (float)($enrRow['external_provider_cost'] ?? 0),
+                    'internal_fulfilment_cost' => (float)($enrRow['internal_fulfilment_cost'] ?? 0),
                     'total_wholesale_cost' => (float)($enrRow['total_wholesale_cost'] ?? 0),
                 ];
             }
@@ -1910,6 +1966,8 @@ class AdminController
         $printingCost = (float)$printingSummary['total_cost'];
         $printingProfit = (float)$printingSummary['gross_profit'];
 
+        $identityExternalCost = (float)($ninSummary['external_provider_cost'] ?? 0) + (float)$modStats['external_provider_cost'] + (float)$enrStats['external_provider_cost'];
+        $identityInternalCost = (float)($ninSummary['internal_fulfilment_cost'] ?? 0) + (float)$modStats['internal_fulfilment_cost'] + (float)$enrStats['internal_fulfilment_cost'];
         $totalServiceRevenue = $telecomRevenue + $identityTotalRevenue + $printingRevenue;
         $totalExpenditure = $telecomCost + $ninCost + $printingCost;
         $totalGrossProfit = $telecomProfit + $identityProfit + $printingProfit;
@@ -2021,6 +2079,10 @@ class AdminController
                 'telecom_cost' => $telecomCost,
                 'nin_wholesale_cost' => $ninCost,
                 'identity_wholesale_cost' => $ninCost,
+                'identity_external_provider_cost' => $identityExternalCost,
+                'identity_internal_fulfilment_cost' => $identityInternalCost,
+                'external_provider_cost_total' => round($telecomCost + $identityExternalCost, 2),
+                'internal_fulfilment_cost_total' => round($identityInternalCost + $printingCost, 2),
                 'printing_cost' => $printingCost,
                 'total_cost' => $totalExpenditure,
                 'providers' => $providerExpenditures,
@@ -2031,6 +2093,9 @@ class AdminController
                 'refund_credits_volume' => (float)($txSummary['refund_credit_volume'] ?? 0),
                 'debit_sales_volume' => (float)($txSummary['debit_sales_volume'] ?? 0),
                 'total_expenditure' => $totalExpenditure,
+                'external_provider_cost' => round($telecomCost + $identityExternalCost, 2),
+                'internal_fulfilment_cost' => round($identityInternalCost + $printingCost, 2),
+                'hambak_margin' => $totalGrossProfit,
                 'gross_profit' => $totalGrossProfit,
                 'margin_percent' => $marginPercent,
                 'telecom_profit' => $telecomProfit,
@@ -2547,11 +2612,16 @@ class AdminController
     public function customerWalletAdjust(Request $request, array $params): void
     {
         $admin = Auth::requirePermission($request, 'wallet');
-        $customerId = $params['id'] ?? ($request->input('user_id') ?? '');
-        $type = strtolower((string)$request->input('type', 'credit'));
-        $amount = (float)$request->input('amount', 0);
+        $customerId = trim((string)($params['id'] ?? ($request->input('user_id') ?? '')));
+        $type = strtolower(trim((string)$request->input('type', 'credit')));
+        $amount = round((float)$request->input('amount', 0), 2);
         $reason = trim((string)$request->input('reason', 'Administrative Balance Adjustment'));
+        $idempRaw = trim((string)($request->header('x-idempotency-key') ?? $request->input('idempotency_key') ?? $request->input('idempotencyKey') ?? ''));
 
+        if (!in_array($type, ['credit', 'debit'], true)) {
+            Response::error('Adjustment type must be either credit or debit.', 422);
+            return;
+        }
         if (empty($customerId) || $amount <= 0) {
             Response::error('Valid customer ID and positive amount required.', 422);
             return;
@@ -2566,34 +2636,48 @@ class AdminController
             Response::forbidden('Only a Super Admin can adjust privileged administrator wallets.');
         }
 
-        $reference = 'ADMIN_ADJ_' . strtoupper(bin2hex(random_bytes(6)));
+        $txIdempKey = $idempRaw !== ''
+            ? 'adminadj:' . hash('sha256', (string)$admin['id'] . '|' . $customerId . '|' . $idempRaw)
+            : null;
+        $reference = $idempRaw !== ''
+            ? 'ADMIN_ADJ_' . strtoupper(substr(hash('sha256', $customerId . '|' . $idempRaw), 0, 12))
+            : 'ADMIN_ADJ_' . strtoupper(bin2hex(random_bytes(6)));
 
-        if ($type === 'credit') {
-            $txResult = $this->walletService->credit(
-                $customerId,
-                $amount,
-                'manual_adjustment',
-                $reference,
-                "Admin adjustment: {$reason}",
-                'internal',
-                ['admin_id' => $admin['id'], 'admin_email' => $admin['email']]
-            );
-        } else {
-            $txResult = $this->walletService->debit(
-                $customerId,
-                $amount,
-                'manual_adjustment',
-                $reference,
-                "Admin adjustment: {$reason}",
-                'internal',
-                ['admin_id' => $admin['id'], 'admin_email' => $admin['email']]
-            );
+        try {
+            if ($type === 'credit') {
+                $txResult = $this->walletService->credit(
+                    $customerId,
+                    $amount,
+                    'manual_adjustment',
+                    $reference,
+                    "Admin adjustment: {$reason}",
+                    'internal',
+                    ['admin_id' => $admin['id'], 'admin_email' => $admin['email']],
+                    $txIdempKey
+                );
+            } else {
+                $txResult = $this->walletService->debit(
+                    $customerId,
+                    $amount,
+                    'manual_adjustment',
+                    $reference,
+                    "Admin adjustment: {$reason}",
+                    'internal',
+                    ['admin_id' => $admin['id'], 'admin_email' => $admin['email']],
+                    $txIdempKey
+                );
+            }
+        } catch (Throwable $e) {
+            $code = (int)$e->getCode() === 409 ? 409 : 422;
+            Response::error($e->getMessage(), $code);
+            return;
         }
 
         Response::success([
             'newBalance' => $txResult['balance_after'],
             'transaction' => $txResult,
-            'reference' => $reference,
+            'reference' => $txResult['reference'] ?? $reference,
+            'duplicate' => !empty($txResult['duplicate']),
         ], "Wallet successfully {$type}ed with ₦" . number_format($amount, 2));
     }
 

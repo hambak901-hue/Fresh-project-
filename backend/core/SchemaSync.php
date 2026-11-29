@@ -245,6 +245,16 @@ class SchemaSync
                 form_schema JSON NULL,
                 supported_notes TEXT NULL,
                 slip_type_supported TINYINT(1) NOT NULL DEFAULT 0,
+                is_refundable TINYINT(1) NOT NULL DEFAULT 1,
+                fulfilment_mode ENUM("provider_instant", "provider_async", "internal_manual") NOT NULL DEFAULT "provider_instant",
+                internal_fulfilment_cost DECIMAL(15, 2) NOT NULL DEFAULT 0.00,
+                sla_hours INT NULL,
+                internal_manual_eligible TINYINT(1) NOT NULL DEFAULT 0,
+                provider_schema_verified TINYINT(1) NOT NULL DEFAULT 0,
+                eligibility_notes TEXT NULL,
+                routing_initialized_at DATETIME NULL,
+                routing_updated_at DATETIME NULL,
+                routing_updated_by VARCHAR(36) NULL,
                 is_active TINYINT(1) NOT NULL DEFAULT 1,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -292,10 +302,13 @@ class SchemaSync
                 has_slip TINYINT(1) NOT NULL DEFAULT 0,
                 idempotency_key VARCHAR(120) NULL,
                 result_data JSON NULL,
+                provider_response JSON NULL,
+                normalized_status VARCHAR(32) NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_vr_user_idemp (user_id, idempotency_key),
                 INDEX idx_vr_user (user_id),
                 INDEX idx_vr_search (search_value),
-                INDEX idx_vr_idemp (user_id, idempotency_key)
+                INDEX idx_vr_norm_status (normalized_status)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
             'telecom_plans' => 'CREATE TABLE IF NOT EXISTS telecom_plans (
@@ -338,9 +351,9 @@ class SchemaSync
                 metadata JSON NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_to_user_idemp (user_id, idempotency_key),
                 INDEX idx_to_user (user_id),
-                INDEX idx_to_status (status),
-                INDEX idx_to_idem (user_id, idempotency_key)
+                INDEX idx_to_status (status)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
             'airtime_pin_denominations' => 'CREATE TABLE IF NOT EXISTS airtime_pin_denominations (
@@ -466,6 +479,8 @@ class SchemaSync
                 user_id VARCHAR(36) NOT NULL,
                 id_type VARCHAR(50) NOT NULL DEFAULT "NIN",
                 id_number VARCHAR(100) NOT NULL DEFAULT "",
+                idempotency_key VARCHAR(120) NULL,
+                payment_reference VARCHAR(120) NULL,
                 doc_url VARCHAR(500) NULL,
                 status ENUM("pending", "verified", "approved", "rejected", "info_requested") NOT NULL DEFAULT "pending",
                 review_notes TEXT NULL,
@@ -473,6 +488,8 @@ class SchemaSync
                 reviewed_at TIMESTAMP NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_kyc_user_idemp (user_id, idempotency_key),
+                UNIQUE KEY uniq_kyc_pay_ref (payment_reference),
                 INDEX idx_kyc_status (status)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
@@ -653,7 +670,34 @@ class SchemaSync
                 user_agent VARCHAR(255) NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_audit_created (created_at),
-                INDEX idx_audit_action (action)
+                INDEX idx_audit_action (action),
+                INDEX idx_audit_user (user_id, created_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'activity_footprints' => 'CREATE TABLE IF NOT EXISTS activity_footprints (
+                id VARCHAR(50) PRIMARY KEY,
+                user_id VARCHAR(50) NULL,
+                user_email VARCHAR(191) NULL,
+                user_name VARCHAR(191) NULL,
+                category ENUM("auth", "wallet", "service", "admin", "security", "visitor") NOT NULL,
+                action VARCHAR(100) NOT NULL,
+                service_type VARCHAR(100) NULL,
+                reference VARCHAR(100) NULL,
+                provider VARCHAR(100) NULL,
+                status ENUM("pending", "processing", "successful", "failed") NOT NULL DEFAULT "successful",
+                amount DECIMAL(16, 2) NULL,
+                error_message TEXT NULL,
+                metadata JSON NULL,
+                ip_address VARCHAR(50) NULL,
+                user_agent VARCHAR(500) NULL,
+                device_info VARCHAR(100) NULL,
+                browser_info VARCHAR(100) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_fp_created (created_at),
+                INDEX idx_fp_category (category),
+                INDEX idx_fp_user (user_id),
+                INDEX idx_fp_status (status),
+                INDEX idx_fp_ref (reference)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
             'customer_virtual_accounts' => 'CREATE TABLE IF NOT EXISTS customer_virtual_accounts (
@@ -1030,12 +1074,12 @@ class SchemaSync
                 completed_at DATETIME NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_mr_user_idemp (user_id, idempotency_key),
                 INDEX idx_mr_user (user_id),
                 INDEX idx_mr_type_status (identity_type, status),
                 INDEX idx_mr_prov_ref (provider_reference),
                 INDEX idx_mr_prov_tx (provider_transaction_id),
                 INDEX idx_mr_assigned (assigned_to),
-                INDEX idx_mr_idemp (user_id, idempotency_key),
                 INDEX idx_mr_created (created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
@@ -1092,12 +1136,12 @@ class SchemaSync
                 completed_at DATETIME NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_eo_user_idemp (user_id, idempotency_key),
                 INDEX idx_eo_user (user_id),
                 INDEX idx_eo_domain_status (identity_domain, status),
                 INDEX idx_eo_prov_ref (provider_reference),
                 INDEX idx_eo_prov_tx (provider_transaction_id),
                 INDEX idx_eo_assigned (assigned_to),
-                INDEX idx_eo_idemp (user_id, idempotency_key),
                 INDEX idx_eo_created (created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
@@ -1277,6 +1321,8 @@ class SchemaSync
                 'review_notes' => 'ADD COLUMN review_notes TEXT NULL',
                 'reviewed_by' => 'ADD COLUMN reviewed_by VARCHAR(100) NULL',
                 'reviewed_at' => 'ADD COLUMN reviewed_at DATETIME NULL',
+                'idempotency_key' => 'ADD COLUMN idempotency_key VARCHAR(120) NULL',
+                'payment_reference' => 'ADD COLUMN payment_reference VARCHAR(120) NULL',
             ],
             'service_security_rules' => [
                 'service_name' => 'ADD COLUMN service_name VARCHAR(191) NULL',
@@ -1374,6 +1420,8 @@ class SchemaSync
                 'cancelled_by' => 'ADD COLUMN cancelled_by VARCHAR(36) NULL',
                 'cancellation_reason' => 'ADD COLUMN cancellation_reason TEXT NULL',
                 'completed_at' => 'ADD COLUMN completed_at DATETIME NULL',
+                'provider_response' => 'ADD COLUMN provider_response JSON NULL',
+                'normalized_status' => 'ADD COLUMN normalized_status VARCHAR(32) NULL',
                 'updated_at' => 'ADD COLUMN updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP',
             ],
             'service_catalogue' => [
@@ -1383,6 +1431,16 @@ class SchemaSync
                 'required_documents' => 'ADD COLUMN required_documents JSON NULL',
                 'form_schema' => 'ADD COLUMN form_schema JSON NULL',
                 'supported_notes' => 'ADD COLUMN supported_notes TEXT NULL',
+                'is_refundable' => 'ADD COLUMN is_refundable TINYINT(1) NOT NULL DEFAULT 1',
+                'fulfilment_mode' => 'ADD COLUMN fulfilment_mode ENUM("provider_instant", "provider_async", "internal_manual") NOT NULL DEFAULT "provider_instant"',
+                'internal_fulfilment_cost' => 'ADD COLUMN internal_fulfilment_cost DECIMAL(15, 2) NOT NULL DEFAULT 0.00',
+                'sla_hours' => 'ADD COLUMN sla_hours INT NULL',
+                'internal_manual_eligible' => 'ADD COLUMN internal_manual_eligible TINYINT(1) NOT NULL DEFAULT 0',
+                'provider_schema_verified' => 'ADD COLUMN provider_schema_verified TINYINT(1) NOT NULL DEFAULT 0',
+                'eligibility_notes' => 'ADD COLUMN eligibility_notes TEXT NULL',
+                'routing_initialized_at' => 'ADD COLUMN routing_initialized_at DATETIME NULL',
+                'routing_updated_at' => 'ADD COLUMN routing_updated_at DATETIME NULL',
+                'routing_updated_by' => 'ADD COLUMN routing_updated_by VARCHAR(36) NULL',
             ],
             'modification_requests' => [
                 'enrollment_type' => 'ADD COLUMN enrollment_type VARCHAR(150) NULL',
@@ -1700,6 +1758,15 @@ class SchemaSync
             $errors[] = 'syncSecureDocumentsPhase6BSchema => ' . $e->getMessage();
         }
 
+        // Ensure Phase 7B Financial Idempotency columns, composite unique indexes, and audit indexes are synced safely
+        try {
+            $p7bSync = self::syncPhase7FinancialIdempotencySchema($db, true);
+            $applied = array_merge($applied, $p7bSync['applied'] ?? []);
+            $errors = array_merge($errors, $p7bSync['errors'] ?? []);
+        } catch (Throwable $e) {
+            $errors[] = 'syncPhase7FinancialIdempotencySchema => ' . $e->getMessage();
+        }
+
         return [
             'applied_count' => count($applied),
             'applied' => $applied,
@@ -1969,7 +2036,7 @@ class SchemaSync
                     INDEX idx_mr_prov_ref (provider_reference),
                     INDEX idx_mr_prov_tx (provider_transaction_id),
                     INDEX idx_mr_assigned (assigned_to),
-                    INDEX idx_mr_idemp (user_id, idempotency_key),
+                    UNIQUE KEY uniq_mr_user_idemp (user_id, idempotency_key),
                     INDEX idx_mr_created (created_at)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
             );
@@ -2621,7 +2688,7 @@ class SchemaSync
             $db->execute(
                 'CREATE TABLE IF NOT EXISTS identity_webhook_deliveries (
                     id VARCHAR(36) PRIMARY KEY,
-                    delivery_id VARCHAR(150) NOT NULL UNIQUE,
+                    delivery_id VARCHAR(150) NOT NULL,
                     provider_id VARCHAR(50) NOT NULL DEFAULT "2sureverify",
                     reference VARCHAR(120) NULL,
                     transaction_id VARCHAR(120) NULL,
@@ -2631,6 +2698,9 @@ class SchemaSync
                     domain VARCHAR(32) NULL,
                     record_id VARCHAR(36) NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE KEY uniq_iwd_prov_delivery (provider_id, delivery_id),
+                    INDEX idx_iwd_delivery (delivery_id),
+                    INDEX idx_iwd_prov_hash (provider_id, payload_hash),
                     INDEX idx_iwd_ref (reference),
                     INDEX idx_iwd_tx (transaction_id),
                     INDEX idx_iwd_created (created_at)
@@ -2762,7 +2832,7 @@ class SchemaSync
                     INDEX idx_eo_prov_ref (provider_reference),
                     INDEX idx_eo_prov_tx (provider_transaction_id),
                     INDEX idx_eo_assigned (assigned_to),
-                    INDEX idx_eo_idemp (user_id, idempotency_key),
+                    UNIQUE KEY uniq_eo_user_idemp (user_id, idempotency_key),
                     INDEX idx_eo_created (created_at)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
             );
@@ -2783,7 +2853,7 @@ class SchemaSync
             $db->execute(
                 'CREATE TABLE IF NOT EXISTS identity_webhook_deliveries (
                     id VARCHAR(36) PRIMARY KEY,
-                    delivery_id VARCHAR(150) NOT NULL UNIQUE,
+                    delivery_id VARCHAR(150) NOT NULL,
                     provider_id VARCHAR(50) NOT NULL DEFAULT "2sureverify",
                     reference VARCHAR(120) NULL,
                     transaction_id VARCHAR(120) NULL,
@@ -2793,6 +2863,9 @@ class SchemaSync
                     domain VARCHAR(32) NULL,
                     record_id VARCHAR(36) NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE KEY uniq_iwd_prov_delivery (provider_id, delivery_id),
+                    INDEX idx_iwd_delivery (delivery_id),
+                    INDEX idx_iwd_prov_hash (provider_id, payload_hash),
                     INDEX idx_iwd_ref (reference),
                     INDEX idx_iwd_tx (transaction_id),
                     INDEX idx_iwd_created (created_at)
@@ -3798,9 +3871,9 @@ class SchemaSync
                 paid_at DATETIME NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_rw_user_idemp (user_id, idempotency_key),
                 INDEX idx_rw_user (user_id, status),
-                INDEX idx_rw_status (status, created_at),
-                INDEX idx_rw_idemp (user_id, idempotency_key)
+                INDEX idx_rw_status (status, created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
             'referral_audit_logs' => 'CREATE TABLE IF NOT EXISTS referral_audit_logs (
@@ -4465,6 +4538,8 @@ class SchemaSync
                 balance_due DECIMAL(15, 2) NOT NULL DEFAULT 0.00,
                 payment_status ENUM("unpaid", "deposit_paid", "partially_paid", "paid", "refunded") NOT NULL DEFAULT "unpaid",
                 delivery_payment_status ENUM("not_applicable", "pending", "paid", "free_authorized") NOT NULL DEFAULT "not_applicable",
+                idempotency_key VARCHAR(120) NULL,
+                refund_reference VARCHAR(120) NULL,
                 quote_notes TEXT NULL,
                 quote_sent_at DATETIME NULL,
                 quote_responded_at DATETIME NULL,
@@ -4493,6 +4568,8 @@ class SchemaSync
                 completed_at DATETIME NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_po_user_idemp (user_id, idempotency_key),
+                UNIQUE KEY uniq_po_refund_ref (refund_reference),
                 INDEX idx_po_user (user_id, created_at),
                 INDEX idx_po_status (status, created_at),
                 INDEX idx_po_cat (category_key),
@@ -4571,6 +4648,25 @@ class SchemaSync
             }
         } catch (Throwable $e) {
             $errors[] = 'col:role_dashboard_configs => ' . $e->getMessage();
+        }
+
+        try {
+            $poCols = [
+                'idempotency_key' => 'ADD COLUMN idempotency_key VARCHAR(120) NULL',
+                'refund_reference' => 'ADD COLUMN refund_reference VARCHAR(120) NULL',
+            ];
+            foreach ($poCols as $col => $clause) {
+                $exists = $db->fetchOne(
+                    'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "printing_orders" AND COLUMN_NAME = :col LIMIT 1',
+                    ['col' => $col]
+                );
+                if (!$exists) {
+                    $db->execute("ALTER TABLE printing_orders {$clause}");
+                    $applied[] = "col:printing_orders.{$col}";
+                }
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'col:printing_orders => ' . $e->getMessage();
         }
 
         // Register module in dashboard_modules idempotently
@@ -5342,7 +5438,341 @@ class SchemaSync
 
         return ['applied' => $applied, 'errors' => $errors];
     }
+
+    /**
+     * Phase 7B: Safe, idempotent financial idempotency schema synchronization.
+     * - Ensures activity_footprints exists and adds nullable idempotency/audit columns.
+     * - Runs non-mutating empty-string and duplicate-key preflight diagnostics before adding UNIQUE constraints.
+     * - Preserves existing UNIQUE constraints (including Stage3Migration uq_mod_user_idemp) and never
+     *   deletes, merges, suffixes, or rewrites historical rows.
+     * - Drops legacy non-unique idempotency indexes ONLY after target UNIQUE index existence is verified.
+     */
+    public static function syncPhase7FinancialIdempotencySchema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        $applied = [];
+        $errors = [];
+
+        $tableExists = static function (string $table) use ($db): bool {
+            $row = $db->fetchOne(
+                'SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl LIMIT 1',
+                ['tbl' => $table]
+            );
+            return (bool)$row;
+        };
+
+        $columnExists = static function (string $table, string $column) use ($db): bool {
+            $row = $db->fetchOne(
+                'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl AND COLUMN_NAME = :col LIMIT 1',
+                ['tbl' => $table, 'col' => $column]
+            );
+            return (bool)$row;
+        };
+
+        $indexExists = static function (string $table, string $indexName) use ($db): bool {
+            $row = $db->fetchOne(
+                'SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl AND INDEX_NAME = :idx LIMIT 1',
+                ['tbl' => $table, 'idx' => $indexName]
+            );
+            return (bool)$row;
+        };
+
+        $nonUniqueIndexExists = static function (string $table, string $indexName) use ($db): bool {
+            $row = $db->fetchOne(
+                'SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl AND INDEX_NAME = :idx AND NON_UNIQUE = 1 LIMIT 1',
+                ['tbl' => $table, 'idx' => $indexName]
+            );
+            return (bool)$row;
+        };
+
+        $hasCompositeUnique = static function (string $table, string $col1, string $col2) use ($db): ?string {
+            $row = $db->fetchOne(
+                'SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl AND NON_UNIQUE = 0
+                 GROUP BY INDEX_NAME
+                 HAVING COUNT(*) = 2
+                    AND MAX(CASE WHEN SEQ_IN_INDEX = 1 THEN COLUMN_NAME END) = :c1
+                    AND MAX(CASE WHEN SEQ_IN_INDEX = 2 THEN COLUMN_NAME END) = :c2
+                 LIMIT 1',
+                ['tbl' => $table, 'c1' => $col1, 'c2' => $col2]
+            );
+            return $row ? (string)$row['INDEX_NAME'] : null;
+        };
+
+        $hasSingleUnique = static function (string $table, string $col) use ($db): ?string {
+            $row = $db->fetchOne(
+                'SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl AND NON_UNIQUE = 0
+                 GROUP BY INDEX_NAME
+                 HAVING COUNT(*) = 1 AND MAX(COLUMN_NAME) = :col
+                 LIMIT 1',
+                ['tbl' => $table, 'col' => $col]
+            );
+            return $row ? (string)$row['INDEX_NAME'] : null;
+        };
+
+        // 1. Ensure activity_footprints table exists (matches FootprintService::ensureTable())
+        try {
+            $db->execute(
+                'CREATE TABLE IF NOT EXISTS activity_footprints (
+                    id VARCHAR(50) PRIMARY KEY,
+                    user_id VARCHAR(50) NULL,
+                    user_email VARCHAR(191) NULL,
+                    user_name VARCHAR(191) NULL,
+                    category ENUM("auth", "wallet", "service", "admin", "security", "visitor") NOT NULL,
+                    action VARCHAR(100) NOT NULL,
+                    service_type VARCHAR(100) NULL,
+                    reference VARCHAR(100) NULL,
+                    provider VARCHAR(100) NULL,
+                    status ENUM("pending", "processing", "successful", "failed") NOT NULL DEFAULT "successful",
+                    amount DECIMAL(16, 2) NULL,
+                    error_message TEXT NULL,
+                    metadata JSON NULL,
+                    ip_address VARCHAR(50) NULL,
+                    user_agent VARCHAR(500) NULL,
+                    device_info VARCHAR(100) NULL,
+                    browser_info VARCHAR(100) NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    INDEX idx_fp_created (created_at),
+                    INDEX idx_fp_category (category),
+                    INDEX idx_fp_user (user_id),
+                    INDEX idx_fp_status (status),
+                    INDEX idx_fp_ref (reference)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+            );
+            $applied[] = 'table:activity_footprints';
+        } catch (Throwable $e) {
+            $errors[] = 'table:activity_footprints => ' . $e->getMessage();
+        }
+
+        // 2. Additive NULLable columns
+        $additiveColumns = [
+            'verification_records' => [
+                'idempotency_key' => 'ADD COLUMN idempotency_key VARCHAR(120) NULL',
+                'provider_response' => 'ADD COLUMN provider_response JSON NULL',
+                'normalized_status' => 'ADD COLUMN normalized_status VARCHAR(32) NULL',
+            ],
+            'modification_requests' => [
+                'idempotency_key' => 'ADD COLUMN idempotency_key VARCHAR(120) NULL',
+            ],
+            'enrolment_orders' => [
+                'idempotency_key' => 'ADD COLUMN idempotency_key VARCHAR(120) NULL',
+            ],
+            'telecom_orders' => [
+                'idempotency_key' => 'ADD COLUMN idempotency_key VARCHAR(100) NULL',
+            ],
+            'referral_withdrawals' => [
+                'idempotency_key' => 'ADD COLUMN idempotency_key VARCHAR(120) NULL',
+            ],
+            'printing_orders' => [
+                'idempotency_key' => 'ADD COLUMN idempotency_key VARCHAR(120) NULL',
+                'refund_reference' => 'ADD COLUMN refund_reference VARCHAR(120) NULL',
+            ],
+            'kyc_submissions' => [
+                'idempotency_key' => 'ADD COLUMN idempotency_key VARCHAR(120) NULL',
+                'payment_reference' => 'ADD COLUMN payment_reference VARCHAR(120) NULL',
+            ],
+        ];
+
+        foreach ($additiveColumns as $table => $cols) {
+            if (!$tableExists($table)) {
+                continue;
+            }
+            foreach ($cols as $col => $clause) {
+                try {
+                    if (!$columnExists($table, $col)) {
+                        $db->execute("ALTER TABLE `{$table}` {$clause}");
+                        $applied[] = "col:{$table}.{$col}";
+                    }
+                } catch (Throwable $e) {
+                    $errors[] = "col:{$table}.{$col} => " . $e->getMessage();
+                }
+            }
+        }
+
+        // 3. Non-unique lookup/audit indexes
+        $nonUniqueIndexes = [
+            ['table' => 'verification_records', 'index' => 'idx_vr_norm_status', 'sql' => 'CREATE INDEX idx_vr_norm_status ON verification_records (normalized_status)'],
+            ['table' => 'audit_logs', 'index' => 'idx_audit_user', 'sql' => 'CREATE INDEX idx_audit_user ON audit_logs (user_id, created_at)'],
+        ];
+        foreach ($nonUniqueIndexes as $item) {
+            try {
+                if ($tableExists($item['table']) && !$indexExists($item['table'], $item['index'])) {
+                    $db->execute($item['sql']);
+                    $applied[] = "idx:{$item['table']}.{$item['index']}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "idx:{$item['table']}.{$item['index']} => " . $e->getMessage();
+            }
+        }
+
+        // 4. Guarded composite UNIQUE (user_id, idempotency_key) upgrades
+        $userIdempTargets = [
+            ['table' => 'verification_records', 'new_index' => 'uniq_vr_user_idemp', 'old_index' => 'idx_vr_idemp'],
+            ['table' => 'modification_requests', 'new_index' => 'uniq_mr_user_idemp', 'old_index' => 'idx_mr_idemp'],
+            ['table' => 'enrolment_orders', 'new_index' => 'uniq_eo_user_idemp', 'old_index' => 'idx_eo_idemp'],
+            ['table' => 'telecom_orders', 'new_index' => 'uniq_to_user_idemp', 'old_index' => 'idx_to_idem'],
+            ['table' => 'referral_withdrawals', 'new_index' => 'uniq_rw_user_idemp', 'old_index' => 'idx_rw_idemp'],
+            ['table' => 'printing_orders', 'new_index' => 'uniq_po_user_idemp', 'old_index' => null],
+            ['table' => 'kyc_submissions', 'new_index' => 'uniq_kyc_user_idemp', 'old_index' => null],
+        ];
+
+        foreach ($userIdempTargets as $cfg) {
+            $table = $cfg['table'];
+            $newIdx = $cfg['new_index'];
+            $oldIdx = $cfg['old_index'];
+
+            try {
+                if (!$tableExists($table) || !$columnExists($table, 'user_id') || !$columnExists($table, 'idempotency_key')) {
+                    continue;
+                }
+
+                $existingUniq = $hasCompositeUnique($table, 'user_id', 'idempotency_key');
+                if ($existingUniq === null) {
+                    $emptyRow = $db->fetchOne(
+                        "SELECT COUNT(*) AS cnt FROM `{$table}` WHERE idempotency_key IS NOT NULL AND TRIM(idempotency_key) = ''"
+                    );
+                    $emptyCount = (int)($emptyRow['cnt'] ?? 0);
+
+                    $dupRow = $db->fetchOne(
+                        "SELECT COUNT(*) AS grp_cnt FROM (
+                            SELECT user_id, idempotency_key
+                            FROM `{$table}`
+                            WHERE idempotency_key IS NOT NULL AND TRIM(idempotency_key) <> ''
+                            GROUP BY user_id, idempotency_key
+                            HAVING COUNT(*) > 1
+                         ) d"
+                    );
+                    $dupGroups = (int)($dupRow['grp_cnt'] ?? 0);
+
+                    if ($emptyCount > 0 || $dupGroups > 0) {
+                        $errors[] = "idx:{$table}.{$newIdx} => preflight aborted: found {$emptyCount} empty-string keys and {$dupGroups} duplicate (user_id, idempotency_key) groups";
+                        continue;
+                    }
+
+                    $db->execute("ALTER TABLE `{$table}` ADD UNIQUE KEY `{$newIdx}` (user_id, idempotency_key)");
+                    $applied[] = "idx:{$table}.{$newIdx}";
+                    $existingUniq = $hasCompositeUnique($table, 'user_id', 'idempotency_key');
+                }
+
+                if ($existingUniq !== null && $oldIdx !== null && $nonUniqueIndexExists($table, $oldIdx)) {
+                    $db->execute("DROP INDEX `{$oldIdx}` ON `{$table}`");
+                    $applied[] = "drop_legacy_idx:{$table}.{$oldIdx}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "idx:{$table}.{$newIdx} => " . $e->getMessage();
+            }
+        }
+
+        // 5. Guarded single-column UNIQUE upgrades (refund_reference / payment_reference)
+        $singleUniqTargets = [
+            ['table' => 'printing_orders', 'column' => 'refund_reference', 'new_index' => 'uniq_po_refund_ref'],
+            ['table' => 'kyc_submissions', 'column' => 'payment_reference', 'new_index' => 'uniq_kyc_pay_ref'],
+        ];
+
+        foreach ($singleUniqTargets as $cfg) {
+            $table = $cfg['table'];
+            $col = $cfg['column'];
+            $newIdx = $cfg['new_index'];
+
+            try {
+                if (!$tableExists($table) || !$columnExists($table, $col)) {
+                    continue;
+                }
+
+                $existingUniq = $hasSingleUnique($table, $col);
+                if ($existingUniq === null) {
+                    $emptyRow = $db->fetchOne(
+                        "SELECT COUNT(*) AS cnt FROM `{$table}` WHERE `{$col}` IS NOT NULL AND TRIM(`{$col}`) = ''"
+                    );
+                    $emptyCount = (int)($emptyRow['cnt'] ?? 0);
+
+                    $dupRow = $db->fetchOne(
+                        "SELECT COUNT(*) AS grp_cnt FROM (
+                            SELECT `{$col}`
+                            FROM `{$table}`
+                            WHERE `{$col}` IS NOT NULL AND TRIM(`{$col}`) <> ''
+                            GROUP BY `{$col}`
+                            HAVING COUNT(*) > 1
+                         ) d"
+                    );
+                    $dupGroups = (int)($dupRow['grp_cnt'] ?? 0);
+
+                    if ($emptyCount > 0 || $dupGroups > 0) {
+                        $errors[] = "idx:{$table}.{$newIdx} => preflight aborted: found {$emptyCount} empty-string values and {$dupGroups} duplicate {$col} groups";
+                        continue;
+                    }
+
+                    $db->execute("ALTER TABLE `{$table}` ADD UNIQUE KEY `{$newIdx}` (`{$col}`)");
+                    $applied[] = "idx:{$table}.{$newIdx}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "idx:{$table}.{$newIdx} => " . $e->getMessage();
+            }
+        }
+
+        // 6. identity_webhook_deliveries -> provider-scoped composite uniqueness (provider_id, delivery_id)
+        try {
+            if ($tableExists('identity_webhook_deliveries')) {
+                $compUniq = $hasCompositeUnique('identity_webhook_deliveries', 'provider_id', 'delivery_id');
+                if ($compUniq === null) {
+                    $emptyRow = $db->fetchOne(
+                        "SELECT COUNT(*) AS cnt FROM identity_webhook_deliveries WHERE delivery_id IS NULL OR TRIM(delivery_id) = ''"
+                    );
+                    $emptyCount = (int)($emptyRow['cnt'] ?? 0);
+
+                    $dupRow = $db->fetchOne(
+                        "SELECT COUNT(*) AS grp_cnt FROM (
+                            SELECT provider_id, delivery_id
+                            FROM identity_webhook_deliveries
+                            WHERE delivery_id IS NOT NULL AND TRIM(delivery_id) <> ''
+                            GROUP BY provider_id, delivery_id
+                            HAVING COUNT(*) > 1
+                         ) d"
+                    );
+                    $dupGroups = (int)($dupRow['grp_cnt'] ?? 0);
+
+                    if ($emptyCount > 0 || $dupGroups > 0) {
+                        $errors[] = "idx:identity_webhook_deliveries.uniq_iwd_prov_delivery => preflight aborted: found {$emptyCount} empty delivery_id and {$dupGroups} duplicate (provider_id, delivery_id) groups";
+                    } else {
+                        $db->execute('ALTER TABLE identity_webhook_deliveries ADD UNIQUE KEY uniq_iwd_prov_delivery (provider_id, delivery_id)');
+                        $applied[] = 'idx:identity_webhook_deliveries.uniq_iwd_prov_delivery';
+                        $compUniq = $hasCompositeUnique('identity_webhook_deliveries', 'provider_id', 'delivery_id');
+                    }
+                }
+
+                if (!$indexExists('identity_webhook_deliveries', 'idx_iwd_delivery')) {
+                    $db->execute('CREATE INDEX idx_iwd_delivery ON identity_webhook_deliveries (delivery_id)');
+                    $applied[] = 'idx:identity_webhook_deliveries.idx_iwd_delivery';
+                }
+
+                if (!$indexExists('identity_webhook_deliveries', 'idx_iwd_prov_hash')) {
+                    $db->execute('CREATE INDEX idx_iwd_prov_hash ON identity_webhook_deliveries (provider_id, payload_hash)');
+                    $applied[] = 'idx:identity_webhook_deliveries.idx_iwd_prov_hash';
+                }
+
+                if ($compUniq !== null) {
+                    $singleUniq = $hasSingleUnique('identity_webhook_deliveries', 'delivery_id');
+                    if ($singleUniq !== null) {
+                        $safeSingle = str_replace('`', '', $singleUniq);
+                        $db->execute("ALTER TABLE identity_webhook_deliveries DROP INDEX `{$safeSingle}`");
+                        $applied[] = "drop_legacy_idx:identity_webhook_deliveries.{$safeSingle}";
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'idx:identity_webhook_deliveries => ' . $e->getMessage();
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
 }
+
 
 
 

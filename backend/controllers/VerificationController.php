@@ -24,6 +24,9 @@ use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\ReferralEngineService;
 use HambakTech\Services\ResultDocumentService;
 use HambakTech\Services\FulfilmentRouterService;
+use HambakTech\Services\StatusNormalizationService;
+use HambakTech\Services\ProviderCostExtractor;
+use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\VeripineAdapter;
 
@@ -939,7 +942,9 @@ class VerificationController
                 $record['cancelled_by'],
                 $record['provider_reference'],
                 $record['provider_transaction_id'],
-                $record['provider_status']
+                $record['provider_status'],
+                $record['provider_response'],
+                $record['cost_breakdown']
             );
             if (!empty($record['provider_remarks'])) {
                 $record['provider_remarks'] = null;
@@ -947,7 +952,14 @@ class VerificationController
         } else {
             $record['provider_cost'] = (float)($record['provider_cost'] ?? 0);
             $record['internal_fulfilment_cost'] = (float)($record['internal_fulfilment_cost'] ?? 0);
+            $decodedProvResp = $this->decodeJsonValue($record['provider_response'] ?? null, []);
+            $record['provider_response'] = !empty($decodedProvResp)
+                ? ProviderResponseSanitizer::sanitizePayload($decodedProvResp)
+                : [];
+            $record['cost_breakdown'] = ProviderCostExtractor::buildOrderCostBreakdown($record, 'verification');
         }
+
+        $record = StatusNormalizationService::attachStatusFields($record, 'verification', $record, $isAdmin);
 
         $record['result_availability_state'] = $this->resolveResultAvailabilityState(
             (string)($record['status'] ?? ''),
@@ -1336,9 +1348,13 @@ class VerificationController
             }
         }
 
-        // 3. Idempotency / Duplicate Submission Guard BEFORE touching wallet
-        if ($idempotencyKey !== '') {
-            $idempKeyNorm = substr($idempotencyKey, 0, 120);
+        if ($idempotencyKey === '') {
+            $idempotencyKey = trim((string)($request->header('x-idempotency-key') ?? $allInputs['idempotencyKey'] ?? ''));
+        }
+        $idempKeyNorm = $idempotencyKey !== '' ? substr($idempotencyKey, 0, 120) : null;
+
+        // 3. Fast Idempotency Pre-check BEFORE touching wallet (re-enforced atomically inside TX below)
+        if ($idempKeyNorm !== null) {
             try {
                 $existingMeta = $this->db->fetchOne(
                     'SELECT id FROM verification_records WHERE user_id = :uid AND idempotency_key = :ikey ORDER BY created_at DESC LIMIT 1',
@@ -1393,10 +1409,11 @@ class VerificationController
                             'VERIFICATION_IN_PROGRESS'
                         );
                     }
-                    $createdTs = strtotime((string)($existing['created_at'] ?? '')) ?: 0;
-                    if ($existing['status'] === 'failed' && (time() - $createdTs) < 30) {
-                        Response::error('Duplicate submission detected. Please review and try again.', 409);
-                    }
+                    Response::error(
+                        'A request with this idempotency key was already processed and ended in status "' . $existing['status'] . '". Please start a fresh request.',
+                        409,
+                        ['reference' => $existing['reference'], 'status' => $existing['status']]
+                    );
                 }
             } catch (Throwable) {
             }
@@ -1502,36 +1519,18 @@ class VerificationController
         $pinService = new PinSecurityService($this->db);
         $pinService->requireValidPin($user, $allInputs, 'identity_verification', $serviceKey);
 
-        // 5. Atomic Wallet Debit
+        // 5. Atomic Wallet Debit + Durable Pending Record + Supporting Document Linking inside ONE short DB TX
         $debitCategory = $isBvnVerification ? 'bvn_verification' : 'nin_verification';
         $recordTypeLabel = $isBvnVerification
             ? 'BVN'
             : (str_starts_with($serviceKey, 'demo_') ? 'DEMO' : (str_starts_with($serviceKey, 'phone_') ? 'PHONE' : 'NIN'));
 
-        $reference = 'VRF_' . strtoupper(bin2hex(random_bytes(6)));
-        try {
-            $debitResult = $this->walletService->debit(
-                $user['id'],
-                $cost,
-                $debitCategory,
-                $reference,
-                "Identity verification fee for {$service['name']}" . ($resolvedSlipName ? " ({$resolvedSlipName})" : '') . " ({$searchValue})",
-                'internal',
-                [
-                    'service_key' => $serviceKey,
-                    'search_value' => $searchValue,
-                    'slip_type' => $resolvedSlipCode,
-                    'fulfilment_mode' => $orderMeta['fulfilment_mode'],
-                ]
-            );
-        } catch (Throwable $e) {
-            $errMsg = Security::sanitizeWalletDebitError($e);
-            $httpStatus = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
-            Response::error($errMsg, $httpStatus);
-            return;
-        }
-
-        // Insert initial pending record with immutable routing_snapshot, sla_due_at & internal_fulfilment_cost
+        $reference = $idempKeyNorm !== null
+            ? 'VRF_' . strtoupper(substr(hash('sha256', (string)$user['id'] . '|vrf|' . $idempKeyNorm), 0, 12))
+            : 'VRF_' . strtoupper(bin2hex(random_bytes(6)));
+        $txIdempKey = $idempKeyNorm !== null
+            ? 'vrf:' . hash('sha256', (string)$user['id'] . '|' . $idempKeyNorm)
+            : null;
         $recordId = Security::generateUuid();
         $initialTimeline = $isManualRoute ? [[
             'step' => 'submitted',
@@ -1544,84 +1543,227 @@ class VerificationController
             ? json_encode(['status' => 'pending', 'fulfilment_mode' => 'internal_manual', 'manual_timeline' => $initialTimeline], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
             : null;
 
+        $linkedDocs = [];
         try {
-            $this->db->execute(
-                'INSERT INTO verification_records
-                 (id, user_id, type, service_key, search_value, provider, cost, provider_cost,
-                  fulfilment_mode, routing_snapshot, sla_due_at, internal_fulfilment_cost,
-                  status, reference, slip_type, has_slip, idempotency_key, result_data, created_at)
-                 VALUES
-                 (:id, :uid, :type, :skey, :search, :prov, :cost, 0.00,
-                  :fmode, :rsnap, :sladue, :icost,
-                  "pending", :ref, :slip, 0, :ikey, :rdata, NOW())',
-                [
-                    'id' => $recordId,
-                    'uid' => $user['id'],
-                    'type' => $recordTypeLabel,
-                    'skey' => $serviceKey,
-                    'search' => $searchValue,
-                    'prov' => $usedProvider,
-                    'cost' => $cost,
-                    'fmode' => $orderMeta['fulfilment_mode'],
-                    'rsnap' => $orderMeta['routing_snapshot_json'],
-                    'sladue' => $orderMeta['sla_due_at'],
-                    'icost' => $orderMeta['internal_fulfilment_cost'],
-                    'ref' => $reference,
-                    'slip' => $resolvedSlipCode,
-                    'ikey' => $idempotencyKey !== '' ? substr($idempotencyKey, 0, 120) : null,
-                    'rdata' => $initialResultPayload,
-                ]
+            $txOutcome = $this->db->withTransaction(function (Database $db) use (
+                $user,
+                $idempKeyNorm,
+                $cost,
+                $debitCategory,
+                $reference,
+                $txIdempKey,
+                $service,
+                $resolvedSlipName,
+                $resolvedSlipCode,
+                $searchValue,
+                $serviceKey,
+                $orderMeta,
+                $recordId,
+                $recordTypeLabel,
+                $usedProvider,
+                $initialResultPayload,
+                $supportingDocIds
+            ) {
+                if ($idempKeyNorm !== null) {
+                    $lockedExisting = $db->fetchOne(
+                        'SELECT * FROM verification_records WHERE user_id = :uid AND idempotency_key = :ikey LIMIT 1 FOR UPDATE',
+                        ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
+                    );
+                    if ($lockedExisting) {
+                        return ['existing_record' => $lockedExisting];
+                    }
+                }
+
+                $debitRes = $this->walletService->debit(
+                    (string)$user['id'],
+                    $cost,
+                    $debitCategory,
+                    $reference,
+                    "Identity verification fee for {$service['name']}" . ($resolvedSlipName ? " ({$resolvedSlipName})" : '') . " ({$searchValue})",
+                    'internal',
+                    [
+                        'service_key' => $serviceKey,
+                        'search_value' => $searchValue,
+                        'slip_type' => $resolvedSlipCode,
+                        'fulfilment_mode' => $orderMeta['fulfilment_mode'],
+                    ],
+                    $txIdempKey
+                );
+
+                try {
+                    $db->execute(
+                        'INSERT INTO verification_records
+                         (id, user_id, type, service_key, search_value, provider, cost, provider_cost,
+                          fulfilment_mode, routing_snapshot, sla_due_at, internal_fulfilment_cost,
+                          status, normalized_status, reference, slip_type, has_slip, idempotency_key, result_data, created_at)
+                         VALUES
+                         (:id, :uid, :type, :skey, :search, :prov, :cost, 0.00,
+                          :fmode, :rsnap, :sladue, :icost,
+                          "pending", "pending", :ref, :slip, 0, :ikey, :rdata, NOW())',
+                        [
+                            'id' => $recordId,
+                            'uid' => $user['id'],
+                            'type' => $recordTypeLabel,
+                            'skey' => $serviceKey,
+                            'search' => $searchValue,
+                            'prov' => $usedProvider,
+                            'cost' => $cost,
+                            'fmode' => $orderMeta['fulfilment_mode'],
+                            'rsnap' => $orderMeta['routing_snapshot_json'],
+                            'sladue' => $orderMeta['sla_due_at'],
+                            'icost' => $orderMeta['internal_fulfilment_cost'],
+                            'ref' => $reference,
+                            'slip' => $resolvedSlipCode,
+                            'ikey' => $idempKeyNorm,
+                            'rdata' => $initialResultPayload,
+                        ]
+                    );
+                } catch (Throwable $insEx) {
+                    $isDup = ($insEx instanceof \PDOException && ((string)$insEx->getCode() === '23000' || (int)($insEx->errorInfo[1] ?? 0) === 1062))
+                        || str_contains(strtolower($insEx->getMessage()), 'duplicate entry');
+                    if ($isDup) {
+                        throw $insEx;
+                    }
+                    $db->execute(
+                        'INSERT INTO verification_records
+                         (id, user_id, type, service_key, search_value, provider, cost, provider_cost, status, reference, slip_type, has_slip, idempotency_key, result_data, created_at)
+                         VALUES
+                         (:id, :uid, :type, :skey, :search, :prov, :cost, 0.00, "pending", :ref, :slip, 0, :ikey, :rdata, NOW())',
+                        [
+                            'id' => $recordId,
+                            'uid' => $user['id'],
+                            'type' => $recordTypeLabel,
+                            'skey' => $serviceKey,
+                            'search' => $searchValue,
+                            'prov' => $usedProvider,
+                            'cost' => $cost,
+                            'ref' => $reference,
+                            'slip' => $resolvedSlipCode,
+                            'ikey' => $idempKeyNorm,
+                            'rdata' => $initialResultPayload,
+                        ]
+                    );
+                }
+
+                $txLinkedDocs = [];
+                if (!empty($supportingDocIds)) {
+                    $txLinkedDocs = ResultDocumentService::linkUploadedDocuments(
+                        $db,
+                        (string)$user['id'],
+                        $supportingDocIds,
+                        'verification',
+                        $recordId,
+                        true
+                    );
+                    $formattedSuppDocs = [];
+                    foreach ($txLinkedDocs as $dr) {
+                        $formattedSuppDocs[] = [
+                            'id' => $dr['id'],
+                            'doc_key' => str_replace('verification_', '', (string)($dr['document_type'] ?? 'supporting_doc')),
+                            'original_name' => $dr['original_name'],
+                            'mime_type' => $dr['mime_type'],
+                            'file_size' => (int)($dr['file_size'] ?? 0),
+                            'sha256_hash' => $dr['sha256_hash'] ?? null,
+                            'file_url' => '/api/verification/document/' . $dr['id'],
+                        ];
+                    }
+                    try {
+                        $db->execute(
+                            'UPDATE verification_records SET supporting_documents = :sd WHERE id = :id',
+                            ['sd' => json_encode($formattedSuppDocs, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'id' => $recordId]
+                        );
+                    } catch (Throwable) {
+                    }
+                }
+
+                return [
+                    'debit_result' => $debitRes,
+                    'linked_docs' => $txLinkedDocs,
+                ];
+            });
+        } catch (Throwable $e) {
+            if ((int)$e->getCode() === 409) {
+                Response::error($e->getMessage(), 409);
+            }
+            $isDupRace = $idempKeyNorm !== null && (
+                ($e instanceof \PDOException && ((string)$e->getCode() === '23000' || (int)($e->errorInfo[1] ?? 0) === 1062))
+                || str_contains(strtolower($e->getMessage()), 'duplicate entry')
             );
-        } catch (Throwable) {
-            $this->db->execute(
-                'INSERT INTO verification_records
-                 (id, user_id, type, service_key, search_value, provider, cost, provider_cost, status, reference, slip_type, has_slip, idempotency_key, result_data, created_at)
-                 VALUES
-                 (:id, :uid, :type, :skey, :search, :prov, :cost, 0.00, "pending", :ref, :slip, 0, :ikey, :rdata, NOW())',
-                [
-                    'id' => $recordId,
-                    'uid' => $user['id'],
-                    'type' => $recordTypeLabel,
-                    'skey' => $serviceKey,
-                    'search' => $searchValue,
-                    'prov' => $usedProvider,
-                    'cost' => $cost,
-                    'ref' => $reference,
-                    'slip' => $resolvedSlipCode,
-                    'ikey' => $idempotencyKey !== '' ? substr($idempotencyKey, 0, 120) : null,
-                    'rdata' => $initialResultPayload,
-                ]
+            if ($isDupRace) {
+                $existing = $this->db->fetchOne(
+                    'SELECT * FROM verification_records WHERE user_id = :uid AND idempotency_key = :ikey LIMIT 1',
+                    ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
+                );
+                if ($existing) {
+                    $txOutcome = ['existing_record' => $existing];
+                } else {
+                    Response::error('A duplicate request is currently being processed. Please check your verification history shortly.', 409);
+                }
+            } else {
+                $errMsg = Security::sanitizeWalletDebitError($e);
+                $httpStatus = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
+                Response::error($errMsg, $httpStatus);
+                return;
+            }
+        }
+
+        if (!empty($txOutcome['existing_record'])) {
+            $existing = $txOutcome['existing_record'];
+            if (($existing['status'] ?? '') === 'completed') {
+                $decodedRes = json_decode((string)$existing['result_data'], true) ?: [];
+                if (is_array($decodedRes)) {
+                    [$exBvn, $exNin] = $this->detectRecordDomain((string)($existing['service_key'] ?? ''), (string)($existing['type'] ?? ''));
+                    $decodedRes = $this->stripCrossTypeFields($decodedRes, $exBvn, $exNin);
+                    if (!$isAdmin) {
+                        $decodedRes = $this->sanitizeResultForCustomer($decodedRes, (string)($existing['service_key'] ?? ''), (string)($existing['type'] ?? ''));
+                    }
+                }
+                $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+                $bal = $wallet ? (float)$wallet['balance'] : (float)($user['wallet_balance'] ?? 0);
+                $hasOriginalPdf = is_array($decodedRes) && (!empty($decodedRes['pdf_base64']) || !empty($decodedRes['pdf_url']));
+                Response::success([
+                    'duplicate' => true,
+                    'verification_id' => $existing['id'],
+                    'recordId' => $existing['id'],
+                    'reference' => $existing['reference'],
+                    'cost' => (float)$existing['cost'],
+                    'balance_after' => $bal,
+                    'newBalance' => $bal,
+                    'slip_type' => $existing['slip_type'],
+                    'slip_name' => $resolvedSlipName,
+                    'has_original_pdf' => $hasOriginalPdf,
+                    'result' => $decodedRes,
+                    'verified_at' => $existing['created_at'],
+                    'service' => [
+                        'key' => $serviceKey,
+                        'name' => $service['name'],
+                        'category' => $categoryKey,
+                    ],
+                ], 'Verification already processed for this request.');
+                return;
+            }
+            if (($existing['status'] ?? '') === 'pending') {
+                Response::error(
+                    'This verification request is still in progress. Please use Recover Result instead of submitting again.',
+                    409,
+                    [
+                        'pending' => true,
+                        'reference' => $existing['reference'],
+                        'idempotency_key' => $idempKeyNorm,
+                    ],
+                    'VERIFICATION_IN_PROGRESS'
+                );
+            }
+            Response::error(
+                'A request with this idempotency key already finished with status "' . ($existing['status'] ?? 'failed') . '". Please submit a fresh request.',
+                409,
+                ['reference' => $existing['reference'], 'status' => $existing['status'] ?? 'failed']
             );
         }
 
-        if (!empty($supportingDocIds)) {
-            $linkedDocs = ResultDocumentService::linkUploadedDocuments(
-                $this->db,
-                (string)$user['id'],
-                $supportingDocIds,
-                'verification',
-                $recordId,
-                true
-            );
-            $formattedSuppDocs = [];
-            foreach ($linkedDocs as $dr) {
-                $formattedSuppDocs[] = [
-                    'id' => $dr['id'],
-                    'doc_key' => str_replace('verification_', '', (string)($dr['document_type'] ?? 'supporting_doc')),
-                    'original_name' => $dr['original_name'],
-                    'mime_type' => $dr['mime_type'],
-                    'file_size' => (int)($dr['file_size'] ?? 0),
-                    'sha256_hash' => $dr['sha256_hash'] ?? null,
-                    'file_url' => '/api/verification/document/' . $dr['id'],
-                ];
-            }
-            try {
-                $this->db->execute(
-                    'UPDATE verification_records SET supporting_documents = :sd WHERE id = :id',
-                    ['sd' => json_encode($formattedSuppDocs, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'id' => $recordId]
-                );
-            } catch (Throwable) {
-            }
+        $debitResult = $txOutcome['debit_result'];
+        $linkedDocs = $txOutcome['linked_docs'] ?? [];
+        if (!empty($linkedDocs)) {
             ResultDocumentService::recordDocumentAudit($this->db, $user, 'VERIFICATION_DOCUMENTS_LINKED', [
                 'record_id' => $recordId,
                 'reference' => $reference,
@@ -1780,9 +1922,21 @@ class VerificationController
                 $provRef = trim((string)($providerPending['reference'] ?? $nestedP['reference'] ?? $reference));
                 $provTxId = trim((string)($providerPending['provider_transaction_id'] ?? $providerPending['transaction_id'] ?? $nestedP['transaction_id'] ?? ''));
                 $provStat = trim((string)($providerPending['provider_status'] ?? $providerPending['status'] ?? 'pending'));
-                $estCost = isset($providerPending['provider_cost']) && is_numeric($providerPending['provider_cost'])
-                    ? (float)$providerPending['provider_cost']
-                    : $wholesaleCost;
+                $costExtractionPending = ProviderCostExtractor::extract(
+                    $usedProvider,
+                    $providerPending,
+                    $wholesaleCost,
+                    $cost,
+                    $orderMeta
+                );
+                $estCost = (float)$costExtractionPending['external_provider_cost'];
+                $normPending = StatusNormalizationService::normalizeFromProvider($provStat, ['pending' => true]);
+                $sanitizedPendingResp = ProviderResponseSanitizer::appendEventHistory(
+                    null,
+                    'initial_submit',
+                    $providerPending['raw'] ?? $providerPending,
+                    $provStat !== '' ? $provStat : 'pending'
+                );
 
                 $pendingSnapshot = [
                     'status' => 'pending',
@@ -1796,16 +1950,18 @@ class VerificationController
                 try {
                     $this->db->execute(
                         'UPDATE verification_records
-                         SET provider = :prov, provider_cost = :pcost, status = "pending",
+                         SET provider = :prov, provider_cost = :pcost, status = "pending", normalized_status = :nstat,
                              provider_reference = :pref, provider_transaction_id = :ptx, provider_status = :pstat,
-                             result_data = :rdata, updated_at = NOW()
+                             provider_response = :pres, result_data = :rdata, updated_at = NOW()
                          WHERE id = :id',
                         [
                             'prov' => $usedProvider,
                             'pcost' => $estCost,
+                            'nstat' => $normPending,
                             'pref' => $provRef,
                             'ptx' => $provTxId !== '' ? $provTxId : null,
                             'pstat' => $provStat !== '' ? $provStat : 'pending',
+                            'pres' => $sanitizedPendingResp,
                             'rdata' => json_encode($pendingSnapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
                             'id' => $recordId,
                         ]
@@ -1841,6 +1997,7 @@ class VerificationController
                         'fulfilment_mode' => $orderMeta['fulfilment_mode'],
                         'sla_due_at' => $orderMeta['sla_due_at'],
                         'provider_reference' => $provRef,
+                        'cost_source' => $costExtractionPending['cost_source'],
                     ],
                 ]);
 
@@ -1848,6 +2005,8 @@ class VerificationController
                     'pending' => true,
                     'async' => true,
                     'status' => 'pending',
+                    'normalized_status' => $normPending,
+                    'status_label' => StatusNormalizationService::getLabel($normPending),
                     'fulfilment_mode' => $orderMeta['fulfilment_mode'],
                     'sla_due_at' => $orderMeta['sla_due_at'],
                     'verification_id' => $recordId,
@@ -1879,11 +2038,25 @@ class VerificationController
             if (($isNinVerification || $isBvnVerification) && !$this->hasSubstantiveIdentityData($resultData, $isBvnVerification)) {
                 throw new Exception('Identity verification did not return valid identity details.');
             }
-            $actualProviderCost = (float)($providerResult['provider_cost'] ?? $wholesaleCost);
+            $costExtraction = ProviderCostExtractor::extract(
+                $usedProvider,
+                $providerResult,
+                $wholesaleCost,
+                $cost,
+                $orderMeta
+            );
+            $actualProviderCost = (float)$costExtraction['external_provider_cost'];
             $verifiedAt = date('c');
 
             $provRefCompleted = trim((string)($providerResult['reference'] ?? $reference));
             $provTxCompleted = trim((string)($providerResult['provider_transaction_id'] ?? $providerResult['transaction_id'] ?? ''));
+            $provStatCompleted = trim((string)($providerResult['provider_status'] ?? $providerResult['status'] ?? 'completed'));
+            $sanitizedSyncResp = ProviderResponseSanitizer::appendEventHistory(
+                null,
+                'initial_submit',
+                $providerResult['raw'] ?? $providerResult,
+                $provStatCompleted !== '' ? $provStatCompleted : 'completed'
+            );
 
             // Persist any valid provider-returned PDF into private storage before stripping raw base64/URL from customer response
             $storedVerifDoc = null;
@@ -1941,13 +2114,13 @@ class VerificationController
             try {
                 $this->db->execute(
                     'UPDATE verification_records
-                     SET provider = :prov, provider_cost = :pcost, status = "completed", has_slip = 1,
+                     SET provider = :prov, provider_cost = :pcost, status = "completed", normalized_status = "completed", has_slip = 1,
                          result_document_id = COALESCE(:rdid, result_document_id),
                          result_source = CASE WHEN :rdid2 IS NOT NULL THEN :rsrc ELSE result_source END,
                          result_retrieval_status = CASE WHEN :rdid3 IS NOT NULL THEN "ready" ELSE result_retrieval_status END,
                          result_retrieved_at = CASE WHEN :rdid4 IS NOT NULL THEN NOW() ELSE result_retrieved_at END,
-                         provider_reference = :pref, provider_transaction_id = :ptx, provider_status = "completed",
-                         completed_at = NOW(), updated_at = NOW(), result_data = :result
+                         provider_reference = :pref, provider_transaction_id = :ptx, provider_status = :pstat,
+                         provider_response = :pres, completed_at = NOW(), updated_at = NOW(), result_data = :result
                      WHERE id = :id',
                     [
                         'prov' => $usedProvider,
@@ -1959,6 +2132,8 @@ class VerificationController
                         'rdid4' => $storedVerifDoc['id'] ?? null,
                         'pref' => $provRefCompleted,
                         'ptx' => $provTxCompleted !== '' ? $provTxCompleted : null,
+                        'pstat' => $provStatCompleted !== '' ? $provStatCompleted : 'completed',
+                        'pres' => $sanitizedSyncResp,
                         'result' => $encodedRecordResult,
                         'id' => $recordId,
                     ]
@@ -2027,6 +2202,9 @@ class VerificationController
                 'verification_id' => $recordId,
                 'recordId' => $recordId,
                 'reference' => $reference,
+                'status' => 'completed',
+                'normalized_status' => StatusNormalizationService::STATUS_COMPLETED,
+                'status_label' => StatusNormalizationService::getLabel(StatusNormalizationService::STATUS_COMPLETED),
                 'fulfilment_mode' => $orderMeta['fulfilment_mode'],
                 'cost' => $cost,
                 'balance_after' => $debitResult['balance_after'],
@@ -2068,13 +2246,15 @@ class VerificationController
             ]);
 
             $adminDiagMsg = !empty($attemptErrors) ? implode(' | ', $attemptErrors) : $e->getMessage();
+            $normFailStatus = $refundConfirmed ? StatusNormalizationService::STATUS_REFUNDED : StatusNormalizationService::STATUS_FAILED;
             try {
                 $this->db->execute(
                     'UPDATE verification_records
-                     SET type = "FAILED", provider_cost = 0.00, status = "failed", has_slip = 0,
+                     SET type = "FAILED", provider_cost = 0.00, status = "failed", normalized_status = :nstat, has_slip = 0,
                          refund_reference = :rref, last_dispatch_error = :lerr, updated_at = NOW(), result_data = :result
                      WHERE id = :id',
                     [
+                        'nstat' => $normFailStatus,
                         'rref' => $refundConfirmed ? $refundRef : null,
                         'lerr' => substr($adminDiagMsg, 0, 1000),
                         'result' => json_encode([
@@ -2453,13 +2633,29 @@ class VerificationController
 
             if ($isStillPending) {
                 $pStat = $statusLower !== '' ? $statusLower : 'pending';
-                $this->db->execute(
-                    'UPDATE verification_records SET provider_status = :pstat, updated_at = NOW() WHERE id = :id',
-                    ['pstat' => $pStat, 'id' => $record['id']]
+                $normPending = StatusNormalizationService::normalizeFromProvider($pStat, ['pending' => true]);
+                $sanitizedPollResp = ProviderResponseSanitizer::appendEventHistory(
+                    is_string($record['provider_response'] ?? null) ? $record['provider_response'] : null,
+                    'status_poll',
+                    $res['raw'] ?? $res,
+                    $pStat
                 );
+                try {
+                    $this->db->execute(
+                        'UPDATE verification_records SET provider_status = :pstat, normalized_status = :nstat, provider_response = :pres, updated_at = NOW() WHERE id = :id',
+                        ['pstat' => $pStat, 'nstat' => $normPending, 'pres' => $sanitizedPollResp, 'id' => $record['id']]
+                    );
+                } catch (Throwable) {
+                    $this->db->execute(
+                        'UPDATE verification_records SET provider_status = :pstat, updated_at = NOW() WHERE id = :id',
+                        ['pstat' => $pStat, 'id' => $record['id']]
+                    );
+                }
                 $routerService->releaseDispatchLock('verification_records', (string)$record['id'], null);
                 Response::success([
                     'status' => 'pending',
+                    'normalized_status' => $normPending,
+                    'status_label' => StatusNormalizationService::getLabel($normPending),
                     'pending' => true,
                     'provider_status' => $isAdmin ? $pStat : 'processing',
                     'record_id' => $record['id'],
@@ -2520,19 +2716,32 @@ class VerificationController
                         unset($toStore['pdf_base64'], $toStore['pdf_url']);
                     }
                     $encoded = json_encode($toStore, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}';
-                    $pCost = isset($res['provider_cost']) && is_numeric($res['provider_cost'])
-                        ? (float)$res['provider_cost']
+                    $pollCostInfo = ProviderCostExtractor::extract(
+                        (string)($record['provider'] ?? '2sureverify'),
+                        $res,
+                        (float)($record['provider_cost'] ?? 0),
+                        (float)($record['cost'] ?? 0)
+                    );
+                    $pCost = !empty($pollCostInfo['actual_cost_available'])
+                        ? (float)$pollCostInfo['external_provider_cost']
                         : (float)($record['provider_cost'] ?? 0);
+                    $pollDoneStat = $statusLower !== '' ? $statusLower : 'completed';
+                    $sanitizedDoneResp = ProviderResponseSanitizer::appendEventHistory(
+                        is_string($record['provider_response'] ?? null) ? $record['provider_response'] : null,
+                        'status_poll',
+                        $res['raw'] ?? $res,
+                        $pollDoneStat
+                    );
 
                     try {
                         $this->db->execute(
                             'UPDATE verification_records
-                             SET status = "completed", has_slip = 1, provider_cost = :pc,
+                             SET status = "completed", normalized_status = "completed", has_slip = 1, provider_cost = :pc,
                                  result_document_id = COALESCE(:rdid, result_document_id),
                                  result_source = CASE WHEN :rdid2 IS NOT NULL THEN :rsrc ELSE result_source END,
                                  result_retrieval_status = CASE WHEN :rdid3 IS NOT NULL THEN "ready" ELSE result_retrieval_status END,
                                  result_retrieved_at = CASE WHEN :rdid4 IS NOT NULL THEN NOW() ELSE result_retrieved_at END,
-                                 provider_status = "completed", result_data = :rd,
+                                 provider_status = :pstat, provider_response = :pres, result_data = :rd,
                                  completed_at = NOW(), updated_at = NOW()
                              WHERE id = :id',
                             [
@@ -2542,6 +2751,8 @@ class VerificationController
                                 'rsrc' => $storedAsyncDoc['document_source'] ?? null,
                                 'rdid3' => $storedAsyncDoc['id'] ?? null,
                                 'rdid4' => $storedAsyncDoc['id'] ?? null,
+                                'pstat' => $pollDoneStat,
+                                'pres' => $sanitizedDoneResp,
                                 'rd' => $encoded,
                                 'id' => $record['id'],
                             ]
@@ -2603,6 +2814,8 @@ class VerificationController
                     }
                     Response::success([
                         'status' => 'completed',
+                        'normalized_status' => StatusNormalizationService::STATUS_COMPLETED,
+                        'status_label' => StatusNormalizationService::getLabel(StatusNormalizationService::STATUS_COMPLETED),
                         'pending' => false,
                         'verification_id' => $record['id'],
                         'reference' => $record['reference'],
@@ -2616,34 +2829,85 @@ class VerificationController
 
             if ($isConfirmedFail) {
                 $refundRef = 'REFUND_' . $record['reference'];
-                $refundResult = $this->walletService->attemptConfirmedRefund(
-                    (string)$record['user_id'],
-                    (float)$record['cost'],
-                    'refund',
-                    $refundRef,
-                    "Automatic refund for failed async verification {$record['reference']}",
-                    ['reference' => $record['reference'], 'service_key' => $record['service_key']]
-                );
-                $refundConfirmed = !empty($refundResult['confirmed']);
                 $rawMsg = trim((string)($res['message'] ?? 'Async verification failed upstream.'));
-                $this->db->execute(
-                    'UPDATE verification_records
-                     SET status = "failed", has_slip = 0, provider_cost = 0.00,
-                         provider_status = :pstat, refund_reference = :rref,
-                         last_dispatch_error = :lerr, updated_at = NOW(), result_data = :rd
-                     WHERE id = :id',
-                    [
-                        'pstat' => $statusLower !== '' ? $statusLower : 'failed',
-                        'rref' => $refundConfirmed ? $refundRef : null,
-                        'lerr' => substr($rawMsg, 0, 1000),
-                        'rd' => json_encode([
-                            'error' => Security::sanitizeCustomerError($rawMsg, Security::ERR_PROVIDER_UNAVAILABLE),
-                            'refund_confirmed' => $refundConfirmed,
-                            'refund_reference' => $refundConfirmed ? $refundRef : null,
-                        ]),
-                        'id' => $record['id'],
-                    ]
+                $sanitizedFailResp = ProviderResponseSanitizer::appendEventHistory(
+                    is_string($record['provider_response'] ?? null) ? $record['provider_response'] : null,
+                    'status_poll',
+                    $res['raw'] ?? $res,
+                    $statusLower !== '' ? $statusLower : 'failed'
                 );
+                $refundOutcome = $this->db->withTransaction(function (Database $db) use ($record, $refundRef, $rawMsg, $statusLower, $sanitizedFailResp) {
+                    $lockedRec = $db->fetchOne('SELECT id, user_id, reference, cost, status, refund_reference, service_key FROM verification_records WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $record['id']]);
+                    if (!$lockedRec || !empty($lockedRec['refund_reference']) || ($lockedRec['status'] ?? '') !== 'pending') {
+                        return [
+                            'already_handled' => true,
+                            'refund_confirmed' => !empty($lockedRec['refund_reference']),
+                            'refund_reference' => $lockedRec['refund_reference'] ?? null,
+                        ];
+                    }
+
+                    $refundResult = $this->walletService->attemptConfirmedRefund(
+                        (string)$lockedRec['user_id'],
+                        (float)$lockedRec['cost'],
+                        'refund',
+                        $refundRef,
+                        "Automatic refund for failed async verification {$lockedRec['reference']}",
+                        ['reference' => $lockedRec['reference'], 'record_id' => $lockedRec['id'], 'service_key' => $lockedRec['service_key']]
+                    );
+                    $refundConfirmed = !empty($refundResult['confirmed']);
+                    $finalRefundRef = $refundConfirmed ? (string)($refundResult['refund_reference'] ?? $refundRef) : null;
+                    $normFail = $refundConfirmed ? StatusNormalizationService::STATUS_REFUNDED : StatusNormalizationService::STATUS_FAILED;
+
+                    try {
+                        $db->execute(
+                            'UPDATE verification_records
+                             SET status = "failed", normalized_status = :nstat, has_slip = 0, provider_cost = 0.00,
+                                 provider_status = :pstat, provider_response = :pres, refund_reference = :rref,
+                                 last_dispatch_error = :lerr, updated_at = NOW(), result_data = :rd
+                             WHERE id = :id',
+                            [
+                                'nstat' => $normFail,
+                                'pstat' => $statusLower !== '' ? $statusLower : 'failed',
+                                'pres' => $sanitizedFailResp,
+                                'rref' => $finalRefundRef,
+                                'lerr' => substr($rawMsg, 0, 1000),
+                                'rd' => json_encode([
+                                    'error' => Security::sanitizeCustomerError($rawMsg, Security::ERR_PROVIDER_UNAVAILABLE),
+                                    'refund_confirmed' => $refundConfirmed,
+                                    'refund_reference' => $finalRefundRef,
+                                ]),
+                                'id' => $lockedRec['id'],
+                            ]
+                        );
+                    } catch (Throwable) {
+                        $db->execute(
+                            'UPDATE verification_records
+                             SET status = "failed", has_slip = 0, provider_cost = 0.00,
+                                 provider_status = :pstat, refund_reference = :rref,
+                                 last_dispatch_error = :lerr, updated_at = NOW(), result_data = :rd
+                             WHERE id = :id',
+                            [
+                                'pstat' => $statusLower !== '' ? $statusLower : 'failed',
+                                'rref' => $finalRefundRef,
+                                'lerr' => substr($rawMsg, 0, 1000),
+                                'rd' => json_encode([
+                                    'error' => Security::sanitizeCustomerError($rawMsg, Security::ERR_PROVIDER_UNAVAILABLE),
+                                    'refund_confirmed' => $refundConfirmed,
+                                    'refund_reference' => $finalRefundRef,
+                                ]),
+                                'id' => $lockedRec['id'],
+                            ]
+                        );
+                    }
+
+                    return [
+                        'already_handled' => false,
+                        'refund_confirmed' => $refundConfirmed,
+                        'refund_reference' => $finalRefundRef,
+                    ];
+                });
+                $refundConfirmed = !empty($refundOutcome['refund_confirmed']);
+                $refundRef = (string)($refundOutcome['refund_reference'] ?? $refundRef);
                 $routerService->releaseDispatchLock('verification_records', (string)$record['id'], $rawMsg);
                 CustomerNotificationDispatcher::dispatch($this->db, [
                     'user_id' => (string)$record['user_id'],
@@ -2666,8 +2930,11 @@ class VerificationController
                     'send_message' => true,
                     'send_email' => false,
                 ]);
+                $normFailOut = $refundConfirmed ? StatusNormalizationService::STATUS_REFUNDED : StatusNormalizationService::STATUS_FAILED;
                 Response::success([
                     'status' => 'failed',
+                    'normalized_status' => $normFailOut,
+                    'status_label' => StatusNormalizationService::getLabel($normFailOut),
                     'pending' => false,
                     'refunded' => $refundConfirmed,
                     'refund_reference' => $refundConfirmed ? $refundRef : null,

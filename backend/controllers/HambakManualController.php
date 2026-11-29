@@ -28,6 +28,7 @@ use HambakTech\Services\CustomerNotificationDispatcher;
 use HambakTech\Services\FootprintService;
 use HambakTech\Services\FulfilmentRouterService;
 use HambakTech\Services\ReferralEngineService;
+use HambakTech\Services\RefundGuardService;
 use HambakTech\Services\ResultDocumentService;
 use HambakTech\Services\WalletService;
 use Throwable;
@@ -2356,18 +2357,36 @@ class HambakManualController
 
             $refundRef = trim((string)($lockedRow['refund_reference'] ?? ''));
             $canonicalRefundRef = 'REFUND_' . $paymentRef;
-            $existingRefundTx = $this->db->fetchOne(
-                'SELECT reference, balance_after FROM transactions WHERE user_id = :uid AND reference IN (:r1, :r2) AND status = "successful" LIMIT 1 FOR UPDATE',
-                ['uid' => $userId, 'r1' => $canonicalRefundRef, 'r2' => 'MREF_' . $refNum]
+            $guard = new RefundGuardService($this->db);
+            $existingReturn = $guard->findExistingRefundOrReversal(
+                $this->db,
+                $userId,
+                $paymentRef,
+                null,
+                $recordId,
+                $refNum,
+                [$canonicalRefundRef, 'MREF_' . $refNum]
             );
-            if ($existingRefundTx) {
-                $refundRef = (string)$existingRefundTx['reference'];
-            }
+            $balanceAfter = null;
+            $refunded = false;
 
-            $refunded = $refundRef !== '';
-            $balanceAfter = $existingRefundTx ? (float)$existingRefundTx['balance_after'] : null;
-
-            if (!$refunded && $isRefundable && $amount > 0) {
+            if ($refundRef !== '') {
+                $refunded = true;
+            } elseif ($existingReturn !== null) {
+                $existRef = (string)($existingReturn['row']['reference'] ?? '');
+                $balanceAfter = isset($existingReturn['row']['balance_after']) && $existingReturn['row']['balance_after'] !== null
+                    ? (float)$existingReturn['row']['balance_after']
+                    : null;
+                if ($existingReturn['kind'] === 'refund') {
+                    $refundRef = $existRef;
+                    $refunded = true;
+                } else {
+                    return [
+                        'error' => "Order payment was already reversed by administration ({$existRef}).",
+                        'code' => 409,
+                    ];
+                }
+            } elseif ($isRefundable && $amount > 0) {
                 $refundRef = $canonicalRefundRef;
                 $res = $this->walletService->attemptConfirmedRefund(
                     $userId,
@@ -2375,11 +2394,20 @@ class HambakManualController
                     'refund',
                     $refundRef,
                     "Customer cancellation refund for {$refNum}",
-                    ['domain' => $domain, 'record_id' => $recordId, 'cancelled_by' => 'customer']
+                    ['domain' => $domain, 'record_id' => $recordId, 'payment_reference' => $paymentRef, 'order_number' => $refNum, 'cancelled_by' => 'customer'],
+                    ['original_reference' => $paymentRef, 'idempotency_key' => 'refund:' . mb_substr($paymentRef, 0, 90)]
                 );
+                if (!empty($res['blocked'])) {
+                    return [
+                        'error' => (string)($res['reason'] ?? 'Order payment was already reversed.'),
+                        'code' => 409,
+                    ];
+                }
                 $refunded = !empty($res['confirmed']);
                 $balanceAfter = $res['balance_after'] ?? null;
-                if (!$refunded) {
+                if ($refunded && !empty($res['refund_reference'])) {
+                    $refundRef = (string)$res['refund_reference'];
+                } elseif (!$refunded) {
                     $refundRef = '';
                 }
             }
@@ -2913,18 +2941,36 @@ class HambakManualController
 
             $refundRef = trim((string)($lockedRow['refund_reference'] ?? ''));
             $canonicalRefundRef = 'REFUND_' . $paymentRef;
-            $existingRefundTx = $this->db->fetchOne(
-                'SELECT reference, balance_after FROM transactions WHERE user_id = :uid AND reference IN (:r1, :r2) AND status = "successful" LIMIT 1 FOR UPDATE',
-                ['uid' => (string)$lockedRow['user_id'], 'r1' => $canonicalRefundRef, 'r2' => 'MREF_' . $refNum]
+            $guard = new RefundGuardService($this->db);
+            $existingReturn = $guard->findExistingRefundOrReversal(
+                $this->db,
+                (string)$lockedRow['user_id'],
+                $paymentRef,
+                null,
+                $recordId,
+                $refNum,
+                [$canonicalRefundRef, 'MREF_' . $refNum]
             );
-            if ($existingRefundTx) {
-                $refundRef = (string)$existingRefundTx['reference'];
-            }
+            $balanceAfter = null;
+            $refunded = false;
 
-            $refunded = $refundRef !== '';
-            $balanceAfter = $existingRefundTx ? (float)$existingRefundTx['balance_after'] : null;
-
-            if (!$refunded && $triggerRefund && $isRefundable && $amount > 0) {
+            if ($refundRef !== '') {
+                $refunded = true;
+            } elseif ($existingReturn !== null) {
+                $existRef = (string)($existingReturn['row']['reference'] ?? '');
+                $balanceAfter = isset($existingReturn['row']['balance_after']) && $existingReturn['row']['balance_after'] !== null
+                    ? (float)$existingReturn['row']['balance_after']
+                    : null;
+                if ($existingReturn['kind'] === 'refund') {
+                    $refundRef = $existRef;
+                    $refunded = true;
+                } else {
+                    return [
+                        'error' => "Order payment was already reversed by administration ({$existRef}).",
+                        'code' => 409,
+                    ];
+                }
+            } elseif ($triggerRefund && $isRefundable && $amount > 0) {
                 $refundRef = $canonicalRefundRef;
                 $res = $this->walletService->attemptConfirmedRefund(
                     (string)$lockedRow['user_id'],
@@ -2932,11 +2978,20 @@ class HambakManualController
                     'refund',
                     $refundRef,
                     "Refund for cancelled manual order {$refNum}: {$reason}",
-                    ['domain' => $domain, 'record_id' => $recordId, 'actor_id' => $actorId]
+                    ['domain' => $domain, 'record_id' => $recordId, 'payment_reference' => $paymentRef, 'order_number' => $refNum, 'actor_id' => $actorId],
+                    ['original_reference' => $paymentRef, 'idempotency_key' => 'refund:' . mb_substr($paymentRef, 0, 90)]
                 );
+                if (!empty($res['blocked'])) {
+                    return [
+                        'error' => (string)($res['reason'] ?? 'Order payment was already reversed.'),
+                        'code' => 409,
+                    ];
+                }
                 $refunded = !empty($res['confirmed']);
                 $balanceAfter = $res['balance_after'] ?? null;
-                if (!$refunded) {
+                if ($refunded && !empty($res['refund_reference'])) {
+                    $refundRef = (string)$res['refund_reference'];
+                } elseif (!$refunded) {
                     $refundRef = '';
                 }
             }
@@ -3086,12 +3141,30 @@ class HambakManualController
             $canonicalRefundRef = 'REFUND_' . $paymentRef;
             $legacyManualRefundRef = 'MREF_' . $refNum;
 
-            $existingRefundTx = $this->db->fetchOne(
-                'SELECT reference, balance_after FROM transactions WHERE user_id = :uid AND reference IN (:r1, :r2) AND status = "successful" LIMIT 1 FOR UPDATE',
-                ['uid' => (string)$lockedRow['user_id'], 'r1' => $canonicalRefundRef, 'r2' => $legacyManualRefundRef]
+            $guard = new RefundGuardService($this->db);
+            $existingReturn = $guard->findExistingRefundOrReversal(
+                $this->db,
+                (string)$lockedRow['user_id'],
+                $paymentRef,
+                null,
+                $recordId,
+                $refNum,
+                [$canonicalRefundRef, $legacyManualRefundRef]
             );
-            if ($existingRefundTx) {
-                $refundRef = (string)$existingRefundTx['reference'];
+            $balanceAfter = null;
+            if ($refundRef === '' && $existingReturn !== null) {
+                $balanceAfter = isset($existingReturn['row']['balance_after']) && $existingReturn['row']['balance_after'] !== null
+                    ? (float)$existingReturn['row']['balance_after']
+                    : null;
+                if ($existingReturn['kind'] === 'refund') {
+                    $refundRef = (string)($existingReturn['row']['reference'] ?? '');
+                } elseif ($triggerRefund) {
+                    $revRef = (string)($existingReturn['row']['reference'] ?? 'existing reversal');
+                    return [
+                        'error' => "Order payment was already reversed by administration ({$revRef}).",
+                        'code' => 409,
+                    ];
+                }
             }
 
             if ($curStatus === 'refunded' || ($curStatus === 'rejected' && $refundRef !== '')) {
@@ -3099,7 +3172,7 @@ class HambakManualController
                     'already_terminal' => true,
                     'refunded' => $curStatus === 'refunded' || $refundRef !== '',
                     'refund_reference' => $refundRef !== '' ? $refundRef : null,
-                    'balance_after' => $existingRefundTx ? (float)$existingRefundTx['balance_after'] : null,
+                    'balance_after' => $balanceAfter,
                     'row' => $lockedRow,
                     'ref_num' => $refNum,
                     'payment_ref' => $paymentRef,
@@ -3108,7 +3181,6 @@ class HambakManualController
             }
 
             $refunded = false;
-            $balanceAfter = $existingRefundTx ? (float)$existingRefundTx['balance_after'] : null;
 
             if ($refundRef !== '') {
                 $refunded = true;
@@ -3120,11 +3192,20 @@ class HambakManualController
                     'refund',
                     $refundRef,
                     "Refund for rejected manual order {$refNum}: {$reason}",
-                    ['domain' => $domain, 'record_id' => $recordId, 'actor_id' => $actorId]
+                    ['domain' => $domain, 'record_id' => $recordId, 'payment_reference' => $paymentRef, 'order_number' => $refNum, 'actor_id' => $actorId],
+                    ['original_reference' => $paymentRef, 'idempotency_key' => 'refund:' . mb_substr($paymentRef, 0, 90)]
                 );
+                if (!empty($res['blocked'])) {
+                    return [
+                        'error' => (string)($res['reason'] ?? 'Order payment was already reversed.'),
+                        'code' => 409,
+                    ];
+                }
                 $refunded = !empty($res['confirmed']);
                 $balanceAfter = $res['balance_after'] ?? null;
-                if (!$refunded) {
+                if ($refunded && !empty($res['refund_reference'])) {
+                    $refundRef = (string)$res['refund_reference'];
+                } elseif (!$refunded) {
                     $refundRef = '';
                 }
             }

@@ -118,12 +118,14 @@ class ReferralController
         $this->pins->requireValidPin($user, $body, 'referral_wallet_conversion', 'referral_points_conversion');
 
         $points = (int)($body['points'] ?? 0);
+        $idempotencyKey = trim((string)($request->header('x-idempotency-key') ?? $body['idempotency_key'] ?? $body['idempotencyKey'] ?? ''));
 
         try {
             $res = $this->referrals->convertPointsToWallet(
                 (string)$user['id'],
                 $points,
-                $request->getIp()
+                $request->getIp(),
+                $idempotencyKey
             );
             Response::success($res, 'Loyalty points converted to main wallet successfully.');
         } catch (Throwable $e) {
