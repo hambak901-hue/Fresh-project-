@@ -34,6 +34,7 @@ use HambakTech\Services\FulfilmentRouterService;
 use HambakTech\Services\StatusNormalizationService;
 use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
+use HambakTech\Services\AdminAuditService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 
 class EnrolmentController
@@ -1692,7 +1693,7 @@ class EnrolmentController
                 StatusNormalizationService::STATUS_REJECTED,
                 StatusNormalizationService::STATUS_CANCELLED,
             ], true) && !empty($res['success'])) {
-                $newStatus = 'rejected';
+                $newStatus = $normProv === StatusNormalizationService::STATUS_FAILED ? 'failed' : 'rejected';
             }
         }
 
@@ -1817,8 +1818,8 @@ class EnrolmentController
                         'service_category' => 'enrolment',
                         'service_key' => (string)$row['service_key'],
                         'source_reference' => $srcRef,
-                        'gross_amount' => (float)$row['customer_price'],
-                        'wholesale_cost' => (float)$row['provider_cost'],
+                        'gross_amount' => (float)($updatedRow['customer_price'] ?? $row['customer_price']),
+                        'wholesale_cost' => (float)($updatedRow['provider_cost'] ?? $updatedProvCost ?? $row['provider_cost'] ?? 0),
                         'gateway_fee' => 0.0,
                     ]);
                 } elseif ($newStatus === 'refunded') {
@@ -2063,7 +2064,21 @@ class EnrolmentController
                 'ip' => Security::resolveClientIp(),
                 'configured' => (bool)($sigCheck['configured'] ?? false),
             ]);
+            AdminAuditService::recordSecurityEvent(
+                $this->db,
+                !empty($sigCheck['configured']) ? 'IDENTITY_WEBHOOK_INVALID_SIGNATURE' : 'IDENTITY_WEBHOOK_SECRET_UNCONFIGURED',
+                'webhook',
+                '2sureverify',
+                [
+                    'domain' => 'enrolment',
+                    'configured' => (bool)($sigCheck['configured'] ?? false),
+                    'reason' => (string)($sigCheck['reason'] ?? 'Invalid webhook signature'),
+                ],
+                'rejected',
+                $request
+            );
             Response::unauthorized('Invalid or missing webhook signature.');
+            return;
         }
 
         $body = $request->getBody();
@@ -2082,30 +2097,52 @@ class EnrolmentController
             ?: $body['event_id']
             ?: ''
         ));
-        if ($deliveryId !== '') {
-            try {
-                $existingDelivery = $this->db->fetchOne(
-                    'SELECT id, status_received FROM identity_webhook_deliveries WHERE delivery_id = :did LIMIT 1',
-                    ['did' => $deliveryId]
+        if ($deliveryId === '') {
+            $deliveryId = 'sha256_' . hash('sha256', $rawInput !== '' ? $rawInput : (json_encode($body) ?: 'enrolment'));
+        }
+        try {
+            $existingDelivery = $this->db->fetchOne(
+                'SELECT id, status_received, record_id FROM identity_webhook_deliveries WHERE delivery_id = :did LIMIT 1',
+                ['did' => $deliveryId]
+            );
+            if ($existingDelivery) {
+                AdminAuditService::recordSecurityEvent(
+                    $this->db,
+                    'IDENTITY_WEBHOOK_REPLAY_IGNORED',
+                    'webhook',
+                    (string)($existingDelivery['record_id'] ?? $deliveryId),
+                    ['domain' => 'enrolment', 'delivery_id' => $deliveryId],
+                    'ignored',
+                    $request
                 );
-                if ($existingDelivery) {
-                    Response::success([
-                        'processed' => false,
-                        'duplicate_delivery' => true,
-                        'delivery_id' => $deliveryId,
-                        'status' => $existingDelivery['status_received'] ?? null,
-                    ], 'Duplicate webhook delivery safely ignored.');
-                }
-            } catch (Throwable) {
+                Response::success([
+                    'processed' => false,
+                    'duplicate_delivery' => true,
+                    'delivery_id' => $deliveryId,
+                    'status' => $existingDelivery['status_received'] ?? null,
+                ], 'Duplicate webhook delivery safely ignored.');
+                return;
             }
+        } catch (Throwable) {
         }
 
         $res = $this->handleWebhookPayload($body, $deliveryId, $rawInput);
         if (empty($res['matched'])) {
             Response::notFound('No matching enrolment order found for reference/transaction_id.');
+            return;
         }
         if (!empty($res['duplicate_delivery'])) {
+            AdminAuditService::recordSecurityEvent(
+                $this->db,
+                'IDENTITY_WEBHOOK_REPLAY_IGNORED',
+                'enrolment_order',
+                (string)($res['record_id'] ?? $deliveryId),
+                ['domain' => 'enrolment', 'delivery_id' => $deliveryId],
+                'ignored',
+                $request
+            );
             Response::success($res, 'Duplicate webhook delivery safely ignored.');
+            return;
         }
 
         Response::success($res);
@@ -2142,45 +2179,57 @@ class EnrolmentController
             return ['matched' => false, 'processed' => false];
         }
 
-        if ($deliveryId !== '') {
-            try {
-                $claimed = (bool)$this->db->withTransaction(function (Database $db) use ($deliveryId, $ref, $txId, $eventType, $statusRawPre, $rawInput, $row) {
-                    $exists = $db->fetchOne(
-                        'SELECT id FROM identity_webhook_deliveries WHERE delivery_id = :did LIMIT 1 FOR UPDATE',
-                        ['did' => $deliveryId]
-                    );
-                    if ($exists) {
-                        return false;
-                    }
-                    $db->execute(
-                        'INSERT INTO identity_webhook_deliveries
-                            (id, delivery_id, provider_id, reference, transaction_id, event_type, status_received, payload_hash, domain, record_id, created_at)
-                         VALUES (:id, :did, "2sureverify", :ref, :tx, :ev, :st, :ph, "enrolment", :rid, NOW())',
-                        [
-                            'id' => Security::generateUuid(),
-                            'did' => $deliveryId,
-                            'ref' => $ref !== '' ? $ref : null,
-                            'tx' => $txId !== '' ? $txId : null,
-                            'ev' => $eventType !== '' ? $eventType : null,
-                            'st' => $statusRawPre !== '' ? $statusRawPre : null,
-                            'ph' => hash('sha256', $rawInput !== '' ? $rawInput : (json_encode($body) ?: '')),
-                            'rid' => $row['id'],
-                        ]
-                    );
-                    return true;
-                });
-                if (!$claimed) {
-                    return [
-                        'matched' => true,
-                        'processed' => false,
-                        'duplicate_delivery' => true,
-                        'delivery_id' => $deliveryId,
-                        'record_id' => $row['id'],
-                        'status' => (string)$row['status'],
-                    ];
+        $effectiveDeliveryId = trim($deliveryId);
+        if ($effectiveDeliveryId === '') {
+            $effectiveDeliveryId = 'sha256_' . hash('sha256', $rawInput !== '' ? $rawInput : (json_encode($body) ?: ($ref . '|' . $txId . '|' . $statusRawPre)));
+        }
+
+        try {
+            $claimed = (bool)$this->db->withTransaction(function (Database $db) use ($effectiveDeliveryId, $ref, $txId, $eventType, $statusRawPre, $rawInput, $body, $row) {
+                $exists = $db->fetchOne(
+                    'SELECT id FROM identity_webhook_deliveries WHERE delivery_id = :did LIMIT 1 FOR UPDATE',
+                    ['did' => $effectiveDeliveryId]
+                );
+                if ($exists) {
+                    return false;
                 }
-            } catch (Throwable) {
+                $db->execute(
+                    'INSERT INTO identity_webhook_deliveries
+                        (id, delivery_id, provider_id, reference, transaction_id, event_type, status_received, payload_hash, domain, record_id, created_at)
+                     VALUES (:id, :did, "2sureverify", :ref, :tx, :ev, :st, :ph, "enrolment", :rid, NOW())',
+                    [
+                        'id' => Security::generateUuid(),
+                        'did' => $effectiveDeliveryId,
+                        'ref' => $ref !== '' ? $ref : null,
+                        'tx' => $txId !== '' ? $txId : null,
+                        'ev' => $eventType !== '' ? $eventType : null,
+                        'st' => $statusRawPre !== '' ? $statusRawPre : null,
+                        'ph' => hash('sha256', $rawInput !== '' ? $rawInput : (json_encode($body) ?: '')),
+                        'rid' => $row['id'],
+                    ]
+                );
+                return true;
+            });
+            if (!$claimed) {
+                return [
+                    'matched' => true,
+                    'processed' => false,
+                    'duplicate_delivery' => true,
+                    'delivery_id' => $effectiveDeliveryId,
+                    'record_id' => $row['id'],
+                    'status' => (string)$row['status'],
+                ];
             }
+        } catch (Throwable $e) {
+            Security::logPrivateError('EnrolmentWebhookClaim', $e, ['delivery_id' => $effectiveDeliveryId]);
+            return [
+                'matched' => true,
+                'processed' => false,
+                'duplicate_delivery' => true,
+                'delivery_id' => $effectiveDeliveryId,
+                'record_id' => $row['id'],
+                'status' => (string)$row['status'],
+            ];
         }
 
         if (FulfilmentRouterService::isInternalManualOrder($row)) {
@@ -2256,7 +2305,7 @@ class EnrolmentController
                 StatusNormalizationService::STATUS_REJECTED,
                 StatusNormalizationService::STATUS_CANCELLED,
             ], true)) {
-                $newStatus = 'rejected';
+                $newStatus = $normProv === StatusNormalizationService::STATUS_FAILED ? 'failed' : 'rejected';
             }
         }
 
@@ -2368,8 +2417,8 @@ class EnrolmentController
                         'service_category' => 'enrolment',
                         'service_key' => (string)$row['service_key'],
                         'source_reference' => $srcRef,
-                        'gross_amount' => (float)$row['customer_price'],
-                        'wholesale_cost' => (float)$row['provider_cost'],
+                        'gross_amount' => (float)($updatedRow['customer_price'] ?? $row['customer_price']),
+                        'wholesale_cost' => (float)($updatedRow['provider_cost'] ?? $updatedProvCost ?? $row['provider_cost'] ?? 0),
                         'gateway_fee' => 0.0,
                     ]);
                 } elseif ($newStatus === 'refunded') {
@@ -2809,8 +2858,8 @@ class EnrolmentController
                     'service_category' => 'enrolment',
                     'service_key' => (string)$row['service_key'],
                     'source_reference' => $srcRef,
-                    'gross_amount' => (float)$row['customer_price'],
-                    'wholesale_cost' => (float)$row['provider_cost'],
+                    'gross_amount' => (float)($fresh['customer_price'] ?? $row['customer_price']),
+                    'wholesale_cost' => (float)($fresh['provider_cost'] ?? $row['provider_cost'] ?? 0),
                     'gateway_fee' => 0.0,
                 ]);
             } elseif (in_array($finalStatus, ['refunded', 'rejected', 'failed'], true)) {

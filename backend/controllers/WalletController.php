@@ -22,6 +22,7 @@ use HambakTech\Services\FootprintService;
 use HambakTech\Services\MailService;
 use HambakTech\Services\AccountingService;
 use HambakTech\Services\DashboardConfigService;
+use HambakTech\Services\AdminAuditService;
 use HambakTech\Adapters\Payment\PaystackAdapter;
 
 class WalletController
@@ -718,6 +719,15 @@ class WalletController
         Security::logPrivateError('FlutterwaveWebhookIgnored', 'Retired Flutterwave webhook endpoint called', [
             'ip' => Security::resolveClientIp(),
         ]);
+        AdminAuditService::recordSecurityEvent(
+            $this->db,
+            'FLUTTERWAVE_WEBHOOK_RETIRED_REJECTED',
+            'webhook',
+            'flutterwave',
+            ['reason' => 'Retired Flutterwave webhook endpoint called'],
+            'rejected',
+            $request
+        );
         Response::error('Flutterwave gateway is retired; Paystack is the sole active wallet funding gateway.', 410);
     }
 
@@ -744,6 +754,15 @@ class WalletController
                     'has_signature' => trim((string)$signature) !== '',
                 ],
                 $clientIp
+            );
+            AdminAuditService::recordSecurityEvent(
+                $this->db,
+                'PAYSTACK_WEBHOOK_INVALID_SIGNATURE',
+                'webhook',
+                'paystack',
+                ['has_signature' => trim((string)$signature) !== ''],
+                'rejected',
+                $request
             );
             Response::error('Invalid Paystack webhook signature', 401);
             return;

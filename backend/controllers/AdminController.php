@@ -21,6 +21,7 @@ use HambakTech\Services\FootprintService;
 use HambakTech\Services\MailService;
 use HambakTech\Services\ReferralEngineService;
 use HambakTech\Services\DashboardConfigService;
+use HambakTech\Services\AdminAuditService;
 use HambakTech\Adapters\Verification\VeripineAdapter;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Telecom\UlamaDataAdapter;
@@ -41,23 +42,27 @@ class AdminController
         SchemaSync::syncSecurityAndReferralSchema($this->db);
     }
 
-    private function recordAdminAudit(array $admin, string $action, array $details, ?Request $request = null): void
-    {
-        try {
-            $this->db->execute(
-                'INSERT INTO audit_logs (id, user_id, user_email, action, details, ip_address, created_at)
-                 VALUES (:id, :uid, :email, :act, :det, :ip, NOW())',
-                [
-                    'id' => Security::generateUuid(),
-                    'uid' => (string)($admin['id'] ?? ''),
-                    'email' => (string)($admin['email'] ?? ''),
-                    'act' => $action,
-                    'det' => json_encode($details, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
-                    'ip' => $request ? $request->getIp() : ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0'),
-                ]
-            );
-        } catch (Throwable) {
-        }
+    private function recordAdminAudit(
+        array $admin,
+        string $action,
+        array $details,
+        ?Request $request = null,
+        string $entityType = 'admin',
+        ?string $entityId = null,
+        string $outcome = 'success',
+        ?string $requestReference = null
+    ): void {
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            $action,
+            $entityType,
+            $entityId,
+            $details,
+            $outcome,
+            $request,
+            $requestReference
+        );
     }
 
     private function hydrateCustomerRow(string $customerId): ?array
@@ -733,33 +738,108 @@ class AdminController
 
     public function creditDebitUser(Request $request): void
     {
+        $this->executeAdminWalletAdjustment($request, null);
+    }
+
+    private function executeAdminWalletAdjustment(Request $request, ?string $routeCustomerId = null): void
+    {
         $admin = Auth::requirePermission($request, 'wallet');
-        $customerId = trim((string)$request->input('user_id', ''));
-        $type = strtolower(trim((string)$request->input('type', 'credit')));
-        $amount = round((float)$request->input('amount', 0), 2);
-        $reason = trim((string)$request->input('reason', 'Administrative Balance Adjustment'));
+        $customerId = trim((string)(
+            $routeCustomerId
+            ?? $request->input('customerId')
+            ?? $request->input('customer_id')
+            ?? $request->input('user_id')
+            ?? $request->input('userId')
+            ?? $request->input('id', '')
+        ));
+        $rawType = $request->input('type');
+        $type = $rawType !== null ? strtolower(trim((string)$rawType)) : '';
+        $rawAmount = $request->input('amount', 0);
+        $amount = is_numeric($rawAmount) ? round((float)$rawAmount, 2) : 0.0;
+        $currencyRaw = $request->input('currency');
+        $currency = $currencyRaw !== null ? strtoupper(trim((string)$currencyRaw)) : 'NGN';
+        $reason = trim((string)$request->input('reason', ''));
         $idempRaw = trim((string)($request->header('x-idempotency-key') ?? $request->input('idempotency_key') ?? $request->input('idempotencyKey') ?? ''));
 
-        if (!in_array($type, ['credit', 'debit'], true)) {
-            Response::error('Adjustment type must be either credit or debit.', 422);
+        if ($customerId === '') {
+            $this->recordAdminAudit($admin, 'ADMIN_WALLET_ADJUSTMENT_FAILED', [
+                'reason_code' => 'missing_customer_id',
+                'type' => $type,
+                'amount' => $amount,
+            ], $request, 'wallet', null, 'rejected');
+            Response::error('Valid customer ID (customerId or user_id) is required.', 422);
+            return;
         }
-        if (empty($customerId) || $amount <= 0) {
-            Response::error('User ID and positive adjustment amount are required.', 422);
+        if (!in_array($type, ['credit', 'debit'], true)) {
+            $this->recordAdminAudit($admin, 'ADMIN_WALLET_ADJUSTMENT_FAILED', [
+                'reason_code' => 'invalid_type',
+                'provided_type' => $type,
+                'amount' => $amount,
+            ], $request, 'wallet', $customerId, 'rejected');
+            Response::error('Explicit adjustment type (credit or debit) is required.', 422);
+            return;
+        }
+        if ($amount <= 0) {
+            $this->recordAdminAudit($admin, 'ADMIN_WALLET_ADJUSTMENT_FAILED', [
+                'reason_code' => 'invalid_amount',
+                'type' => $type,
+                'amount' => $amount,
+            ], $request, 'wallet', $customerId, 'rejected');
+            Response::error('Positive adjustment amount (> 0) is required.', 422);
+            return;
+        }
+        if ($currency !== '' && $currency !== 'NGN') {
+            $this->recordAdminAudit($admin, 'ADMIN_WALLET_ADJUSTMENT_FAILED', [
+                'reason_code' => 'unsupported_currency',
+                'currency' => $currency,
+                'type' => $type,
+                'amount' => $amount,
+            ], $request, 'wallet', $customerId, 'rejected');
+            Response::error('Only NGN currency is supported for wallet adjustments.', 422);
+            return;
+        }
+        if (mb_strlen($reason) < 3) {
+            $this->recordAdminAudit($admin, 'ADMIN_WALLET_ADJUSTMENT_FAILED', [
+                'reason_code' => 'missing_reason',
+                'type' => $type,
+                'amount' => $amount,
+            ], $request, 'wallet', $customerId, 'rejected');
+            Response::error('A clear adjustment reason (at least 3 characters) is required.', 422);
+            return;
         }
 
-        $targetUser = $this->db->fetchOne('SELECT * FROM users WHERE id = :id', ['id' => $customerId]);
+        $targetUser = $this->db->fetchOne(
+            'SELECT u.id, u.email, u.role, COALESCE(w.balance, u.wallet_balance, 0) AS current_balance
+             FROM users u
+             LEFT JOIN wallets w ON w.user_id = u.id
+             WHERE u.id = :id LIMIT 1',
+            ['id' => $customerId]
+        );
         if (!$targetUser) {
+            $this->recordAdminAudit($admin, 'ADMIN_WALLET_ADJUSTMENT_FAILED', [
+                'reason_code' => 'customer_not_found',
+                'type' => $type,
+                'amount' => $amount,
+            ], $request, 'wallet', $customerId, 'rejected');
             Response::error('Customer not found.', 404);
+            return;
         }
         if (in_array(strtolower((string)$targetUser['role']), ['admin', 'superadmin'], true) && $admin['role'] !== 'superadmin') {
+            $this->recordAdminAudit($admin, 'ADMIN_WALLET_ADJUSTMENT_FAILED', [
+                'reason_code' => 'privileged_target_forbidden',
+                'target_role' => $targetUser['role'],
+                'type' => $type,
+                'amount' => $amount,
+            ], $request, 'wallet', $customerId, 'rejected');
             Response::forbidden('Only a Super Admin can adjust privileged administrator wallets.');
         }
 
+        $balanceBefore = round((float)($targetUser['current_balance'] ?? 0), 2);
         $txIdempKey = $idempRaw !== ''
-            ? 'adminadj:' . hash('sha256', (string)$admin['id'] . '|' . $customerId . '|' . $idempRaw)
+            ? 'adminadj:' . hash('sha256', (string)$admin['id'] . '|' . $customerId . '|' . $type . '|' . $idempRaw)
             : null;
         $reference = $idempRaw !== ''
-            ? 'ADMIN_ADJ_' . strtoupper(substr(hash('sha256', $customerId . '|' . $idempRaw), 0, 12))
+            ? 'ADMIN_ADJ_' . strtoupper(substr(hash('sha256', $customerId . '|' . $type . '|' . $idempRaw), 0, 12))
             : 'ADMIN_ADJ_' . strtoupper(bin2hex(random_bytes(6)));
 
         try {
@@ -771,7 +851,7 @@ class AdminController
                     $reference,
                     "Admin adjustment: {$reason}",
                     'internal',
-                    ['admin_id' => $admin['id'], 'admin_email' => $admin['email']],
+                    ['admin_id' => $admin['id'], 'admin_email' => $admin['email'], 'reason' => $reason],
                     $txIdempKey
                 );
             } else {
@@ -782,17 +862,49 @@ class AdminController
                     $reference,
                     "Admin adjustment: {$reason}",
                     'internal',
-                    ['admin_id' => $admin['id'], 'admin_email' => $admin['email']],
+                    ['admin_id' => $admin['id'], 'admin_email' => $admin['email'], 'reason' => $reason],
                     $txIdempKey
                 );
             }
         } catch (Throwable $e) {
             $code = (int)$e->getCode() === 409 ? 409 : 422;
+            $this->recordAdminAudit($admin, 'ADMIN_WALLET_ADJUSTMENT_FAILED', [
+                'target_user_id' => $customerId,
+                'target_email' => $targetUser['email'] ?? null,
+                'type' => $type,
+                'amount' => $amount,
+                'currency' => 'NGN',
+                'reason' => $reason,
+                'previous_value' => ['wallet_balance' => $balanceBefore],
+                'error' => $e->getMessage(),
+            ], $request, 'wallet', $customerId, 'failed', $reference);
             Response::error($e->getMessage(), $code);
             return;
         }
 
-        Response::success($res, "Customer wallet successfully {$type}ed with ₦{$amount}");
+        $balanceAfter = round((float)($res['balance_after'] ?? $balanceBefore), 2);
+        $finalRef = (string)($res['reference'] ?? $reference);
+        $auditAction = $type === 'credit' ? 'ADMIN_WALLET_CREDITED' : 'ADMIN_WALLET_DEBITED';
+        $this->recordAdminAudit($admin, $auditAction, [
+            'target_user_id' => $customerId,
+            'target_email' => $targetUser['email'] ?? null,
+            'type' => $type,
+            'amount' => $amount,
+            'currency' => 'NGN',
+            'reason' => $reason,
+            'reference' => $finalRef,
+            'duplicate' => !empty($res['duplicate']),
+            'previous_value' => ['wallet_balance' => $balanceBefore],
+            'new_value' => ['wallet_balance' => $balanceAfter],
+        ], $request, 'wallet', $customerId, 'success', $finalRef);
+
+        Response::success(array_merge($res, [
+            'newBalance' => $balanceAfter,
+            'balance_after' => $balanceAfter,
+            'transaction' => $res,
+            'reference' => $finalRef,
+            'duplicate' => !empty($res['duplicate']),
+        ]), "Customer wallet successfully {$type}ed with ₦" . number_format($amount, 2));
     }
 
     public function manualFundingRequests(Request $request): void
@@ -970,6 +1082,11 @@ class AdminController
         });
 
         if (!empty($outcome['error'])) {
+            $this->recordAdminAudit($admin, 'ADMIN_MANUAL_FUNDING_REVIEW_FAILED', [
+                'request_id' => $requestId,
+                'action' => $action,
+                'error' => $outcome['error'],
+            ], $request, 'manual_funding_request', (string)$requestId, 'rejected', $reference);
             Response::error($outcome['error'], (int)($outcome['code'] ?? 400));
             return;
         }
@@ -977,6 +1094,29 @@ class AdminController
         $req = $outcome['req'];
         $amount = (float)$outcome['amount'];
         $custRef = (string)$outcome['custRef'];
+
+        $this->recordAdminAudit(
+            $admin,
+            $outcome['action'] === 'approve' ? 'ADMIN_MANUAL_FUNDING_APPROVED' : 'ADMIN_MANUAL_FUNDING_REJECTED',
+            [
+                'request_id' => $requestId,
+                'target_user_id' => $req['user_id'] ?? null,
+                'amount' => $amount,
+                'customer_reference' => $custRef,
+                'ledger_reference' => $outcome['action'] === 'approve' ? $reference : null,
+                'reason' => $outcome['action'] === 'reject' ? $reason : null,
+                'previous_value' => ['status' => $req['status'] ?? 'pending'],
+                'new_value' => [
+                    'status' => $outcome['action'] === 'approve' ? 'approved' : 'rejected',
+                    'balance_after' => $outcome['action'] === 'approve' ? (float)($outcome['txResult']['balance_after'] ?? 0) : null,
+                ],
+            ],
+            $request,
+            'manual_funding_request',
+            (string)$requestId,
+            'success',
+            $outcome['action'] === 'approve' ? $reference : $custRef
+        );
 
         // Notify customer via HAMBAKTECH Notifications (notification@hambaktech.com.ng)
         try {
@@ -1090,11 +1230,18 @@ class AdminController
                 'original_reference' => $txRow['reference'] ?? null,
                 'original_type' => $txRow['type'] ?? null,
                 'reason' => $reason,
-            ], $request);
+                'previous_value' => ['status' => 'completed', 'transaction_id' => $txId],
+                'new_value' => ['status' => 'reversed', 'reversal_reference' => $res['reference'] ?? ($res['reversal_reference'] ?? null)],
+            ], $request, 'transaction', $txId, 'success', $res['reference'] ?? ($txRow['reference'] ?? null));
             Response::success($res, 'Transaction reversed and ledger updated successfully.');
         } catch (Throwable $e) {
             $msg = $e->getMessage();
             $code = str_contains($msg, 'not found') ? 404 : (str_contains($msg, 'already been') ? 409 : 422);
+            $this->recordAdminAudit($admin, 'ADMIN_TRANSACTION_REVERSAL_FAILED', [
+                'transaction_id' => $txId,
+                'reason' => $reason,
+                'error' => $msg,
+            ], $request, 'transaction', $txId, 'failed');
             Response::error($msg, $code);
         }
     }
@@ -1122,8 +1269,8 @@ class AdminController
                 COALESCE(SUM(CASE WHEN type = "credit" AND category = "funding" AND gateway = "flutterwave" AND status = "successful" THEN amount ELSE 0 END), 0) as flutterwave_funding,
                 COALESCE(SUM(CASE WHEN type = "credit" AND category = "funding" AND gateway = "manual_transfer" AND status = "successful" THEN amount ELSE 0 END), 0) as manual_funding,
                 COALESCE(SUM(CASE WHEN type = "credit" AND category = "funding" AND gateway NOT IN ("paystack", "flutterwave", "manual_transfer") AND status = "successful" THEN amount ELSE 0 END), 0) as other_gateway_funding,
-                COALESCE(SUM(CASE WHEN type = "credit" AND status = "successful" AND (reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund")) THEN amount ELSE 0 END), 0) as total_refunds,
-                COUNT(CASE WHEN type = "credit" AND status = "successful" AND (reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund")) THEN 1 END) as count_refunds,
+                COALESCE(SUM(CASE WHEN type = "credit" AND status = "successful" AND (reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "additional_service_refund", "printing_refund")) THEN amount ELSE 0 END), 0) as total_refunds,
+                COUNT(CASE WHEN type = "credit" AND status = "successful" AND (reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "additional_service_refund", "printing_refund")) THEN 1 END) as count_refunds,
                 COALESCE(SUM(CASE WHEN status = "successful" AND (category = "reversal" OR reference LIKE "REV\_%") THEN amount ELSE 0 END), 0) as total_reversals,
                 COUNT(CASE WHEN status = "successful" AND (category = "reversal" OR reference LIKE "REV\_%") THEN 1 END) as count_reversals,
                 COALESCE(SUM(CASE WHEN type = "credit" AND category = "manual_adjustment" AND reference NOT LIKE "REFUND\_%" AND reference NOT LIKE "MREF\_%" AND reference NOT LIKE "PRT\_REF\_%" AND status = "successful" THEN amount ELSE 0 END), 0) as manual_adjustments,
@@ -1424,7 +1571,15 @@ class AdminController
      */
     public function updateBankSettings(Request $request): void
     {
-        Auth::requireRole($request, ['admin', 'superadmin']);
+        $admin = Auth::requireRole($request, ['admin', 'superadmin']);
+
+        $prevRows = $this->db->fetchAll(
+            'SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ("bank_transfer_bank", "bank_transfer_account_number", "bank_transfer_account_name")'
+        );
+        $prevMap = [];
+        foreach ($prevRows as $pr) {
+            $prevMap[(string)$pr['setting_key']] = (string)($pr['setting_value'] ?? '');
+        }
 
         $bank = trim((string)$request->input('bank', 'Moniepoint MFB')) ?: 'Moniepoint MFB';
         $accountNumber = preg_replace('/\s+/', '', trim((string)$request->input('account_number', '5210741634'))) ?: '5210741634';
@@ -1471,6 +1626,20 @@ class AdminController
             );
         } catch (Throwable) {
         }
+
+        $diff = AdminAuditService::buildDiff(
+            [
+                'bank' => $prevMap['bank_transfer_bank'] ?? null,
+                'account_number' => $prevMap['bank_transfer_account_number'] ?? null,
+                'account_name' => $prevMap['bank_transfer_account_name'] ?? null,
+            ],
+            [
+                'bank' => $bank,
+                'account_number' => $accountNumber,
+                'account_name' => $accountName,
+            ]
+        );
+        $this->recordAdminAudit($admin, 'ADMIN_BANK_SETTINGS_UPDATED', $diff, $request, 'system_settings', 'bank_transfer');
 
         Response::success([
             'bank' => $bank,
@@ -1556,8 +1725,8 @@ class AdminController
                 SUM(CASE WHEN status = "failed" THEN 1 ELSE 0 END) as failed_count,
                 COALESCE(SUM(CASE WHEN status = "successful" THEN amount ELSE 0 END), 0) as successful_volume,
                 COALESCE(SUM(CASE WHEN status = "successful" AND type = "credit" AND category = "funding" THEN amount ELSE 0 END), 0) as credit_funding_volume,
-                COALESCE(SUM(CASE WHEN status = "successful" AND type = "credit" AND (reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund")) THEN amount ELSE 0 END), 0) as refund_credit_volume,
-                SUM(CASE WHEN status = "successful" AND type = "credit" AND (reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund")) THEN 1 ELSE 0 END) as refund_count,
+                COALESCE(SUM(CASE WHEN status = "successful" AND type = "credit" AND (reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "additional_service_refund", "printing_refund")) THEN amount ELSE 0 END), 0) as refund_credit_volume,
+                SUM(CASE WHEN status = "successful" AND type = "credit" AND (reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR category IN ("refund", "modification_refund", "enrolment_refund", "additional_service_refund", "printing_refund")) THEN 1 ELSE 0 END) as refund_count,
                 COALESCE(SUM(CASE WHEN status = "successful" AND (category = "reversal" OR reference LIKE "REV\_%") THEN amount ELSE 0 END), 0) as reversal_volume,
                 SUM(CASE WHEN status = "successful" AND (category = "reversal" OR reference LIKE "REV\_%") THEN 1 ELSE 0 END) as reversal_count,
                 COALESCE(SUM(CASE WHEN status = "successful" AND type = "credit" AND category = "manual_adjustment" AND reference NOT LIKE "REFUND\_%" AND reference NOT LIKE "MREF\_%" AND reference NOT LIKE "PRT\_REF\_%" THEN amount ELSE 0 END), 0) as manual_adjustment_credit_volume,
@@ -2496,17 +2665,29 @@ class AdminController
             }
         }
 
-        $this->db->execute(
-            'INSERT INTO audit_logs (id, user_id, user_email, action, details, ip_address, created_at)
-             VALUES (:id, :uid, :email, "CUSTOMER_UPDATED", :meta, :ip, NOW())',
-            [
-                'id' => Security::generateUuid(),
-                'uid' => $admin['id'],
-                'email' => $admin['email'],
-                'meta' => json_encode(['customer_id' => $customerId, 'password_changed' => ($newPassword !== ''), 'fields' => array_keys($body)]),
-                'ip' => $request->getIp(),
-            ]
-        );
+        $this->recordAdminAudit($admin, 'CUSTOMER_UPDATED', [
+            'customer_id' => $customerId,
+            'password_changed' => ($newPassword !== ''),
+            'fields' => array_keys($body),
+            'previous_value' => [
+                'full_name' => $existing['full_name'] ?? null,
+                'email' => $existing['email'] ?? null,
+                'role' => $existing['role'] ?? null,
+                'assigned_dashboard' => $existing['assigned_dashboard'] ?? null,
+                'status' => $existing['status'] ?? null,
+                'tier' => $existing['tier'] ?? null,
+                'kyc_status' => $existing['kyc_status'] ?? null,
+            ],
+            'new_value' => [
+                'full_name' => $paramsDb['fn'] ?? ($existing['full_name'] ?? null),
+                'email' => $paramsDb['em'] ?? ($existing['email'] ?? null),
+                'role' => $paramsDb['roleVal'] ?? ($existing['role'] ?? null),
+                'assigned_dashboard' => $paramsDb['dashVal'] ?? ($existing['assigned_dashboard'] ?? null),
+                'status' => $paramsDb['st'] ?? ($existing['status'] ?? null),
+                'tier' => $paramsDb['tr'] ?? ($existing['tier'] ?? null),
+                'kyc_status' => $paramsDb['ks'] ?? ($existing['kyc_status'] ?? null),
+            ],
+        ], $request, 'user', $customerId);
 
         $updated = $this->hydrateCustomerRow($customerId);
         Response::success(['customer' => $updated], 'Customer account updated successfully');
@@ -2580,17 +2761,12 @@ class AdminController
             $db->execute('DELETE FROM users WHERE id = :uid', ['uid' => $customerId]);
         });
 
-        $this->db->execute(
-            'INSERT INTO audit_logs (id, user_id, user_email, action, details, ip_address, created_at)
-             VALUES (:id, :uid, :email, "CUSTOMER_DELETED", :meta, :ip, NOW())',
-            [
-                'id' => Security::generateUuid(),
-                'uid' => $admin['id'],
-                'email' => $admin['email'],
-                'meta' => json_encode(['deleted_id' => $customerId, 'deleted_email' => $target['email'], 'deleted_name' => $target['full_name'], 'balance_at_delete' => $balance]),
-                'ip' => $request->getIp(),
-            ]
-        );
+        $this->recordAdminAudit($admin, 'CUSTOMER_DELETED', [
+            'deleted_id' => $customerId,
+            'deleted_email' => $target['email'] ?? null,
+            'deleted_name' => $target['full_name'] ?? null,
+            'balance_at_delete' => $balance,
+        ], $request, 'user', $customerId);
 
         FootprintService::record(
             'admin',
@@ -2611,74 +2787,8 @@ class AdminController
 
     public function customerWalletAdjust(Request $request, array $params): void
     {
-        $admin = Auth::requirePermission($request, 'wallet');
-        $customerId = trim((string)($params['id'] ?? ($request->input('user_id') ?? '')));
-        $type = strtolower(trim((string)$request->input('type', 'credit')));
-        $amount = round((float)$request->input('amount', 0), 2);
-        $reason = trim((string)$request->input('reason', 'Administrative Balance Adjustment'));
-        $idempRaw = trim((string)($request->header('x-idempotency-key') ?? $request->input('idempotency_key') ?? $request->input('idempotencyKey') ?? ''));
-
-        if (!in_array($type, ['credit', 'debit'], true)) {
-            Response::error('Adjustment type must be either credit or debit.', 422);
-            return;
-        }
-        if (empty($customerId) || $amount <= 0) {
-            Response::error('Valid customer ID and positive amount required.', 422);
-            return;
-        }
-
-        $targetUser = $this->db->fetchOne('SELECT id, role FROM users WHERE id = :id LIMIT 1', ['id' => $customerId]);
-        if (!$targetUser) {
-            Response::error('Customer not found.', 404);
-            return;
-        }
-        if (in_array(strtolower((string)$targetUser['role']), ['admin', 'superadmin'], true) && $admin['role'] !== 'superadmin') {
-            Response::forbidden('Only a Super Admin can adjust privileged administrator wallets.');
-        }
-
-        $txIdempKey = $idempRaw !== ''
-            ? 'adminadj:' . hash('sha256', (string)$admin['id'] . '|' . $customerId . '|' . $idempRaw)
-            : null;
-        $reference = $idempRaw !== ''
-            ? 'ADMIN_ADJ_' . strtoupper(substr(hash('sha256', $customerId . '|' . $idempRaw), 0, 12))
-            : 'ADMIN_ADJ_' . strtoupper(bin2hex(random_bytes(6)));
-
-        try {
-            if ($type === 'credit') {
-                $txResult = $this->walletService->credit(
-                    $customerId,
-                    $amount,
-                    'manual_adjustment',
-                    $reference,
-                    "Admin adjustment: {$reason}",
-                    'internal',
-                    ['admin_id' => $admin['id'], 'admin_email' => $admin['email']],
-                    $txIdempKey
-                );
-            } else {
-                $txResult = $this->walletService->debit(
-                    $customerId,
-                    $amount,
-                    'manual_adjustment',
-                    $reference,
-                    "Admin adjustment: {$reason}",
-                    'internal',
-                    ['admin_id' => $admin['id'], 'admin_email' => $admin['email']],
-                    $txIdempKey
-                );
-            }
-        } catch (Throwable $e) {
-            $code = (int)$e->getCode() === 409 ? 409 : 422;
-            Response::error($e->getMessage(), $code);
-            return;
-        }
-
-        Response::success([
-            'newBalance' => $txResult['balance_after'],
-            'transaction' => $txResult,
-            'reference' => $txResult['reference'] ?? $reference,
-            'duplicate' => !empty($txResult['duplicate']),
-        ], "Wallet successfully {$type}ed with ₦" . number_format($amount, 2));
+        $routeId = isset($params['id']) && trim((string)$params['id']) !== '' ? trim((string)$params['id']) : null;
+        $this->executeAdminWalletAdjustment($request, $routeId);
     }
 
     public function reviewCustomerKyc(Request $request, array $params): void
@@ -2890,12 +3000,18 @@ class AdminController
 
         $this->recordAdminAudit($admin, 'ADMIN_SERVICE_PRICE_UPDATED', [
             'service_key' => $serviceKey,
-            'previous_selling_price' => (float)$existing['selling_price'],
-            'new_selling_price' => $price,
-            'wholesale_cost' => $wholesale,
-            'internal_fulfilment_cost' => $internalCost,
+            'previous_value' => [
+                'selling_price' => (float)$existing['selling_price'],
+                'wholesale_cost' => $wholesale,
+                'internal_fulfilment_cost' => $internalCost,
+            ],
+            'new_value' => [
+                'selling_price' => $price,
+                'wholesale_cost' => $wholesale,
+                'internal_fulfilment_cost' => $internalCost,
+            ],
             'fulfilment_mode' => (string)($existing['fulfilment_mode'] ?? 'provider_instant'),
-        ], $request);
+        ], $request, 'service_catalogue', $serviceKey);
 
         $srv = $this->db->fetchOne('SELECT * FROM service_catalogue WHERE service_key = :k', ['k' => $serviceKey]);
         Response::success(['service' => $srv], 'Service price updated successfully');
@@ -2905,6 +3021,20 @@ class AdminController
     {
         $admin = Auth::requirePermission($request, 'services');
         $b = $request->getBody();
+
+        $prevMap = [];
+        if (!empty($b)) {
+            $keys = array_map('strval', array_keys($b));
+            $placeholders = implode(', ', array_map(static fn($i) => ':k_' . $i, array_keys($keys)));
+            $kParams = [];
+            foreach ($keys as $idx => $keyName) {
+                $kParams['k_' . $idx] = $keyName;
+            }
+            $prevRows = $this->db->fetchAll("SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ({$placeholders})", $kParams);
+            foreach ($prevRows as $pr) {
+                $prevMap[(string)$pr['setting_key']] = $pr['setting_value'];
+            }
+        }
 
         foreach ($b as $k => $v) {
             $this->db->execute(
@@ -2920,7 +3050,7 @@ class AdminController
             );
         }
 
-        $this->recordAdminAudit($admin, 'ADMIN_PLATFORM_PRICING_UPDATED', ['keys' => array_keys($b)], $request);
+        $this->recordAdminAudit($admin, 'ADMIN_PLATFORM_PRICING_UPDATED', AdminAuditService::buildDiff($prevMap, $b), $request, 'system_settings', 'pricing');
         Response::success(null, 'Platform tariffs and pricing updated successfully');
     }
 
@@ -2928,6 +3058,20 @@ class AdminController
     {
         $admin = Auth::requirePermission($request, 'routing_config');
         $b = $request->getBody();
+
+        $prevMap = [];
+        if (!empty($b)) {
+            $keys = array_map('strval', array_keys($b));
+            $placeholders = implode(', ', array_map(static fn($i) => ':pk_' . $i, array_keys($keys)));
+            $kParams = [];
+            foreach ($keys as $idx => $keyName) {
+                $kParams['pk_' . $idx] = $keyName;
+            }
+            $prevRows = $this->db->fetchAll("SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ({$placeholders})", $kParams);
+            foreach ($prevRows as $pr) {
+                $prevMap[(string)$pr['setting_key']] = $pr['setting_value'];
+            }
+        }
 
         foreach ($b as $k => $v) {
             $storeVal = is_bool($v) ? ($v ? '1' : '0') : (string)$v;
@@ -2973,7 +3117,7 @@ class AdminController
         } catch (Throwable) {
         }
 
-        $this->recordAdminAudit($admin, 'ADMIN_PROVIDER_ROUTING_UPDATED', ['routing' => $b], $request);
+        $this->recordAdminAudit($admin, 'ADMIN_PROVIDER_ROUTING_UPDATED', AdminAuditService::buildDiff($prevMap, $b), $request, 'provider_routing', 'global');
         Response::success(['routing' => $b], 'Provider routing configuration updated successfully');
     }
 
@@ -3247,13 +3391,24 @@ class AdminController
 
         $this->recordAdminAudit($admin, 'ADMIN_VERIFICATION_SERVICE_UPDATED', [
             'service_key' => $key,
-            'selling_price' => (float)$targetSelling,
-            'wholesale_cost' => (float)$targetWholesale,
-            'internal_fulfilment_cost' => (float)$targetInternalCost,
+            'previous_value' => [
+                'selling_price' => (float)$existingRow['selling_price'],
+                'wholesale_cost' => (float)$existingRow['wholesale_cost'],
+                'internal_fulfilment_cost' => (float)($existingRow['internal_fulfilment_cost'] ?? 0),
+                'provider_id' => $existingRow['provider_id'] ?? null,
+                'endpoint' => $existingRow['endpoint'] ?? null,
+                'is_active' => (bool)$existingRow['is_active'],
+            ],
+            'new_value' => [
+                'selling_price' => (float)$targetSelling,
+                'wholesale_cost' => (float)$targetWholesale,
+                'internal_fulfilment_cost' => (float)$targetInternalCost,
+                'provider_id' => $srv['provider'] ?? null,
+                'endpoint' => $srv['endpoint'] ?? null,
+                'is_active' => $srv['is_active'] ?? null,
+            ],
             'fulfilment_mode' => $srv['fulfilment_mode'] ?? null,
-            'provider' => $srv['provider'] ?? null,
-            'is_active' => $srv['is_active'] ?? null,
-        ], $request);
+        ], $request, 'service_catalogue', $key);
 
         Response::success(['service' => $srv], 'Verification service configuration updated');
     }
@@ -3482,11 +3637,14 @@ class AdminController
         $this->recordAdminAudit($admin, 'ADMIN_CATALOG_SERVICE_CREATED', [
             'id' => $id,
             'service_key' => $serviceKey,
-            'name' => $name,
-            'provider_id' => $providerId,
-            'selling_price' => $selling,
-            'wholesale_cost' => $wholesale,
-        ], $request);
+            'new_value' => [
+                'name' => $name,
+                'provider_id' => $providerId,
+                'selling_price' => $selling,
+                'wholesale_cost' => $wholesale,
+                'is_active' => (bool)$isActive,
+            ],
+        ], $request, 'service_catalogue', $serviceKey);
 
         $srv = $this->db->fetchOne(
             'SELECT s.id, s.category_id, s.service_key as `key`, s.service_key, s.name, s.description,
@@ -3695,12 +3853,22 @@ class AdminController
 
         $this->recordAdminAudit($admin, 'ADMIN_CATALOG_SERVICE_UPDATED', [
             'service_key' => $existing['service_key'],
-            'selling_price' => (float)$targetSelling,
-            'wholesale_cost' => (float)$targetWholesale,
-            'internal_fulfilment_cost' => (float)$targetInternalCost,
+            'previous_value' => [
+                'selling_price' => (float)$existing['selling_price'],
+                'wholesale_cost' => (float)$existing['wholesale_cost'],
+                'internal_fulfilment_cost' => (float)($existing['internal_fulfilment_cost'] ?? 0),
+                'provider_id' => $existing['provider_id'] ?? null,
+                'is_active' => (bool)$existing['is_active'],
+            ],
+            'new_value' => [
+                'selling_price' => (float)$targetSelling,
+                'wholesale_cost' => (float)$targetWholesale,
+                'internal_fulfilment_cost' => (float)$targetInternalCost,
+                'provider_id' => $fresh['provider_id'] ?? null,
+                'is_active' => $fresh['is_active'] ?? null,
+            ],
             'fulfilment_mode' => $fresh['fulfilment_mode'] ?? null,
-            'is_active' => $fresh['is_active'] ?? null,
-        ], $request);
+        ], $request, 'service_catalogue', (string)$existing['service_key']);
 
         Response::success(['service' => $fresh], 'Catalog service updated successfully.');
     }
@@ -3711,7 +3879,7 @@ class AdminController
         $keyOrId = trim((string)($params['key'] ?? ''));
 
         $existing = $this->db->fetchOne(
-            'SELECT id, service_key, name FROM service_catalogue WHERE service_key = :sk OR id = :id LIMIT 1',
+            'SELECT id, service_key, name, selling_price, wholesale_cost, provider_id FROM service_catalogue WHERE service_key = :sk OR id = :id LIMIT 1',
             ['sk' => $keyOrId, 'id' => $keyOrId]
         );
         if (!$existing) {
@@ -3741,8 +3909,13 @@ class AdminController
         $this->recordAdminAudit($admin, 'ADMIN_CATALOG_SERVICE_DELETED', [
             'id' => $existing['id'],
             'service_key' => $sk,
-            'name' => $existing['name'],
-        ], $request);
+            'previous_value' => [
+                'name' => $existing['name'],
+                'provider_id' => $existing['provider_id'] ?? null,
+                'selling_price' => isset($existing['selling_price']) ? (float)$existing['selling_price'] : null,
+                'wholesale_cost' => isset($existing['wholesale_cost']) ? (float)$existing['wholesale_cost'] : null,
+            ],
+        ], $request, 'service_catalogue', $sk);
 
         Response::success(['deleted_key' => $sk], 'Service deleted from catalog.');
     }
@@ -3966,11 +4139,24 @@ class AdminController
 
         $this->recordAdminAudit($admin, 'ADMIN_PROVIDER_SAVED', [
             'provider_id' => $id,
-            'name' => $name,
-            'provider_type' => $type,
-            'is_active' => (bool)$isActive,
-            'is_default' => (bool)$isDefault,
-        ], $request);
+            'credentials_updated' => ($apiKey !== ($existing['api_key'] ?? '') || $secretKey !== ($existing['secret_key'] ?? '') || $publicKey !== ($existing['public_key'] ?? '')),
+            'previous_value' => $existing ? [
+                'name' => $existing['name'] ?? null,
+                'provider_type' => $existing['provider_type'] ?? null,
+                'base_url' => $existing['base_url'] ?? null,
+                'is_active' => (bool)($existing['is_active'] ?? false),
+                'is_default' => (bool)($existing['is_default'] ?? false),
+                'timeout_seconds' => (int)($existing['timeout_seconds'] ?? 30),
+            ] : null,
+            'new_value' => [
+                'name' => $name,
+                'provider_type' => $type,
+                'base_url' => $url,
+                'is_active' => (bool)$isActive,
+                'is_default' => (bool)$isDefault,
+                'timeout_seconds' => $timeout,
+            ],
+        ], $request, 'provider', (string)$id);
 
         $row = $this->db->fetchOne('SELECT * FROM providers WHERE id = :id', ['id' => $id]);
         Response::success(['provider' => $row ? $this->sanitizeProviderRow($row) : null], "Provider {$name} configuration saved");
@@ -4449,13 +4635,14 @@ class AdminController
 
     public function saveCablePackage(Request $request, array $params = []): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $id = $params['id'] ?? (string)$request->input('id', '');
         $body = $request->getBody();
 
         if (empty($id)) {
             $id = 'cab_' . strtolower(bin2hex(random_bytes(4)));
         }
+        $prevRow = $this->db->fetchOne('SELECT * FROM cable_packages WHERE id = :id LIMIT 1', ['id' => $id]);
 
         $this->db->execute(
             'INSERT INTO cable_packages (id, provider, name, code, channels, wholesale_cost, price, is_active)
@@ -4488,25 +4675,35 @@ class AdminController
         );
 
         $row = $this->db->fetchOne('SELECT * FROM cable_packages WHERE id = :id', ['id' => $id]);
+        $this->recordAdminAudit($admin, 'ADMIN_CABLE_PACKAGE_SAVED', [
+            'previous_value' => $prevRow ?: null,
+            'new_value' => $row ?: null,
+        ], $request, 'cable_package', (string)$id);
         Response::success(['package' => $row], 'Cable package saved');
     }
 
     public function deleteCablePackage(Request $request, array $params): void
     {
-        Auth::requirePermission($request, 'services');
-        $this->db->execute('DELETE FROM cable_packages WHERE id = :id', ['id' => $params['id'] ?? '']);
+        $admin = Auth::requirePermission($request, 'services');
+        $id = (string)($params['id'] ?? '');
+        $prevRow = $id !== '' ? $this->db->fetchOne('SELECT * FROM cable_packages WHERE id = :id LIMIT 1', ['id' => $id]) : null;
+        $this->db->execute('DELETE FROM cable_packages WHERE id = :id', ['id' => $id]);
+        $this->recordAdminAudit($admin, 'ADMIN_CABLE_PACKAGE_DELETED', [
+            'previous_value' => $prevRow ?: null,
+        ], $request, 'cable_package', $id);
         Response::success(null, 'Cable package deleted');
     }
 
     public function saveElectricityDisco(Request $request, array $params = []): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $id = $params['id'] ?? (string)$request->input('id', '');
         $body = $request->getBody();
 
         if (empty($id)) {
             $id = 'disc_' . strtolower(bin2hex(random_bytes(4)));
         }
+        $prevRow = $this->db->fetchOne('SELECT * FROM electricity_discos WHERE id = :id LIMIT 1', ['id' => $id]);
 
         $this->db->execute(
             'INSERT INTO electricity_discos (id, name, code, minimum_amount, is_active)
@@ -4530,13 +4727,22 @@ class AdminController
         );
 
         $row = $this->db->fetchOne('SELECT * FROM electricity_discos WHERE id = :id', ['id' => $id]);
+        $this->recordAdminAudit($admin, 'ADMIN_ELECTRICITY_DISCO_SAVED', [
+            'previous_value' => $prevRow ?: null,
+            'new_value' => $row ?: null,
+        ], $request, 'electricity_disco', (string)$id);
         Response::success(['disco' => $row], 'Electricity disco saved');
     }
 
     public function deleteElectricityDisco(Request $request, array $params): void
     {
-        Auth::requirePermission($request, 'services');
-        $this->db->execute('DELETE FROM electricity_discos WHERE id = :id', ['id' => $params['id'] ?? '']);
+        $admin = Auth::requirePermission($request, 'services');
+        $id = (string)($params['id'] ?? '');
+        $prevRow = $id !== '' ? $this->db->fetchOne('SELECT * FROM electricity_discos WHERE id = :id LIMIT 1', ['id' => $id]) : null;
+        $this->db->execute('DELETE FROM electricity_discos WHERE id = :id', ['id' => $id]);
+        $this->recordAdminAudit($admin, 'ADMIN_ELECTRICITY_DISCO_DELETED', [
+            'previous_value' => $prevRow ?: null,
+        ], $request, 'electricity_disco', $id);
         Response::success(null, 'Electricity disco deleted');
     }
 
@@ -4788,8 +4994,10 @@ class AdminController
 
     public function reportsSettings(Request $request): void
     {
-        Auth::requirePermission($request, 'reports');
+        $admin = Auth::requirePermission($request, 'reports');
         $body = $request->getBody();
+        $prevRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "reports_settings" LIMIT 1');
+        $prevDecoded = ($prevRow && is_string($prevRow['setting_value'] ?? null)) ? (json_decode($prevRow['setting_value'], true) ?: []) : [];
 
         $this->db->execute(
             'INSERT INTO system_settings (id, setting_key, setting_value, category, description)
@@ -4801,6 +5009,7 @@ class AdminController
             ]
         );
 
+        $this->recordAdminAudit($admin, 'ADMIN_REPORTS_SETTINGS_UPDATED', AdminAuditService::buildDiff($prevDecoded, $body), $request, 'system_settings', 'reports_settings');
         Response::success(['settings' => $body], 'Reports settings saved');
     }
 
@@ -5671,23 +5880,19 @@ class AdminController
 
         Auth::revokeAllUserSessions($userId, 'role_or_dashboard_reassigned', true);
 
-        $this->db->execute(
-            'INSERT INTO audit_logs (id, user_id, user_email, action, details, ip_address, created_at)
-             VALUES (:id, :uid, :email, "ROLE_DASHBOARD_ASSIGNED", :det, :ip, NOW())',
-            [
-                'id' => Security::generateUuid(),
-                'uid' => $super['id'],
-                'email' => $super['email'],
-                'det' => json_encode([
-                    'target_user_id' => $userId,
-                    'previous_role' => $existing['role'],
-                    'new_role' => $newRole,
-                    'assigned_dashboard' => $targetDashboard,
-                    'permissions' => $cleanPerms,
-                ]),
-                'ip' => $request->getIp(),
-            ]
-        );
+        $this->recordAdminAudit($super, 'ROLE_DASHBOARD_ASSIGNED', [
+            'target_user_id' => $userId,
+            'target_email' => $existing['email'] ?? null,
+            'previous_value' => [
+                'role' => $existing['role'],
+                'assigned_dashboard' => $existing['assigned_dashboard'] ?? null,
+            ],
+            'new_value' => [
+                'role' => $newRole,
+                'assigned_dashboard' => $targetDashboard,
+                'permissions' => $cleanPerms,
+            ],
+        ], $request, 'user', $userId);
 
         try {
             if (!empty($existing['email'])) {
@@ -5830,17 +6035,16 @@ class AdminController
             );
         });
 
-        $this->db->execute(
-            'INSERT INTO audit_logs (id, user_id, user_email, action, details, ip_address, created_at)
-             VALUES (:id, :uid, :email, "STAFF_CREATED", :det, :ip, NOW())',
-            [
-                'id' => Security::generateUuid(),
-                'uid' => $super['id'],
-                'email' => $super['email'],
-                'det' => json_encode(['staff_id' => $id, 'staff_email' => $email, 'role' => $dbRole, 'assigned_dashboard' => $assignedDashboard, 'permissions' => $cleanPerms]),
-                'ip' => $request->getIp(),
-            ]
-        );
+        $this->recordAdminAudit($super, 'STAFF_CREATED', [
+            'staff_id' => $id,
+            'staff_email' => $email,
+            'new_value' => [
+                'role' => $dbRole,
+                'assigned_dashboard' => $assignedDashboard,
+                'permissions' => $cleanPerms,
+                'status' => 'active',
+            ],
+        ], $request, 'user', $id);
 
         try {
             $mailer = new MailService();
@@ -5961,17 +6165,22 @@ class AdminController
             }
         }
 
-        $this->db->execute(
-            'INSERT INTO audit_logs (id, user_id, user_email, action, details, ip_address, created_at)
-             VALUES (:id, :uid, :email, "STAFF_UPDATED", :det, :ip, NOW())',
-            [
-                'id' => Security::generateUuid(),
-                'uid' => $super['id'],
-                'email' => $super['email'],
-                'det' => json_encode(['staff_id' => $id, 'staff_email' => $existing['email'], 'changes' => array_keys($body)]),
-                'ip' => $request->getIp(),
-            ]
-        );
+        $this->recordAdminAudit($super, 'STAFF_UPDATED', [
+            'staff_id' => $id,
+            'staff_email' => $existing['email'],
+            'changes' => array_keys($body),
+            'previous_value' => [
+                'role' => $existing['role'] ?? null,
+                'assigned_dashboard' => $existing['assigned_dashboard'] ?? null,
+                'status' => $existing['status'] ?? null,
+            ],
+            'new_value' => [
+                'role' => $paramsDb['r'] ?? ($existing['role'] ?? null),
+                'assigned_dashboard' => $paramsDb['dash'] ?? ($paramsDb['dash_auto'] ?? ($existing['assigned_dashboard'] ?? null)),
+                'status' => $paramsDb['st'] ?? ($existing['status'] ?? null),
+                'permissions' => $cleanPerms,
+            ],
+        ], $request, 'user', (string)$id);
 
         $updated = $this->db->fetchOne('SELECT id, email, full_name, phone_number, role, assigned_dashboard, status, assigned_permissions FROM users WHERE id = :id', ['id' => $id]);
         if ($updated) {
@@ -6034,7 +6243,23 @@ class AdminController
         }
 
         foreach ($logs as &$l) {
-            $l['details'] = is_string($l['details']) ? json_decode($l['details'], true) : $l['details'];
+            $dec = is_string($l['details']) ? json_decode($l['details'], true) : $l['details'];
+            $l['details'] = is_array($dec) ? AdminAuditService::redactDetails($dec) : $dec;
+            if (empty($l['actor_role']) && is_array($dec) && !empty($dec['actor_role'])) {
+                $l['actor_role'] = $dec['actor_role'];
+            }
+            if (empty($l['entity_type']) && is_array($dec) && !empty($dec['entity_type'])) {
+                $l['entity_type'] = $dec['entity_type'];
+            }
+            if (empty($l['entity_id']) && is_array($dec) && isset($dec['entity_id'])) {
+                $l['entity_id'] = $dec['entity_id'];
+            }
+            if (empty($l['outcome']) && is_array($dec) && !empty($dec['outcome'])) {
+                $l['outcome'] = $dec['outcome'];
+            }
+            if (empty($l['request_reference']) && is_array($dec) && !empty($dec['request_reference'])) {
+                $l['request_reference'] = $dec['request_reference'];
+            }
         }
 
         $totalRow = $this->db->fetchOne('SELECT COUNT(*) as total FROM audit_logs');
@@ -6639,6 +6864,8 @@ class AdminController
         $actVal = array_key_exists('is_active', $body) ? ($body['is_active'] ? 1 : 0) : null;
         $descVal = array_key_exists('description', $body) ? (string)$body['description'] : null;
 
+        $prevRule = $this->db->fetchOne('SELECT * FROM service_security_rules WHERE service_key = :k OR id = :id LIMIT 1', ['k' => $key, 'id' => $key]);
+
         $this->db->execute(
             'UPDATE service_security_rules 
              SET require_pin = COALESCE(:pin1, require_pin),
@@ -6681,6 +6908,20 @@ class AdminController
             $row['daily_limit'] = $dLimit;
             $row['is_active'] = (bool)$row['is_active'];
         }
+        $this->recordAdminAudit($admin, 'ADMIN_SERVICE_SECURITY_RULE_UPDATED', [
+            'previous_value' => $prevRule ? [
+                'requires_pin' => (bool)($prevRule['requires_pin'] ?? $prevRule['require_pin'] ?? false),
+                'min_kyc_level' => (int)($prevRule['min_kyc_level'] ?? $prevRule['min_tier'] ?? 1),
+                'daily_limit' => (float)($prevRule['daily_limit'] ?? $prevRule['max_daily_limit'] ?? 100000),
+                'is_active' => (bool)($prevRule['is_active'] ?? true),
+            ] : null,
+            'new_value' => $row ? [
+                'requires_pin' => $row['requires_pin'],
+                'min_kyc_level' => $row['min_kyc_level'],
+                'daily_limit' => $row['daily_limit'],
+                'is_active' => $row['is_active'],
+            ] : null,
+        ], $request, 'service_security_rule', (string)$key);
         Response::success(['rule' => $row], 'Service security rule updated');
     }
 
@@ -6820,8 +7061,6 @@ class AdminController
                 'printing_orders',
                 'academy_enrollments',
                 'academy_applications',
-                'activity_footprints',
-                'audit_logs',
             ] as $extraTbl) {
                 try {
                     $this->db->execute("DELETE FROM {$extraTbl} WHERE user_id IN ($placeholders)", $testUserIds);
@@ -6849,6 +7088,14 @@ class AdminController
             $this->db->execute('DELETE FROM support_tickets WHERE id = :tid', ['tid' => $st['id']]);
             $deletedTicketCount++;
         }
+
+        $this->recordAdminAudit($admin, 'ADMIN_DEMO_DATA_CLEANED', [
+            'backup_file' => $backupFilename,
+            'deleted_count' => count($testUserIds),
+            'deleted_test_tickets' => $deletedTicketCount,
+            'preserved_count' => count($keptList),
+            'audit_logs_preserved' => true,
+        ], $request, 'maintenance', 'demo_cleanup');
 
         FootprintService::record(
             'admin',

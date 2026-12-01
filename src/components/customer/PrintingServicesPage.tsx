@@ -11,6 +11,12 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
 import {
   PrintingCategory,
@@ -134,6 +140,8 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
 }) => {
   const { user, refreshUser } = useAuth();
   const [activeTab, setActiveTab] = useState<PrintingTab>(initialOrderRef ? 'orders' : 'submit');
+  const createOrderIdemp = useIdempotentOperation('PRTORD');
+  const payOrderIdemp = useIdempotentOperation('PRTPAY');
 
   // Catalog State
   const [categories, setCategories] = useState<PrintingCategory[]>([]);
@@ -457,41 +465,69 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
       }
     }
 
+    if (!createOrderIdemp.tryEnterFlight()) return;
+
+    const opSig = buildOperationSignature([
+      'createPrintingOrder',
+      selectedCategory.category_key,
+      serviceTitle.trim(),
+      quantity,
+      pageCount,
+      widthFt,
+      heightFt,
+      colorMode,
+      paperSize,
+      finishingCodes,
+      isUrgent,
+      specialInstructions.trim(),
+      collectionMethod,
+      collectionMethod === 'paid_delivery' ? deliveryZoneId : '',
+      deliveryAddress.trim(),
+      dynamicFields,
+      uploadedFiles.map((f: any) => f.file_url || f.stored_path || f.file_name || ''),
+    ]);
+    const idempotencyKey = createOrderIdemp.acquireKey(opSig, 'PRTORD');
+
     setSubmittingOrder(true);
     try {
-      const res = await api.createPrintingOrder({
-        category_key: selectedCategory.category_key,
-        customer_name: customerName,
-        customer_email: customerEmail,
-        customer_phone: customerPhone,
-        service_title: serviceTitle.trim() || undefined,
-        quantity,
-        page_count: pageCount,
-        width_ft: widthFt,
-        height_ft: heightFt,
-        color_mode: colorMode,
-        paper_size: paperSize,
-        finishing_requirements: finishingCodes,
-        is_urgent: isUrgent,
-        special_instructions: specialInstructions,
-        uploaded_files: uploadedFiles,
-        collection_method: collectionMethod,
-        delivery_zone_id: collectionMethod === 'paid_delivery' ? deliveryZoneId : undefined,
-        delivery_recipient_name: recipientName,
-        delivery_recipient_phone: recipientPhone,
-        delivery_destination: deliveryDestination,
-        delivery_lga_lcda: deliveryLga,
-        delivery_town: deliveryTown,
-        delivery_address: deliveryAddress,
-        delivery_landmark: deliveryLandmark,
-        ...dynamicFields,
-        specs: {
-          ...dynamicFields,
+      const res = await api.createPrintingOrder(
+        {
+          category_key: selectedCategory.category_key,
+          customer_name: customerName,
+          customer_email: customerEmail,
+          customer_phone: customerPhone,
+          service_title: serviceTitle.trim() || undefined,
+          quantity,
           page_count: pageCount,
+          width_ft: widthFt,
+          height_ft: heightFt,
+          color_mode: colorMode,
+          paper_size: paperSize,
+          finishing_requirements: finishingCodes,
+          is_urgent: isUrgent,
+          special_instructions: specialInstructions,
+          uploaded_files: uploadedFiles,
+          collection_method: collectionMethod,
+          delivery_zone_id: collectionMethod === 'paid_delivery' ? deliveryZoneId : undefined,
+          delivery_recipient_name: recipientName,
+          delivery_recipient_phone: recipientPhone,
+          delivery_destination: deliveryDestination,
+          delivery_lga_lcda: deliveryLga,
+          delivery_town: deliveryTown,
+          delivery_address: deliveryAddress,
+          delivery_landmark: deliveryLandmark,
+          ...dynamicFields,
+          specs: {
+            ...dynamicFields,
+            page_count: pageCount,
+          },
+          idempotency_key: idempotencyKey,
         },
-      });
+        idempotencyKey
+      );
 
       if (res.success && res.order) {
+        createOrderIdemp.retireKey(opSig);
         setGlobalSuccess(`Printing request ${res.order.order_reference} submitted! Our desk will review your specs and send your official quotation.`);
         setServiceTitle('');
         setSpecialInstructions('');
@@ -499,10 +535,27 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
         await loadOrders(statusFilter);
         setActiveTab('orders');
         await openOrderDetail(res.order.id);
+      } else {
+        createOrderIdemp.retireKey(opSig);
       }
     } catch (err: any) {
-      setGlobalError(err.message || 'Failed to submit printing request.');
+      if (isUncertainNetworkOutcome(err)) {
+        try {
+          await loadOrders(statusFilter);
+        } catch {
+        }
+        setGlobalError(
+          err?.message ||
+            'Connection was interrupted while submitting your printing order. Check "My Orders" first or retry safely without creating a duplicate.'
+        );
+      } else {
+        if (isTerminalRejectionError(err)) {
+          createOrderIdemp.retireKey(opSig);
+        }
+        setGlobalError(err.message || 'Failed to submit printing request.');
+      }
     } finally {
+      createOrderIdemp.leaveFlight();
       setSubmittingOrder(false);
     }
   };
@@ -534,16 +587,35 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
   const handlePayOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedOrder) return;
+    if (!payOrderIdemp.tryEnterFlight()) return;
+
+    const orderSnap = selectedOrder;
+    const opSig = buildOperationSignature([
+      'payPrintingOrder',
+      orderSnap.id,
+      payGateway,
+      payScope,
+      Number(orderSnap.balance_due ?? orderSnap.total_amount ?? 0),
+      Number(orderSnap.amount_paid ?? 0),
+    ]);
+    const idempotencyKey = payOrderIdemp.acquireKey(opSig, 'PRTPAY');
+
     setActionBusy(true);
     setGlobalError(null);
     try {
-      const res = await api.payPrintingOrder(selectedOrder.id, {
-        gateway: payGateway,
-        payment_scope: payScope,
-        transaction_pin: payGateway === 'wallet' ? txPin : undefined,
-        callback_url: typeof window !== 'undefined' ? `${window.location.origin}/#printing` : undefined,
-      });
+      const res = await api.payPrintingOrder(
+        orderSnap.id,
+        {
+          gateway: payGateway,
+          payment_scope: payScope,
+          transaction_pin: payGateway === 'wallet' ? txPin : undefined,
+          callback_url: typeof window !== 'undefined' ? `${window.location.origin}/#printing` : undefined,
+          idempotency_key: idempotencyKey,
+        },
+        idempotencyKey
+      );
       if (res.success) {
+        payOrderIdemp.retireKey(opSig);
         setTxPin('');
         if (payGateway === 'paystack') {
           const checkoutLink = res.authorization_url || res.link || null;
@@ -558,11 +630,39 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
         }
         await refreshUser();
         await loadOrders(statusFilter);
-        await openOrderDetail(selectedOrder.id);
+        await openOrderDetail(orderSnap.id);
+      } else {
+        payOrderIdemp.retireKey(opSig);
       }
     } catch (err: any) {
-      setGlobalError(err.message || 'Payment failed.');
+      if (isUncertainNetworkOutcome(err)) {
+        try {
+          const detail = await api.getPrintingOrderDetail(orderSnap.id);
+          const refreshedPaid = Number(detail?.order?.amount_paid ?? 0);
+          const prevPaid = Number(orderSnap.amount_paid ?? 0);
+          if (detail?.success && refreshedPaid > prevPaid) {
+            payOrderIdemp.retireKey(opSig);
+            setTxPin('');
+            setGlobalSuccess(
+              `Connection was interrupted, but your payment for ${orderSnap.order_reference} was already confirmed without any duplicate charge.`
+            );
+            await Promise.all([refreshUser(), loadOrders(statusFilter), openOrderDetail(orderSnap.id)]);
+            return;
+          }
+        } catch {
+        }
+        setGlobalError(
+          err?.message ||
+            'Connection timed out while confirming your payment. Please refresh or retry safely without double charging.'
+        );
+      } else {
+        if (isTerminalRejectionError(err)) {
+          payOrderIdemp.retireKey(opSig);
+        }
+        setGlobalError(err.message || 'Payment failed.');
+      }
     } finally {
+      payOrderIdemp.leaveFlight();
       setActionBusy(false);
     }
   };

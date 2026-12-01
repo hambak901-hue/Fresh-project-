@@ -30,6 +30,7 @@ use HambakTech\Services\FulfilmentRouterService;
 use HambakTech\Services\StatusNormalizationService;
 use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
+use HambakTech\Services\AdminAuditService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 
 class ModificationController
@@ -1923,7 +1924,7 @@ class ModificationController
                 StatusNormalizationService::STATUS_REJECTED,
                 StatusNormalizationService::STATUS_CANCELLED,
             ], true)) {
-                $newStatus = 'rejected';
+                $newStatus = $normProv === StatusNormalizationService::STATUS_FAILED ? 'failed' : 'rejected';
             }
         }
 
@@ -2052,8 +2053,8 @@ class ModificationController
                         'service_category' => ($row['identity_type'] ?? 'NIN') === 'BVN' ? 'bvn_modification' : 'nin_modification',
                         'service_key' => (string)$row['service_key'],
                         'source_reference' => $srcRef,
-                        'gross_amount' => (float)$row['customer_price'],
-                        'wholesale_cost' => (float)$row['provider_cost'],
+                        'gross_amount' => (float)($updatedRow['customer_price'] ?? $row['customer_price']),
+                        'wholesale_cost' => (float)($updatedRow['provider_cost'] ?? $updatedProvCost ?? $row['provider_cost'] ?? 0),
                         'gateway_fee' => 0.0,
                     ]);
                 } elseif ($newStatus === 'refunded') {
@@ -2306,7 +2307,21 @@ class ModificationController
                 'ip' => Security::resolveClientIp(),
                 'configured' => (bool)($sigCheck['configured'] ?? false),
             ]);
+            AdminAuditService::recordSecurityEvent(
+                $this->db,
+                !empty($sigCheck['configured']) ? 'IDENTITY_WEBHOOK_INVALID_SIGNATURE' : 'IDENTITY_WEBHOOK_SECRET_UNCONFIGURED',
+                'webhook',
+                '2sureverify',
+                [
+                    'domain' => 'modification',
+                    'configured' => (bool)($sigCheck['configured'] ?? false),
+                    'reason' => (string)($sigCheck['reason'] ?? 'Invalid webhook signature'),
+                ],
+                'rejected',
+                $request
+            );
             Response::unauthorized('Invalid or missing webhook signature.');
+            return;
         }
 
         $body = $request->getBody();
@@ -2329,27 +2344,39 @@ class ModificationController
         $txId = trim((string)($body['transaction_id'] ?? $body['data']['transaction_id'] ?? ''));
         $eventType = trim((string)($body['event'] ?? $body['event_type'] ?? ''));
         $statusRaw = strtolower(trim((string)($body['status'] ?? $body['data']['status'] ?? '')));
+        if ($deliveryId === '') {
+            $deliveryId = 'sha256_' . hash('sha256', $rawInput !== '' ? $rawInput : ($ref . '|' . $txId . '|' . $statusRaw));
+        }
 
-        if ($deliveryId !== '') {
-            try {
-                $existingDelivery = $this->db->fetchOne(
-                    'SELECT id, status_received, domain, record_id FROM identity_webhook_deliveries WHERE delivery_id = :did LIMIT 1',
-                    ['did' => $deliveryId]
+        try {
+            $existingDelivery = $this->db->fetchOne(
+                'SELECT id, status_received, domain, record_id FROM identity_webhook_deliveries WHERE delivery_id = :did LIMIT 1',
+                ['did' => $deliveryId]
+            );
+            if ($existingDelivery) {
+                AdminAuditService::recordSecurityEvent(
+                    $this->db,
+                    'IDENTITY_WEBHOOK_REPLAY_IGNORED',
+                    'webhook',
+                    (string)($existingDelivery['record_id'] ?? $deliveryId),
+                    ['domain' => 'modification', 'delivery_id' => $deliveryId, 'reference' => $ref],
+                    'ignored',
+                    $request
                 );
-                if ($existingDelivery) {
-                    Response::success([
-                        'processed' => false,
-                        'duplicate_delivery' => true,
-                        'delivery_id' => $deliveryId,
-                        'status' => $existingDelivery['status_received'] ?? null,
-                    ], 'Duplicate webhook delivery safely ignored.');
-                }
-            } catch (Throwable) {
+                Response::success([
+                    'processed' => false,
+                    'duplicate_delivery' => true,
+                    'delivery_id' => $deliveryId,
+                    'status' => $existingDelivery['status_received'] ?? null,
+                ], 'Duplicate webhook delivery safely ignored.');
+                return;
             }
+        } catch (Throwable) {
         }
 
         if ($ref === '' && $txId === '') {
             Response::error('Reference or transaction_id missing in webhook payload.', 422);
+            return;
         }
 
         $row = null;
@@ -2371,9 +2398,6 @@ class ModificationController
         }
 
         $claimDeliveryAtomically = function (string $domain, ?string $recordId) use ($deliveryId, $ref, $txId, $eventType, $statusRaw, $rawInput): bool {
-            if ($deliveryId === '') {
-                return true;
-            }
             try {
                 return (bool)$this->db->withTransaction(function (Database $db) use ($deliveryId, $ref, $txId, $eventType, $statusRaw, $rawInput, $domain, $recordId) {
                     $exists = $db->fetchOne(
@@ -2394,15 +2418,16 @@ class ModificationController
                             'tx' => $txId !== '' ? $txId : null,
                             'ev' => $eventType !== '' ? $eventType : null,
                             'st' => $statusRaw !== '' ? $statusRaw : null,
-                            'ph' => hash('sha256', $rawInput),
+                            'ph' => hash('sha256', $rawInput !== '' ? $rawInput : ($ref . '|' . $txId . '|' . $statusRaw)),
                             'dom' => $domain,
                             'rid' => $recordId,
                         ]
                     );
                     return true;
                 });
-            } catch (Throwable) {
-                return true;
+            } catch (Throwable $e) {
+                Security::logPrivateError('ModificationWebhookClaim', $e, ['delivery_id' => $deliveryId, 'domain' => $domain]);
+                return false;
             }
         };
 
@@ -2410,12 +2435,24 @@ class ModificationController
             $enrolmentController = new EnrolmentController();
             $enrRes = $enrolmentController->handleWebhookPayload($body, $deliveryId, $rawInput);
             if (!empty($enrRes['duplicate_delivery'])) {
+                AdminAuditService::recordSecurityEvent(
+                    $this->db,
+                    'IDENTITY_WEBHOOK_REPLAY_IGNORED',
+                    'webhook',
+                    (string)($enrRes['record_id'] ?? $deliveryId),
+                    ['domain' => 'enrolment', 'delivery_id' => $deliveryId, 'reference' => $ref],
+                    'ignored',
+                    $request
+                );
                 Response::success($enrRes, 'Duplicate webhook delivery safely ignored.');
+                return;
             }
             if (!empty($enrRes['matched'])) {
                 Response::success($enrRes);
+                return;
             }
             Response::notFound('No matching modification, additional service, or enrolment record found for reference/transaction_id.');
+            return;
         }
 
         // Delegate ADDITIONAL service records cleanly to AdditionalServicesController
@@ -2423,18 +2460,39 @@ class ModificationController
             $addCtrl = new AdditionalServicesController();
             $addRes = $addCtrl->handleWebhookPayload($body, $row, $deliveryId, $rawInput);
             if (!empty($addRes['duplicate_delivery'])) {
+                AdminAuditService::recordSecurityEvent(
+                    $this->db,
+                    'IDENTITY_WEBHOOK_REPLAY_IGNORED',
+                    'webhook',
+                    (string)$row['id'],
+                    ['domain' => 'additional', 'delivery_id' => $deliveryId, 'reference' => $ref],
+                    'ignored',
+                    $request
+                );
                 Response::success($addRes, 'Duplicate webhook delivery safely ignored.');
+                return;
             }
             Response::success($addRes);
+            return;
         }
 
         if (!$claimDeliveryAtomically('modification', (string)$row['id'])) {
+            AdminAuditService::recordSecurityEvent(
+                $this->db,
+                'IDENTITY_WEBHOOK_REPLAY_IGNORED',
+                'modification_request',
+                (string)$row['id'],
+                ['domain' => 'modification', 'delivery_id' => $deliveryId, 'reference' => $ref],
+                'ignored',
+                $request
+            );
             Response::success([
                 'processed' => false,
                 'duplicate_delivery' => true,
                 'delivery_id' => $deliveryId,
                 'status' => $row['status'] ?? null,
             ], 'Duplicate webhook delivery safely ignored.');
+            return;
         }
 
         if (FulfilmentRouterService::isInternalManualOrder($row)) {
@@ -2502,7 +2560,7 @@ class ModificationController
                 StatusNormalizationService::STATUS_REJECTED,
                 StatusNormalizationService::STATUS_CANCELLED,
             ], true)) {
-                $newStatus = 'rejected';
+                $newStatus = $normProv === StatusNormalizationService::STATUS_FAILED ? 'failed' : 'rejected';
             }
         }
 
@@ -2615,8 +2673,8 @@ class ModificationController
                         'service_category' => ($row['identity_type'] ?? 'NIN') === 'BVN' ? 'bvn_modification' : 'nin_modification',
                         'service_key' => (string)$row['service_key'],
                         'source_reference' => $srcRef,
-                        'gross_amount' => (float)$row['customer_price'],
-                        'wholesale_cost' => (float)$row['provider_cost'],
+                        'gross_amount' => (float)($updatedRow['customer_price'] ?? $row['customer_price']),
+                        'wholesale_cost' => (float)($updatedRow['provider_cost'] ?? $updatedProvCost ?? $row['provider_cost'] ?? 0),
                         'gateway_fee' => 0.0,
                     ]);
                 } elseif ($newStatus === 'refunded') {
@@ -3061,8 +3119,8 @@ class ModificationController
                     'service_category' => ($row['identity_type'] ?? 'NIN') === 'BVN' ? 'bvn_modification' : 'nin_modification',
                     'service_key' => (string)$row['service_key'],
                     'source_reference' => $srcRef,
-                    'gross_amount' => (float)$row['customer_price'],
-                    'wholesale_cost' => (float)$row['provider_cost'],
+                    'gross_amount' => (float)($fresh['customer_price'] ?? $row['customer_price']),
+                    'wholesale_cost' => (float)($fresh['provider_cost'] ?? $row['provider_cost'] ?? 0),
                     'gateway_fee' => 0.0,
                 ]);
             } elseif (in_array($finalStatus, ['refunded', 'rejected', 'failed'], true)) {

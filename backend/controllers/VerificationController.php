@@ -2328,8 +2328,8 @@ class VerificationController
         $isAdmin = Auth::isAdmin($user) && (Auth::hasPermission($user, 'services') || Auth::hasPermission($user, 'manual_fulfilment'));
 
         $selectCols = $isAdmin
-            ? 'id, user_id, type, service_key, search_value, provider, cost, provider_cost, internal_fulfilment_cost, fulfilment_mode, sla_due_at, result_document_id, result_source, provider_tracking_id, result_payload, result_retrieval_status, result_retrieval_error, result_retrieved_at, awaiting_admin_review, provider_status, supporting_documents, requested_corrections, clarification_deadline, additional_info_history, document_review_checklist, assigned_to, assigned_by, assigned_staff_name, assigned_at, assignment_accepted_at, claimed_by, claimed_at, result_verification_status, result_verified_by, result_verified_at, result_verification_notes, completion_approved_by, completion_approved_at, cancelled_at, cancelled_by, cancellation_reason, admin_notes, status, reference, slip_type, has_slip, result_data as result, created_at, completed_at, updated_at'
-            : 'id, user_id, type, service_key, search_value, cost, fulfilment_mode, sla_due_at, result_document_id, result_source, provider_tracking_id, result_payload, result_retrieval_status, result_retrieved_at, result_verification_status, supporting_documents, requested_corrections, clarification_deadline, additional_info_history, document_review_checklist, cancelled_at, cancellation_reason, status, reference, slip_type, has_slip, result_data as result, created_at, completed_at, updated_at';
+            ? 'id, user_id, type, service_key, search_value, provider, cost, provider_cost, internal_fulfilment_cost, fulfilment_mode, sla_due_at, result_document_id, result_source, provider_tracking_id, result_payload, result_retrieval_status, result_retrieval_error, result_retrieved_at, awaiting_admin_review, provider_status, provider_response, normalized_status, supporting_documents, requested_corrections, clarification_deadline, additional_info_history, document_review_checklist, assigned_to, assigned_by, assigned_staff_name, assigned_at, assignment_accepted_at, claimed_by, claimed_at, result_verification_status, result_verified_by, result_verified_at, result_verification_notes, completion_approved_by, completion_approved_at, cancelled_at, cancelled_by, cancellation_reason, admin_notes, status, reference, slip_type, has_slip, result_data as result, created_at, completed_at, updated_at'
+            : 'id, user_id, type, service_key, search_value, cost, fulfilment_mode, sla_due_at, result_document_id, result_source, provider_tracking_id, result_payload, result_retrieval_status, result_retrieved_at, result_verification_status, normalized_status, supporting_documents, requested_corrections, clarification_deadline, additional_info_history, document_review_checklist, cancelled_at, cancellation_reason, status, reference, slip_type, has_slip, result_data as result, created_at, completed_at, updated_at';
 
         $whereSql = 'WHERE user_id = :uid ';
         $params = ['uid' => $user['id']];
@@ -2947,6 +2947,8 @@ class VerificationController
             $routerService->releaseDispatchLock('verification_records', (string)$record['id'], (string)($res['message'] ?? ''));
             Response::success([
                 'status' => 'pending',
+                'normalized_status' => StatusNormalizationService::STATUS_PENDING,
+                'status_label' => StatusNormalizationService::getLabel(StatusNormalizationService::STATUS_PENDING),
                 'pending' => true,
                 'record_id' => $record['id'],
                 'reference' => $record['reference'],

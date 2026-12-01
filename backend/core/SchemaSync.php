@@ -348,12 +348,17 @@ class SchemaSync
                 provider_ref VARCHAR(100) NOT NULL,
                 idempotency_key VARCHAR(100) NULL,
                 status ENUM("successful", "pending", "failed", "refunded") NOT NULL DEFAULT "pending",
+                normalized_status VARCHAR(32) NULL,
+                provider_status VARCHAR(64) NULL,
+                provider_response JSON NULL,
+                cost_breakdown JSON NULL,
                 metadata JSON NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 UNIQUE KEY uniq_to_user_idemp (user_id, idempotency_key),
                 INDEX idx_to_user (user_id),
-                INDEX idx_to_status (status)
+                INDEX idx_to_status (status),
+                INDEX idx_to_norm_status (normalized_status)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
             'airtime_pin_denominations' => 'CREATE TABLE IF NOT EXISTS airtime_pin_denominations (
@@ -664,14 +669,21 @@ class SchemaSync
                 id VARCHAR(36) PRIMARY KEY,
                 user_id VARCHAR(36) NULL,
                 user_email VARCHAR(191) NULL,
+                actor_role VARCHAR(32) NULL,
                 action VARCHAR(100) NOT NULL,
+                entity_type VARCHAR(64) NULL,
+                entity_id VARCHAR(128) NULL,
+                outcome VARCHAR(32) NULL,
+                request_reference VARCHAR(100) NULL,
                 details JSON NULL,
                 ip_address VARCHAR(50) NULL,
                 user_agent VARCHAR(255) NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_audit_created (created_at),
                 INDEX idx_audit_action (action),
-                INDEX idx_audit_user (user_id, created_at)
+                INDEX idx_audit_user (user_id, created_at),
+                INDEX idx_audit_entity (entity_type, entity_id),
+                INDEX idx_audit_outcome (outcome, created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
             'activity_footprints' => 'CREATE TABLE IF NOT EXISTS activity_footprints (
@@ -3921,6 +3933,21 @@ class SchemaSync
                 INDEX idx_ev_token (token_hash),
                 INDEX idx_ev_exp (expires_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+            'webhook_deliveries' => 'CREATE TABLE IF NOT EXISTS webhook_deliveries (
+                id VARCHAR(36) PRIMARY KEY,
+                provider_id VARCHAR(64) NOT NULL,
+                delivery_key VARCHAR(160) NOT NULL,
+                reference VARCHAR(120) NULL,
+                order_id VARCHAR(64) NULL,
+                event_type VARCHAR(80) NULL,
+                status_received VARCHAR(64) NULL,
+                payload_hash CHAR(64) NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_wd_prov_key (provider_id, delivery_key),
+                INDEX idx_wd_ref (reference),
+                INDEX idx_wd_hash (provider_id, payload_hash),
+                INDEX idx_wd_created (created_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
         ];
 
         foreach ($tables as $name => $ddl) {
@@ -3931,6 +3958,48 @@ class SchemaSync
                 $errors[] = "table:{$name} => " . $e->getMessage();
             }
         }
+
+        // Phase 7E: Ensure audit_logs carries structured actor_role, entity, outcome, and correlation columns
+        $auditPhase7ECols = [
+            'actor_role' => 'ADD COLUMN actor_role VARCHAR(32) NULL AFTER user_email',
+            'entity_type' => 'ADD COLUMN entity_type VARCHAR(64) NULL AFTER action',
+            'entity_id' => 'ADD COLUMN entity_id VARCHAR(128) NULL AFTER entity_type',
+            'outcome' => 'ADD COLUMN outcome VARCHAR(32) NULL AFTER entity_id',
+            'request_reference' => 'ADD COLUMN request_reference VARCHAR(100) NULL AFTER outcome',
+        ];
+        foreach ($auditPhase7ECols as $col => $clause) {
+            try {
+                $colExists = $db->fetchOne(
+                    'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "audit_logs" AND COLUMN_NAME = :col',
+                    ['col' => $col]
+                );
+                if (!$colExists) {
+                    $db->execute("ALTER TABLE audit_logs {$clause}");
+                    $applied[] = "col:audit_logs.{$col}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "col:audit_logs.{$col} => " . $e->getMessage();
+            }
+        }
+        $auditPhase7EIdx = [
+            'idx_audit_entity' => 'CREATE INDEX idx_audit_entity ON audit_logs (entity_type, entity_id)',
+            'idx_audit_outcome' => 'CREATE INDEX idx_audit_outcome ON audit_logs (outcome, created_at)',
+        ];
+        foreach ($auditPhase7EIdx as $idxName => $idxSql) {
+            try {
+                $idxExists = $db->fetchOne(
+                    'SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "audit_logs" AND INDEX_NAME = :idx',
+                    ['idx' => $idxName]
+                );
+                if (!$idxExists) {
+                    $db->execute($idxSql);
+                    $applied[] = "idx:audit_logs.{$idxName}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "idx:audit_logs.{$idxName} => " . $e->getMessage();
+            }
+        }
+        \HambakTech\Services\AdminAuditService::resetSchemaCache();
 
         // Seed starter referral tiers cleanly (idempotent)
         $defaultTiers = [
@@ -5565,6 +5634,10 @@ class SchemaSync
             ],
             'telecom_orders' => [
                 'idempotency_key' => 'ADD COLUMN idempotency_key VARCHAR(100) NULL',
+                'normalized_status' => 'ADD COLUMN normalized_status VARCHAR(32) NULL',
+                'provider_status' => 'ADD COLUMN provider_status VARCHAR(64) NULL',
+                'provider_response' => 'ADD COLUMN provider_response JSON NULL',
+                'cost_breakdown' => 'ADD COLUMN cost_breakdown JSON NULL',
             ],
             'referral_withdrawals' => [
                 'idempotency_key' => 'ADD COLUMN idempotency_key VARCHAR(120) NULL',
@@ -5598,6 +5671,7 @@ class SchemaSync
         // 3. Non-unique lookup/audit indexes
         $nonUniqueIndexes = [
             ['table' => 'verification_records', 'index' => 'idx_vr_norm_status', 'sql' => 'CREATE INDEX idx_vr_norm_status ON verification_records (normalized_status)'],
+            ['table' => 'telecom_orders', 'index' => 'idx_to_norm_status', 'sql' => 'CREATE INDEX idx_to_norm_status ON telecom_orders (normalized_status)'],
             ['table' => 'audit_logs', 'index' => 'idx_audit_user', 'sql' => 'CREATE INDEX idx_audit_user ON audit_logs (user_id, created_at)'],
         ];
         foreach ($nonUniqueIndexes as $item) {

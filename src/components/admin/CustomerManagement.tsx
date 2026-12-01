@@ -29,6 +29,12 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../lib/idempotency';
 import { getInitialsAvatar } from '../../lib/avatar';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -88,6 +94,8 @@ const STAFF_PERMISSION_SHORTLIST = [
 
 export function CustomerManagement() {
   const { user: currentAdmin } = useAuth();
+  const walletAdjustIdemp = useIdempotentOperation('ADMWA');
+  const reverseTxIdemp = useIdempotentOperation('ADMREV');
   const isCurrentSuperAdmin = currentAdmin?.role === 'superadmin';
   const [rolesCatalog, setRolesCatalog] = useState<RoleCatalogItem[]>(ROLE_CATALOG_FALLBACK);
   const [dashboardsCatalog, setDashboardsCatalog] = useState<DashboardCatalogItem[]>(DASHBOARD_CATALOG_FALLBACK);
@@ -480,23 +488,58 @@ export function CustomerManagement() {
   const handleAdjustWallet = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedUser) return;
+    if (!walletAdjustIdemp.tryEnterFlight()) return;
+
+    const targetUser = selectedUser;
+    const opSig = buildOperationSignature([
+      'adjustCustomerWallet',
+      targetUser.id,
+      adjustType,
+      Number(adjustAmount),
+      adjustReason.trim(),
+    ]);
+    const idempotencyKey = walletAdjustIdemp.acquireKey(opSig, 'ADMWA');
+
     setAdjustLoading(true);
     setAdjustSuccess(null);
     setAdjustError(null);
     try {
-      const res = await api.adjustCustomerWallet(selectedUser.id, {
-        type: adjustType,
-        amount: adjustAmount,
-        reason: adjustReason,
-      });
+      const res = await api.adjustCustomerWallet(
+        targetUser.id,
+        {
+          type: adjustType,
+          amount: adjustAmount,
+          reason: adjustReason,
+          idempotency_key: idempotencyKey,
+        },
+        idempotencyKey
+      );
+      walletAdjustIdemp.retireKey(opSig);
       setAdjustSuccess(res.message);
       setSelectedUser(prev => (prev ? { ...prev, wallet_balance: res.newBalance } : null));
       await fetchCustomers();
-      const updatedDetail = await api.getAdminCustomerDetail(selectedUser.id);
+      const updatedDetail = await api.getAdminCustomerDetail(targetUser.id);
       setCustomerDetail(updatedDetail);
     } catch (err: any) {
-      setAdjustError(err.message || 'Wallet adjustment failed');
+      if (isUncertainNetworkOutcome(err)) {
+        try {
+          await fetchCustomers();
+          const updatedDetail = await api.getAdminCustomerDetail(targetUser.id);
+          setCustomerDetail(updatedDetail);
+        } catch {
+        }
+        setAdjustError(
+          err?.message ||
+            'Connection timed out while adjusting wallet. Ledger refreshed; retrying uses the same idempotency key safely.'
+        );
+      } else {
+        if (isTerminalRejectionError(err)) {
+          walletAdjustIdemp.retireKey(opSig);
+        }
+        setAdjustError(err.message || 'Wallet adjustment failed');
+      }
     } finally {
+      walletAdjustIdemp.leaveFlight();
       setAdjustLoading(false);
     }
   };
@@ -510,11 +553,19 @@ export function CustomerManagement() {
       return;
     }
 
+    if (!reverseTxIdemp.tryEnterFlight()) return;
+
+    const targetUser = selectedUser;
+    const txId = String(reverseTarget.id);
+    const opSig = buildOperationSignature(['reverseTransaction', targetUser.id, txId, cleanReason]);
+    const idempotencyKey = reverseTxIdemp.acquireKey(opSig, 'ADMREV');
+
     setReverseLoading(true);
     setReverseError(null);
     setReverseSuccess(null);
     try {
-      const res = await api.reverseTransaction(String(reverseTarget.id), cleanReason);
+      const res = await api.reverseTransaction(txId, cleanReason, idempotencyKey);
+      reverseTxIdemp.retireKey(opSig);
       setReverseSuccess(
         res.message ||
           `Transaction reversed successfully${res.reversal_reference ? ` (${res.reversal_reference})` : ''}.`
@@ -522,10 +573,26 @@ export function CustomerManagement() {
       setReverseTarget(null);
       setReverseReason('');
       await fetchCustomers();
-      await openCustomerDetail(selectedUser, 'transactions');
+      await openCustomerDetail(targetUser, 'transactions');
     } catch (err: any) {
-      setReverseError(err?.message || 'Unable to reverse transaction.');
+      if (isUncertainNetworkOutcome(err)) {
+        try {
+          await fetchCustomers();
+          await openCustomerDetail(targetUser, 'transactions');
+        } catch {
+        }
+        setReverseError(
+          err?.message ||
+            'Connection timed out while reversing transaction. Ledger refreshed; retrying uses the same idempotency key safely.'
+        );
+      } else {
+        if (isTerminalRejectionError(err)) {
+          reverseTxIdemp.retireKey(opSig);
+        }
+        setReverseError(err?.message || 'Unable to reverse transaction.');
+      }
     } finally {
+      reverseTxIdemp.leaveFlight();
       setReverseLoading(false);
     }
   };

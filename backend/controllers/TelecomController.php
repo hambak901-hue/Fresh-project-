@@ -17,10 +17,15 @@ use HambakTech\Core\Request;
 use HambakTech\Core\Response;
 use HambakTech\Core\Security;
 use HambakTech\Core\Auth;
+use HambakTech\Core\SchemaSync;
 use HambakTech\Services\WalletService;
 use HambakTech\Services\FootprintService;
 use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\ReferralEngineService;
+use HambakTech\Services\StatusNormalizationService;
+use HambakTech\Services\ProviderCostExtractor;
+use HambakTech\Services\ProviderResponseSanitizer;
+use HambakTech\Services\AdminAuditService;
 use HambakTech\Adapters\Telecom\TelecomAdapterInterface;
 use HambakTech\Adapters\Telecom\UlamaDataAdapter;
 use HambakTech\Adapters\Telecom\VtpassAdapter;
@@ -134,6 +139,20 @@ class TelecomController
                 try {
                     $this->db->execute('ALTER TABLE telecom_orders ADD COLUMN idempotency_key VARCHAR(100) NULL AFTER provider_ref, ADD INDEX idx_to_idem (user_id, idempotency_key)');
                 } catch (Throwable) {
+                }
+            }
+            $telecomPhase7DCols = [
+                'normalized_status' => 'ALTER TABLE telecom_orders ADD COLUMN normalized_status VARCHAR(32) NULL AFTER status, ADD INDEX idx_to_norm_status (normalized_status)',
+                'provider_status' => 'ALTER TABLE telecom_orders ADD COLUMN provider_status VARCHAR(64) NULL AFTER normalized_status',
+                'provider_response' => 'ALTER TABLE telecom_orders ADD COLUMN provider_response JSON NULL AFTER provider_status',
+                'cost_breakdown' => 'ALTER TABLE telecom_orders ADD COLUMN cost_breakdown JSON NULL AFTER provider_response',
+            ];
+            foreach ($telecomPhase7DCols as $colName => $ddl) {
+                if (!isset($orderMap[$colName])) {
+                    try {
+                        $this->db->execute($ddl);
+                    } catch (Throwable) {
+                    }
                 }
             }
 
@@ -453,31 +472,34 @@ class TelecomController
                 : [];
             $safeRef = 'HT-' . strtoupper(substr(str_replace('-', '', (string)$existingOrder['id']), 0, 10));
             $recipient = (string)($existingOrder['phone'] ?: $cardNameFallback);
+            $orderDto = StatusNormalizationService::attachStatusFields([
+                'id' => $existingOrder['id'],
+                'reference' => $safeRef,
+                'provider_ref' => $safeRef,
+                'service' => $expectedServiceType,
+                'service_type' => $expectedServiceType,
+                'network' => $existingOrder['network'],
+                'recipient' => $recipient,
+                'phone' => $existingOrder['phone'],
+                'plan' => $existingOrder['plan'],
+                'amount' => (float)$existingOrder['amount'],
+                'status' => $existingOrder['status'],
+                'voucher_count' => count($savedVouchers),
+                'created_at' => $existingOrder['created_at'],
+            ], 'telecom', $existingOrder, false);
             Response::success([
                 'order_id' => $existingOrder['id'],
                 'reference' => $safeRef,
                 'status' => $existingOrder['status'],
+                'normalized_status' => $orderDto['normalized_status'],
+                'status_label' => $orderDto['status_label'],
                 'vouchers' => $savedVouchers,
                 'pins' => $savedVouchers,
                 'quantity' => count($savedVouchers),
                 'balance_after' => $bal,
                 'newBalance' => $bal,
                 'deduplicated' => true,
-                'order' => [
-                    'id' => $existingOrder['id'],
-                    'reference' => $safeRef,
-                    'provider_ref' => $safeRef,
-                    'service' => $expectedServiceType,
-                    'service_type' => $expectedServiceType,
-                    'network' => $existingOrder['network'],
-                    'recipient' => $recipient,
-                    'phone' => $existingOrder['phone'],
-                    'plan' => $existingOrder['plan'],
-                    'amount' => (float)$existingOrder['amount'],
-                    'status' => $existingOrder['status'],
-                    'voucher_count' => count($savedVouchers),
-                    'created_at' => $existingOrder['created_at'],
-                ],
+                'order' => $orderDto,
             ], $successMessage);
             return;
         }
@@ -516,6 +538,7 @@ class TelecomController
             : null;
 
         $initialOrderMetadata['internal_reference'] = $reference;
+        $initialOrderMetadata = $this->sanitizeTelecomMetadata($initialOrderMetadata);
 
         try {
             $txOut = $this->db->withTransaction(function (Database $db) use (
@@ -704,6 +727,20 @@ class TelecomController
         $walletRow = $this->db->fetchOne('SELECT wallet_balance FROM users WHERE id = :uid LIMIT 1', ['uid' => $userId]);
         $bal = (float)($walletRow['wallet_balance'] ?? 0);
         $safeRef = 'HT-' . strtoupper(substr(str_replace('-', '', (string)$existingOrder['id']), 0, 10));
+        $orderDto = StatusNormalizationService::attachStatusFields([
+            'id' => $existingOrder['id'],
+            'reference' => $safeRef,
+            'provider_ref' => $safeRef,
+            'service' => $existingOrder['service_type'],
+            'service_type' => $existingOrder['service_type'],
+            'network' => $existingOrder['network'] ?? null,
+            'recipient' => $existingOrder['phone'],
+            'phone' => $existingOrder['phone'],
+            'plan' => $existingOrder['plan'],
+            'amount' => (float)$existingOrder['amount'],
+            'status' => $existingOrder['status'],
+            'created_at' => $existingOrder['created_at'],
+        ], 'telecom', $existingOrder, false);
         Response::success([
             'order_id' => $existingOrder['id'],
             'reference' => $safeRef,
@@ -711,24 +748,114 @@ class TelecomController
             'phone' => $existingOrder['phone'],
             'amount' => (float)$existingOrder['amount'],
             'status' => $existingOrder['status'],
+            'normalized_status' => $orderDto['normalized_status'],
+            'status_label' => $orderDto['status_label'],
             'balance_after' => $bal,
             'newBalance' => $bal,
             'deduplicated' => true,
-            'order' => [
-                'id' => $existingOrder['id'],
-                'reference' => $safeRef,
-                'provider_ref' => $safeRef,
-                'service' => $existingOrder['service_type'],
-                'service_type' => $existingOrder['service_type'],
-                'network' => $existingOrder['network'] ?? null,
-                'recipient' => $existingOrder['phone'],
-                'phone' => $existingOrder['phone'],
-                'plan' => $existingOrder['plan'],
-                'amount' => (float)$existingOrder['amount'],
-                'status' => $existingOrder['status'],
-                'created_at' => $existingOrder['created_at'],
-            ],
+            'order' => $orderDto,
         ], $message);
+    }
+
+    private function extractTelecomCostAndSanitize(
+        string $providerId,
+        array $dispatch,
+        float $configuredWholesaleCost,
+        float $sellingPrice,
+        ?string $existingProvRespJson = null,
+        string $eventType = 'initial_submit'
+    ): array {
+        $costInfo = ProviderCostExtractor::extract($providerId, $dispatch, $configuredWholesaleCost, $sellingPrice);
+        $effectiveCost = (!empty($costInfo['actual_cost_available']) && (float)($costInfo['external_provider_cost'] ?? 0) > 0)
+            ? round((float)$costInfo['external_provider_cost'], 2)
+            : round(max(0.0, $configuredWholesaleCost), 2);
+        $effectiveProfit = round($sellingPrice - $effectiveCost, 2);
+
+        $rawStatus = trim((string)(
+            $dispatch['provider_status']
+            ?? $dispatch['raw']['content']['transactions']['status']
+            ?? $dispatch['raw']['status']
+            ?? $dispatch['raw']['Status']
+            ?? $dispatch['status']
+            ?? ''
+        ));
+        if (strlen($rawStatus) > 64) {
+            $rawStatus = substr($rawStatus, 0, 64);
+        }
+
+        $provRespJson = ProviderResponseSanitizer::appendEventHistory(
+            $existingProvRespJson,
+            $eventType,
+            $dispatch['raw'] ?? $dispatch,
+            $rawStatus !== '' ? $rawStatus : null
+        );
+        $sanitizedDispatch = ProviderResponseSanitizer::sanitizePayload($dispatch);
+        if (!is_array($sanitizedDispatch)) {
+            $sanitizedDispatch = [];
+        }
+
+        return [
+            'cost_price' => $effectiveCost,
+            'profit' => $effectiveProfit,
+            'cost_breakdown' => $costInfo,
+            'provider_status' => $rawStatus !== '' ? $rawStatus : null,
+            'provider_response' => $provRespJson,
+            'sanitized_dispatch' => $sanitizedDispatch,
+        ];
+    }
+
+    private function updateTelecomOrderOutcome(
+        Database $db,
+        string $orderId,
+        string $status,
+        string $normalizedStatus,
+        float $profit,
+        array $meta,
+        ?string $providerRef = null,
+        ?float $costPrice = null,
+        ?string $providerStatus = null,
+        ?string $providerResponseJson = null,
+        ?array $costBreakdown = null
+    ): void {
+        $sanitizedMeta = $this->sanitizeTelecomMetadata($meta);
+        $baseSet = ['status = :st', 'profit = :profit', 'metadata = :meta', 'updated_at = NOW()'];
+        $baseParams = [
+            'st' => $status,
+            'profit' => round($profit, 2),
+            'meta' => json_encode($sanitizedMeta, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}',
+            'id' => $orderId,
+        ];
+        if ($providerRef !== null) {
+            $baseSet[] = 'provider_ref = :pref';
+            $baseParams['pref'] = $providerRef;
+        }
+        if ($costPrice !== null) {
+            $baseSet[] = 'cost_price = :cost';
+            $baseParams['cost'] = round($costPrice, 2);
+        }
+
+        $p7dSet = $baseSet;
+        $p7dParams = $baseParams;
+        $p7dSet[] = 'normalized_status = :nst';
+        $p7dParams['nst'] = $normalizedStatus;
+        if ($providerStatus !== null) {
+            $p7dSet[] = 'provider_status = :pst';
+            $p7dParams['pst'] = substr($providerStatus, 0, 64);
+        }
+        if ($providerResponseJson !== null) {
+            $p7dSet[] = 'provider_response = :pres';
+            $p7dParams['pres'] = $providerResponseJson;
+        }
+        if ($costBreakdown !== null) {
+            $p7dSet[] = 'cost_breakdown = :cb';
+            $p7dParams['cb'] = json_encode($costBreakdown, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}';
+        }
+
+        try {
+            $db->execute('UPDATE telecom_orders SET ' . implode(', ', $p7dSet) . ' WHERE id = :id', $p7dParams);
+        } catch (Throwable) {
+            $db->execute('UPDATE telecom_orders SET ' . implode(', ', $baseSet) . ' WHERE id = :id', $baseParams);
+        }
     }
 
     private function acquireOrderLock(string $userId, string $serviceType, string $target): string
@@ -789,9 +916,90 @@ class TelecomController
         }
     }
 
+    /**
+     * Strip sensitive raw provider payloads, headers, secrets, and voucher PINs from telecom_orders.metadata
+     * while preserving accounting/reconciliation fields (internal_reference, cost_breakdown, refund_confirmed, etc.).
+     */
+    private function sanitizeTelecomMetadata(array $meta): array
+    {
+        $strippedKeys = [
+            'raw', 'raw_response', 'provider_payload', 'provider_raw',
+            'headers', 'http_headers', 'authorization',
+            'vouchers', 'cards', 'pins', 'pin_list',
+            'secret', 'secret_key', 'api_key', 'apikey', 'webhook_secret',
+            'password', 'pin', 'nin', 'bvn', 'vnin',
+        ];
+        foreach ($strippedKeys as $k) {
+            unset($meta[$k]);
+        }
+        $sanitized = ProviderResponseSanitizer::sanitizePayload($meta);
+        return is_array($sanitized) ? $sanitized : [];
+    }
+
+    /**
+     * Atomically claim a telecom webhook delivery key before state mutation to prevent replay processing.
+     */
+    private function claimTelecomWebhookDelivery(
+        string $providerId,
+        string $deliveryKey,
+        ?string $reference,
+        ?string $status,
+        string $rawBody
+    ): bool {
+        SchemaSync::syncSecurityAndReferralSchema($this->db);
+        $cleanKey = substr(trim($deliveryKey), 0, 191);
+        if ($cleanKey === '') {
+            $cleanKey = 'sha256_' . hash('sha256', $rawBody !== '' ? $rawBody : ($providerId . '|' . ($reference ?? '') . '|' . ($status ?? '')));
+        }
+        $payloadHash = hash('sha256', $rawBody !== '' ? $rawBody : ($cleanKey . '|' . ($status ?? '')));
+        try {
+            return (bool)$this->db->withTransaction(function (Database $db) use ($providerId, $cleanKey, $reference, $status, $payloadHash) {
+                $existing = $db->fetchOne(
+                    'SELECT id FROM webhook_deliveries WHERE provider_id = :pid AND delivery_key = :dkey LIMIT 1 FOR UPDATE',
+                    ['pid' => $providerId, 'dkey' => $cleanKey]
+                );
+                if ($existing) {
+                    return false;
+                }
+                $db->execute(
+                    'INSERT INTO webhook_deliveries
+                        (id, provider_id, delivery_key, reference, status_received, payload_hash, created_at)
+                     VALUES (:id, :pid, :dkey, :ref, :st, :ph, NOW())',
+                    [
+                        'id' => Security::generateUuid(),
+                        'pid' => substr($providerId, 0, 50),
+                        'dkey' => $cleanKey,
+                        'ref' => $reference !== null && $reference !== '' ? substr($reference, 0, 128) : null,
+                        'st' => $status !== null && $status !== '' ? substr($status, 0, 64) : null,
+                        'ph' => $payloadHash,
+                    ]
+                );
+                return true;
+            });
+        } catch (Throwable $e) {
+            Security::logPrivateError('TelecomWebhookClaim', $e, [
+                'provider_id' => $providerId,
+                'delivery_key' => $cleanKey,
+            ]);
+            return false;
+        }
+    }
+
     private function verifyWebhookSecretHeader(Request $request, string $raw, string $providerCode, string $envKey): array
     {
         $secret = trim((string)(getenv($envKey) ?: ($_ENV[$envKey] ?? '')));
+        if ($secret === '') {
+            try {
+                $sRow = $this->db->fetchOne(
+                    'SELECT setting_value FROM system_settings WHERE setting_key = :sk LIMIT 1',
+                    ['sk' => $providerCode . '_webhook_secret']
+                );
+                if ($sRow && !empty($sRow['setting_value'])) {
+                    $secret = trim((string)$sRow['setting_value']);
+                }
+            } catch (Throwable) {
+            }
+        }
         if ($secret === '') {
             try {
                 $row = $this->db->fetchOne('SELECT webhook_secret FROM providers WHERE id = :id OR code = :code LIMIT 1', [
@@ -1115,7 +1323,7 @@ class TelecomController
      */
     public function syncPlans(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         $recalc = filter_var($request->input('recalculate_unlocked', false), FILTER_VALIDATE_BOOLEAN);
         try {
@@ -1124,8 +1332,33 @@ class TelecomController
             } else {
                 $res = $this->adapter->syncLivePlans();
             }
+            AdminAuditService::record(
+                $this->db,
+                $admin,
+                'ADMIN_TELECOM_PLANS_SYNCED',
+                'telecom_plans',
+                $this->activeProviderId,
+                [
+                    'provider_id' => $this->activeProviderId,
+                    'recalculate_unlocked' => $recalc,
+                    'synced_count' => (int)($res['synced_count'] ?? 0),
+                    'preserved_overrides' => (int)($res['preserved_overrides'] ?? 0),
+                ],
+                'success',
+                $request
+            );
             Response::success($res, "Successfully synchronized {$res['synced_count']} plans from UlamaData (preserved {$res['preserved_overrides']} admin-configured prices)!");
         } catch (Throwable $e) {
+            AdminAuditService::record(
+                $this->db,
+                $admin,
+                'ADMIN_TELECOM_PLANS_SYNC_FAILED',
+                'telecom_plans',
+                $this->activeProviderId,
+                ['provider_id' => $this->activeProviderId, 'error' => $e->getMessage()],
+                'failed',
+                $request
+            );
             Response::error('Failed to sync plans from provider: ' . $e->getMessage(), 502);
         }
     }
@@ -1228,28 +1461,33 @@ class TelecomController
 
             $orderStatus = ($dispatchRes['status'] ?? 'successful') === 'pending' ? 'pending' : 'successful';
             $providerRef = (string)($dispatchRes['provider_reference'] ?? $reference);
+            $extracted = $this->extractTelecomCostAndSanitize($this->activeProviderId, $dispatchRes, $wholesaleCost, $price, null, 'initial_submit');
+            $effectiveWholesale = $extracted['cost_price'];
+            $effectiveProfit = $orderStatus === 'successful' ? $extracted['profit'] : 0.00;
+            $normStatus = StatusNormalizationService::normalizeStatus('telecom', $orderStatus);
 
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET status = :st, profit = :profit, provider_ref = :pref, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                $orderStatus,
+                $normStatus,
+                $effectiveProfit,
                 [
-                    'st' => $orderStatus,
-                    'profit' => $orderStatus === 'successful' ? $profit : 0.00,
-                    'pref' => $providerRef,
-                    'meta' => json_encode([
-                        'internal_reference' => $reference,
-                        'plan_id' => $plan['id'],
-                        'validity' => $plan['validity'],
-                        'api_response' => $dispatchRes['api_response'] ?? null,
-                        'raw' => $dispatchRes['raw'] ?? $dispatchRes,
-                    ]),
-                    'id' => $orderId,
-                ]
+                    'internal_reference' => $reference,
+                    'plan_id' => $plan['id'],
+                    'validity' => $plan['validity'],
+                    'api_response' => $extracted['sanitized_dispatch']['api_response'] ?? null,
+                    'cost_breakdown' => $extracted['cost_breakdown'],
+                ],
+                $providerRef,
+                $effectiveWholesale,
+                $extracted['provider_status'],
+                $extracted['provider_response'],
+                $extracted['cost_breakdown']
             );
 
             $customerSafeRef = 'HT-' . strtoupper(substr(str_replace('-', '', $orderId), 0, 10));
-            $order = [
+            $order = StatusNormalizationService::attachStatusFields([
                 'id' => $orderId,
                 'reference' => $customerSafeRef,
                 'provider_ref' => $customerSafeRef,
@@ -1262,7 +1500,7 @@ class TelecomController
                 'amount' => $price,
                 'status' => $orderStatus,
                 'created_at' => date('Y-m-d H:i:s'),
-            ];
+            ], 'telecom', ['status' => $orderStatus, 'normalized_status' => $normStatus], false);
 
             $this->logFootprint($user, 'data', $orderStatus === 'pending' ? 'DATA_ORDER_PENDING' : 'DATA_PURCHASED', $reference, $price, $orderStatus, $this->activeProviderId, null, [
                 'network' => $plan['network'],
@@ -1271,7 +1509,7 @@ class TelecomController
             ]);
 
             if ($orderStatus === 'successful') {
-                $this->triggerReferralReward((string)$user['id'], 'data', 'data', 'TEL_' . $orderId, $price, $wholesaleCost);
+                $this->triggerReferralReward((string)$user['id'], 'data', 'data', 'TEL_' . $orderId, $price, $effectiveWholesale);
             }
 
             $msg = $orderStatus === 'pending'
@@ -1286,6 +1524,8 @@ class TelecomController
                 'phone' => $phone,
                 'amount' => $price,
                 'status' => $orderStatus,
+                'normalized_status' => $normStatus,
+                'status_label' => StatusNormalizationService::getLabel($normStatus),
                 'balance_after' => $debitResult['balance_after'],
                 'newBalance' => $debitResult['balance_after'],
                 'order' => $order,
@@ -1310,15 +1550,22 @@ class TelecomController
                 $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
-
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
+            $failNorm = !empty($refundCheck['confirmed']) ? StatusNormalizationService::STATUS_REFUNDED : StatusNormalizationService::STATUS_FAILED;
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                'failed',
+                $failNorm,
+                0.00,
                 [
-                    'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
-                    'id' => $orderId,
-                ]
+                    'internal_reference' => $reference,
+                    'error' => $safeMetaErr,
+                    'refund_confirmed' => !empty($refundCheck['confirmed']),
+                    'refund_reference' => $refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? null),
+                ],
+                null,
+                null,
+                'failed'
             );
 
             $this->logFootprint($user, 'data', 'DATA_PURCHASE_FAILED', $reference, $price, 'failed', $this->activeProviderId, $safeMetaErr, [
@@ -1406,27 +1653,31 @@ class TelecomController
         try {
             $dispatchRes = $this->adapter->topupAirtime($network, $phone, $amount);
             $orderStatus = ($dispatchRes['status'] ?? 'successful') === 'pending' ? 'pending' : 'successful';
-            if (isset($dispatchRes['cost_price']) && is_numeric($dispatchRes['cost_price']) && (float)$dispatchRes['cost_price'] > 0) {
-                $wholesaleCost = round((float)$dispatchRes['cost_price'], 2);
-            }
-            $profit = round($discountedPrice - $wholesaleCost, 2);
-            $metaMerged = array_merge($dispatchRes, ['internal_reference' => $reference]);
+            $extracted = $this->extractTelecomCostAndSanitize($this->activeProviderId, $dispatchRes, $wholesaleCost, $discountedPrice, null, 'initial_submit');
+            $wholesaleCost = $extracted['cost_price'];
+            $profit = $orderStatus === 'successful' ? $extracted['profit'] : 0.00;
+            $normStatus = StatusNormalizationService::normalizeStatus('telecom', $orderStatus);
+            $metaMerged = array_merge($extracted['sanitized_dispatch'], [
+                'internal_reference' => $reference,
+                'cost_breakdown' => $extracted['cost_breakdown'],
+            ]);
+            unset($metaMerged['raw'], $metaMerged['raw_response'], $metaMerged['provider_status']);
 
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET status = :st, cost_price = :cost, profit = :profit, provider_ref = :pref, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
-                [
-                    'st' => $orderStatus,
-                    'cost' => $wholesaleCost,
-                    'profit' => $orderStatus === 'successful' ? $profit : 0.00,
-                    'pref' => $dispatchRes['provider_reference'] ?? $reference,
-                    'meta' => json_encode($metaMerged),
-                    'id' => $orderId,
-                ]
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                $orderStatus,
+                $normStatus,
+                $profit,
+                $metaMerged,
+                (string)($dispatchRes['provider_reference'] ?? $reference),
+                $wholesaleCost,
+                $extracted['provider_status'],
+                $extracted['provider_response'],
+                $extracted['cost_breakdown']
             );
 
-            $order = [
+            $order = StatusNormalizationService::attachStatusFields([
                 'id' => $orderId,
                 'reference' => $reference,
                 'service' => 'airtime',
@@ -1438,7 +1689,7 @@ class TelecomController
                 'amount' => $discountedPrice,
                 'status' => $orderStatus,
                 'created_at' => date('Y-m-d H:i:s'),
-            ];
+            ], 'telecom', ['status' => $orderStatus, 'normalized_status' => $normStatus], false);
 
             $this->logFootprint($user, 'airtime', $orderStatus === 'pending' ? 'AIRTIME_ORDER_PENDING' : 'AIRTIME_TOPUP', $reference, $discountedPrice, $orderStatus, $this->activeProviderId, null, [
                 'network' => $network,
@@ -1457,6 +1708,8 @@ class TelecomController
                 'reference' => $reference,
                 'amount_charged' => $discountedPrice,
                 'status' => $orderStatus,
+                'normalized_status' => $normStatus,
+                'status_label' => StatusNormalizationService::getLabel($normStatus),
                 'balance_after' => $debitResult['balance_after'],
                 'newBalance' => $debitResult['balance_after'],
                 'discountSaved' => $discountSaved,
@@ -1483,15 +1736,22 @@ class TelecomController
                 $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
-
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
+            $failNorm = !empty($refundCheck['confirmed']) ? StatusNormalizationService::STATUS_REFUNDED : StatusNormalizationService::STATUS_FAILED;
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                'failed',
+                $failNorm,
+                0.00,
                 [
-                    'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
-                    'id' => $orderId,
-                ]
+                    'internal_reference' => $reference,
+                    'error' => $safeMetaErr,
+                    'refund_confirmed' => !empty($refundCheck['confirmed']),
+                    'refund_reference' => $refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? null),
+                ],
+                null,
+                null,
+                'failed'
             );
 
             $this->logFootprint($user, 'airtime', 'AIRTIME_TOPUP_FAILED', $reference, $discountedPrice, 'failed', $this->activeProviderId, $safeMetaErr, [
@@ -1823,24 +2083,28 @@ class TelecomController
 
             if ($dispatchStatus === 'pending' || $incomplete) {
                 $integrityErr = (string)($dispatch['integrity_error'] ?? 'Provider order is pending voucher delivery.');
-                $this->db->execute(
-                    'UPDATE telecom_orders
-                     SET provider_ref = :pref, status = "pending", profit = 0.00, metadata = :meta, updated_at = NOW()
-                     WHERE id = :id',
+                $extracted = $this->extractTelecomCostAndSanitize($this->activeProviderId, $dispatch, $totalCost, $totalPrice, null, 'initial_submit');
+                $this->updateTelecomOrderOutcome(
+                    $this->db,
+                    $orderId,
+                    'pending',
+                    StatusNormalizationService::STATUS_PENDING,
+                    0.00,
                     [
-                        'pref' => $providerRef,
-                        'meta' => json_encode([
-                            'internal_reference' => $reference,
-                            'denomination_id' => $denom['id'],
-                            'face_value' => $faceValue,
-                            'quantity' => $quantity,
-                            'card_name' => $cardName,
-                            'incomplete_vouchers' => $incomplete,
-                            'integrity_error' => $integrityErr,
-                            'raw' => $dispatch['raw'] ?? $dispatch,
-                        ]),
-                        'id' => $orderId,
-                    ]
+                        'internal_reference' => $reference,
+                        'denomination_id' => $denom['id'],
+                        'face_value' => $faceValue,
+                        'quantity' => $quantity,
+                        'card_name' => $cardName,
+                        'incomplete_vouchers' => $incomplete,
+                        'integrity_error' => $integrityErr,
+                        'cost_breakdown' => $extracted['cost_breakdown'],
+                    ],
+                    $providerRef,
+                    $extracted['cost_price'],
+                    $extracted['provider_status'],
+                    $extracted['provider_response'],
+                    $extracted['cost_breakdown']
                 );
 
                 $this->logFootprint($user, 'airtime_pin', 'AIRTIME_PIN_PENDING', $reference, $totalPrice, 'pending', $this->activeProviderId, $incomplete ? $integrityErr : null, [
@@ -1849,7 +2113,7 @@ class TelecomController
                     'denomination' => $faceValue,
                 ]);
 
-                $order = [
+                $order = StatusNormalizationService::attachStatusFields([
                     'id' => $orderId,
                     'reference' => $customerSafeRef,
                     'provider_ref' => $customerSafeRef,
@@ -1863,13 +2127,15 @@ class TelecomController
                     'status' => 'pending',
                     'voucher_count' => 0,
                     'created_at' => date('Y-m-d H:i:s'),
-                ];
+                ], 'telecom', ['status' => 'pending', 'normalized_status' => StatusNormalizationService::STATUS_PENDING], false);
 
                 $this->releaseOrderLock($lockKey);
                 Response::success([
                     'order_id' => $orderId,
                     'reference' => $customerSafeRef,
                     'status' => 'pending',
+                    'normalized_status' => StatusNormalizationService::STATUS_PENDING,
+                    'status_label' => StatusNormalizationService::getLabel(StatusNormalizationService::STATUS_PENDING),
                     'incomplete_vouchers' => $incomplete,
                     'vouchers' => [],
                     'pins' => [],
@@ -1897,25 +2163,30 @@ class TelecomController
                 $providerRef
             );
 
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET provider_ref = :pref, status = "successful", profit = :profit, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
+            $extracted = $this->extractTelecomCostAndSanitize($this->activeProviderId, $dispatch, $totalCost, $totalPrice, null, 'initial_submit');
+            $effectiveTotalCost = $extracted['cost_price'];
+            $effectiveProfit = $extracted['profit'];
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                'successful',
+                StatusNormalizationService::STATUS_COMPLETED,
+                $effectiveProfit,
                 [
-                    'pref' => $providerRef,
-                    'profit' => $profit,
-                    'meta' => json_encode([
-                        'internal_reference' => $reference,
-                        'denomination_id' => $denom['id'],
-                        'face_value' => $faceValue,
-                        'quantity' => $quantity,
-                        'card_name' => $cardName,
-                        'load_pin' => $dispatch['load_pin'] ?? '',
-                        'check_balance' => $dispatch['check_balance'] ?? '',
-                        'raw' => $dispatch['raw'] ?? $dispatch,
-                    ]),
-                    'id' => $orderId,
-                ]
+                    'internal_reference' => $reference,
+                    'denomination_id' => $denom['id'],
+                    'face_value' => $faceValue,
+                    'quantity' => $quantity,
+                    'card_name' => $cardName,
+                    'load_pin' => $dispatch['load_pin'] ?? '',
+                    'check_balance' => $dispatch['check_balance'] ?? '',
+                    'cost_breakdown' => $extracted['cost_breakdown'],
+                ],
+                $providerRef,
+                $effectiveTotalCost,
+                $extracted['provider_status'],
+                $extracted['provider_response'],
+                $extracted['cost_breakdown']
             );
 
             // Decrement cached stock cleanly
@@ -1927,7 +2198,7 @@ class TelecomController
             } catch (Throwable) {
             }
 
-            $order = [
+            $order = StatusNormalizationService::attachStatusFields([
                 'id' => $orderId,
                 'reference' => $customerSafeRef,
                 'provider_ref' => $customerSafeRef,
@@ -1941,7 +2212,7 @@ class TelecomController
                 'status' => 'successful',
                 'voucher_count' => count($savedVouchers),
                 'created_at' => date('Y-m-d H:i:s'),
-            ];
+            ], 'telecom', ['status' => 'successful', 'normalized_status' => StatusNormalizationService::STATUS_COMPLETED], false);
 
             $this->logFootprint($user, 'airtime_pin', 'AIRTIME_PIN_VENDED', $reference, $totalPrice, 'successful', $this->activeProviderId, null, [
                 'network' => $network,
@@ -1949,13 +2220,15 @@ class TelecomController
                 'denomination' => $faceValue,
             ]);
 
-            $this->triggerReferralReward((string)$user['id'], 'airtime_pin', 'airtime_pin', 'TEL_' . $orderId, $totalPrice, $totalCost);
+            $this->triggerReferralReward((string)$user['id'], 'airtime_pin', 'airtime_pin', 'TEL_' . $orderId, $totalPrice, $effectiveTotalCost);
 
             $this->releaseOrderLock($lockKey);
             Response::success([
                 'order_id' => $orderId,
                 'reference' => $customerSafeRef,
                 'status' => 'successful',
+                'normalized_status' => StatusNormalizationService::STATUS_COMPLETED,
+                'status_label' => StatusNormalizationService::getLabel(StatusNormalizationService::STATUS_COMPLETED),
                 'vouchers' => $savedVouchers,
                 'pins' => $savedVouchers,
                 'quantity' => count($savedVouchers),
@@ -1985,12 +2258,22 @@ class TelecomController
                 $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
-            $this->db->execute(
-                'UPDATE telecom_orders SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW() WHERE id = :id',
+            $failNorm = !empty($refundCheck['confirmed']) ? StatusNormalizationService::STATUS_REFUNDED : StatusNormalizationService::STATUS_FAILED;
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                'failed',
+                $failNorm,
+                0.00,
                 [
-                    'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
-                    'id' => $orderId,
-                ]
+                    'internal_reference' => $reference,
+                    'error' => $safeMetaErr,
+                    'refund_confirmed' => !empty($refundCheck['confirmed']),
+                    'refund_reference' => $refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? null),
+                ],
+                null,
+                null,
+                'failed'
             );
             $this->logFootprint($user, 'airtime_pin', 'AIRTIME_PIN_FAILED', $reference, $totalPrice, 'failed', $this->activeProviderId, $safeMetaErr);
             $this->releaseOrderLock($lockKey);
@@ -2131,54 +2414,61 @@ class TelecomController
 
             if ($dispatchStatus === 'pending' || $incomplete) {
                 $integrityErr = (string)($dispatch['integrity_error'] ?? 'Provider Data PIN order is pending delivery.');
-                $this->db->execute(
-                    'UPDATE telecom_orders
-                     SET provider_ref = :pref, status = "pending", profit = 0.00, metadata = :meta, updated_at = NOW()
-                     WHERE id = :id',
+                $extracted = $this->extractTelecomCostAndSanitize($this->activeProviderId, $dispatch, $totalCost, $totalPrice, null, 'initial_submit');
+                $this->updateTelecomOrderOutcome(
+                    $this->db,
+                    $orderId,
+                    'pending',
+                    StatusNormalizationService::STATUS_PENDING,
+                    0.00,
                     [
-                        'pref' => $providerRef,
-                        'meta' => json_encode([
-                            'internal_reference' => $reference,
-                            'data_pin_id' => $plan['id'],
-                            'size' => $plan['size'],
-                            'quantity' => $quantity,
-                            'card_name' => $cardName,
-                            'incomplete_vouchers' => $incomplete,
-                            'integrity_error' => $integrityErr,
-                            'raw' => $dispatch['raw'] ?? $dispatch,
-                        ]),
-                        'id' => $orderId,
-                    ]
+                        'internal_reference' => $reference,
+                        'data_pin_id' => $plan['id'],
+                        'size' => $plan['size'],
+                        'quantity' => $quantity,
+                        'card_name' => $cardName,
+                        'incomplete_vouchers' => $incomplete,
+                        'integrity_error' => $integrityErr,
+                        'cost_breakdown' => $extracted['cost_breakdown'],
+                    ],
+                    $providerRef,
+                    $extracted['cost_price'],
+                    $extracted['provider_status'],
+                    $extracted['provider_response'],
+                    $extracted['cost_breakdown']
                 );
 
                 $this->logFootprint($user, 'data_pin', 'DATA_PIN_PENDING', $reference, $totalPrice, 'pending', $this->activeProviderId, $incomplete ? $integrityErr : null);
 
                 $this->releaseOrderLock($lockKey);
+                $pendingOrder = StatusNormalizationService::attachStatusFields([
+                    'id' => $orderId,
+                    'reference' => $customerSafeRef,
+                    'provider_ref' => $customerSafeRef,
+                    'service' => 'data_pin',
+                    'service_type' => 'data_pin',
+                    'network' => $network,
+                    'recipient' => $cardName,
+                    'phone' => $cardName,
+                    'plan' => $planLabel,
+                    'amount' => $totalPrice,
+                    'status' => 'pending',
+                    'voucher_count' => 0,
+                    'created_at' => date('Y-m-d H:i:s'),
+                ], 'telecom', ['status' => 'pending', 'normalized_status' => StatusNormalizationService::STATUS_PENDING], false);
                 Response::success([
                     'order_id' => $orderId,
                     'reference' => $customerSafeRef,
                     'status' => 'pending',
+                    'normalized_status' => StatusNormalizationService::STATUS_PENDING,
+                    'status_label' => StatusNormalizationService::getLabel(StatusNormalizationService::STATUS_PENDING),
                     'incomplete_vouchers' => $incomplete,
                     'vouchers' => [],
                     'pins' => [],
                     'quantity' => $quantity,
                     'balance_after' => $debitResult['balance_after'],
                     'newBalance' => $debitResult['balance_after'],
-                    'order' => [
-                        'id' => $orderId,
-                        'reference' => $customerSafeRef,
-                        'provider_ref' => $customerSafeRef,
-                        'service' => 'data_pin',
-                        'service_type' => 'data_pin',
-                        'network' => $network,
-                        'recipient' => $cardName,
-                        'phone' => $cardName,
-                        'plan' => $planLabel,
-                        'amount' => $totalPrice,
-                        'status' => 'pending',
-                        'voucher_count' => 0,
-                        'created_at' => date('Y-m-d H:i:s'),
-                    ],
+                    'order' => $pendingOrder,
                 ], $incomplete
                     ? 'Provider returned incomplete Data PIN vouchers. Order marked Pending for verification.'
                     : 'Data PIN order is processing. Check Orders & Receipts to verify completion.');
@@ -2196,23 +2486,28 @@ class TelecomController
                 $providerRef
             );
 
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET provider_ref = :pref, status = "successful", profit = :profit, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
+            $extracted = $this->extractTelecomCostAndSanitize($this->activeProviderId, $dispatch, $totalCost, $totalPrice, null, 'initial_submit');
+            $effectiveTotalCost = $extracted['cost_price'];
+            $effectiveProfit = $extracted['profit'];
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                'successful',
+                StatusNormalizationService::STATUS_COMPLETED,
+                $effectiveProfit,
                 [
-                    'pref' => $providerRef,
-                    'profit' => $profit,
-                    'meta' => json_encode([
-                        'internal_reference' => $reference,
-                        'data_pin_id' => $plan['id'],
-                        'size' => $plan['size'],
-                        'quantity' => $quantity,
-                        'card_name' => $cardName,
-                        'raw' => $dispatch['raw'] ?? $dispatch,
-                    ]),
-                    'id' => $orderId,
-                ]
+                    'internal_reference' => $reference,
+                    'data_pin_id' => $plan['id'],
+                    'size' => $plan['size'],
+                    'quantity' => $quantity,
+                    'card_name' => $cardName,
+                    'cost_breakdown' => $extracted['cost_breakdown'],
+                ],
+                $providerRef,
+                $effectiveTotalCost,
+                $extracted['provider_status'],
+                $extracted['provider_response'],
+                $extracted['cost_breakdown']
             );
 
             try {
@@ -2223,7 +2518,7 @@ class TelecomController
             } catch (Throwable) {
             }
 
-            $order = [
+            $order = StatusNormalizationService::attachStatusFields([
                 'id' => $orderId,
                 'reference' => $customerSafeRef,
                 'provider_ref' => $customerSafeRef,
@@ -2237,16 +2532,18 @@ class TelecomController
                 'status' => 'successful',
                 'voucher_count' => count($savedVouchers),
                 'created_at' => date('Y-m-d H:i:s'),
-            ];
+            ], 'telecom', ['status' => 'successful', 'normalized_status' => StatusNormalizationService::STATUS_COMPLETED], false);
 
             $this->logFootprint($user, 'data_pin', 'DATA_PIN_VENDED', $reference, $totalPrice, 'successful', $this->activeProviderId);
-            $this->triggerReferralReward((string)$user['id'], 'data_pin', 'data_pin', 'TEL_' . $orderId, $totalPrice, $totalCost);
+            $this->triggerReferralReward((string)$user['id'], 'data_pin', 'data_pin', 'TEL_' . $orderId, $totalPrice, $effectiveTotalCost);
 
             $this->releaseOrderLock($lockKey);
             Response::success([
                 'order_id' => $orderId,
                 'reference' => $customerSafeRef,
                 'status' => 'successful',
+                'normalized_status' => StatusNormalizationService::STATUS_COMPLETED,
+                'status_label' => StatusNormalizationService::getLabel(StatusNormalizationService::STATUS_COMPLETED),
                 'vouchers' => $savedVouchers,
                 'pins' => $savedVouchers,
                 'quantity' => count($savedVouchers),
@@ -2276,12 +2573,22 @@ class TelecomController
                 $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
-            $this->db->execute(
-                'UPDATE telecom_orders SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW() WHERE id = :id',
+            $failNorm = !empty($refundCheck['confirmed']) ? StatusNormalizationService::STATUS_REFUNDED : StatusNormalizationService::STATUS_FAILED;
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                'failed',
+                $failNorm,
+                0.00,
                 [
-                    'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
-                    'id' => $orderId,
-                ]
+                    'internal_reference' => $reference,
+                    'error' => $safeMetaErr,
+                    'refund_confirmed' => !empty($refundCheck['confirmed']),
+                    'refund_reference' => $refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? null),
+                ],
+                null,
+                null,
+                'failed'
             );
             $this->logFootprint($user, 'data_pin', 'DATA_PIN_FAILED', $reference, $totalPrice, 'failed', $this->activeProviderId, $safeMetaErr);
             $this->releaseOrderLock($lockKey);
@@ -2388,11 +2695,19 @@ class TelecomController
             }
             $orderId = Security::generateUuid();
 
+            $sanitizedSwapDispatch = ProviderResponseSanitizer::sanitizePayload($dispatch);
+            $swapMeta = $this->sanitizeTelecomMetadata(array_merge(is_array($sanitizedSwapDispatch) ? $sanitizedSwapDispatch : [], [
+                'conversion_rate_percent' => $conversionRate,
+                'customer_payout' => $customerPayout,
+                'wholesale_value' => $wholesaleValue,
+                'expected_profit' => $expectedProfit,
+            ]));
+
             $this->db->execute(
                 'INSERT INTO telecom_orders
                  (id, user_id, service_type, network, phone, plan, amount, cost_price, profit, provider_id, provider_ref, idempotency_key, status, metadata, created_at)
                  VALUES
-                 (:id, :uid, "airtime_swap", :net, :phone, :plan, :amt, :cost, :profit, :prov, :pref, :ikey, "pending", :meta, NOW())',
+                 (:id, :uid, "airtime_swap", :net, :phone, :plan, :amt, :cost, 0.00, :prov, :pref, :ikey, "pending", :meta, NOW())',
                 [
                     'id' => $orderId,
                     'uid' => $user['id'],
@@ -2401,19 +2716,14 @@ class TelecomController
                     'plan' => "₦{$amount} Airtime Swap ({$conversionRate}%)",
                     'amt' => $amount,
                     'cost' => $customerPayout,
-                    'profit' => $expectedProfit,
                     'prov' => $this->activeProviderId,
                     'pref' => $dispatch['provider_reference'] ?? ('SWP_' . strtoupper(bin2hex(random_bytes(5)))),
                     'ikey' => $idempNorm !== '' ? $idempNorm : null,
-                    'meta' => json_encode(array_merge($dispatch, [
-                        'conversion_rate_percent' => $conversionRate,
-                        'customer_payout' => $customerPayout,
-                        'wholesale_value' => $wholesaleValue,
-                    ])),
+                    'meta' => json_encode($swapMeta),
                 ]
             );
 
-            $order = [
+            $order = StatusNormalizationService::attachStatusFields([
                 'id' => $orderId,
                 'reference' => $dispatch['provider_reference'] ?? $orderId,
                 'service' => 'airtime_swap',
@@ -2426,15 +2736,18 @@ class TelecomController
                 'payout_amount' => $customerPayout,
                 'status' => 'pending',
                 'created_at' => date('Y-m-d H:i:s'),
-            ];
+            ], 'telecom', ['status' => 'pending', 'normalized_status' => StatusNormalizationService::STATUS_PENDING], false);
 
             $this->releaseOrderLock($lockKey);
             Response::success([
                 'order_id' => $orderId,
+                'status' => 'pending',
+                'normalized_status' => StatusNormalizationService::STATUS_PENDING,
+                'status_label' => StatusNormalizationService::getLabel(StatusNormalizationService::STATUS_PENDING),
                 'order' => $order,
                 'transfer_number' => $dispatch['transfer_number'] ?? ($swapConfig['merchant_phone'] ?? ''),
                 'instructions' => $dispatch['instructions'] ?? ($swapConfig['ussd_code'] ?? ''),
-                'swapDetails' => $dispatch,
+                'swapDetails' => $sanitizedSwapDispatch,
             ], 'Airtime swap initiated! Please transfer airtime to complete.');
         } catch (Throwable $e) {
             $isDupRace = $idempNorm !== '' && (
@@ -2577,27 +2890,31 @@ class TelecomController
         try {
             $dispatch = $this->adapter->renewCable((string)($pkg['provider'] ?: $provider), $smartcard, (string)($pkg['code'] ?: $packageCode));
             $orderStatus = ($dispatch['status'] ?? 'successful') === 'pending' ? 'pending' : 'successful';
-            if (isset($dispatch['cost_price']) && is_numeric($dispatch['cost_price']) && (float)$dispatch['cost_price'] > 0) {
-                $wholesaleCost = round((float)$dispatch['cost_price'], 2);
-                $profit = round($amount - $wholesaleCost, 2);
-            }
-            $metaMerged = array_merge($dispatch, ['internal_reference' => $reference]);
+            $extracted = $this->extractTelecomCostAndSanitize($this->activeProviderId, $dispatch, $wholesaleCost, $amount, null, 'initial_submit');
+            $wholesaleCost = $extracted['cost_price'];
+            $profit = $orderStatus === 'successful' ? $extracted['profit'] : 0.00;
+            $normStatus = StatusNormalizationService::normalizeStatus('telecom', $orderStatus);
+            $metaMerged = array_merge($extracted['sanitized_dispatch'], [
+                'internal_reference' => $reference,
+                'cost_breakdown' => $extracted['cost_breakdown'],
+            ]);
+            unset($metaMerged['raw'], $metaMerged['raw_response'], $metaMerged['provider_status']);
 
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET status = :st, cost_price = :cost, profit = :profit, provider_ref = :pref, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
-                [
-                    'st' => $orderStatus,
-                    'cost' => $wholesaleCost,
-                    'profit' => $orderStatus === 'successful' ? $profit : 0.00,
-                    'pref' => $dispatch['provider_reference'] ?? $reference,
-                    'meta' => json_encode($metaMerged),
-                    'id' => $orderId,
-                ]
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                $orderStatus,
+                $normStatus,
+                $profit,
+                $metaMerged,
+                (string)($dispatch['provider_reference'] ?? $reference),
+                $wholesaleCost,
+                $extracted['provider_status'],
+                $extracted['provider_response'],
+                $extracted['cost_breakdown']
             );
 
-            $order = [
+            $order = StatusNormalizationService::attachStatusFields([
                 'id' => $orderId,
                 'reference' => $reference,
                 'service' => 'cable',
@@ -2608,7 +2925,7 @@ class TelecomController
                 'amount' => $amount,
                 'status' => $orderStatus,
                 'created_at' => date('Y-m-d H:i:s'),
-            ];
+            ], 'telecom', ['status' => $orderStatus, 'normalized_status' => $normStatus], false);
 
             $this->logFootprint($user, 'cable', $orderStatus === 'pending' ? 'CABLE_PENDING' : 'CABLE_RENEWED', $reference, $amount, $orderStatus, $this->activeProviderId);
             if ($orderStatus === 'successful') {
@@ -2620,6 +2937,8 @@ class TelecomController
                 'order_id' => $orderId,
                 'reference' => $reference,
                 'status' => $orderStatus,
+                'normalized_status' => $normStatus,
+                'status_label' => StatusNormalizationService::getLabel($normStatus),
                 'balance_after' => $debitResult['balance_after'],
                 'newBalance' => $debitResult['balance_after'],
                 'order' => $order,
@@ -2644,14 +2963,22 @@ class TelecomController
                 $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
+            $failNorm = !empty($refundCheck['confirmed']) ? StatusNormalizationService::STATUS_REFUNDED : StatusNormalizationService::STATUS_FAILED;
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                'failed',
+                $failNorm,
+                0.00,
                 [
-                    'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
-                    'id' => $orderId,
-                ]
+                    'internal_reference' => $reference,
+                    'error' => $safeMetaErr,
+                    'refund_confirmed' => !empty($refundCheck['confirmed']),
+                    'refund_reference' => $refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? null),
+                ],
+                null,
+                null,
+                'failed'
             );
             $this->logFootprint($user, 'cable', 'CABLE_FAILED', $reference, $amount, 'failed', $this->activeProviderId, $safeMetaErr);
             $this->releaseOrderLock($lockKey);
@@ -2764,30 +3091,34 @@ class TelecomController
         try {
             $dispatch = $this->adapter->vendElectricity($discoCode, $meterNumber, $amount, $meterType);
             $orderStatus = ($dispatch['status'] ?? 'successful') === 'pending' ? 'pending' : 'successful';
-            if (isset($dispatch['cost_price']) && is_numeric($dispatch['cost_price']) && (float)$dispatch['cost_price'] > 0) {
-                $wholesaleCost = round((float)$dispatch['cost_price'], 2);
-            }
-            $profit = round($amount - $wholesaleCost, 2);
-            $metaMerged = array_merge($dispatch, ['internal_reference' => $reference]);
+            $extracted = $this->extractTelecomCostAndSanitize($this->activeProviderId, $dispatch, $wholesaleCost, $amount, null, 'initial_submit');
+            $wholesaleCost = $extracted['cost_price'];
+            $profit = $orderStatus === 'successful' ? $extracted['profit'] : 0.00;
+            $normStatus = StatusNormalizationService::normalizeStatus('telecom', $orderStatus);
+            $metaMerged = array_merge($extracted['sanitized_dispatch'], [
+                'internal_reference' => $reference,
+                'cost_breakdown' => $extracted['cost_breakdown'],
+            ]);
+            unset($metaMerged['raw'], $metaMerged['raw_response'], $metaMerged['provider_status']);
 
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET status = :st, cost_price = :cost, profit = :profit, provider_ref = :pref, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
-                [
-                    'st' => $orderStatus,
-                    'cost' => $wholesaleCost,
-                    'profit' => $orderStatus === 'successful' ? $profit : 0.00,
-                    'pref' => $dispatch['provider_reference'] ?? $reference,
-                    'meta' => json_encode($metaMerged),
-                    'id' => $orderId,
-                ]
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                $orderStatus,
+                $normStatus,
+                $profit,
+                $metaMerged,
+                (string)($dispatch['provider_reference'] ?? $reference),
+                $wholesaleCost,
+                $extracted['provider_status'],
+                $extracted['provider_response'],
+                $extracted['cost_breakdown']
             );
 
             $token = $dispatch['token'] ?? '';
             $units = $dispatch['units'] ?? 'Standard Units';
 
-            $order = [
+            $order = StatusNormalizationService::attachStatusFields([
                 'id' => $orderId,
                 'reference' => $reference,
                 'service' => 'electricity',
@@ -2800,7 +3131,7 @@ class TelecomController
                 'created_at' => date('Y-m-d H:i:s'),
                 'token' => $token,
                 'units' => $units,
-            ];
+            ], 'telecom', ['status' => $orderStatus, 'normalized_status' => $normStatus], false);
 
             $this->logFootprint($user, 'electricity', $orderStatus === 'pending' ? 'ELECTRICITY_PENDING' : 'ELECTRICITY_VENDED', $reference, $amount, $orderStatus, $this->activeProviderId);
             if ($orderStatus === 'successful') {
@@ -2814,6 +3145,8 @@ class TelecomController
                 'token' => $token,
                 'units' => $units,
                 'status' => $orderStatus,
+                'normalized_status' => $normStatus,
+                'status_label' => StatusNormalizationService::getLabel($normStatus),
                 'balance_after' => $debitResult['balance_after'],
                 'newBalance' => $debitResult['balance_after'],
                 'order' => $order,
@@ -2838,14 +3171,22 @@ class TelecomController
                 $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
+            $failNorm = !empty($refundCheck['confirmed']) ? StatusNormalizationService::STATUS_REFUNDED : StatusNormalizationService::STATUS_FAILED;
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                'failed',
+                $failNorm,
+                0.00,
                 [
-                    'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
-                    'id' => $orderId,
-                ]
+                    'internal_reference' => $reference,
+                    'error' => $safeMetaErr,
+                    'refund_confirmed' => !empty($refundCheck['confirmed']),
+                    'refund_reference' => $refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? null),
+                ],
+                null,
+                null,
+                'failed'
             );
             $this->logFootprint($user, 'electricity', 'ELECTRICITY_FAILED', $reference, $amount, 'failed', $this->activeProviderId, $safeMetaErr);
             $this->releaseOrderLock($lockKey);
@@ -2925,22 +3266,31 @@ class TelecomController
                 $dispatch = $this->adapter->vendExamPin($exam['exam_name'], $quantity);
             }
             $orderStatus = ($dispatch['status'] ?? 'successful') === 'pending' ? 'pending' : 'successful';
-            $metaMerged = array_merge($dispatch, ['internal_reference' => $reference]);
+            $extracted = $this->extractTelecomCostAndSanitize($this->activeProviderId, $dispatch, $wholesaleCost, $totalPrice, null, 'initial_submit');
+            $wholesaleCost = $extracted['cost_price'];
+            $profit = $orderStatus === 'successful' ? $extracted['profit'] : 0.00;
+            $normStatus = StatusNormalizationService::normalizeStatus('telecom', $orderStatus);
+            $metaMerged = array_merge($extracted['sanitized_dispatch'], [
+                'internal_reference' => $reference,
+                'cost_breakdown' => $extracted['cost_breakdown'],
+            ]);
+            unset($metaMerged['raw'], $metaMerged['raw_response'], $metaMerged['provider_status']);
 
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET status = :st, profit = :profit, provider_ref = :pref, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
-                [
-                    'st' => $orderStatus,
-                    'profit' => $orderStatus === 'successful' ? $profit : 0.00,
-                    'pref' => $dispatch['provider_reference'] ?? $reference,
-                    'meta' => json_encode($metaMerged),
-                    'id' => $orderId,
-                ]
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                $orderStatus,
+                $normStatus,
+                $profit,
+                $metaMerged,
+                (string)($dispatch['provider_reference'] ?? $reference),
+                $wholesaleCost,
+                $extracted['provider_status'],
+                $extracted['provider_response'],
+                $extracted['cost_breakdown']
             );
 
-            $order = [
+            $order = StatusNormalizationService::attachStatusFields([
                 'id' => $orderId,
                 'reference' => $reference,
                 'service' => 'exam',
@@ -2950,7 +3300,7 @@ class TelecomController
                 'amount' => $totalPrice,
                 'status' => $orderStatus,
                 'created_at' => date('Y-m-d H:i:s'),
-            ];
+            ], 'telecom', ['status' => $orderStatus, 'normalized_status' => $normStatus], false);
 
             $this->logFootprint($user, 'exam', $orderStatus === 'pending' ? 'EXAM_PIN_PENDING' : 'EXAM_PIN_VENDED', $reference, $totalPrice, $orderStatus, $this->activeProviderId);
             if ($orderStatus === 'successful') {
@@ -2964,6 +3314,8 @@ class TelecomController
                 'pins' => $dispatch['cards'] ?? [],
                 'quantity' => $quantity,
                 'status' => $orderStatus,
+                'normalized_status' => $normStatus,
+                'status_label' => StatusNormalizationService::getLabel($normStatus),
                 'balance_after' => $debitResult['balance_after'],
                 'newBalance' => $debitResult['balance_after'],
                 'order' => $order,
@@ -2988,14 +3340,22 @@ class TelecomController
                 $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
+            $failNorm = !empty($refundCheck['confirmed']) ? StatusNormalizationService::STATUS_REFUNDED : StatusNormalizationService::STATUS_FAILED;
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                'failed',
+                $failNorm,
+                0.00,
                 [
-                    'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
-                    'id' => $orderId,
-                ]
+                    'internal_reference' => $reference,
+                    'error' => $safeMetaErr,
+                    'refund_confirmed' => !empty($refundCheck['confirmed']),
+                    'refund_reference' => $refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? null),
+                ],
+                null,
+                null,
+                'failed'
             );
             $this->logFootprint($user, 'exam', 'EXAM_PIN_FAILED', $reference, $totalPrice, 'failed', $this->activeProviderId, $safeMetaErr);
             $this->releaseOrderLock($lockKey);
@@ -3083,22 +3443,31 @@ class TelecomController
         try {
             $dispatch = $this->adapter->sendBulkSms($senderId, $recipients, $message);
             $orderStatus = ($dispatch['status'] ?? 'successful') === 'pending' ? 'pending' : 'successful';
-            $metaMerged = array_merge($dispatch, ['internal_reference' => $reference]);
+            $extracted = $this->extractTelecomCostAndSanitize($this->activeProviderId, $dispatch, $wholesaleTotal, $totalCost, null, 'initial_submit');
+            $wholesaleTotal = $extracted['cost_price'];
+            $profit = $orderStatus === 'successful' ? $extracted['profit'] : 0.00;
+            $normStatus = StatusNormalizationService::normalizeStatus('telecom', $orderStatus);
+            $metaMerged = array_merge($extracted['sanitized_dispatch'], [
+                'internal_reference' => $reference,
+                'cost_breakdown' => $extracted['cost_breakdown'],
+            ]);
+            unset($metaMerged['raw'], $metaMerged['raw_response'], $metaMerged['provider_status']);
 
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET status = :st, profit = :profit, provider_ref = :pref, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
-                [
-                    'st' => $orderStatus,
-                    'profit' => $orderStatus === 'successful' ? $profit : 0.00,
-                    'pref' => $dispatch['provider_reference'] ?? $reference,
-                    'meta' => json_encode($metaMerged),
-                    'id' => $orderId,
-                ]
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                $orderStatus,
+                $normStatus,
+                $profit,
+                $metaMerged,
+                (string)($dispatch['provider_reference'] ?? $reference),
+                $wholesaleTotal,
+                $extracted['provider_status'],
+                $extracted['provider_response'],
+                $extracted['cost_breakdown']
             );
 
-            $order = [
+            $order = StatusNormalizationService::attachStatusFields([
                 'id' => $orderId,
                 'reference' => $reference,
                 'service' => 'bulksms',
@@ -3108,7 +3477,7 @@ class TelecomController
                 'amount' => $totalCost,
                 'status' => $orderStatus,
                 'created_at' => date('Y-m-d H:i:s'),
-            ];
+            ], 'telecom', ['status' => $orderStatus, 'normalized_status' => $normStatus], false);
 
             $this->logFootprint($user, 'bulksms', $orderStatus === 'pending' ? 'BULKSMS_PENDING' : 'BULKSMS_SENT', $reference, $totalCost, $orderStatus, $this->activeProviderId);
             if ($orderStatus === 'successful') {
@@ -3124,6 +3493,8 @@ class TelecomController
                 'recipients_count' => count($recipients),
                 'units_charged' => $units,
                 'status' => $orderStatus,
+                'normalized_status' => $normStatus,
+                'status_label' => StatusNormalizationService::getLabel($normStatus),
                 'balance_after' => $debitResult['balance_after'],
                 'newBalance' => $debitResult['balance_after'],
                 'order' => $order,
@@ -3148,14 +3519,22 @@ class TelecomController
                 $reference
             );
             $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE);
-            $this->db->execute(
-                'UPDATE telecom_orders
-                 SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW()
-                 WHERE id = :id',
+            $failNorm = !empty($refundCheck['confirmed']) ? StatusNormalizationService::STATUS_REFUNDED : StatusNormalizationService::STATUS_FAILED;
+            $this->updateTelecomOrderOutcome(
+                $this->db,
+                $orderId,
+                'failed',
+                $failNorm,
+                0.00,
                 [
-                    'meta' => json_encode(['internal_reference' => $reference, 'error' => $safeMetaErr, 'refund_confirmed' => !empty($refundCheck['confirmed'])]),
-                    'id' => $orderId,
-                ]
+                    'internal_reference' => $reference,
+                    'error' => $safeMetaErr,
+                    'refund_confirmed' => !empty($refundCheck['confirmed']),
+                    'refund_reference' => $refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? null),
+                ],
+                null,
+                null,
+                'failed'
             );
             $this->logFootprint($user, 'bulksms', 'BULKSMS_FAILED', $reference, $totalCost, 'failed', $this->activeProviderId, $safeMetaErr);
             $this->releaseOrderLock($lockKey);
@@ -3171,10 +3550,34 @@ class TelecomController
      */
     public function webhook(Request $request): void
     {
+        $this->ensureDataSchema();
+        SchemaSync::syncSecurityAndReferralSchema($this->db);
         $raw = file_get_contents('php://input') ?: '';
         $auth = $this->verifyWebhookSecretHeader($request, $raw, 'ulamadata', 'ULAMADATA_WEBHOOK_SECRET');
-        if ($auth['configured'] && !$auth['authenticated']) {
-            Response::unauthorized('Invalid Ulamadata webhook signature.');
+        $allowRequeryFallback = trim((string)(getenv('ULAMADATA_ALLOW_REQUERY_WEBHOOK') ?: ($_ENV['ULAMADATA_ALLOW_REQUERY_WEBHOOK'] ?? ''))) === '1';
+
+        if (!$auth['authenticated'] && ($auth['configured'] || !$allowRequeryFallback)) {
+            $reason = $auth['configured']
+                ? 'Invalid Ulamadata webhook signature.'
+                : 'Ulamadata webhook secret is not configured.';
+            Security::logPrivateError('UlamadataWebhookRejected', $reason, [
+                'ip' => Security::resolveClientIp(),
+                'configured' => $auth['configured'],
+            ]);
+            AdminAuditService::recordSecurityEvent(
+                $this->db,
+                $auth['configured'] ? 'ULAMADATA_WEBHOOK_INVALID_SIGNATURE' : 'ULAMADATA_WEBHOOK_SECRET_UNCONFIGURED',
+                'webhook',
+                'ulamadata',
+                [
+                    'provider' => 'ulamadata',
+                    'configured' => (bool)$auth['configured'],
+                    'allow_requery_fallback' => $allowRequeryFallback,
+                ],
+                'rejected',
+                $request
+            );
+            Response::unauthorized($reason);
             return;
         }
 
@@ -3192,6 +3595,15 @@ class TelecomController
 
         if (!$order) {
             if (!$auth['authenticated']) {
+                AdminAuditService::recordSecurityEvent(
+                    $this->db,
+                    'ULAMADATA_WEBHOOK_UNMATCHED_REJECTED',
+                    'webhook',
+                    (string)$ref,
+                    ['provider' => 'ulamadata', 'reference' => (string)$ref],
+                    'rejected',
+                    $request
+                );
                 Response::unauthorized('Webhook authentication failed.');
                 return;
             }
@@ -3201,18 +3613,36 @@ class TelecomController
 
         $upstreamPayload = $payload;
         if (!$auth['authenticated']) {
-            // Fail closed unless upstream provider confirms the exact status for this reference
+            // Explicit opt-in fallback: verify exact state directly from upstream provider API
             $queryRef = (string)($order['provider_ref'] ?: $ref);
             try {
                 $ulama = $this->adapter instanceof UlamaDataAdapter ? $this->adapter : new UlamaDataAdapter();
                 $verified = $ulama->queryTransaction($queryRef);
                 $verifiedStatus = strtolower((string)($verified['status'] ?? ($verified['Status'] ?? '')));
                 if ($verifiedStatus === '') {
+                    AdminAuditService::recordSecurityEvent(
+                        $this->db,
+                        'ULAMADATA_WEBHOOK_REQUERY_EMPTY_REJECTED',
+                        'telecom_order',
+                        (string)$order['id'],
+                        ['provider' => 'ulamadata', 'reference' => (string)$ref],
+                        'rejected',
+                        $request
+                    );
                     Response::unauthorized('Webhook authentication failed: upstream transaction verification returned empty status.');
                     return;
                 }
                 $upstreamPayload = array_merge($payload, is_array($verified) ? $verified : [], ['status' => $verifiedStatus, 'upstream_reverified' => true]);
-            } catch (Throwable) {
+            } catch (Throwable $e) {
+                AdminAuditService::recordSecurityEvent(
+                    $this->db,
+                    'ULAMADATA_WEBHOOK_REQUERY_FAILED_REJECTED',
+                    'telecom_order',
+                    (string)$order['id'],
+                    ['provider' => 'ulamadata', 'reference' => (string)$ref, 'error' => $e->getMessage()],
+                    'rejected',
+                    $request
+                );
                 Response::unauthorized('Webhook authentication failed: unable to verify transaction with provider.');
                 return;
             }
@@ -3227,20 +3657,56 @@ class TelecomController
             return;
         }
 
-        $outcome = $this->db->withTransaction(function (Database $db) use ($order, $upstreamPayload, $isSuccess, $isFailed, $ref) {
+        $deliveryKey = trim((string)(
+            $request->header('x-delivery-id')
+            ?? $request->header('x-webhook-id')
+            ?? $request->header('x-event-id')
+            ?? $payload['delivery_id']
+            ?? $payload['event_id']
+            ?? ''
+        ));
+        if ($deliveryKey === '') {
+            $deliveryKey = 'sha256_' . hash('sha256', $raw !== '' ? $raw : ((string)$ref . '|' . $upstreamStatus));
+        }
+
+        if (!$this->claimTelecomWebhookDelivery('ulamadata', $deliveryKey, (string)$ref, $upstreamStatus, $raw)) {
+            AdminAuditService::recordSecurityEvent(
+                $this->db,
+                'ULAMADATA_WEBHOOK_REPLAY_IGNORED',
+                'telecom_order',
+                (string)$order['id'],
+                ['provider' => 'ulamadata', 'delivery_key' => $deliveryKey, 'reference' => (string)$ref],
+                'ignored',
+                $request
+            );
+            Response::success(['status' => 'already_processed', 'duplicate_delivery' => true]);
+            return;
+        }
+
+        $outcome = $this->db->withTransaction(function (Database $db) use ($order, $upstreamPayload, $upstreamStatus, $isSuccess, $isFailed, $ref) {
             $locked = $db->fetchOne('SELECT * FROM telecom_orders WHERE id = :id FOR UPDATE', ['id' => $order['id']]);
             if (!$locked) {
-                return 'not_found';
+                return ['state' => 'not_found', 'cost_price' => (float)($order['cost_price'] ?? 0)];
             }
             if ($locked['status'] === 'successful' && $isSuccess) {
-                return 'already_processed';
+                return ['state' => 'already_processed', 'cost_price' => (float)$locked['cost_price']];
             }
             if (in_array($locked['status'], ['failed', 'refunded'], true)) {
-                return 'already_terminal';
+                return ['state' => 'already_terminal', 'cost_price' => (float)$locked['cost_price']];
             }
 
             $existingMeta = !empty($locked['metadata']) ? (json_decode((string)$locked['metadata'], true) ?: []) : [];
-            $existingMeta['webhook_payload'] = $upstreamPayload;
+            $extracted = $this->extractTelecomCostAndSanitize(
+                (string)($locked['provider_id'] ?? $this->activeProviderId),
+                ['raw' => $upstreamPayload, 'provider_status' => $upstreamStatus],
+                (float)$locked['cost_price'],
+                (float)$locked['amount'],
+                is_string($locked['provider_response'] ?? null) ? $locked['provider_response'] : null,
+                'webhook'
+            );
+            $effectiveCost = $extracted['cost_price'];
+            $effectiveProfit = $extracted['profit'];
+            $existingMeta['cost_breakdown'] = $extracted['cost_breakdown'];
             $existingMeta['webhook_at'] = date('c');
 
             if ($isSuccess) {
@@ -3264,37 +3730,71 @@ class TelecomController
                                 $parsed['vouchers'],
                                 (string)($locked['provider_ref'] ?? $ref)
                             );
-                            $profit = round((float)$locked['amount'] - (float)$locked['cost_price'], 2);
-                            $db->execute(
-                                'UPDATE telecom_orders SET status = "successful", profit = :profit, metadata = :meta, updated_at = NOW() WHERE id = :id',
-                                ['id' => $locked['id'], 'profit' => $profit, 'meta' => json_encode($existingMeta)]
+                            $this->updateTelecomOrderOutcome(
+                                $db,
+                                (string)$locked['id'],
+                                'successful',
+                                StatusNormalizationService::STATUS_COMPLETED,
+                                $effectiveProfit,
+                                $existingMeta,
+                                null,
+                                $effectiveCost,
+                                $extracted['provider_status'] ?? $upstreamStatus,
+                                $extracted['provider_response'],
+                                $extracted['cost_breakdown']
                             );
-                            return 'successful';
+                            return ['state' => 'successful', 'cost_price' => $effectiveCost];
                         } catch (Throwable $vx) {
                             $existingMeta['incomplete_vouchers'] = true;
-                            $existingMeta['integrity_error'] = $vx->getMessage();
-                            $db->execute(
-                                'UPDATE telecom_orders SET metadata = :meta, updated_at = NOW() WHERE id = :id',
-                                ['id' => $locked['id'], 'meta' => json_encode($existingMeta)]
+                            $existingMeta['integrity_error'] = Security::sanitizeCustomerError($vx->getMessage(), 'Incomplete vouchers returned.');
+                            $this->updateTelecomOrderOutcome(
+                                $db,
+                                (string)$locked['id'],
+                                'pending',
+                                StatusNormalizationService::STATUS_PENDING,
+                                0.00,
+                                $existingMeta,
+                                null,
+                                $effectiveCost,
+                                $extracted['provider_status'] ?? $upstreamStatus,
+                                $extracted['provider_response'],
+                                $extracted['cost_breakdown']
                             );
-                            return 'incomplete_vouchers';
+                            return ['state' => 'incomplete_vouchers', 'cost_price' => $effectiveCost];
                         }
                     }
                     $existingMeta['incomplete_vouchers'] = true;
                     $existingMeta['integrity_error'] = $parsed['error'];
-                    $db->execute(
-                        'UPDATE telecom_orders SET metadata = :meta, updated_at = NOW() WHERE id = :id',
-                        ['id' => $locked['id'], 'meta' => json_encode($existingMeta)]
+                    $this->updateTelecomOrderOutcome(
+                        $db,
+                        (string)$locked['id'],
+                        'pending',
+                        StatusNormalizationService::STATUS_PENDING,
+                        0.00,
+                        $existingMeta,
+                        null,
+                        $effectiveCost,
+                        $extracted['provider_status'] ?? $upstreamStatus,
+                        $extracted['provider_response'],
+                        $extracted['cost_breakdown']
                     );
-                    return 'incomplete_vouchers';
+                    return ['state' => 'incomplete_vouchers', 'cost_price' => $effectiveCost];
                 }
 
-                $profit = round((float)$locked['amount'] - (float)$locked['cost_price'], 2);
-                $db->execute(
-                    'UPDATE telecom_orders SET status = "successful", profit = :profit, metadata = :meta, updated_at = NOW() WHERE id = :id',
-                    ['id' => $locked['id'], 'profit' => $profit, 'meta' => json_encode($existingMeta)]
+                $this->updateTelecomOrderOutcome(
+                    $db,
+                    (string)$locked['id'],
+                    'successful',
+                    StatusNormalizationService::STATUS_COMPLETED,
+                    $effectiveProfit,
+                    $existingMeta,
+                    null,
+                    $effectiveCost,
+                    $extracted['provider_status'] ?? $upstreamStatus,
+                    $extracted['provider_response'],
+                    $extracted['cost_breakdown']
                 );
-                return 'successful';
+                return ['state' => 'successful', 'cost_price' => $effectiveCost];
             }
 
             if ($isFailed) {
@@ -3309,35 +3809,51 @@ class TelecomController
                     $existingMeta['refund_block_reason'] = $refundCheck['message'] ?? 'Original debit already reversed';
                 } elseif (!empty($refundCheck['confirmed'])) {
                     $existingMeta['refund_confirmed'] = true;
-                    $existingMeta['refund_reference'] = $refundCheck['reference'] ?? null;
+                    $existingMeta['refund_reference'] = $refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? null);
                 }
-                $db->execute(
-                    'UPDATE telecom_orders SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW() WHERE id = :id',
-                    ['id' => $locked['id'], 'meta' => json_encode($existingMeta)]
+                $failNorm = !empty($refundCheck['confirmed'])
+                    ? StatusNormalizationService::STATUS_REFUNDED
+                    : StatusNormalizationService::STATUS_FAILED;
+                $this->updateTelecomOrderOutcome(
+                    $db,
+                    (string)$locked['id'],
+                    'failed',
+                    $failNorm,
+                    0.00,
+                    $existingMeta,
+                    null,
+                    null,
+                    $extracted['provider_status'] ?? $upstreamStatus,
+                    $extracted['provider_response'],
+                    $extracted['cost_breakdown']
                 );
-                return !empty($refundCheck['confirmed']) && empty($refundCheck['already_refunded'])
-                    ? 'failed_refunded'
-                    : 'failed';
+                return [
+                    'state' => !empty($refundCheck['confirmed']) && empty($refundCheck['already_refunded']) ? 'failed_refunded' : 'failed',
+                    'cost_price' => (float)$locked['cost_price'],
+                ];
             }
 
-            return 'noop';
+            return ['state' => 'noop', 'cost_price' => (float)$locked['cost_price']];
         });
 
-        if ($outcome === 'successful') {
-            $this->triggerReferralReward((string)$order['user_id'], $this->mapTelecomReferralCategory((string)$order['service_type']), (string)$order['service_type'], 'TEL_' . $order['id'], (float)$order['amount'], (float)$order['cost_price']);
-        } elseif ($outcome === 'failed_refunded') {
+        $outcomeState = is_array($outcome) ? (string)($outcome['state'] ?? 'noop') : (string)$outcome;
+        $finalCostPrice = is_array($outcome) ? (float)($outcome['cost_price'] ?? $order['cost_price']) : (float)$order['cost_price'];
+
+        if ($outcomeState === 'successful') {
+            $this->triggerReferralReward((string)$order['user_id'], $this->mapTelecomReferralCategory((string)$order['service_type']), (string)$order['service_type'], 'TEL_' . $order['id'], (float)$order['amount'], $finalCostPrice);
+        } elseif ($outcomeState === 'failed_refunded') {
             try {
                 (new ReferralEngineService($this->db))->reverseRewardsForSource('TEL_' . $order['id'], 'Telecom webhook failure refund');
             } catch (Throwable) {
             }
         }
 
-        if ($outcome === 'already_processed') {
+        if ($outcomeState === 'already_processed') {
             Response::success(['status' => 'already_processed']);
             return;
         }
 
-        Response::success(['status' => 'reconciled', 'outcome' => $outcome, 'reference' => $ref]);
+        Response::success(['status' => 'reconciled', 'outcome' => $outcomeState, 'reference' => $ref]);
     }
 
     /**
@@ -3345,6 +3861,7 @@ class TelecomController
      */
     public function orders(Request $request): void
     {
+        $this->ensureDataSchema();
         $user = Auth::requireAuth($request);
         $isAdmin = in_array($user['role'] ?? '', ['admin', 'superadmin'], true);
         $limit = min(100, max(1, (int)$request->query('limit', 50)));
@@ -3352,8 +3869,8 @@ class TelecomController
         $search = (string)$request->query('search', '');
 
         $selectCols = $isAdmin
-            ? 'id, service_type, service_type as service, network, phone, phone as recipient, plan, amount, cost_price, profit, provider_id as provider, provider_ref, status, metadata, created_at'
-            : 'id, service_type, service_type as service, network, phone, phone as recipient, plan, amount, status, metadata, created_at';
+            ? 'id, service_type, service_type as service, network, phone, phone as recipient, plan, amount, cost_price, profit, provider_id as provider, provider_id, provider_ref, status, normalized_status, provider_status, provider_response, cost_breakdown, metadata, created_at'
+            : 'id, service_type, service_type as service, network, phone, phone as recipient, plan, amount, status, normalized_status, metadata, created_at';
 
         $sql = "SELECT {$selectCols} FROM telecom_orders WHERE user_id = :uid ";
         $params = ['uid' => $user['id']];
@@ -3377,6 +3894,9 @@ class TelecomController
             $meta = !empty($r['metadata'])
                 ? (is_string($r['metadata']) ? json_decode($r['metadata'], true) : $r['metadata'])
                 : null;
+            if (empty($r['normalized_status']) && strtolower((string)($r['status'] ?? '')) === 'failed' && is_array($meta) && !empty($meta['refund_confirmed'])) {
+                $r['normalized_status'] = StatusNormalizationService::STATUS_REFUNDED;
+            }
             if (!$isAdmin) {
                 $safeRef = is_array($meta) && !empty($meta['internal_reference'])
                     ? (string)$meta['internal_reference']
@@ -3389,10 +3909,23 @@ class TelecomController
                         $meta['provider_ref'],
                         $meta['cost_price']
                     );
-                    $meta = Security::sanitizeCustomerMetadata($meta);
+                    $meta = Security::sanitizeCustomerMetadata($this->sanitizeTelecomMetadata($meta));
                 }
+                unset($r['provider_status'], $r['provider_response'], $r['cost_breakdown'], $r['cost_price'], $r['profit'], $r['provider_id'], $r['provider']);
+            } else {
+                $r['cost_price'] = (float)($r['cost_price'] ?? 0);
+                $r['profit'] = (float)($r['profit'] ?? 0);
+                if (is_array($meta)) {
+                    $meta = $this->sanitizeTelecomMetadata($meta);
+                }
+                if (!empty($r['provider_response']) && is_string($r['provider_response'])) {
+                    $decResp = json_decode($r['provider_response'], true);
+                    $r['provider_response'] = is_array($decResp) ? ProviderResponseSanitizer::sanitizePayload($decResp) : [];
+                }
+                $r['cost_breakdown'] = ProviderCostExtractor::buildOrderCostBreakdown($r, 'telecom');
             }
             $r['metadata'] = $meta;
+            $r = StatusNormalizationService::attachStatusFields($r, 'telecom', $r, $isAdmin);
             if (in_array((string)$r['service_type'], ['airtime_pin', 'data_pin'], true) && $r['status'] === 'successful') {
                 $vouchers = $this->fetchOrderVouchers((string)$r['id']);
                 $r['vouchers'] = $vouchers;
@@ -3448,10 +3981,15 @@ class TelecomController
             'plan' => $order['plan'],
             'amount' => (float)$order['amount'],
             'status' => $order['status'],
+            'normalized_status' => $order['normalized_status'] ?? null,
             'reference' => $isAdmin ? ($order['provider_ref'] ?: $safeRef) : $safeRef,
             'provider_ref' => $isAdmin ? $order['provider_ref'] : $safeRef,
             'created_at' => $order['created_at'],
         ];
+        if (empty($orderPayload['normalized_status']) && strtolower((string)$order['status']) === 'failed' && !empty($meta['refund_confirmed'])) {
+            $orderPayload['normalized_status'] = StatusNormalizationService::STATUS_REFUNDED;
+        }
+        $orderPayload = StatusNormalizationService::attachStatusFields($orderPayload, 'telecom', $order, $isAdmin);
 
         Response::success([
             'order' => $orderPayload,
@@ -3678,6 +4216,7 @@ class TelecomController
      */
     public function verifyTransaction(Request $request): void
     {
+        $this->ensureDataSchema();
         $user = Auth::requireAuth($request);
         $isAdmin = in_array($user['role'] ?? '', ['admin', 'superadmin'], true);
         $ref = (string)($request->param('ref') ?? $request->query('reference', ''));
@@ -3719,11 +4258,21 @@ class TelecomController
 
         try {
             $res = $this->adapter->queryTransaction($queryRef);
-            $upStatus = strtolower((string)($res['status'] ?? ($res['Status'] ?? '')));
+            $upStatus = strtolower((string)($res['status'] ?? ($res['Status'] ?? ($res['content']['transactions']['status'] ?? ''))));
             if ($order && $order['status'] === 'pending') {
+                $extracted = $this->extractTelecomCostAndSanitize(
+                    (string)($order['provider_id'] ?? $this->activeProviderId),
+                    is_array($res) ? ['raw' => $res, 'provider_status' => $upStatus] : ['raw' => ['response' => $res]],
+                    (float)$order['cost_price'],
+                    (float)$order['amount'],
+                    is_string($order['provider_response'] ?? null) ? $order['provider_response'] : null,
+                    'status_poll'
+                );
+                $existingMeta = !empty($order['metadata']) && is_string($order['metadata']) ? (json_decode($order['metadata'], true) ?: []) : [];
+                $existingMeta['cost_breakdown'] = $extracted['cost_breakdown'];
+
                 if (in_array($upStatus, ['success', 'successful', 'delivered', 'completed'], true)) {
                     if (in_array((string)$order['service_type'], ['airtime_pin', 'data_pin'], true)) {
-                        $existingMeta = !empty($order['metadata']) && is_string($order['metadata']) ? (json_decode($order['metadata'], true) ?: []) : [];
                         $expectedQty = max(1, (int)($existingMeta['quantity'] ?? 1));
                         $faceVal = (float)($existingMeta['face_value'] ?? 0);
                         $ulama = $this->adapter instanceof UlamaDataAdapter ? $this->adapter : new UlamaDataAdapter();
@@ -3742,35 +4291,66 @@ class TelecomController
                                 $parsed['vouchers'],
                                 (string)$queryRef
                             );
-                            $profit = round((float)$order['amount'] - (float)$order['cost_price'], 2);
-                            $this->db->execute(
-                                'UPDATE telecom_orders SET status = "successful", profit = :profit, updated_at = NOW() WHERE id = :id',
-                                ['id' => $order['id'], 'profit' => $profit]
+                            $this->updateTelecomOrderOutcome(
+                                $this->db,
+                                (string)$order['id'],
+                                'successful',
+                                StatusNormalizationService::STATUS_COMPLETED,
+                                $extracted['profit'],
+                                $existingMeta,
+                                null,
+                                $extracted['cost_price'],
+                                $extracted['provider_status'] ?? $upStatus,
+                                $extracted['provider_response'],
+                                $extracted['cost_breakdown']
                             );
                             $order['status'] = 'successful';
-                            $this->triggerReferralReward((string)$order['user_id'], $this->mapTelecomReferralCategory((string)$order['service_type']), (string)$order['service_type'], 'TEL_' . $order['id'], (float)$order['amount'], (float)$order['cost_price']);
+                            $order['normalized_status'] = StatusNormalizationService::STATUS_COMPLETED;
+                            $order['cost_price'] = $extracted['cost_price'];
+                            $order['profit'] = $extracted['profit'];
+                            $this->triggerReferralReward((string)$order['user_id'], $this->mapTelecomReferralCategory((string)$order['service_type']), (string)$order['service_type'], 'TEL_' . $order['id'], (float)$order['amount'], $extracted['cost_price']);
                         } else {
                             $existingMeta['incomplete_vouchers'] = true;
                             $existingMeta['integrity_error'] = $parsed['error'];
-                            $this->db->execute(
-                                'UPDATE telecom_orders SET metadata = :meta, updated_at = NOW() WHERE id = :id',
-                                ['id' => $order['id'], 'meta' => json_encode($existingMeta)]
+                            $this->updateTelecomOrderOutcome(
+                                $this->db,
+                                (string)$order['id'],
+                                'pending',
+                                StatusNormalizationService::STATUS_PENDING,
+                                0.00,
+                                $existingMeta,
+                                null,
+                                $extracted['cost_price'],
+                                $extracted['provider_status'] ?? $upStatus,
+                                $extracted['provider_response'],
+                                $extracted['cost_breakdown']
                             );
                         }
                     } else {
-                        $profit = round((float)$order['amount'] - (float)$order['cost_price'], 2);
-                        $this->db->execute(
-                            'UPDATE telecom_orders SET status = "successful", profit = :profit, updated_at = NOW() WHERE id = :id',
-                            ['id' => $order['id'], 'profit' => $profit]
+                        $this->updateTelecomOrderOutcome(
+                            $this->db,
+                            (string)$order['id'],
+                            'successful',
+                            StatusNormalizationService::STATUS_COMPLETED,
+                            $extracted['profit'],
+                            $existingMeta,
+                            null,
+                            $extracted['cost_price'],
+                            $extracted['provider_status'] ?? $upStatus,
+                            $extracted['provider_response'],
+                            $extracted['cost_breakdown']
                         );
                         $order['status'] = 'successful';
-                        $this->triggerReferralReward((string)$order['user_id'], $this->mapTelecomReferralCategory((string)$order['service_type']), (string)$order['service_type'], 'TEL_' . $order['id'], (float)$order['amount'], (float)$order['cost_price']);
+                        $order['normalized_status'] = StatusNormalizationService::STATUS_COMPLETED;
+                        $order['cost_price'] = $extracted['cost_price'];
+                        $order['profit'] = $extracted['profit'];
+                        $this->triggerReferralReward((string)$order['user_id'], $this->mapTelecomReferralCategory((string)$order['service_type']), (string)$order['service_type'], 'TEL_' . $order['id'], (float)$order['amount'], $extracted['cost_price']);
                     }
                 } elseif (in_array($upStatus, ['failed', 'fail', 'error', 'reversed'], true)) {
-                    $refunded = $this->db->withTransaction(function (Database $db) use ($order) {
+                    $txOut = $this->db->withTransaction(function (Database $db) use ($order, $extracted, $upStatus) {
                         $locked = $db->fetchOne('SELECT * FROM telecom_orders WHERE id = :id FOR UPDATE', ['id' => $order['id']]);
                         if (!$locked || in_array($locked['status'], ['failed', 'refunded'], true)) {
-                            return false;
+                            return ['newly_refunded' => false, 'norm' => StatusNormalizationService::STATUS_FAILED];
                         }
                         $refundCheck = $this->issueOrderRefund(
                             $locked,
@@ -3780,26 +4360,43 @@ class TelecomController
                         $meta = !empty($locked['metadata']) && is_string($locked['metadata'])
                             ? (json_decode($locked['metadata'], true) ?: [])
                             : [];
+                        $meta['cost_breakdown'] = $extracted['cost_breakdown'];
                         if (!empty($refundCheck['blocked'])) {
                             $meta['refund_blocked'] = true;
                             $meta['refund_block_reason'] = $refundCheck['message'] ?? 'Original debit already reversed';
                         } elseif (!empty($refundCheck['confirmed'])) {
                             $meta['refund_confirmed'] = true;
-                            $meta['refund_reference'] = $refundCheck['reference'] ?? null;
+                            $meta['refund_reference'] = $refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? null);
                         }
-                        $db->execute(
-                            'UPDATE telecom_orders SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW() WHERE id = :id',
-                            ['id' => $locked['id'], 'meta' => json_encode($meta)]
+                        $failNorm = !empty($refundCheck['confirmed'])
+                            ? StatusNormalizationService::STATUS_REFUNDED
+                            : StatusNormalizationService::STATUS_FAILED;
+                        $this->updateTelecomOrderOutcome(
+                            $db,
+                            (string)$locked['id'],
+                            'failed',
+                            $failNorm,
+                            0.00,
+                            $meta,
+                            null,
+                            null,
+                            $extracted['provider_status'] ?? $upStatus,
+                            $extracted['provider_response'],
+                            $extracted['cost_breakdown']
                         );
-                        return !empty($refundCheck['confirmed']) && empty($refundCheck['already_refunded']);
+                        return [
+                            'newly_refunded' => !empty($refundCheck['confirmed']) && empty($refundCheck['already_refunded']),
+                            'norm' => $failNorm,
+                        ];
                     });
-                    if ($refunded) {
+                    if (!empty($txOut['newly_refunded'])) {
                         try {
                             (new ReferralEngineService($this->db))->reverseRewardsForSource('TEL_' . $order['id'], 'Telecom transaction verify refund');
                         } catch (Throwable) {
                         }
                     }
                     $order['status'] = 'failed';
+                    $order['normalized_status'] = $txOut['norm'] ?? StatusNormalizationService::STATUS_FAILED;
                 }
             }
 
@@ -3810,15 +4407,35 @@ class TelecomController
                 $order['voucher_count'] = count($vouchers);
             }
 
-            if (!$isAdmin && $order) {
-                unset($order['provider_id'], $order['cost_price'], $order['profit'], $order['metadata'], $order['provider_ref']);
+            if ($order) {
+                if (!$isAdmin) {
+                    unset($order['provider_id'], $order['cost_price'], $order['profit'], $order['metadata'], $order['provider_ref'], $order['provider_status'], $order['provider_response'], $order['cost_breakdown']);
+                } else {
+                    if (!empty($order['metadata']) && is_string($order['metadata'])) {
+                        $decMeta = json_decode($order['metadata'], true);
+                        $order['metadata'] = is_array($decMeta) ? $this->sanitizeTelecomMetadata($decMeta) : [];
+                    } elseif (is_array($order['metadata'] ?? null)) {
+                        $order['metadata'] = $this->sanitizeTelecomMetadata($order['metadata']);
+                    }
+                    if (!empty($order['provider_response']) && is_string($order['provider_response'])) {
+                        $dec = json_decode($order['provider_response'], true);
+                        $order['provider_response'] = is_array($dec) ? ProviderResponseSanitizer::sanitizePayload($dec) : [];
+                    }
+                    $order['cost_breakdown'] = ProviderCostExtractor::buildOrderCostBreakdown($order, 'telecom');
+                }
+                $order = StatusNormalizationService::attachStatusFields($order, 'telecom', $order, $isAdmin);
             }
+
             if (!$isAdmin && is_array($res)) {
                 $rawMsg = (string)($res['api_response'] ?? ($res['response'] ?? ($res['message'] ?? 'Status verified')));
                 $res = [
                     'status' => $order['status'] ?? ($res['status'] ?? 'unknown'),
+                    'normalized_status' => $order['normalized_status'] ?? StatusNormalizationService::normalizeStatus('telecom', (string)($order['status'] ?? 'pending')),
+                    'status_label' => $order['status_label'] ?? StatusNormalizationService::getLabel((string)($order['normalized_status'] ?? 'pending')),
                     'message' => Security::sanitizeCustomerError($rawMsg, 'Status verified.'),
                 ];
+            } elseif ($isAdmin && is_array($res)) {
+                $res = ProviderResponseSanitizer::sanitizePayload($res);
             }
 
             Response::success([
@@ -3834,13 +4451,18 @@ class TelecomController
                 'provider' => $this->activeProviderId,
             ]);
             $classified = Security::classifyProviderError($e);
-            if (!$isAdmin && $order) {
-                unset($order['provider_id'], $order['cost_price'], $order['profit'], $order['metadata'], $order['provider_ref']);
+            if ($order) {
+                if (!$isAdmin) {
+                    unset($order['provider_id'], $order['cost_price'], $order['profit'], $order['metadata'], $order['provider_ref'], $order['provider_status'], $order['provider_response'], $order['cost_breakdown']);
+                }
+                $order = StatusNormalizationService::attachStatusFields($order, 'telecom', $order, $isAdmin);
             }
             Response::success([
                 'success' => true,
                 'result' => [
                     'status' => $order['status'] ?? 'unknown',
+                    'normalized_status' => $order['normalized_status'] ?? StatusNormalizationService::STATUS_PENDING,
+                    'status_label' => $order['status_label'] ?? StatusNormalizationService::getLabel(StatusNormalizationService::STATUS_PENDING),
                     'message' => $isAdmin ? $e->getMessage() : $classified['message'],
                 ],
                 'order' => $order,
@@ -4049,7 +4671,7 @@ class TelecomController
      */
     public function adminUpdatePlan(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         $id = (string)$request->param('id', '');
         $plan = $this->db->fetchOne('SELECT * FROM telecom_plans WHERE id = :id', ['id' => $id]);
@@ -4130,6 +4752,25 @@ class TelecomController
         $updated['is_active'] = (bool)$updated['is_active'];
         $updated['margin'] = round($updated['price'] - $updated['wholesale_cost'], 2);
 
+        $diff = AdminAuditService::buildDiff($plan, $updated, ['price', 'pricing_mode', 'fixed_price', 'markup_percent', 'discount_percent', 'admin_price_locked', 'is_active']);
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_TELECOM_PLAN_UPDATED',
+            'telecom_plan',
+            $id,
+            [
+                'network' => $plan['network'] ?? null,
+                'name' => $plan['name'] ?? null,
+                'wholesale_cost' => $wholesale,
+                'previous_value' => $diff['previous_value'],
+                'new_value' => $diff['new_value'],
+                'changed_fields' => $diff['changed_fields'],
+            ],
+            'success',
+            $request
+        );
+
         Response::success(['plan' => $updated], 'Data plan pricing updated successfully.');
     }
 
@@ -4138,7 +4779,7 @@ class TelecomController
      */
     public function adminBulkPlanPricing(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
 
         $network = strtoupper(trim((string)$request->input('network', 'ALL')));
@@ -4146,6 +4787,7 @@ class TelecomController
         $mode = strtolower(trim((string)$request->input('pricing_mode', 'markup_percent')));
         $value = (float)$request->input('value', 0);
         $skipFixedOverrides = filter_var($request->input('skip_fixed_overrides', true), FILTER_VALIDATE_BOOLEAN);
+        $prevDefaultMarkup = $this->getDefaultDataMarkupPercent();
 
         if ($request->input('data_default_markup_percent') !== null) {
             $defVal = max(0.0, min(500.0, (float)$request->input('data_default_markup_percent')));
@@ -4202,6 +4844,27 @@ class TelecomController
             $updatedCount++;
         }
 
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_TELECOM_PLANS_BULK_PRICING',
+            'telecom_plans',
+            $network . ':' . $category,
+            [
+                'network' => $network,
+                'category' => $category,
+                'pricing_mode' => $mode,
+                'value' => $value,
+                'skip_fixed_overrides' => $skipFixedOverrides,
+                'updated_count' => $updatedCount,
+                'skipped_fixed' => $skippedFixed,
+                'previous_value' => ['data_default_markup_percent' => $prevDefaultMarkup],
+                'new_value' => ['data_default_markup_percent' => $defaultMarkup, 'pricing_mode' => $mode, 'value' => $value],
+            ],
+            'success',
+            $request
+        );
+
         Response::success([
             'updated_count' => $updatedCount,
             'skipped_fixed' => $skippedFixed,
@@ -4214,7 +4877,7 @@ class TelecomController
      */
     public function adminToggleCategory(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $network = strtoupper(trim((string)$request->input('network', '')));
         $category = trim((string)$request->input('category', ''));
         $isActive = filter_var($request->input('is_active', true), FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
@@ -4229,6 +4892,17 @@ class TelecomController
             ['active' => $isActive, 'net' => $network, 'cat' => $category]
         );
 
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_TELECOM_CATEGORY_TOGGLED',
+            'telecom_category',
+            $network . ':' . $category,
+            ['network' => $network, 'category' => $category, 'new_value' => ['is_active' => (bool)$isActive]],
+            'success',
+            $request
+        );
+
         Response::success(['network' => $network, 'category' => $category, 'is_active' => (bool)$isActive], "Category {$category} ({$network}) updated.");
     }
 
@@ -4237,12 +4911,13 @@ class TelecomController
      */
     public function adminOrders(Request $request): void
     {
+        $this->ensureDataSchema();
         Auth::requirePermission($request, 'services');
         $limit = min(200, max(1, (int)$request->query('limit', 50)));
         $service = trim((string)$request->query('service', ''));
         $status = trim((string)$request->query('status', ''));
 
-        $sql = 'SELECT o.id, o.user_id, u.full_name as customer_name, u.email as customer_email, o.service_type, o.network, o.phone, o.plan, o.amount, o.cost_price, o.profit, o.provider_id, o.provider_ref, o.status, o.metadata, o.created_at, o.updated_at
+        $sql = 'SELECT o.id, o.user_id, u.full_name as customer_name, u.email as customer_email, o.service_type, o.network, o.phone, o.plan, o.amount, o.cost_price, o.profit, o.provider_id, o.provider_ref, o.status, o.normalized_status, o.provider_status, o.provider_response, o.cost_breakdown, o.metadata, o.created_at, o.updated_at
                 FROM telecom_orders o
                 LEFT JOIN users u ON u.id = o.user_id
                 WHERE 1=1 ';
@@ -4267,6 +4942,18 @@ class TelecomController
             if (!empty($r['metadata']) && is_string($r['metadata'])) {
                 $r['metadata'] = json_decode($r['metadata'], true);
             }
+            if (is_array($r['metadata'])) {
+                $r['metadata'] = $this->sanitizeTelecomMetadata($r['metadata']);
+            }
+            if (empty($r['normalized_status']) && strtolower((string)($r['status'] ?? '')) === 'failed' && is_array($r['metadata'] ?? null) && !empty($r['metadata']['refund_confirmed'])) {
+                $r['normalized_status'] = StatusNormalizationService::STATUS_REFUNDED;
+            }
+            if (!empty($r['provider_response']) && is_string($r['provider_response'])) {
+                $dec = json_decode($r['provider_response'], true);
+                $r['provider_response'] = is_array($dec) ? ProviderResponseSanitizer::sanitizePayload($dec) : [];
+            }
+            $r['cost_breakdown'] = ProviderCostExtractor::buildOrderCostBreakdown($r, 'telecom');
+            $r = StatusNormalizationService::attachStatusFields($r, 'telecom', $r, true);
             if (in_array((string)$r['service_type'], ['airtime_pin', 'data_pin'], true) && $r['status'] === 'successful') {
                 $vCountRow = $this->db->fetchOne('SELECT COUNT(*) AS cnt FROM telecom_vouchers WHERE order_id = :oid', ['oid' => $r['id']]);
                 $r['voucher_count'] = (int)($vCountRow['cnt'] ?? 0);
@@ -4369,16 +5056,40 @@ class TelecomController
      */
     public function adminSyncAirtimePins(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         $recalculateUnlocked = filter_var($request->input('recalculate_unlocked', false), FILTER_VALIDATE_BOOLEAN);
 
         $adapter = $this->adapter instanceof UlamaDataAdapter ? $this->adapter : new UlamaDataAdapter();
         try {
             $syncRes = $adapter->syncAirtimePinCatalogue($recalculateUnlocked);
+            AdminAuditService::record(
+                $this->db,
+                $admin,
+                'ADMIN_AIRTIME_PINS_SYNCED',
+                'airtime_pin_denominations',
+                'ulamadata',
+                [
+                    'recalculate_unlocked' => $recalculateUnlocked,
+                    'synced_count' => (int)($syncRes['synced_count'] ?? 0),
+                    'preserved_overrides' => (int)($syncRes['preserved_overrides'] ?? 0),
+                ],
+                'success',
+                $request
+            );
             Response::success($syncRes, "Synced {$syncRes['synced_count']} Airtime PIN denominations from Ulamadata (preserved {$syncRes['preserved_overrides']} admin-locked prices).");
         } catch (Throwable $e) {
             Security::logPrivateError('AdminSyncAirtimePins', $e);
+            AdminAuditService::record(
+                $this->db,
+                $admin,
+                'ADMIN_AIRTIME_PINS_SYNC_FAILED',
+                'airtime_pin_denominations',
+                'ulamadata',
+                ['error' => $e->getMessage()],
+                'failed',
+                $request
+            );
             Response::error('Failed to sync Airtime PIN catalogue: ' . Security::sanitizeCustomerError($e->getMessage(), 'Provider unavailable.'), 502);
         }
     }
@@ -4388,7 +5099,7 @@ class TelecomController
      */
     public function adminUpdateAirtimePin(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         $id = (string)$request->param('id', '');
         $row = $this->db->fetchOne('SELECT * FROM airtime_pin_denominations WHERE id = :id LIMIT 1', ['id' => $id]);
@@ -4471,6 +5182,24 @@ class TelecomController
         $selling = (float)$updated['price'];
         $profit = round($selling - $wcost, 2);
 
+        $diff = AdminAuditService::buildDiff($row, $updated, ['price', 'pricing_mode', 'fixed_price', 'markup_percent', 'discount_percent', 'max_quantity', 'is_active']);
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_AIRTIME_PIN_UPDATED',
+            'airtime_pin_denomination',
+            $id,
+            [
+                'network' => $updated['network'] ?? null,
+                'denomination' => $denomination,
+                'previous_value' => $diff['previous_value'],
+                'new_value' => $diff['new_value'],
+                'changed_fields' => $diff['changed_fields'],
+            ],
+            'success',
+            $request
+        );
+
         Response::success([
             'denomination' => [
                 'id' => (string)$updated['id'],
@@ -4503,13 +5232,14 @@ class TelecomController
      */
     public function adminBulkAirtimePinPricing(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
 
         $network = strtoupper(trim((string)$request->input('network', 'ALL')));
         $mode = strtolower(trim((string)$request->input('pricing_mode', 'markup_percent')));
         $value = (float)$request->input('value', 1.0);
         $skipFixedOverrides = filter_var($request->input('skip_fixed_overrides', true), FILTER_VALIDATE_BOOLEAN);
+        $prevPinMarkup = $this->getDefaultPinMarkupPercent();
 
         if ($request->input('pin_default_markup_percent') !== null) {
             $defVal = max(0.0, min(500.0, (float)$request->input('pin_default_markup_percent')));
@@ -4561,6 +5291,25 @@ class TelecomController
             }
             $updatedCount++;
         }
+
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_AIRTIME_PINS_BULK_PRICING',
+            'airtime_pin_denominations',
+            $network,
+            [
+                'network' => $network,
+                'pricing_mode' => $mode,
+                'value' => $value,
+                'updated_count' => $updatedCount,
+                'skipped_fixed' => $skippedFixed,
+                'previous_value' => ['pin_default_markup_percent' => $prevPinMarkup],
+                'new_value' => ['pin_default_markup_percent' => $defaultMarkup, 'pricing_mode' => $mode, 'value' => $value],
+            ],
+            'success',
+            $request
+        );
 
         Response::success([
             'updated_count' => $updatedCount,
@@ -4634,7 +5383,7 @@ class TelecomController
      */
     public function adminUpdateDataPin(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         $id = (string)$request->param('id', '');
         $row = $this->db->fetchOne('SELECT * FROM data_pin_denominations WHERE id = :id LIMIT 1', ['id' => $id]);
@@ -4699,6 +5448,22 @@ class TelecomController
         );
 
         $updated = $this->db->fetchOne('SELECT * FROM data_pin_denominations WHERE id = :id', ['id' => $id]);
+        $diff = AdminAuditService::buildDiff($row, $updated ?: [], ['price', 'pricing_mode', 'fixed_price', 'markup_percent', 'discount_percent', 'max_quantity', 'is_active']);
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_DATA_PIN_UPDATED',
+            'data_pin_denomination',
+            $id,
+            [
+                'network' => $row['network'] ?? null,
+                'previous_value' => $diff['previous_value'],
+                'new_value' => $diff['new_value'],
+                'changed_fields' => $diff['changed_fields'],
+            ],
+            'success',
+            $request
+        );
         Response::success(['denomination' => $updated], 'Data PIN plan updated successfully.');
     }
 
@@ -4707,7 +5472,7 @@ class TelecomController
      */
     public function adminBulkDataPinPricing(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
 
         $network = strtoupper(trim((string)$request->input('network', 'ALL')));
@@ -4756,6 +5521,23 @@ class TelecomController
             $updatedCount++;
         }
 
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_DATA_PINS_BULK_PRICING',
+            'data_pin_denominations',
+            $network,
+            [
+                'network' => $network,
+                'pricing_mode' => $mode,
+                'value' => $value,
+                'updated_count' => $updatedCount,
+                'skipped_fixed' => $skippedFixed,
+            ],
+            'success',
+            $request
+        );
+
         Response::success([
             'updated_count' => $updatedCount,
             'skipped_fixed' => $skippedFixed,
@@ -4767,11 +5549,23 @@ class TelecomController
      */
     public function switchProvider(Request $request): void
     {
-        Auth::requireRole($request, ['admin', 'superadmin']);
+        $admin = Auth::requireRole($request, ['admin', 'superadmin']);
         $providerId = strtolower(trim((string)($request->input('providerId') ?? $request->input('provider_id', ''))));
+        $prevProviderId = $this->activeProviderId;
 
         if (!in_array($providerId, ['ulamadata', 'vtpass'], true)) {
+            AdminAuditService::record(
+                $this->db,
+                $admin,
+                'ADMIN_TELECOM_PROVIDER_SWITCH_FAILED',
+                'telecom_provider',
+                $providerId ?: 'empty',
+                ['previous_value' => $prevProviderId, 'new_value' => $providerId, 'reason' => 'Unsupported provider ID'],
+                'rejected',
+                $request
+            );
             Response::error('Invalid telecom provider ID. Supported: ulamadata, vtpass.', 422);
+            return;
         }
 
         $this->db->execute(
@@ -4787,6 +5581,20 @@ class TelecomController
         } catch (Throwable) {
         }
 
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_TELECOM_PROVIDER_SWITCHED',
+            'telecom_provider',
+            $providerId,
+            [
+                'previous_value' => ['active_telecom_provider' => $prevProviderId],
+                'new_value' => ['active_telecom_provider' => $providerId],
+            ],
+            'success',
+            $request
+        );
+
         Response::success([
             'activeProvider' => $providerId,
             'active_provider' => $providerId,
@@ -4798,10 +5606,34 @@ class TelecomController
      */
     public function vtpassWebhook(Request $request): void
     {
+        $this->ensureDataSchema();
+        SchemaSync::syncSecurityAndReferralSchema($this->db);
         $raw = file_get_contents('php://input') ?: '';
         $auth = $this->verifyWebhookSecretHeader($request, $raw, 'vtpass', 'VTPASS_WEBHOOK_SECRET');
-        if ($auth['configured'] && !$auth['authenticated']) {
-            Response::unauthorized('Invalid VTpass webhook signature.');
+        $allowRequeryFallback = trim((string)(getenv('VTPASS_ALLOW_REQUERY_WEBHOOK') ?: ($_ENV['VTPASS_ALLOW_REQUERY_WEBHOOK'] ?? ''))) === '1';
+
+        if (!$auth['authenticated'] && ($auth['configured'] || !$allowRequeryFallback)) {
+            $reason = $auth['configured']
+                ? 'Invalid VTpass webhook signature.'
+                : 'VTpass webhook secret is not configured.';
+            Security::logPrivateError('VtpassWebhookRejected', $reason, [
+                'ip' => Security::resolveClientIp(),
+                'configured' => $auth['configured'],
+            ]);
+            AdminAuditService::recordSecurityEvent(
+                $this->db,
+                $auth['configured'] ? 'VTPASS_WEBHOOK_INVALID_SIGNATURE' : 'VTPASS_WEBHOOK_SECRET_UNCONFIGURED',
+                'webhook',
+                'vtpass',
+                [
+                    'provider' => 'vtpass',
+                    'configured' => (bool)$auth['configured'],
+                    'allow_requery_fallback' => $allowRequeryFallback,
+                ],
+                'rejected',
+                $request
+            );
+            Response::unauthorized($reason);
             return;
         }
 
@@ -4817,6 +5649,15 @@ class TelecomController
         $order = $this->db->fetchOne('SELECT * FROM telecom_orders WHERE provider_ref = :ref OR id = :id LIMIT 1', ['ref' => $ref, 'id' => $ref]);
         if (!$order) {
             if (!$auth['authenticated']) {
+                AdminAuditService::recordSecurityEvent(
+                    $this->db,
+                    'VTPASS_WEBHOOK_UNMATCHED_REJECTED',
+                    'webhook',
+                    $ref,
+                    ['provider' => 'vtpass', 'reference' => $ref],
+                    'rejected',
+                    $request
+                );
                 Response::unauthorized('Webhook authentication failed.');
                 return;
             }
@@ -4832,10 +5673,28 @@ class TelecomController
             $verifiedTx = $verified['content']['transactions'] ?? [];
             $st = strtolower((string)($verifiedTx['status'] ?? $verified['status'] ?? ''));
             if ($st === '') {
+                AdminAuditService::recordSecurityEvent(
+                    $this->db,
+                    'VTPASS_WEBHOOK_REQUERY_EMPTY_REJECTED',
+                    'telecom_order',
+                    (string)$order['id'],
+                    ['provider' => 'vtpass', 'reference' => $ref],
+                    'rejected',
+                    $request
+                );
                 Response::unauthorized('VTpass webhook verification failed: empty upstream status.');
                 return;
             }
-        } catch (Throwable) {
+        } catch (Throwable $e) {
+            AdminAuditService::recordSecurityEvent(
+                $this->db,
+                'VTPASS_WEBHOOK_REQUERY_FAILED_REJECTED',
+                'telecom_order',
+                (string)$order['id'],
+                ['provider' => 'vtpass', 'reference' => $ref, 'error' => $e->getMessage()],
+                'rejected',
+                $request
+            );
             Response::unauthorized('VTpass webhook verification failed: unable to verify transaction with VTpass.');
             return;
         }
@@ -4848,25 +5707,73 @@ class TelecomController
             return;
         }
 
-        $outcome = $this->db->withTransaction(function (Database $db) use ($order, $isSuccess, $isFailed) {
+        $deliveryKey = trim((string)(
+            $request->header('x-delivery-id')
+            ?? $request->header('x-webhook-id')
+            ?? $request->header('x-event-id')
+            ?? $payload['delivery_id']
+            ?? $payload['event_id']
+            ?? ''
+        ));
+        if ($deliveryKey === '') {
+            $deliveryKey = 'sha256_' . hash('sha256', $raw !== '' ? $raw : ($ref . '|' . $st));
+        }
+
+        if (!$this->claimTelecomWebhookDelivery('vtpass', $deliveryKey, $ref, $st, $raw)) {
+            AdminAuditService::recordSecurityEvent(
+                $this->db,
+                'VTPASS_WEBHOOK_REPLAY_IGNORED',
+                'telecom_order',
+                (string)$order['id'],
+                ['provider' => 'vtpass', 'delivery_key' => $deliveryKey, 'reference' => $ref],
+                'ignored',
+                $request
+            );
+            Response::success(['response' => 'success', 'status' => 'already_processed', 'duplicate_delivery' => true]);
+            return;
+        }
+
+        $outcome = $this->db->withTransaction(function (Database $db) use ($order, $verified, $st, $isSuccess, $isFailed) {
             $locked = $db->fetchOne('SELECT * FROM telecom_orders WHERE id = :id FOR UPDATE', ['id' => $order['id']]);
             if (!$locked) {
-                return 'not_found';
+                return ['state' => 'not_found', 'cost_price' => (float)($order['cost_price'] ?? 0)];
             }
             if ($locked['status'] === 'successful' && $isSuccess) {
-                return 'already_processed';
+                return ['state' => 'already_processed', 'cost_price' => (float)$locked['cost_price']];
             }
             if (in_array($locked['status'], ['failed', 'refunded'], true)) {
-                return 'already_terminal';
+                return ['state' => 'already_terminal', 'cost_price' => (float)$locked['cost_price']];
             }
 
+            $meta = !empty($locked['metadata']) && is_string($locked['metadata'])
+                ? (json_decode($locked['metadata'], true) ?: [])
+                : [];
+            $extracted = $this->extractTelecomCostAndSanitize(
+                'vtpass',
+                ['raw' => $verified, 'provider_status' => $st],
+                (float)$locked['cost_price'],
+                (float)$locked['amount'],
+                is_string($locked['provider_response'] ?? null) ? $locked['provider_response'] : null,
+                'webhook'
+            );
+            $meta['cost_breakdown'] = $extracted['cost_breakdown'];
+            $meta['webhook_at'] = date('c');
+
             if ($isSuccess) {
-                $profit = round((float)$locked['amount'] - (float)$locked['cost_price'], 2);
-                $db->execute(
-                    'UPDATE telecom_orders SET status = "successful", profit = :profit, updated_at = NOW() WHERE id = :id',
-                    ['id' => $locked['id'], 'profit' => $profit]
+                $this->updateTelecomOrderOutcome(
+                    $db,
+                    (string)$locked['id'],
+                    'successful',
+                    StatusNormalizationService::STATUS_COMPLETED,
+                    $extracted['profit'],
+                    $meta,
+                    null,
+                    $extracted['cost_price'],
+                    $extracted['provider_status'] ?? $st,
+                    $extracted['provider_response'],
+                    $extracted['cost_breakdown']
                 );
-                return 'successful';
+                return ['state' => 'successful', 'cost_price' => $extracted['cost_price']];
             }
 
             if ($isFailed) {
@@ -4875,38 +5782,51 @@ class TelecomController
                     'REFUND_VT_',
                     "Automated VTpass refund for {$locked['provider_ref']}"
                 );
-                $meta = !empty($locked['metadata']) && is_string($locked['metadata'])
-                    ? (json_decode($locked['metadata'], true) ?: [])
-                    : [];
                 if (!empty($refundCheck['blocked'])) {
                     $meta['refund_blocked'] = true;
                     $meta['refund_block_reason'] = $refundCheck['message'] ?? 'Original debit already reversed';
                 } elseif (!empty($refundCheck['confirmed'])) {
                     $meta['refund_confirmed'] = true;
-                    $meta['refund_reference'] = $refundCheck['reference'] ?? null;
+                    $meta['refund_reference'] = $refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? null);
                 }
-                $db->execute(
-                    'UPDATE telecom_orders SET status = "failed", profit = 0.00, metadata = :meta, updated_at = NOW() WHERE id = :id',
-                    ['id' => $locked['id'], 'meta' => json_encode($meta)]
+                $failNorm = !empty($refundCheck['confirmed'])
+                    ? StatusNormalizationService::STATUS_REFUNDED
+                    : StatusNormalizationService::STATUS_FAILED;
+                $this->updateTelecomOrderOutcome(
+                    $db,
+                    (string)$locked['id'],
+                    'failed',
+                    $failNorm,
+                    0.00,
+                    $meta,
+                    null,
+                    null,
+                    $extracted['provider_status'] ?? $st,
+                    $extracted['provider_response'],
+                    $extracted['cost_breakdown']
                 );
-                return !empty($refundCheck['confirmed']) && empty($refundCheck['already_refunded'])
-                    ? 'failed_refunded'
-                    : 'failed';
+                return [
+                    'state' => !empty($refundCheck['confirmed']) && empty($refundCheck['already_refunded']) ? 'failed_refunded' : 'failed',
+                    'cost_price' => (float)$locked['cost_price'],
+                ];
             }
 
-            return 'noop';
+            return ['state' => 'noop', 'cost_price' => (float)$locked['cost_price']];
         });
 
-        if ($outcome === 'successful') {
-            $this->triggerReferralReward((string)$order['user_id'], $this->mapTelecomReferralCategory((string)$order['service_type']), (string)$order['service_type'], 'TEL_' . $order['id'], (float)$order['amount'], (float)$order['cost_price']);
-        } elseif ($outcome === 'failed_refunded') {
+        $outcomeState = is_array($outcome) ? (string)($outcome['state'] ?? 'noop') : (string)$outcome;
+        $finalCostPrice = is_array($outcome) ? (float)($outcome['cost_price'] ?? $order['cost_price']) : (float)$order['cost_price'];
+
+        if ($outcomeState === 'successful') {
+            $this->triggerReferralReward((string)$order['user_id'], $this->mapTelecomReferralCategory((string)$order['service_type']), (string)$order['service_type'], 'TEL_' . $order['id'], (float)$order['amount'], $finalCostPrice);
+        } elseif ($outcomeState === 'failed_refunded') {
             try {
                 (new ReferralEngineService($this->db))->reverseRewardsForSource('TEL_' . $order['id'], 'VTpass webhook failure refund');
             } catch (Throwable) {
             }
         }
 
-        Response::success(['response' => 'success', 'status' => 'reconciled', 'outcome' => $outcome, 'reference' => $ref]);
+        Response::success(['response' => 'success', 'status' => 'reconciled', 'outcome' => $outcomeState, 'reference' => $ref]);
     }
 
     // =========================================================================
@@ -4962,7 +5882,7 @@ class TelecomController
 
     public function adminSyncCablePackages(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         $recalc = filter_var($request->input('recalculate_unlocked', false), FILTER_VALIDATE_BOOLEAN);
         if (!($this->adapter instanceof UlamaDataAdapter)) {
@@ -4970,12 +5890,22 @@ class TelecomController
             return;
         }
         $res = $this->adapter->syncCablePackages($recalc);
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_CABLE_PACKAGES_SYNCED',
+            'cable_packages',
+            'ulamadata',
+            ['recalculate_unlocked' => $recalc, 'synced_count' => (int)($res['synced_count'] ?? 0)],
+            'success',
+            $request
+        );
         Response::success($res, 'Cable TV packages synced from provider.');
     }
 
     public function adminUpdateCablePackage(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         $id = (string)$request->param('id', '');
         $row = $this->db->fetchOne('SELECT * FROM cable_packages WHERE id = :id LIMIT 1', ['id' => $id]);
@@ -4995,12 +5925,23 @@ class TelecomController
             $this->db->execute('UPDATE cable_packages SET is_active = :act, updated_at = NOW() WHERE id = :id', ['act' => $isActive ? 1 : 0, 'id' => $id]);
         }
         $updated = $this->db->fetchOne('SELECT * FROM cable_packages WHERE id = :id', ['id' => $id]);
+        $diff = AdminAuditService::buildDiff($row, $updated ?: [], ['price', 'pricing_mode', 'fixed_price', 'admin_price_locked', 'is_active']);
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_CABLE_PACKAGE_UPDATED',
+            'cable_package',
+            $id,
+            ['previous_value' => $diff['previous_value'], 'new_value' => $diff['new_value'], 'changed_fields' => $diff['changed_fields']],
+            'success',
+            $request
+        );
         Response::success(['package' => $updated], 'Cable package updated.');
     }
 
     public function adminBulkCablePricing(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         $markup = (float)$request->input('markup_percent', 2.0);
         $rows = $this->db->fetchAll('SELECT id, wholesale_cost, admin_price_locked FROM cable_packages');
@@ -5015,6 +5956,16 @@ class TelecomController
             ]);
             $count++;
         }
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_CABLE_PACKAGES_BULK_PRICING',
+            'cable_packages',
+            'all',
+            ['markup_percent' => $markup, 'updated_count' => $count],
+            'success',
+            $request
+        );
         Response::success(['updated_count' => $count], "Updated pricing for {$count} cable packages.");
     }
 
@@ -5032,19 +5983,29 @@ class TelecomController
 
     public function adminSyncElectricityDiscos(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         if (!($this->adapter instanceof UlamaDataAdapter)) {
             Response::error('Active provider does not support live electricity DISCO sync.', 422);
             return;
         }
         $res = $this->adapter->syncElectricityDiscos();
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_ELECTRICITY_DISCOS_SYNCED',
+            'electricity_discos',
+            'ulamadata',
+            ['synced_count' => (int)($res['synced_count'] ?? 0)],
+            'success',
+            $request
+        );
         Response::success($res, 'Electricity DISCOs synced from provider.');
     }
 
     public function adminUpdateElectricityDisco(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         $id = (string)$request->param('id', '');
         $row = $this->db->fetchOne('SELECT * FROM electricity_discos WHERE id = :id LIMIT 1', ['id' => $id]);
@@ -5061,6 +6022,17 @@ class TelecomController
             $this->db->execute('UPDATE electricity_discos SET is_active = :act, updated_at = NOW() WHERE id = :id', ['act' => $isActive ? 1 : 0, 'id' => $id]);
         }
         $updated = $this->db->fetchOne('SELECT * FROM electricity_discos WHERE id = :id', ['id' => $id]);
+        $diff = AdminAuditService::buildDiff($row, $updated ?: [], ['minimum_amount', 'is_active']);
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_ELECTRICITY_DISCO_UPDATED',
+            'electricity_disco',
+            $id,
+            ['previous_value' => $diff['previous_value'], 'new_value' => $diff['new_value'], 'changed_fields' => $diff['changed_fields']],
+            'success',
+            $request
+        );
         Response::success(['disco' => $updated], 'Electricity DISCO updated.');
     }
 
@@ -5079,7 +6051,7 @@ class TelecomController
 
     public function adminSyncExamPackages(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         $recalc = filter_var($request->input('recalculate_unlocked', false), FILTER_VALIDATE_BOOLEAN);
         if (!($this->adapter instanceof UlamaDataAdapter)) {
@@ -5087,12 +6059,22 @@ class TelecomController
             return;
         }
         $res = $this->adapter->syncExamPackages($recalc);
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_EXAM_PACKAGES_SYNCED',
+            'exam_packages',
+            'ulamadata',
+            ['recalculate_unlocked' => $recalc, 'synced_count' => (int)($res['synced_count'] ?? 0)],
+            'success',
+            $request
+        );
         Response::success($res, 'Exam packages synced from provider.');
     }
 
     public function adminUpdateExamPackage(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         $id = (string)$request->param('id', '');
         $row = $this->db->fetchOne('SELECT * FROM exam_packages WHERE id = :id LIMIT 1', ['id' => $id]);
@@ -5112,6 +6094,17 @@ class TelecomController
             $this->db->execute('UPDATE exam_packages SET is_active = :act, updated_at = NOW() WHERE id = :id', ['act' => $isActive ? 1 : 0, 'id' => $id]);
         }
         $updated = $this->db->fetchOne('SELECT * FROM exam_packages WHERE id = :id', ['id' => $id]);
+        $diff = AdminAuditService::buildDiff($row, $updated ?: [], ['price', 'pricing_mode', 'fixed_price', 'admin_price_locked', 'is_active']);
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_EXAM_PACKAGE_UPDATED',
+            'exam_package',
+            $id,
+            ['previous_value' => $diff['previous_value'], 'new_value' => $diff['new_value'], 'changed_fields' => $diff['changed_fields']],
+            'success',
+            $request
+        );
         Response::success(['package' => $updated], 'Exam package updated.');
     }
 
@@ -5123,7 +6116,8 @@ class TelecomController
 
     public function adminUpdateBulkSmsConfig(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
+        $prevConfig = self::readBulkSmsSettings($this->db);
         $map = [
             'enabled' => ['key' => 'bulksms_enabled', 'desc' => 'Bulk SMS enabled flag'],
             'unit_price' => ['key' => 'bulksms_unit_price', 'desc' => 'Bulk SMS customer selling price per unit'],
@@ -5144,7 +6138,19 @@ class TelecomController
                 ['id' => 'set_' . $meta['key'], 'sk' => $meta['key'], 'sv' => $strVal, 'desc' => $meta['desc'], 'sv2' => $strVal]
             );
         }
-        Response::success(['config' => self::readBulkSmsSettings($this->db)], 'Bulk SMS configuration updated.');
+        $newConfig = self::readBulkSmsSettings($this->db);
+        $diff = AdminAuditService::buildDiff($prevConfig, $newConfig);
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_BULKSMS_CONFIG_UPDATED',
+            'telecom_bulksms_config',
+            'bulksms',
+            ['previous_value' => $diff['previous_value'], 'new_value' => $diff['new_value'], 'changed_fields' => $diff['changed_fields']],
+            'success',
+            $request
+        );
+        Response::success(['config' => $newConfig], 'Bulk SMS configuration updated.');
     }
 
     public function adminTelecomSettings(Request $request): void
@@ -5162,7 +6168,12 @@ class TelecomController
 
     public function adminUpdateTelecomSettings(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
+        $prevState = [
+            'airtime_discount_percent' => $this->getAirtimeDiscountPercent(),
+            'airtime_swap_enabled' => self::readAirtimeSwapEnabled($this->db),
+            'data_default_markup_percent' => $this->getDefaultDataMarkupPercent(),
+        ];
         $updates = [
             'airtime_discount_percent' => $request->input('airtime_discount_percent'),
             'airtime_swap_enabled' => $request->input('airtime_swap_enabled'),
@@ -5180,15 +6191,31 @@ class TelecomController
                 ['id' => 'set_' . $key, 'sk' => $key, 'sv' => $strVal, 'desc' => $key, 'sv2' => $strVal]
             );
         }
-        Response::success([
+        $newState = [
             'airtime_discount_percent' => $this->getAirtimeDiscountPercent(),
             'airtime_swap_enabled' => self::readAirtimeSwapEnabled($this->db),
+            'data_default_markup_percent' => $this->getDefaultDataMarkupPercent(),
+        ];
+        $diff = AdminAuditService::buildDiff($prevState, $newState);
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_TELECOM_SETTINGS_UPDATED',
+            'telecom_settings',
+            'telecom',
+            ['previous_value' => $diff['previous_value'], 'new_value' => $diff['new_value'], 'changed_fields' => $diff['changed_fields']],
+            'success',
+            $request
+        );
+        Response::success([
+            'airtime_discount_percent' => $newState['airtime_discount_percent'],
+            'airtime_swap_enabled' => $newState['airtime_swap_enabled'],
         ], 'Telecom settings saved.');
     }
 
     public function adminCreateDataPin(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         $network = strtoupper(trim((string)$request->input('network', 'MTN')));
         $name = trim((string)$request->input('name', ''));
@@ -5201,6 +6228,7 @@ class TelecomController
             return;
         }
         $id = 'dpin_' . $providerPlanId . '_' . strtolower($network);
+        $prevRow = $this->db->fetchOne('SELECT * FROM data_pin_denominations WHERE id = :id LIMIT 1', ['id' => $id]) ?: [];
         $this->db->execute(
             'INSERT INTO data_pin_denominations (id, provider_plan_id, network, name, size, wholesale_cost, price, is_active, updated_at)
              VALUES (:id, :ppid, :net, :name, :size, :wc, :pr, 1, NOW())
@@ -5209,6 +6237,19 @@ class TelecomController
                 'id' => $id, 'ppid' => $providerPlanId, 'net' => $network, 'name' => $name, 'size' => $size,
                 'wc' => $wholesale, 'pr' => $price, 'name2' => $name, 'size2' => $size, 'wc2' => $wholesale, 'pr2' => $price,
             ]
+        );
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_DATA_PIN_SAVED',
+            'data_pin_denomination',
+            $id,
+            [
+                'previous_value' => $prevRow ?: null,
+                'new_value' => ['id' => $id, 'provider_plan_id' => $providerPlanId, 'network' => $network, 'name' => $name, 'size' => $size, 'wholesale_cost' => $wholesale, 'price' => $price],
+            ],
+            'success',
+            $request
         );
         Response::success(['id' => $id], 'Data PIN package saved.');
     }

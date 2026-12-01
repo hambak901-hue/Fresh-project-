@@ -21,9 +21,16 @@ import {
   Clock,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../lib/idempotency';
 import { PaystackDvaAdminStatusResponse } from '../../types';
 
 export function ManualFundingQueue() {
+  const adjustIdemp = useIdempotentOperation('ADMADJ');
   const [activeSubTab, setActiveSubTab] = useState<'adjust' | 'reports' | 'gateways'>('adjust');
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -153,22 +160,53 @@ export function ManualFundingQueue() {
       return;
     }
 
+    if (!adjustIdemp.tryEnterFlight()) return;
+
+    const cleanReason = adjustReason.trim();
+    const opSig = buildOperationSignature([
+      'adminAdjustWalletBalance',
+      selectedCustomerId,
+      adjustType,
+      Number(adjustAmount),
+      cleanReason,
+    ]);
+    const idempotencyKey = adjustIdemp.acquireKey(opSig, 'ADMADJ');
+
     setAdjustSubmitting(true);
     setMessage(null);
     try {
-      const res = await api.adminAdjustWalletBalance({
-        customerId: selectedCustomerId,
-        type: adjustType,
-        amount: adjustAmount,
-        reason: adjustReason.trim(),
-      });
+      const res = await api.adminAdjustWalletBalance(
+        {
+          customerId: selectedCustomerId,
+          type: adjustType,
+          amount: adjustAmount,
+          reason: cleanReason,
+          idempotency_key: idempotencyKey,
+        },
+        idempotencyKey
+      );
+      adjustIdemp.retireKey(opSig);
       setMessage({ type: 'success', text: res.message });
       setAdjustReason('');
       await loadCustomers();
       await loadReports();
     } catch (err: any) {
-      setMessage({ type: 'error', text: err.message || 'Wallet adjustment failed' });
+      if (isUncertainNetworkOutcome(err)) {
+        await Promise.allSettled([loadCustomers(), loadReports()]);
+        setMessage({
+          type: 'error',
+          text:
+            err?.message ||
+            'Connection timed out during wallet adjustment. Customer balance refreshed; retrying this same adjustment uses your existing idempotency key.',
+        });
+      } else {
+        if (isTerminalRejectionError(err)) {
+          adjustIdemp.retireKey(opSig);
+        }
+        setMessage({ type: 'error', text: err.message || 'Wallet adjustment failed' });
+      }
     } finally {
+      adjustIdemp.leaveFlight();
       setAdjustSubmitting(false);
       setTimeout(() => setMessage(null), 5000);
     }

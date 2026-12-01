@@ -397,6 +397,10 @@ class Security
             'provider_balance', 'provider_cost', 'wholesale_cost', 'endpoint',
             'api_url', 'webhook_payload', 'gateway_response', 'integrity_error',
             'trace', 'stack', 'exception', 'provider_raw', 'debug',
+            'cost_breakdown', 'provider_response', 'provider_status',
+            'provider_transaction_id', 'net_margin', 'hambak_margin',
+            'internal_fulfilment_cost', 'external_provider_cost',
+            'webhook_at', 'raw_wallet_delta', 'upstream_reverified',
         ];
         foreach ($sensitiveKeys as $key) {
             unset($meta[$key]);
@@ -480,7 +484,7 @@ class Security
         // Non-JSON string: strip base64 data URIs, bearer tokens, and raw 11-digit NIN/BVN sequences where labelled
         $sanitizedStr = preg_replace('/data:[a-z0-9\/+-]+;base64,[A-Za-z0-9+\/=_-]+/i', '[REDACTED_BASE64_URI]', $raw) ?? $raw;
         $sanitizedStr = preg_replace('/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{10,}/i', '$1 [REDACTED_TOKEN]', $sanitizedStr) ?? $sanitizedStr;
-        $sanitizedStr = preg_replace('/("(?:nin|bvn|vnin|api_?key|secret(?:_?key)?|token|password|pin|telephoneno|phone(?:_?number)?|mobile|photo|image|pdf_base64|report_pdf_base64|certificate_base64|publication_base64|slip_pdf_base64|document_base64|result_pdf_base64|report_image_base64|file_bytes)"\s*:\s*")([^"]*)(")/i', '$1[REDACTED]$3', $sanitizedStr) ?? $sanitizedStr;
+        $sanitizedStr = preg_replace('/("(?:nin|bvn|vnin|tracking_?id|api_?key|x[-_]api[-_]key|secret(?:_?key)?|auth_?token|token|password|pin|cvv|cvc|card_?number|telephoneno|phone(?:_?number)?|mobile|photo|image|pdf_base64|report_pdf_base64|certificate_base64|publication_base64|slip_pdf_base64|document_base64|result_pdf_base64|report_image_base64|file_bytes)"\s*:\s*")([^"]*)(")/i', '$1[REDACTED]$3', $sanitizedStr) ?? $sanitizedStr;
 
         if (strlen($sanitizedStr) > 512 && preg_match('/^[A-Za-z0-9+\/=_-]{512,}$/', $sanitizedStr) === 1) {
             return '[REDACTED_BASE64:' . strlen($sanitizedStr) . 'B]';
@@ -524,9 +528,10 @@ class Security
         $kl = strtolower(trim($key));
 
         $secretKeys = [
-            'password', 'pass', 'pin', 'transaction_pin', 'api_key', 'apikey',
-            'secret', 'secret_key', 'public_key', 'token', 'access_token', 'refresh_token',
-            'authorization', 'bearer', 'webhook_hash', 'client_secret', 'encryption_key', 'x-api-key',
+            'password', 'pass', 'pin', 'transaction_pin', 'api_key', 'apikey', 'x_api_key',
+            'secret', 'secret_key', 'public_key', 'private_key', 'token', 'access_token', 'refresh_token', 'auth_token',
+            'authorization', 'bearer', 'webhook_hash', 'webhook_secret', 'client_secret', 'encryption_key', 'x-api-key',
+            'cvv', 'cvc', 'card_number', 'pan',
         ];
         if (in_array($kl, $secretKeys, true) || str_contains($kl, 'secret') || str_contains($kl, 'password') || str_contains($kl, 'api_key') || str_contains($kl, 'token')) {
             if ($value === null || $value === '') {

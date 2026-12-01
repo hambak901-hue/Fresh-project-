@@ -21,6 +21,7 @@ use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\ReferralEngineService;
 use HambakTech\Services\AcademyService;
 use HambakTech\Services\DashboardConfigService;
+use HambakTech\Services\AdminAuditService;
 use RuntimeException;
 use Throwable;
 
@@ -712,6 +713,14 @@ class AuthController
     public function updateProfile(Request $request): void
     {
         $currentUser = Auth::requireAuth($request);
+        $prevProfile = [
+            'full_name' => $currentUser['full_name'] ?? '',
+            'phone_number' => $currentUser['phone_number'] ?? '',
+            'address' => $currentUser['address'] ?? '',
+            'state' => $currentUser['state'] ?? '',
+            'lga' => $currentUser['lga'] ?? '',
+            'date_of_birth' => $currentUser['date_of_birth'] ?? '',
+        ];
         $fullName = trim((string)$request->input('full_name', $currentUser['full_name']));
         $phone = trim((string)$request->input('phone_number', $currentUser['phone_number']));
         $address = (string)($request->input('address') ?? $request->input('residential_address', $currentUser['address'] ?? ''));
@@ -764,6 +773,30 @@ class AuthController
             );
         }
 
+        $newProfile = [
+            'full_name' => $fullName,
+            'phone_number' => $phone,
+            'address' => $address,
+            'state' => $state,
+            'lga' => $lga,
+            'date_of_birth' => $dob,
+        ];
+        $diff = AdminAuditService::buildDiff($prevProfile, $newProfile);
+        AdminAuditService::record(
+            $this->db,
+            $currentUser,
+            'CUSTOMER_PROFILE_UPDATED',
+            'user_profile',
+            (string)$currentUser['id'],
+            [
+                'changed_fields' => $diff['changed_fields'],
+                'previous_value' => $diff['previous_value'],
+                'new_value' => $diff['new_value'],
+            ],
+            'success',
+            $request
+        );
+
         $updated = Auth::user($request);
         Response::success(['user' => $updated], 'Profile updated successfully');
     }
@@ -776,15 +809,38 @@ class AuthController
 
         if (empty($currentPass) || empty($newPass)) {
             Response::error('Current password and new password are required.', 422);
+            return;
         }
 
         $row = $this->db->fetchOne('SELECT password_hash FROM users WHERE id = :id', ['id' => $currentUser['id']]);
         if (!Security::verifyPassword($currentPass, $row['password_hash'])) {
+            AdminAuditService::record(
+                $this->db,
+                $currentUser,
+                'PASSWORD_CHANGE_FAILED',
+                'user_security',
+                (string)$currentUser['id'],
+                ['reason' => 'Incorrect current password'],
+                'rejected',
+                $request
+            );
             Response::error('Incorrect current password.', 400);
+            return;
         }
 
         if (strlen($newPass) < 8) {
+            AdminAuditService::record(
+                $this->db,
+                $currentUser,
+                'PASSWORD_CHANGE_FAILED',
+                'user_security',
+                (string)$currentUser['id'],
+                ['reason' => 'New password shorter than 8 characters'],
+                'rejected',
+                $request
+            );
             Response::error('New password must be at least 8 characters.', 422);
+            return;
         }
 
         $newHash = Security::hashPassword($newPass);
@@ -797,6 +853,24 @@ class AuthController
         Auth::revokeAllUserSessions((string)$currentUser['id'], 'password_changed', true);
         $freshUser = $this->db->fetchOne('SELECT * FROM users WHERE id = :id LIMIT 1', ['id' => $currentUser['id']]) ?: $currentUser;
         $freshToken = Auth::generateToken($freshUser, $request);
+
+        AdminAuditService::record(
+            $this->db,
+            $currentUser,
+            'PASSWORD_CHANGED',
+            'user_security',
+            (string)$currentUser['id'],
+            ['sessions_revoked' => true],
+            'success',
+            $request
+        );
+        FootprintService::record('security', 'PASSWORD_CHANGED', $currentUser, null, null, null, 'successful', null, null, [], $request->getIp());
+        $this->sendAccountSecurityAlert(
+            $currentUser,
+            'Account Password Changed',
+            'Your HAMBAKTECH account password was changed and other active sessions were signed out. If you did not authorize this change, contact support immediately.',
+            'PASSWORD_CHANGED_SECURITY_ALERT'
+        );
 
         Response::success(['token' => $freshToken], 'Password updated successfully');
     }
@@ -815,11 +889,80 @@ class AuthController
                 $currentPin !== '' ? $currentPin : null,
                 true
             );
+            AdminAuditService::record(
+                $this->db,
+                $currentUser,
+                'TRANSACTION_PIN_UPDATED',
+                'user_security',
+                (string)$currentUser['id'],
+                ['action' => $currentPin !== '' ? 'pin_changed' : 'pin_activated'],
+                'success',
+                $request
+            );
             FootprintService::record('security', 'TRANSACTION_PIN_UPDATED', $currentUser, null, null, null, 'successful', null, null, [], $request->getIp());
+            $this->sendAccountSecurityAlert(
+                $currentUser,
+                'Transaction PIN Updated',
+                'Your HAMBAKTECH wallet transaction PIN was updated. If you did not authorize this change, lock your account or contact support immediately.',
+                'TRANSACTION_PIN_UPDATED_ALERT'
+            );
             Response::success($res, 'Transaction PIN activated successfully');
         } catch (Throwable $e) {
             Security::logPrivateError('AuthSetPin', $e, ['user_id' => $currentUser['id'] ?? null]);
+            AdminAuditService::record(
+                $this->db,
+                $currentUser,
+                'TRANSACTION_PIN_UPDATE_FAILED',
+                'user_security',
+                (string)($currentUser['id'] ?? ''),
+                ['reason' => Security::sanitizeCustomerError($e->getMessage(), 'PIN update rejected.')],
+                'rejected',
+                $request
+            );
             Response::error(Security::sanitizeCustomerError($e->getMessage(), 'Unable to update your transaction PIN right now.'), 422);
+        }
+    }
+
+    private function sendAccountSecurityAlert(array $user, string $title, string $message, string $auditAction): void
+    {
+        $userId = (string)($user['id'] ?? '');
+        if ($userId === '') {
+            return;
+        }
+        try {
+            $this->db->execute(
+                'INSERT INTO notifications (id, user_id, title, message, type, created_at) VALUES (:id, :uid, :title, :msg, "alert", NOW())',
+                [
+                    'id' => Security::generateUuid(),
+                    'uid' => $userId,
+                    'title' => $title,
+                    'msg' => $message,
+                ]
+            );
+        } catch (Throwable) {
+        }
+        try {
+            $email = trim((string)($user['email'] ?? ''));
+            if ($email !== '') {
+                $mailer = new MailService();
+                $safeName = htmlspecialchars((string)($user['full_name'] ?: 'Customer'), ENT_QUOTES, 'UTF-8');
+                $safeTitle = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
+                $safeMsg = htmlspecialchars($message, ENT_QUOTES, 'UTF-8');
+                $html = "<div style='font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;'>"
+                    . "<h2 style='margin:0 0 12px;color:#b91c1c;'>{$safeTitle}</h2>"
+                    . "<p style='color:#334155;'>Hello <strong>{$safeName}</strong>,</p>"
+                    . "<p style='color:#334155;line-height:1.6;'>{$safeMsg}</p>"
+                    . "<p style='color:#64748b;font-size:12px;'>Time: " . date('Y-m-d H:i:s T') . "</p></div>";
+                $mailer->send(
+                    $email,
+                    (string)($user['full_name'] ?: 'Customer'),
+                    "{$title} — HAMBAKTECH Security Alert",
+                    $html,
+                    null,
+                    MailService::NOTIFICATION_OPTIONS + ['audit_action' => $auditAction]
+                );
+            }
+        } catch (Throwable) {
         }
     }
 

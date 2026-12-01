@@ -15,14 +15,15 @@ use HambakTech\Core\Security;
 class ProviderResponseSanitizer
 {
     private const SECRET_KEYS = [
-        'api_key', 'apikey', 'secret', 'secret_key', 'public_key', 'private_key',
-        'authorization', 'auth', 'bearer', 'token', 'access_token', 'refresh_token',
+        'api_key', 'apikey', 'x_api_key', 'secret', 'secret_key', 'public_key', 'private_key',
+        'authorization', 'auth', 'bearer', 'token', 'access_token', 'refresh_token', 'auth_token',
+        'secret_token', 'client_secret', 'webhook_hash', 'encryption_key',
         'x-api-key', 'password', 'passwd', 'pin', 'cvv', 'cvc', 'card_number',
         'pan', 'bank_credentials', 'headers', 'http_headers', 'webhook_secret',
     ];
 
     private const IDENTITY_KEYS = [
-        'nin', 'bvn', 'vnin', 'nin_number', 'bvn_number', 'tracking_id',
+        'nin', 'bvn', 'vnin', 'nin_number', 'bvn_number', 'tracking_id', 'trackingid',
         'user_nin', 'user_bvn', 'applicant_nin', 'applicant_bvn',
     ];
 

@@ -22,6 +22,7 @@ use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\MailService;
 use HambakTech\Services\DashboardConfigService;
 use HambakTech\Services\ResultDocumentService;
+use HambakTech\Services\StatusNormalizationService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\VeripineAdapter;
 
@@ -53,7 +54,7 @@ class CustomerController
         }
 
         $recentOrders = $this->db->fetchAll(
-            'SELECT id, service_type, plan, amount, status, created_at
+            'SELECT id, service_type, plan, amount, status, metadata, created_at
              FROM telecom_orders
              WHERE user_id = :uid
              ORDER BY created_at DESC LIMIT 5',
@@ -61,7 +62,17 @@ class CustomerController
         );
         foreach ($recentOrders as &$ord) {
             $ord['amount'] = (float)$ord['amount'];
+            $ordMeta = is_string($ord['metadata'] ?? null)
+                ? json_decode($ord['metadata'], true)
+                : (is_array($ord['metadata'] ?? null) ? $ord['metadata'] : []);
+            $srcRow = $ord;
+            if (strtolower((string)($ord['status'] ?? '')) === 'failed' && !empty($ordMeta['refund_confirmed'])) {
+                $srcRow['normalized_status'] = StatusNormalizationService::STATUS_REFUNDED;
+            }
+            $ord = StatusNormalizationService::attachStatusFields($ord, 'telecom', $srcRow, false);
+            unset($ord['metadata']);
         }
+        unset($ord);
 
         $notifications = $this->db->fetchAll(
             'SELECT id, title, message, type, is_read as `read`, created_at
@@ -140,7 +151,7 @@ class CustomerController
         }
 
         $recentOrders = $this->db->fetchAll(
-            'SELECT id, service_type, service_type as service, network, phone, phone as recipient, plan, amount, status, created_at
+            'SELECT id, service_type, service_type as service, network, phone, phone as recipient, plan, amount, status, metadata, created_at
              FROM telecom_orders
              WHERE user_id = :uid
              ORDER BY created_at DESC LIMIT 8',
@@ -148,7 +159,17 @@ class CustomerController
         );
         foreach ($recentOrders as &$o) {
             $o['amount'] = (float)$o['amount'];
+            $oMeta = is_string($o['metadata'] ?? null)
+                ? json_decode($o['metadata'], true)
+                : (is_array($o['metadata'] ?? null) ? $o['metadata'] : []);
+            $srcRow = $o;
+            if (strtolower((string)($o['status'] ?? '')) === 'failed' && !empty($oMeta['refund_confirmed'])) {
+                $srcRow['normalized_status'] = StatusNormalizationService::STATUS_REFUNDED;
+            }
+            $o = StatusNormalizationService::attachStatusFields($o, 'telecom', $srcRow, false);
+            unset($o['metadata']);
         }
+        unset($o);
 
         $recentVerifications = $this->db->fetchAll(
             'SELECT id, type, service_key, search_value, cost, status, reference, slip_type, has_slip, created_at
@@ -160,7 +181,9 @@ class CustomerController
         foreach ($recentVerifications as &$v) {
             $v['cost'] = (float)$v['cost'];
             $v['has_slip'] = (bool)$v['has_slip'];
+            $v = StatusNormalizationService::attachStatusFields($v, 'verification', $v, false);
         }
+        unset($v);
 
         $notifications = $this->db->fetchAll(
             'SELECT id, title, message, type, is_read as `read`, action_link, created_at

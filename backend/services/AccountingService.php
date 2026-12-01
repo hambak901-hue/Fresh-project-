@@ -524,7 +524,7 @@ class AccountingService
         }
 
         // Pre-verify genuine customer refunds across all documented prefixes before cost loop
-        $refundCategories = ['refund', 'modification_refund', 'enrolment_refund', 'printing_refund', 'reversal'];
+        $refundCategories = ['refund', 'modification_refund', 'enrolment_refund', 'additional_service_refund', 'printing_refund', 'reversal'];
         $refundPrefixRegex = '/^(REFUND_VT_|REFUND_WH_|REFUND_VQ_|REFUND_|MREF_|PRT_REF_|REV_)/i';
         $refundedOrigRefs = [];
         $verifiedRefundByTxId = [];
@@ -636,9 +636,11 @@ class AccountingService
         }
 
         $existingEntries = [];
+        $existingEntriesBySource = [];
         foreach ($this->db->fetchAll('SELECT id, source_table, source_id, entry_category, customer_borne_fee, revenue_amount, cost_amount, net_profit_impact, metadata, is_reversed, reconciliation_status FROM accounting_entries WHERE source_origin = "website"') as $ee) {
             $k = $ee['source_table'] . '|' . $ee['source_id'] . '|' . $ee['entry_category'];
             $existingEntries[$k] = $ee;
+            $existingEntriesBySource[$ee['source_table'] . '|' . $ee['source_id']][] = $ee;
         }
 
         $inserted = 0;
@@ -700,6 +702,7 @@ class AccountingService
             $reconcileStatus = 'na';
             $costVerified = true;
             $costSource = 'not_applicable';
+            $costClassification = 'not_applicable';
             $externalProviderCost = 0.0;
             $internalFulfilmentCost = 0.0;
             $providerRawWalletDelta = null;
@@ -912,25 +915,56 @@ class AccountingService
                         || ($pOrd && in_array(strtolower((string)($pOrd['status'] ?? '')), ['rejected', 'cancelled', 'refunded'], true));
 
                     if ($hasMatchingRefund) {
+                        $revenue = 0.0;
                         $cost = 0.0;
                         $costVerified = true;
                         $costSource = 'refunded_or_failed_order';
+                        $costClassification = 'failed_or_rejected_no_profit';
                     } elseif ($tOrder && strtolower((string)($tOrder['status'] ?? '')) === 'successful') {
                         $cost = round((float)($tOrder['cost_price'] ?? 0), 2);
                         $tMeta = is_string($tOrder['metadata'] ?? null) ? json_decode((string)$tOrder['metadata'], true) : (is_array($tOrder['metadata'] ?? null) ? $tOrder['metadata'] : []);
-                        if (is_array($tMeta) && isset($tMeta['raw']['old_balance'], $tMeta['raw']['new_balance'])) {
-                            $delta = round((float)$tMeta['raw']['old_balance'] - (float)$tMeta['raw']['new_balance'], 2);
-                            if ($delta > 0) {
-                                $providerRawWalletDelta = $delta;
-                            }
+                        $tMeta = is_array($tMeta) ? $tMeta : [];
+                        $tCostBreak = is_string($tOrder['cost_breakdown'] ?? null)
+                            ? (json_decode((string)$tOrder['cost_breakdown'], true) ?: null)
+                            : (is_array($tOrder['cost_breakdown'] ?? null) ? $tOrder['cost_breakdown'] : ($tMeta['cost_breakdown'] ?? null));
+                        $extractedTelecomCost = ProviderCostExtractor::extract(
+                            (string)($tOrder['provider_id'] ?? ''),
+                            $tMeta,
+                            $cost,
+                            (float)($tOrder['amount'] ?? $amount)
+                        );
+                        if (!empty($extractedTelecomCost['provider_debit'])) {
+                            $providerRawWalletDelta = (float)$extractedTelecomCost['provider_debit'];
                         }
-                        if ($cost > 0) {
+                        if (is_array($tCostBreak) && !empty($tCostBreak['actual_cost_available']) && isset($tCostBreak['external_provider_cost']) && (float)$tCostBreak['external_provider_cost'] > 0) {
+                            $cost = round((float)$tCostBreak['external_provider_cost'], 2);
                             $costVerified = true;
-                            $costSource = 'telecom_orders';
+                            $costSource = (string)($tCostBreak['cost_source'] ?? 'provider_actual_reported');
+                            $costClassification = 'actual_provider_cost';
+                        } elseif (!empty($extractedTelecomCost['actual_cost_available']) && (float)($extractedTelecomCost['external_provider_cost'] ?? 0) > 0) {
+                            $cost = round((float)$extractedTelecomCost['external_provider_cost'], 2);
+                            $costVerified = true;
+                            $costSource = (string)($extractedTelecomCost['cost_source'] ?? 'provider_actual_reported');
+                            $costClassification = 'actual_provider_cost';
+                        } elseif ($cost > 0) {
+                            $costVerified = true;
+                            $costSource = 'telecom_orders_catalogue_wholesale';
+                            $costClassification = 'estimated_catalogue_wholesale';
                         } else {
                             $costVerified = false;
                             $costSource = 'unverified_telecom_zero_cost';
+                            $costClassification = 'unavailable';
                         }
+                    } elseif ($tOrder) {
+                        // Never recognise failed, refunded, or in-flight/pending telecom orders as realised revenue or profit
+                        $tStatus = strtolower((string)($tOrder['status'] ?? 'pending'));
+                        $revenue = 0.0;
+                        $cost = 0.0;
+                        $costVerified = false;
+                        $costSource = in_array($tStatus, ['failed', 'refunded', 'cancelled', 'rejected'], true)
+                            ? 'failed_or_rejected_no_profit'
+                            : 'in_flight_telecom_order';
+                        $costClassification = $costSource;
                     } elseif ($vRec) {
                         $vStatus = strtolower((string)($vRec['status'] ?? ''));
                         $vIsManual = strtolower((string)($vRec['fulfilment_mode'] ?? '')) === 'internal_manual'
@@ -1012,14 +1046,26 @@ class AccountingService
                                 ? 'failed_or_rejected_no_profit'
                                 : ($eIsManual ? 'in_flight_internal_manual_enrolment' : 'in_flight_provider_enrolment');
                         }
+                    } elseif ($pOrd) {
+                        $pStatus = strtolower((string)($pOrd['status'] ?? ''));
+                        if (in_array($pStatus, ['rejected', 'cancelled', 'refunded'], true)) {
+                            $revenue = 0.0;
+                            $cost = 0.0;
+                            $costVerified = false;
+                            $costSource = 'failed_or_rejected_no_profit';
+                            $costClassification = 'failed_or_rejected_no_profit';
+                        } else {
+                            $cost = round((float)($pOrd['internal_production_cost'] ?? 0), 2);
+                            $costVerified = true;
+                            $costSource = 'printing_orders';
+                            $costClassification = 'internal_manual_cost';
+                        }
                     } elseif ($orderFailed) {
+                        $revenue = 0.0;
                         $cost = 0.0;
-                        $costVerified = true;
-                        $costSource = 'refunded_or_failed_order';
-                    } elseif ($pOrd && !in_array(strtolower((string)($pOrd['status'] ?? '')), ['rejected', 'cancelled', 'refunded'], true)) {
-                        $cost = round((float)($pOrd['internal_production_cost'] ?? 0), 2);
-                        $costVerified = true;
-                        $costSource = 'printing_orders';
+                        $costVerified = false;
+                        $costSource = 'failed_or_rejected_no_profit';
+                        $costClassification = 'failed_or_rejected_no_profit';
                     } elseif ($fp && strtolower((string)($fp['status'] ?? '')) === 'successful') {
                         // Authoritative match via existing activity_footprints + catalogue / plan table
                         $fpSvc = strtolower(trim((string)($fp['service_type'] ?? '')));
@@ -1076,14 +1122,19 @@ class AccountingService
                 $netProfitImpact = round($revenue - $cost - $fee - $expense, 2);
             }
 
-            if ($isDebitReversal) {
-                $misclassifiedKey = 'transactions|' . $tx['id'] . '|website_service_sale';
-                if (isset($existingEntries[$misclassifiedKey]) && empty($existingEntries[$misclassifiedKey]['is_reversed'])) {
-                    $this->db->execute(
-                        'DELETE FROM accounting_entries WHERE id = :id AND is_reversed = 0',
-                        ['id' => $existingEntries[$misclassifiedKey]['id']]
-                    );
-                    unset($existingEntries[$misclassifiedKey]);
+            // Clean up any unreversed, unreconciled stale sibling rows if reclassification changed entry_category
+            $sourceBucketKey = 'transactions|' . $tx['id'];
+            if (!empty($existingEntriesBySource[$sourceBucketKey])) {
+                foreach ($existingEntriesBySource[$sourceBucketKey] as $sib) {
+                    $sibCat = (string)($sib['entry_category'] ?? '');
+                    $sibRec = strtolower((string)($sib['reconciliation_status'] ?? 'na'));
+                    if ($sibCat !== $entryCategory && empty($sib['is_reversed']) && in_array($sibRec, ['na', 'unreconciled'], true)) {
+                        $this->db->execute(
+                            'DELETE FROM accounting_entries WHERE id = :id AND is_reversed = 0 AND reconciliation_status IN ("na", "unreconciled")',
+                            ['id' => $sib['id']]
+                        );
+                        unset($existingEntries['transactions|' . $tx['id'] . '|' . $sibCat]);
+                    }
                 }
             }
 
@@ -1099,7 +1150,9 @@ class AccountingService
                 $prevRevenue = round((float)($exists['revenue_amount'] ?? 0), 2);
                 $prevCost = round((float)($exists['cost_amount'] ?? 0), 2);
                 $prevProfit = round((float)($exists['net_profit_impact'] ?? 0), 2);
-                $hasCostSeparation = is_array($prevMeta) && array_key_exists('external_provider_cost', $prevMeta);
+                $hasCostSeparation = is_array($prevMeta)
+                    && array_key_exists('external_provider_cost', $prevMeta)
+                    && array_key_exists('cost_classification', $prevMeta);
                 $recognitionChanged = ((string)$prevOrderStatus !== (string)$liveOrderStatus)
                     || abs($prevRevenue - round($revenue, 2)) >= 0.01
                     || abs($prevCost - round($cost, 2)) >= 0.01
@@ -1111,6 +1164,10 @@ class AccountingService
                 }
             }
 
+            if ($costClassification === 'not_applicable' && $entryCategory === 'website_service_sale' && $costVerified) {
+                $costClassification = $internalFulfilmentCost > 0 ? 'internal_manual_cost' : ($externalProviderCost > 0 ? 'provider_recorded_cost' : 'unavailable');
+            }
+
             $entryNumber = 'ACC-WEB-' . substr(strtoupper(md5($tx['id'] . ':' . $entryCategory)), 0, 12);
             $metaOut = [
                 'original_category' => $tx['category'] ?? '',
@@ -1120,6 +1177,7 @@ class AccountingService
                 'order_status' => $liveOrderStatus,
                 'cost_verified' => $costVerified,
                 'cost_source' => $costSource,
+                'cost_classification' => $costClassification,
                 'customer_selling_price' => $entryCategory === 'website_service_sale' ? round($grossOut, 2) : 0.0,
                 'external_provider_cost' => $externalProviderCost,
                 'internal_fulfilment_cost' => $internalFulfilmentCost,
@@ -1592,7 +1650,7 @@ class AccountingService
                  FROM transactions
                  WHERE type = "credit" AND status = "successful"
                    AND reference NOT LIKE "REFUND\_%" AND reference NOT LIKE "MREF\_%" AND reference NOT LIKE "PRT\_REF\_%" AND reference NOT LIKE "REV\_%"
-                   AND category NOT IN ("refund", "modification_refund", "enrolment_refund", "printing_refund", "reversal")
+                   AND category NOT IN ("refund", "modification_refund", "enrolment_refund", "additional_service_refund", "printing_refund", "reversal")
                  GROUP BY user_id
              ) dep ON dep.user_id = u.id
              LEFT JOIN (
@@ -1607,7 +1665,7 @@ class AccountingService
                  WHERE type = "credit" AND status = "successful"
                    AND (
                        reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%" OR reference LIKE "REV\_%"
-                       OR category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund", "reversal")
+                       OR category IN ("refund", "modification_refund", "enrolment_refund", "additional_service_refund", "printing_refund", "reversal")
                    )
                  GROUP BY user_id
              ) rf ON rf.user_id = u.id
@@ -1658,7 +1716,7 @@ class AccountingService
     public function diagnoseHistoricalAccountingReconciliation(): array
     {
         $refundPrefixRegex = '/^(REFUND_VT_|REFUND_WH_|REFUND_VQ_|REFUND_|MREF_|PRT_REF_|REV_)/i';
-        $refundCats = ['refund', 'modification_refund', 'enrolment_refund', 'printing_refund', 'reversal'];
+        $refundCats = ['refund', 'modification_refund', 'enrolment_refund', 'additional_service_refund', 'printing_refund', 'reversal'];
 
         $entries = $this->db->fetchAll(
             'SELECT id, entry_number, source_id, entry_category, service_domain, reference, gross_amount, revenue_amount, cost_amount, net_profit_impact, is_reversed, customer_id, metadata, occurred_at

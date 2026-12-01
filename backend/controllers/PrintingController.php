@@ -21,6 +21,7 @@ use HambakTech\Services\WalletService;
 use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\FootprintService;
 use HambakTech\Services\ResultDocumentService;
+use HambakTech\Services\AdminAuditService;
 use HambakTech\Adapters\Payment\PaystackAdapter;
 
 class PrintingController
@@ -1639,12 +1640,58 @@ class PrintingController
             });
         } catch (RuntimeException $e) {
             $code = (int)$e->getCode();
+            AdminAuditService::record(
+                $this->db,
+                $actor,
+                'ADMIN_PRINTING_STATUS_UPDATE_FAILED',
+                'printing_order',
+                (string)$order['id'],
+                [
+                    'order_reference' => $order['order_reference'] ?? null,
+                    'previous_value' => ['status' => $order['status'] ?? null],
+                    'new_value' => ['status' => $newStatus, 'refund_to_wallet' => $refundToWallet],
+                    'error' => $e->getMessage(),
+                ],
+                'failed',
+                $request,
+                (string)($order['order_reference'] ?? '')
+            );
             Response::error($e->getMessage(), in_array($code, [404, 409, 422], true) ? $code : 500);
             return;
         }
 
         $updated = $statusOutcome;
         if ($updated) {
+            $auditAction = ($newStatus === 'Refunded' && !empty($updated['refund_reference']))
+                ? 'ADMIN_PRINTING_REFUND_PROCESSED'
+                : 'ADMIN_PRINTING_STATUS_UPDATED';
+            AdminAuditService::record(
+                $this->db,
+                $actor,
+                $auditAction,
+                'printing_order',
+                (string)$updated['id'],
+                [
+                    'order_reference' => $updated['order_reference'] ?? null,
+                    'customer_user_id' => $updated['user_id'] ?? null,
+                    'refund_to_wallet' => $refundToWallet,
+                    'refund_reference' => $updated['refund_reference'] ?? null,
+                    'amount_paid' => isset($updated['amount_paid']) ? (float)$updated['amount_paid'] : 0.0,
+                    'previous_value' => [
+                        'status' => $order['status'] ?? null,
+                        'payment_status' => $order['payment_status'] ?? null,
+                    ],
+                    'new_value' => [
+                        'status' => $updated['status'] ?? $newStatus,
+                        'payment_status' => $updated['payment_status'] ?? null,
+                        'refund_reference' => $updated['refund_reference'] ?? null,
+                    ],
+                    'note' => $note !== '' ? $note : null,
+                ],
+                'success',
+                $request,
+                (string)($updated['refund_reference'] ?: ($updated['order_reference'] ?? ''))
+            );
             $notifMap = [
                 'Under Review' => ['Printing Review Started', 'Our printing team is reviewing your files and job specifications.', 'info'],
                 'Awaiting Quotation' => ['Quotation Being Prepared', 'Your job specs are verified and your quotation is being prepared.', 'info'],
@@ -1833,6 +1880,32 @@ class PrintingController
         );
 
         $updated = $this->applyConfirmedPayment($order, $amount, $scope, $actor, "Admin confirmed {$gateway} payment ({$ref})");
+        AdminAuditService::record(
+            $this->db,
+            $actor,
+            'ADMIN_PRINTING_PAYMENT_RECORDED',
+            'printing_order',
+            (string)$order['id'],
+            [
+                'order_reference' => $order['order_reference'] ?? null,
+                'payment_id' => $payId,
+                'payment_reference' => $ref,
+                'gateway' => $gateway,
+                'payment_scope' => $scope,
+                'amount' => $amount,
+                'previous_value' => [
+                    'amount_paid' => isset($order['amount_paid']) ? (float)$order['amount_paid'] : 0.0,
+                    'payment_status' => $order['payment_status'] ?? null,
+                ],
+                'new_value' => [
+                    'amount_paid' => isset($updated['amount_paid']) ? (float)$updated['amount_paid'] : null,
+                    'payment_status' => $updated['payment_status'] ?? null,
+                ],
+            ],
+            'success',
+            $request,
+            $ref
+        );
         Response::success(['order' => $this->printing->formatOrderForAdmin($updated)], 'Payment recorded and confirmed.');
     }
 
@@ -1873,6 +1946,24 @@ class PrintingController
                     'id' => $payment['id'],
                 ]
             );
+            AdminAuditService::record(
+                $this->db,
+                $actor,
+                'ADMIN_PRINTING_PAYMENT_REJECTED',
+                'printing_payment',
+                (string)$payment['id'],
+                [
+                    'order_id' => $order['id'],
+                    'order_reference' => $order['order_reference'] ?? null,
+                    'payment_reference' => $payment['reference'] ?? null,
+                    'amount' => (float)$payment['amount'],
+                    'previous_value' => ['status' => $payment['status']],
+                    'new_value' => ['status' => 'rejected', 'remarks' => $remarks ?: 'Transfer could not be verified.'],
+                ],
+                'success',
+                $request,
+                (string)($payment['reference'] ?? '')
+            );
             $this->printing->notifyCustomerLifecycle(
                 $order,
                 'Printing Payment Rejected',
@@ -1899,6 +1990,24 @@ class PrintingController
             (string)$payment['payment_scope'],
             $actor,
             "Confirmed transfer payment ({$payment['reference']})"
+        );
+        AdminAuditService::record(
+            $this->db,
+            $actor,
+            'ADMIN_PRINTING_PAYMENT_CONFIRMED',
+            'printing_payment',
+            (string)$payment['id'],
+            [
+                'order_id' => $order['id'],
+                'order_reference' => $order['order_reference'] ?? null,
+                'payment_reference' => $payment['reference'] ?? null,
+                'amount' => (float)$payment['amount'],
+                'previous_value' => ['status' => $payment['status']],
+                'new_value' => ['status' => 'confirmed'],
+            ],
+            'success',
+            $request,
+            (string)($payment['reference'] ?? '')
         );
         Response::success(['order' => $this->printing->formatOrderForAdmin($updated)], 'Printing payment confirmed!');
     }
@@ -2143,6 +2252,22 @@ class PrintingController
         ]);
 
         $saved = $this->db->fetchOne('SELECT * FROM printing_service_categories WHERE id = :id LIMIT 1', ['id' => $catId]);
+        $diff = AdminAuditService::buildDiff($existing ?: [], $saved ?: [], ['name', 'pricing_mode', 'base_rate', 'bw_rate', 'color_rate', 'min_quantity', 'urgent_fee_type', 'urgent_fee_value', 'internal_cost_estimate', 'is_active']);
+        AdminAuditService::record(
+            $this->db,
+            $actor,
+            'ADMIN_PRINTING_CATEGORY_SAVED',
+            'printing_category',
+            $catId,
+            [
+                'category_key' => $catKey,
+                'previous_value' => $existing ? $diff['previous_value'] : null,
+                'new_value' => $diff['new_value'],
+                'changed_fields' => $diff['changed_fields'],
+            ],
+            'success',
+            $request
+        );
         Response::success(['category' => $saved ? $this->printing->decodeCategory($saved, true) : null], 'Printing service pricing saved.');
     }
 
@@ -2162,7 +2287,7 @@ class PrintingController
      */
     public function adminSaveDeliveryZone(Request $request, array $params = []): void
     {
-        $this->requirePrintingPricing($request);
+        $actor = $this->requirePrintingPricing($request);
         $id = trim((string)($params['id'] ?? $request->input('id', '')));
         $body = $request->all();
 
@@ -2217,6 +2342,22 @@ class PrintingController
         }
 
         $saved = $this->db->fetchOne('SELECT * FROM printing_delivery_zones WHERE id = :id LIMIT 1', ['id' => $zoneId]);
+        $diff = AdminAuditService::buildDiff($existing ?: [], $saved ?: [], ['destination_group', 'lga_lcda', 'pricing_mode', 'fixed_fee', 'free_delivery_enabled', 'free_delivery_min_order', 'is_active']);
+        AdminAuditService::record(
+            $this->db,
+            $actor,
+            'ADMIN_PRINTING_DELIVERY_ZONE_SAVED',
+            'printing_delivery_zone',
+            $zoneId,
+            [
+                'zone_key' => $zoneKey,
+                'previous_value' => $existing ? $diff['previous_value'] : null,
+                'new_value' => $diff['new_value'],
+                'changed_fields' => $diff['changed_fields'],
+            ],
+            'success',
+            $request
+        );
         Response::success(['zone' => $saved ? $this->printing->decodeZone($saved) : null], 'Delivery zone saved.');
     }
 
@@ -2230,8 +2371,24 @@ class PrintingController
             Response::success(['settings' => $this->printing->getSettings()]);
             return;
         }
-        $this->requirePrintingPricing($request);
+        $actor = $this->requirePrintingPricing($request);
+        $prevSettings = $this->printing->getSettings();
         $updated = $this->printing->saveSettings($request->all());
+        $diff = AdminAuditService::buildDiff(is_array($prevSettings) ? $prevSettings : [], is_array($updated) ? $updated : []);
+        AdminAuditService::record(
+            $this->db,
+            $actor,
+            'ADMIN_PRINTING_SETTINGS_UPDATED',
+            'printing_settings',
+            'printing',
+            [
+                'previous_value' => $diff['previous_value'],
+                'new_value' => $diff['new_value'],
+                'changed_fields' => $diff['changed_fields'],
+            ],
+            'success',
+            $request
+        );
         Response::success(['settings' => $updated], 'Printing module settings saved.');
     }
 

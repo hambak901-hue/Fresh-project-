@@ -1037,30 +1037,43 @@ class FulfilmentRouterService
             );
         });
 
-        try {
-            $this->db->execute(
-                'INSERT INTO audit_logs (id, user_id, action, ip_address, details) VALUES (:id, :uid, :act, :ip, :det)',
-                [
-                    'id' => Security::generateUuid(),
-                    'uid' => $actor['id'] ?? null,
-                    'act' => 'ADMIN_SERVICE_ROUTING_UPDATED',
-                    'ip' => substr($ipAddress, 0, 45),
-                    'det' => json_encode([
-                        'service_key' => $sk,
-                        'previous_mode' => $current['fulfilment_mode'],
-                        'new_mode' => $targetMode,
-                        'previous_provider' => $current['provider_id'],
-                        'new_provider' => $targetProvider,
-                        'previous_active' => !empty($current['is_active']),
-                        'new_active' => !empty($targetActive),
-                        'previous_selling_price' => (float)$current['selling_price'],
-                        'new_selling_price' => (float)$targetSelling,
-                        'reason' => $reason,
-                    ]),
-                ]
-            );
-        } catch (Throwable) {
-        }
+        $diff = AdminAuditService::buildDiff(
+            [
+                'fulfilment_mode' => $current['fulfilment_mode'] ?? null,
+                'provider_id' => $current['provider_id'] ?? null,
+                'is_active' => !empty($current['is_active']),
+                'selling_price' => (float)($current['selling_price'] ?? 0),
+                'wholesale_cost' => isset($current['wholesale_cost']) ? (float)$current['wholesale_cost'] : null,
+                'internal_fulfilment_cost' => isset($current['internal_fulfilment_cost']) ? (float)$current['internal_fulfilment_cost'] : null,
+                'internal_manual_eligible' => !empty($current['internal_manual_eligible']),
+                'provider_schema_verified' => !empty($current['provider_schema_verified']),
+                'sla_hours' => $current['sla_hours'] ?? null,
+            ],
+            [
+                'fulfilment_mode' => $targetMode,
+                'provider_id' => $targetProvider,
+                'is_active' => !empty($targetActive),
+                'selling_price' => (float)$targetSelling,
+                'wholesale_cost' => $targetWholesale !== null ? (float)$targetWholesale : null,
+                'internal_fulfilment_cost' => $targetInternalCost !== null ? (float)$targetInternalCost : null,
+                'internal_manual_eligible' => !empty($targetEligible),
+                'provider_schema_verified' => !empty($targetSchemaVerified),
+                'sla_hours' => $targetSla,
+            ]
+        );
+        AdminAuditService::record(
+            $this->db,
+            $actor,
+            'ADMIN_SERVICE_ROUTING_UPDATED',
+            'service_catalogue',
+            $sk,
+            $diff + [
+                'service_key' => $sk,
+                'reason' => $reason,
+                'source_ip' => substr($ipAddress, 0, 45),
+            ],
+            'success'
+        );
 
         return [
             'ok' => true,
@@ -1321,31 +1334,43 @@ class FulfilmentRouterService
             );
         }
 
-        try {
-            $this->db->execute(
-                'INSERT INTO audit_logs (id, user_id, action, ip_address, details) VALUES (:id, :uid, :act, :ip, :det)',
-                [
-                    'id' => Security::generateUuid(),
-                    'uid' => $actor['id'] ?? null,
-                    'act' => $isUpdate ? 'ADMIN_PROVIDER_MAPPING_UPDATED' : 'ADMIN_PROVIDER_MAPPING_CREATED',
-                    'ip' => substr($ipAddress, 0, 45),
-                    'det' => json_encode([
-                        'mapping_id' => $targetId,
-                        'provider_id' => $providerId,
-                        'service_key' => $serviceKey,
-                        'provider_endpoint' => $providerEndpoint,
-                        'provider_plan_code' => $providerPlanCode,
-                        'wholesale_cost' => $wholesaleCost,
-                        'is_active' => (bool)$isActive,
-                        'schema_verified' => (bool)$schemaVerified,
-                    ]),
-                ]
-            );
-        } catch (Throwable) {
-        }
-
         $all = $this->listProviderMappings(['service_key' => $serviceKey, 'provider_id' => $providerId]);
         $saved = $all['mappings'][0] ?? null;
+
+        $diff = AdminAuditService::buildDiff(
+            $existing ? [
+                'provider_id' => $existing['provider_id'] ?? null,
+                'service_key' => $existing['service_key'] ?? null,
+                'provider_endpoint' => $existing['provider_endpoint'] ?? null,
+                'provider_plan_code' => $existing['provider_plan_code'] ?? null,
+                'wholesale_cost' => (float)($existing['wholesale_cost'] ?? 0),
+                'is_active' => !empty($existing['is_active']),
+                'schema_verified' => !empty($existing['schema_verified']),
+            ] : [],
+            [
+                'provider_id' => $providerId,
+                'service_key' => $serviceKey,
+                'provider_endpoint' => $providerEndpoint,
+                'provider_plan_code' => $providerPlanCode,
+                'wholesale_cost' => (float)$wholesaleCost,
+                'is_active' => !empty($isActive),
+                'schema_verified' => !empty($schemaVerified),
+            ]
+        );
+        AdminAuditService::record(
+            $this->db,
+            $actor,
+            $isUpdate ? 'ADMIN_PROVIDER_MAPPING_UPDATED' : 'ADMIN_PROVIDER_MAPPING_CREATED',
+            'provider_service_mapping',
+            $targetId,
+            $diff + [
+                'mapping_id' => $targetId,
+                'provider_id' => $providerId,
+                'service_key' => $serviceKey,
+                'source_ip' => substr($ipAddress, 0, 45),
+            ],
+            'success'
+        );
 
         return [
             'ok' => true,
@@ -1382,25 +1407,27 @@ class FulfilmentRouterService
 
         $this->db->execute('DELETE FROM provider_service_mappings WHERE id = :id', ['id' => $id]);
 
-        try {
-            $this->db->execute(
-                'INSERT INTO audit_logs (id, user_id, action, ip_address, details) VALUES (:id, :uid, :act, :ip, :det)',
-                [
-                    'id' => Security::generateUuid(),
-                    'uid' => $actor['id'] ?? null,
-                    'act' => 'ADMIN_PROVIDER_MAPPING_DELETED',
-                    'ip' => substr($ipAddress, 0, 45),
-                    'det' => json_encode([
-                        'mapping_id' => $id,
-                        'provider_id' => $existing['provider_id'],
-                        'service_key' => $existing['service_key'],
-                        'provider_endpoint' => $existing['provider_endpoint'],
-                        'provider_plan_code' => $existing['provider_plan_code'],
-                    ]),
-                ]
-            );
-        } catch (Throwable) {
-        }
+        AdminAuditService::record(
+            $this->db,
+            $actor,
+            'ADMIN_PROVIDER_MAPPING_DELETED',
+            'provider_service_mapping',
+            $id,
+            [
+                'previous_value' => [
+                    'mapping_id' => $id,
+                    'provider_id' => $existing['provider_id'] ?? null,
+                    'service_key' => $existing['service_key'] ?? null,
+                    'provider_endpoint' => $existing['provider_endpoint'] ?? null,
+                    'provider_plan_code' => $existing['provider_plan_code'] ?? null,
+                    'wholesale_cost' => isset($existing['wholesale_cost']) ? (float)$existing['wholesale_cost'] : null,
+                    'is_active' => !empty($existing['is_active']),
+                ],
+                'new_value' => null,
+                'source_ip' => substr($ipAddress, 0, 45),
+            ],
+            'success'
+        );
 
         return [
             'ok' => true,

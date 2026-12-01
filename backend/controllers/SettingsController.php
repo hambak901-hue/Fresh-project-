@@ -18,6 +18,7 @@ use HambakTech\Core\SchemaSync;
 use HambakTech\Services\MfaService;
 use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\ReferralEngineService;
+use HambakTech\Services\AdminAuditService;
 
 class SettingsController
 {
@@ -399,6 +400,17 @@ class SettingsController
         }
 
         $settingKey = $category . '_settings';
+        $prevRow = $this->db->fetchOne(
+            'SELECT setting_value FROM system_settings WHERE setting_key = :sk LIMIT 1',
+            ['sk' => $settingKey]
+        );
+        $prevDecoded = [];
+        if ($prevRow && isset($prevRow['setting_value'])) {
+            $dec = json_decode((string)$prevRow['setting_value'], true);
+            if (is_array($dec)) {
+                $prevDecoded = $dec;
+            }
+        }
         $jsonValue = json_encode($settingsData, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
         // Upsert into system_settings MySQL table
@@ -467,9 +479,15 @@ class SettingsController
             }
         }
 
-        // Audit log (redact secrets, explicitly capture Paystack DVA configuration updates)
+        // Audit log (redact secrets, capture before/after diff and Paystack DVA configuration updates)
         $auditAction = $category === 'payment_gateways' ? 'PAYSTACK_DVA_SETTINGS_UPDATED' : 'SETTINGS_UPDATED';
-        $auditDetails = ['category' => $category];
+        $diff = AdminAuditService::buildDiff($prevDecoded, $settingsData);
+        $auditDetails = [
+            'category' => $category,
+            'changed_fields' => $diff['changed_fields'],
+            'previous_value' => $diff['previous_value'],
+            'new_value' => $diff['new_value'],
+        ];
         if ($category === 'payment_gateways') {
             $auditDetails['enable_paystack'] = !empty($settingsData['enable_paystack']);
             $auditDetails['enable_paystack_dva'] = !empty($settingsData['enable_paystack_dva']);
@@ -478,17 +496,15 @@ class SettingsController
             $auditDetails['fee_bearer'] = $settingsData['dva_fee_bearer'] ?? 'customer';
             $auditDetails['dva_require_bvn'] = !empty($settingsData['dva_require_bvn']);
         }
-        $this->db->execute(
-            'INSERT INTO audit_logs (id, user_id, user_email, action, details, ip_address, created_at)
-             VALUES (:id, :uid, :email, :act, :details, :ip, NOW())',
-            [
-                'id' => Security::generateUuid(),
-                'uid' => $admin['id'],
-                'email' => $admin['email'],
-                'act' => $auditAction,
-                'details' => json_encode($auditDetails, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
-                'ip' => $request->getIp(),
-            ]
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            $auditAction,
+            'system_settings',
+            $settingKey,
+            $auditDetails,
+            'success',
+            $request
         );
 
         Response::success([

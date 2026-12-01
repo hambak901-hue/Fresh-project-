@@ -27,9 +27,11 @@ use HambakTech\Core\Security;
 use HambakTech\Services\CustomerNotificationDispatcher;
 use HambakTech\Services\FootprintService;
 use HambakTech\Services\FulfilmentRouterService;
+use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ReferralEngineService;
 use HambakTech\Services\RefundGuardService;
 use HambakTech\Services\ResultDocumentService;
+use HambakTech\Services\StatusNormalizationService;
 use HambakTech\Services\WalletService;
 use Throwable;
 
@@ -2787,7 +2789,7 @@ class HambakManualController
         $internalNotes = $withDetails ? $this->fetchInternalNotes($domain, (string)$row['id']) : [];
         $assignmentHistory = $withDetails ? $this->fetchAssignmentHistory($domain, (string)$row['id']) : [];
 
-        return array_merge([
+        $dto = array_merge([
             'id' => (string)$row['id'],
             'domain' => $domain,
             'reference_number' => $reference,
@@ -2848,6 +2850,10 @@ class HambakManualController
             'updated_at' => $row['updated_at'] ?? null,
             'completed_at' => $row['completed_at'] ?? null,
         ], $resultMeta);
+
+        $dto = StatusNormalizationService::attachStatusFields($dto, $domain, $row, true);
+        $dto['cost_breakdown'] = ProviderCostExtractor::buildOrderCostBreakdown($row, $domain);
+        return $dto;
     }
 
     private function matchesQueue(array $item, string $queue, string $actorId): bool

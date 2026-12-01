@@ -22,6 +22,12 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../lib/idempotency';
 import { User, KycSubmission, ServiceSecurityRule, VirtualAccountItem, VirtualAccountStateResponse } from '../../types';
 
 interface CustomerKycPageProps {
@@ -30,6 +36,7 @@ interface CustomerKycPageProps {
 }
 
 export function CustomerKycPage({ user, onRefreshUser }: CustomerKycPageProps) {
+  const kycIdemp = useIdempotentOperation('KYC');
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [activeSubmission, setActiveSubmission] = useState<KycSubmission | null>(null);
@@ -219,33 +226,56 @@ export function CustomerKycPage({ user, onRefreshUser }: CustomerKycPageProps) {
       }
     }
 
+    if (!kycIdemp.tryEnterFlight()) return;
+
+    const opSig = buildOperationSignature([
+      'submitKyc',
+      selectedTargetLevel,
+      formData.full_legal_name,
+      formData.date_of_birth,
+      formData.nin,
+      formData.bvn,
+      formData.id_type,
+      formData.id_number,
+      formData.id_document_url,
+      formData.selfie_url,
+      formData.proof_of_address_url,
+      formData.auto_verify,
+    ]);
+    const idempotencyKey = kycIdemp.acquireKey(opSig, 'KYC');
+
     setSubmitting(true);
     setErrorMessage(null);
     setSuccessMessage(null);
 
     try {
-      const res = await api.submitKyc({
-        target_level: selectedTargetLevel,
-        full_legal_name: formData.full_legal_name,
-        date_of_birth: formData.date_of_birth,
-        phone_number: formData.phone_number,
-        email: formData.email,
-        residential_address: formData.residential_address,
-        state: formData.state,
-        lga: formData.lga,
-        nin: formData.nin || undefined,
-        bvn: formData.bvn || undefined,
-        id_type: formData.id_type,
-        id_number: formData.id_number || 'N/A',
-        id_document_url: formData.id_document_url || undefined,
-        selfie_url: formData.selfie_url || undefined,
-        proof_of_address_url: formData.proof_of_address_url || undefined,
-        consent_obtained: formData.consent_obtained,
-        dva_consent: formData.consent_obtained,
-        auto_verify: formData.auto_verify,
-      });
+      const res = await api.submitKyc(
+        {
+          target_level: selectedTargetLevel,
+          full_legal_name: formData.full_legal_name,
+          date_of_birth: formData.date_of_birth,
+          phone_number: formData.phone_number,
+          email: formData.email,
+          residential_address: formData.residential_address,
+          state: formData.state,
+          lga: formData.lga,
+          nin: formData.nin || undefined,
+          bvn: formData.bvn || undefined,
+          id_type: formData.id_type,
+          id_number: formData.id_number || 'N/A',
+          id_document_url: formData.id_document_url || undefined,
+          selfie_url: formData.selfie_url || undefined,
+          proof_of_address_url: formData.proof_of_address_url || undefined,
+          consent_obtained: formData.consent_obtained,
+          dva_consent: formData.consent_obtained,
+          auto_verify: formData.auto_verify,
+          idempotency_key: idempotencyKey,
+        },
+        idempotencyKey
+      );
 
       if (res.success) {
+        kycIdemp.retireKey(opSig);
         setSuccessMessage(res.message);
         setActiveSubmission(res.submission);
         if (res.virtual_account_state) {
@@ -257,10 +287,38 @@ export function CustomerKycPage({ user, onRefreshUser }: CustomerKycPageProps) {
         }
         if (onRefreshUser) onRefreshUser();
         loadKycData();
+      } else {
+        kycIdemp.retireKey(opSig);
       }
     } catch (err: any) {
-      setErrorMessage(err.message || 'KYC submission failed. Please try again.');
+      if (isUncertainNetworkOutcome(err)) {
+        try {
+          const statusRes = await api.getKycStatus();
+          if (statusRes?.success && statusRes.active_submission) {
+            setActiveSubmission(statusRes.active_submission);
+            if (statusRes.active_submission.target_level === selectedTargetLevel) {
+              kycIdemp.retireKey(opSig);
+              setSuccessMessage(
+                'Connection was interrupted, but your KYC submission was received cleanly without any duplicate charge.'
+              );
+              if (onRefreshUser) onRefreshUser();
+              return;
+            }
+          }
+        } catch {
+        }
+        setErrorMessage(
+          err?.message ||
+            'Connection timed out during KYC verification. Your safety key is preserved so you can retry safely without double charging.'
+        );
+      } else {
+        if (isTerminalRejectionError(err)) {
+          kycIdemp.retireKey(opSig);
+        }
+        setErrorMessage(err.message || 'KYC submission failed. Please try again.');
+      }
     } finally {
+      kycIdemp.leaveFlight();
       setSubmitting(false);
     }
   };

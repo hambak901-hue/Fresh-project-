@@ -347,18 +347,22 @@ class PrintingService
             $order['internal_production_cost'],
             $order['internal_notes'],
             $order['profit'],
-            $order['margin']
+            $order['margin'],
+            $order['cost_breakdown']
         );
 
-        return $order;
+        return StatusNormalizationService::attachStatusFields($order, 'printing', $order, false);
     }
 
     public function formatOrderForAdmin(array $order): array
     {
         $clean = $this->sanitizeOrderForCustomer($order);
+        $clean = StatusNormalizationService::attachStatusFields($clean, 'printing', $order, true);
         $clean['internal_production_cost'] = (float)($order['internal_production_cost'] ?? 0);
         $clean['internal_notes'] = (string)($order['internal_notes'] ?? '');
-        $clean['estimated_margin'] = round((float)$clean['total_amount'] - $clean['internal_production_cost'], 2);
+        $breakdown = ProviderCostExtractor::buildOrderCostBreakdown($order, 'printing');
+        $clean['cost_breakdown'] = $breakdown;
+        $clean['estimated_margin'] = (float)($breakdown['hambak_margin'] ?? 0.0);
         return $clean;
     }
 

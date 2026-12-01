@@ -92,6 +92,7 @@ class ReferralEngineService
                 'nin_modification' => true,
                 'bvn_modification' => true,
                 'enrolment' => true,
+                'additional_services' => true,
             ],
             'wallet_conversion_enabled' => true,
             'min_wallet_conversion_naira' => 500.00,

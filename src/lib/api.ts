@@ -89,6 +89,18 @@ type ApiRequestOptions = RequestInit & {
   timeoutMs?: number;
 };
 
+function withIdempotency(
+  idempotencyKey?: string,
+  extraHeaders?: Record<string, string>
+): { headers: Record<string, string>; key?: string } {
+  const cleanKey = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
+  const headers: Record<string, string> = { ...(extraHeaders || {}) };
+  if (cleanKey) {
+    headers['X-Idempotency-Key'] = cleanKey;
+  }
+  return { headers, key: cleanKey || undefined };
+}
+
 async function request<T>(endpoint: string, options: ApiRequestOptions = {}): Promise<T> {
   const token = getStoredToken();
   const headers: Record<string, string> = {
@@ -637,7 +649,7 @@ export const api = {
     return request(`/api/wallet/transactions${qs ? `?${qs}` : ''}`);
   },
 
-  async initializePaystack(amount: number, callbackUrl?: string): Promise<{
+  async initializePaystack(amount: number, callbackUrl?: string, idempotencyKey?: string): Promise<{
     success: boolean;
     message: string;
     authorization_url: string;
@@ -646,9 +658,16 @@ export const api = {
     amount: number;
     is_simulated?: boolean;
   }> {
+    const idemp = withIdempotency(idempotencyKey);
     return request('/api/wallet/paystack/initialize', {
       method: 'POST',
-      body: JSON.stringify({ gateway: 'paystack', amount, callback_url: callbackUrl }),
+      headers: idemp.headers,
+      body: JSON.stringify({
+        gateway: 'paystack',
+        amount,
+        callback_url: callbackUrl,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -665,7 +684,7 @@ export const api = {
     });
   },
 
-  async initializePayment(gateway: string, amount: number, callbackUrl?: string): Promise<{
+  async initializePayment(gateway: string, amount: number, callbackUrl?: string, idempotencyKey?: string): Promise<{
     success: boolean;
     message: string;
     authorization_url: string;
@@ -685,9 +704,16 @@ export const api = {
       reference: string;
     } | null;
   }> {
+    const idemp = withIdempotency(idempotencyKey);
     return request('/api/wallet/fund/initiate', {
       method: 'POST',
-      body: JSON.stringify({ gateway, amount, callback_url: callbackUrl }),
+      headers: idemp.headers,
+      body: JSON.stringify({
+        gateway,
+        amount,
+        callback_url: callbackUrl,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -712,15 +738,21 @@ export const api = {
     });
   },
 
-  async reverseTransaction(transactionId: string, reason: string): Promise<{
+  async reverseTransaction(transactionId: string, reason: string, idempotencyKey?: string): Promise<{
     success: boolean;
     message: string;
     reversal_reference?: string;
     balance_after?: number;
   }> {
+    const idemp = withIdempotency(idempotencyKey);
     return request('/api/admin/transactions/reverse', {
       method: 'POST',
-      body: JSON.stringify({ transaction_id: transactionId, reason }),
+      headers: idemp.headers,
+      body: JSON.stringify({
+        transaction_id: transactionId,
+        reason,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -764,15 +796,24 @@ export const api = {
     };
   },
 
-  async adminAdjustWalletBalance(data: {
-    customerId: string;
-    type: 'credit' | 'debit';
-    amount: number;
-    reason: string;
-  }): Promise<{ success: boolean; message: string; newBalance: number; transaction: Transaction }> {
+  async adminAdjustWalletBalance(
+    data: {
+      customerId: string;
+      type: 'credit' | 'debit';
+      amount: number;
+      reason: string;
+      idempotency_key?: string;
+    },
+    idempotencyKey?: string
+  ): Promise<{ success: boolean; message: string; newBalance: number; transaction: Transaction; idempotent_replay?: boolean }> {
+    const idemp = withIdempotency(idempotencyKey || data.idempotency_key);
     return request('/api/wallet/admin/adjust-balance', {
       method: 'POST',
-      body: JSON.stringify(data),
+      headers: idemp.headers,
+      body: JSON.stringify({
+        ...data,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -950,15 +991,17 @@ export const api = {
     result: any;
     service: { key: string; name: string; category: string };
   }> {
+    const idemp = withIdempotency(idempotencyKey || payload?.idempotency_key);
     return request('/api/verification/verify', {
       method: 'POST',
+      headers: idemp.headers,
       timeoutMs: 55000,
       body: JSON.stringify({
         serviceKey,
         payload,
         consent,
         pin: pin || payload?.pin,
-        idempotency_key: idempotencyKey || payload?.idempotency_key,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
       }),
     });
   },
@@ -1125,7 +1168,8 @@ export const api = {
     phone: string,
     network?: string,
     idempotencyKey?: string,
-    transactionPin?: string
+    transactionPin?: string,
+    ported?: boolean
   ): Promise<{
     success: boolean;
     message: string;
@@ -1136,20 +1180,18 @@ export const api = {
     balance_after?: number;
     deduplicated?: boolean;
   }> {
-    const headers: Record<string, string> = {};
-    if (idempotencyKey) {
-      headers['X-Idempotency-Key'] = idempotencyKey;
-    }
+    const idemp = withIdempotency(idempotencyKey);
     return request('/api/telecom/purchase-data', {
       method: 'POST',
-      headers,
+      headers: idemp.headers,
       timeoutMs: 45000,
       body: JSON.stringify({
         planId,
         phone,
         network,
         transaction_pin: transactionPin,
-        idempotency_key: idempotencyKey,
+        ...(typeof ported === 'boolean' ? { ported } : {}),
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
       }),
     });
   },
@@ -1259,11 +1301,35 @@ export const api = {
     network: string,
     phone: string,
     amount: number,
-    transactionPin?: string
-  ): Promise<{ success: boolean; message: string; order: TelecomOrder; discountSaved: number; newBalance: number }> {
+    transactionPin?: string,
+    idempotencyKey?: string,
+    ported?: boolean
+  ): Promise<{
+    success: boolean;
+    message: string;
+    order: TelecomOrder;
+    status?: string;
+    reference?: string;
+    face_value?: number;
+    amount_charged?: number;
+    discountSaved: number;
+    newBalance: number;
+    balance_after?: number;
+    deduplicated?: boolean;
+  }> {
+    const idemp = withIdempotency(idempotencyKey);
     return request('/api/telecom/purchase-airtime', {
       method: 'POST',
-      body: JSON.stringify({ network, phone, amount, transaction_pin: transactionPin }),
+      headers: idemp.headers,
+      timeoutMs: 45000,
+      body: JSON.stringify({
+        network,
+        phone,
+        amount,
+        transaction_pin: transactionPin,
+        ...(typeof ported === 'boolean' ? { ported } : {}),
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -1319,23 +1385,34 @@ export const api = {
     return request('/api/telecom/airtime-swap/config');
   },
 
-  async initiateAirtimeSwap(data: {
-    network: string;
-    phone: string;
-    amount: number;
-    bankName?: string;
-    accountNumber?: string;
-    accountName?: string;
-    transaction_pin?: string;
-  }): Promise<{
+  async initiateAirtimeSwap(
+    data: {
+      network: string;
+      phone: string;
+      amount: number;
+      bankName?: string;
+      accountNumber?: string;
+      accountName?: string;
+      transaction_pin?: string;
+      idempotency_key?: string;
+    },
+    idempotencyKey?: string
+  ): Promise<{
     success: boolean;
     message: string;
     swapDetails: any;
     order: TelecomOrder;
+    deduplicated?: boolean;
   }> {
+    const idemp = withIdempotency(idempotencyKey || data.idempotency_key);
     return request('/api/telecom/airtime-swap', {
       method: 'POST',
-      body: JSON.stringify(data),
+      headers: idemp.headers,
+      timeoutMs: 45000,
+      body: JSON.stringify({
+        ...data,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -1358,15 +1435,33 @@ export const api = {
     });
   },
 
-  async purchaseCable(data: { provider: string; smartcardNumber: string; packageId: string; phone?: string; transaction_pin?: string }): Promise<{
+  async purchaseCable(
+    data: {
+      provider: string;
+      smartcardNumber: string;
+      packageId: string;
+      phone?: string;
+      transaction_pin?: string;
+      idempotency_key?: string;
+    },
+    idempotencyKey?: string
+  ): Promise<{
     success: boolean;
     message: string;
     order: TelecomOrder;
     newBalance: number;
+    balance_after?: number;
+    deduplicated?: boolean;
   }> {
+    const idemp = withIdempotency(idempotencyKey || data.idempotency_key);
     return request('/api/telecom/purchase-cable', {
       method: 'POST',
-      body: JSON.stringify(data),
+      headers: idemp.headers,
+      timeoutMs: 45000,
+      body: JSON.stringify({
+        ...data,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -1417,7 +1512,16 @@ export const api = {
     });
   },
 
-  async sendBulkSms(data: { senderId: string; recipients: string[] | string; message: string; transaction_pin?: string }): Promise<{
+  async sendBulkSms(
+    data: {
+      senderId: string;
+      recipients: string[] | string;
+      message: string;
+      transaction_pin?: string;
+      idempotency_key?: string;
+    },
+    idempotencyKey?: string
+  ): Promise<{
     success: boolean;
     message: string;
     messageId: string;
@@ -1425,10 +1529,18 @@ export const api = {
     recipientCount: number;
     order: TelecomOrder;
     newBalance: number;
+    balance_after?: number;
+    deduplicated?: boolean;
   }> {
+    const idemp = withIdempotency(idempotencyKey || data.idempotency_key);
     return request('/api/telecom/send-bulksms', {
       method: 'POST',
-      body: JSON.stringify(data),
+      headers: idemp.headers,
+      timeoutMs: 45000,
+      body: JSON.stringify({
+        ...data,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -1452,17 +1564,36 @@ export const api = {
     });
   },
 
-  async purchaseElectricity(data: { discoId: string; meterNumber: string; meterType?: string; amount: number; phone?: string; transaction_pin?: string }): Promise<{
+  async purchaseElectricity(
+    data: {
+      discoId: string;
+      meterNumber: string;
+      meterType?: string;
+      amount: number;
+      phone?: string;
+      transaction_pin?: string;
+      idempotency_key?: string;
+    },
+    idempotencyKey?: string
+  ): Promise<{
     success: boolean;
     message: string;
     token: string;
     units: string;
     order: TelecomOrder;
     newBalance: number;
+    balance_after?: number;
+    deduplicated?: boolean;
   }> {
+    const idemp = withIdempotency(idempotencyKey || data.idempotency_key);
     return request('/api/telecom/purchase-electricity', {
       method: 'POST',
-      body: JSON.stringify(data),
+      headers: idemp.headers,
+      timeoutMs: 45000,
+      body: JSON.stringify({
+        ...data,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -1470,16 +1601,33 @@ export const api = {
     return request('/api/telecom/exam-packages');
   },
 
-  async purchaseExamPin(data: { examId: string; quantity: number; phone?: string; transaction_pin?: string }): Promise<{
+  async purchaseExamPin(
+    data: {
+      examId: string;
+      quantity: number;
+      phone?: string;
+      transaction_pin?: string;
+      idempotency_key?: string;
+    },
+    idempotencyKey?: string
+  ): Promise<{
     success: boolean;
     message: string;
     pins: Array<{ serial: string; pin: string; exam: string }>;
     order: TelecomOrder;
     newBalance: number;
+    balance_after?: number;
+    deduplicated?: boolean;
   }> {
+    const idemp = withIdempotency(idempotencyKey || data.idempotency_key);
     return request('/api/telecom/purchase-exam-pin', {
       method: 'POST',
-      body: JSON.stringify(data),
+      headers: idemp.headers,
+      timeoutMs: 45000,
+      body: JSON.stringify({
+        ...data,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -1927,15 +2075,25 @@ export const api = {
     });
   },
 
-  async adjustCustomerWallet(id: string, data: { type: 'credit' | 'debit'; amount: number; reason: string }): Promise<{
+  async adjustCustomerWallet(
+    id: string,
+    data: { type: 'credit' | 'debit'; amount: number; reason: string; idempotency_key?: string },
+    idempotencyKey?: string
+  ): Promise<{
     success: boolean;
     message: string;
     newBalance: number;
     transaction: Transaction;
+    idempotent_replay?: boolean;
   }> {
+    const idemp = withIdempotency(idempotencyKey || data.idempotency_key);
     return request(`/api/admin/customers/${id}/wallet-adjust`, {
       method: 'POST',
-      body: JSON.stringify(data),
+      headers: idemp.headers,
+      body: JSON.stringify({
+        ...data,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -2937,36 +3095,47 @@ export const api = {
     return request('/api/kyc/status');
   },
 
-  async submitKyc(data: {
-    target_level: number;
-    full_legal_name: string;
-    date_of_birth: string;
-    phone_number: string;
-    email: string;
-    residential_address: string;
-    state: string;
-    lga: string;
-    nin?: string;
-    bvn?: string;
-    id_type: string;
-    id_number: string;
-    id_document_url?: string;
-    selfie_url?: string;
-    proof_of_address_url?: string;
-    consent_obtained: boolean;
-    dva_consent?: boolean;
-    auto_verify?: boolean;
-  }): Promise<{
+  async submitKyc(
+    data: {
+      target_level: number;
+      full_legal_name: string;
+      date_of_birth: string;
+      phone_number: string;
+      email: string;
+      residential_address: string;
+      state: string;
+      lga: string;
+      nin?: string;
+      bvn?: string;
+      id_type: string;
+      id_number: string;
+      id_document_url?: string;
+      selfie_url?: string;
+      proof_of_address_url?: string;
+      consent_obtained: boolean;
+      dva_consent?: boolean;
+      auto_verify?: boolean;
+      idempotency_key?: string;
+    },
+    idempotencyKey?: string
+  ): Promise<{
     success: boolean;
     message: string;
     submission: KycSubmission;
     instant_verified?: boolean;
     verification_reference?: string;
     virtual_account_state?: VirtualAccountStateResponse;
+    idempotent_replay?: boolean;
   }> {
+    const idemp = withIdempotency(idempotencyKey || data.idempotency_key);
     return request('/api/kyc/submit', {
       method: 'POST',
-      body: JSON.stringify(data),
+      headers: idemp.headers,
+      timeoutMs: 45000,
+      body: JSON.stringify({
+        ...data,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -3528,8 +3697,10 @@ export const api = {
     provider_reference?: string;
     idempotent_replay?: boolean;
   }> {
+    const idemp = withIdempotency(payload.idempotency_key);
     return request('/api/modifications/submit', {
       method: 'POST',
+      headers: idemp.headers,
       body: JSON.stringify(payload),
       timeoutMs: 45000,
     });
@@ -3891,8 +4062,10 @@ export const api = {
     provider_reference?: string;
     idempotent_replay?: boolean;
   }> {
+    const idemp = withIdempotency(payload.idempotency_key);
     return request('/api/enrolments/submit', {
       method: 'POST',
+      headers: idemp.headers,
       body: JSON.stringify(payload),
       timeoutMs: 45000,
     });
@@ -4129,8 +4302,10 @@ export const api = {
     provider_reference?: string;
     idempotent_replay?: boolean;
   }> {
+    const idemp = withIdempotency(payload.idempotency_key);
     return request('/api/additional-services/submit', {
       method: 'POST',
+      headers: idemp.headers,
       body: JSON.stringify(payload),
       timeoutMs: 45000,
     });
@@ -4496,15 +4671,23 @@ export const api = {
     net_credited?: number;
     new_wallet_balance?: number;
   }> {
+    const idemp = withIdempotency(idempotencyKey);
     return request('/api/referrals/convert-to-wallet', {
       method: 'POST',
-      body: JSON.stringify({ amount, pin, transaction_pin: pin, idempotency_key: idempotencyKey }),
+      headers: idemp.headers,
+      body: JSON.stringify({
+        amount,
+        pin,
+        transaction_pin: pin,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
   async convertReferralPoints(
     points: number,
-    pin: string
+    pin: string,
+    idempotencyKey?: string
   ): Promise<{
     success: boolean;
     message: string;
@@ -4512,9 +4695,16 @@ export const api = {
     naira_credited: number;
     new_wallet_balance?: number;
   }> {
+    const idemp = withIdempotency(idempotencyKey);
     return request('/api/referrals/convert-points', {
       method: 'POST',
-      body: JSON.stringify({ points, pin, transaction_pin: pin }),
+      headers: idemp.headers,
+      body: JSON.stringify({
+        points,
+        pin,
+        transaction_pin: pin,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -4525,21 +4715,30 @@ export const api = {
     return request('/api/referrals/withdrawals');
   },
 
-  async requestReferralWithdrawal(payload: {
-    amount: number;
-    bank_name: string;
-    account_number: string;
-    account_name: string;
-    pin: string;
-    idempotency_key?: string;
-  }): Promise<{
+  async requestReferralWithdrawal(
+    payload: {
+      amount: number;
+      bank_name: string;
+      account_number: string;
+      account_name: string;
+      pin: string;
+      idempotency_key?: string;
+    },
+    idempotencyKey?: string
+  ): Promise<{
     success: boolean;
     message: string;
     withdrawal: import('../types').ReferralWithdrawalItem;
   }> {
+    const idemp = withIdempotency(idempotencyKey || payload.idempotency_key);
     return request('/api/referrals/withdrawals', {
       method: 'POST',
-      body: JSON.stringify({ ...payload, transaction_pin: payload.pin }),
+      headers: idemp.headers,
+      body: JSON.stringify({
+        ...payload,
+        transaction_pin: payload.pin,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -5330,15 +5529,25 @@ export const api = {
     return request(`/api/printing/orders/${encodeURIComponent(id)}`);
   },
 
-  async createPrintingOrder(payload: Record<string, any>): Promise<{
+  async createPrintingOrder(
+    payload: Record<string, any>,
+    idempotencyKey?: string
+  ): Promise<{
     success: boolean;
     message: string;
     order: import('../types').PrintingOrder;
     estimate: import('../types').PrintingEstimate;
+    idempotent_replay?: boolean;
   }> {
+    const idemp = withIdempotency(idempotencyKey || payload?.idempotency_key);
     return request('/api/printing/orders', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      headers: idemp.headers,
+      timeoutMs: 45000,
+      body: JSON.stringify({
+        ...payload,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -5360,7 +5569,9 @@ export const api = {
       payment_scope?: 'full' | 'deposit' | 'balance' | 'delivery';
       transaction_pin?: string;
       callback_url?: string;
-    }
+      idempotency_key?: string;
+    },
+    idempotencyKey?: string
   ): Promise<{
     success: boolean;
     message: string;
@@ -5372,10 +5583,17 @@ export const api = {
     authorization_url?: string;
     link?: string;
     order?: import('../types').PrintingOrder;
+    idempotent_replay?: boolean;
   }> {
+    const idemp = withIdempotency(idempotencyKey || payload?.idempotency_key);
     return request(`/api/printing/orders/${encodeURIComponent(id)}/pay`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      headers: idemp.headers,
+      timeoutMs: 45000,
+      body: JSON.stringify({
+        ...payload,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 

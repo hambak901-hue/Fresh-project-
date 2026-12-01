@@ -5,6 +5,7 @@
  */
 
 import { TelecomOrder, TelecomVoucherItem } from '../../../types';
+import { generateIdempotencyKey } from '../../../lib/idempotency';
 
 export type TelecomTab =
   | 'airtime'
@@ -272,5 +273,6 @@ export function formatNaira(amount: number): string {
 }
 
 export function createIdempotencyKey(prefix: string): string {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  return generateIdempotencyKey(prefix);
 }
+

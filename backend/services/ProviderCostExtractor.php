@@ -33,6 +33,7 @@ class ProviderCostExtractor
                 'face_value' => isset($context['face_value']) && is_numeric($context['face_value']) ? round((float)$context['face_value'], 2) : null,
                 'customer_selling_price' => $customerSellingPrice,
                 'configured_wholesale_cost' => 0.0,
+                'estimated_wholesale_cost' => 0.0,
                 'external_provider_cost' => 0.0,
                 'internal_fulfilment_cost' => $manualCost,
                 'provider_debit' => null,
@@ -44,6 +45,7 @@ class ProviderCostExtractor
                 'hambak_margin' => round($customerSellingPrice - $manualCost, 2),
                 'actual_cost_available' => true,
                 'cost_source' => 'internal_manual',
+                'cost_classification' => 'internal_manual_cost',
             ];
         }
 
@@ -72,7 +74,7 @@ class ProviderCostExtractor
             $actualAvailable = true;
             $costSource = 'provider_actual_debit';
         } elseif ($pid === 'vtpass') {
-            $vtTotal = self::pickNumeric($txNode['total_amount'] ?? null, $raw['total_amount'] ?? null, $txNode['amount'] ?? null);
+            $vtTotal = self::pickNumeric($txNode['total_amount'] ?? null, $raw['total_amount'] ?? null, $providerResult['total_amount'] ?? null, $txNode['amount'] ?? null, $providerResult['amount'] ?? null);
             if ($vtTotal !== null && $vtTotal > 0 && $commission !== null && $commission >= 0) {
                 $netCost = round(max(0.0, $vtTotal - $commission), 2);
                 $actualAvailable = true;
@@ -110,10 +112,15 @@ class ProviderCostExtractor
             $netCost = $configuredWholesaleCost;
         }
 
+        $costClassification = $actualAvailable
+            ? 'actual_provider_cost'
+            : ($configuredWholesaleCost > 0 ? 'estimated_catalogue_wholesale' : 'unavailable');
+
         return [
             'face_value' => $faceValue,
             'customer_selling_price' => $customerSellingPrice,
             'configured_wholesale_cost' => $configuredWholesaleCost,
+            'estimated_wholesale_cost' => $actualAvailable ? $configuredWholesaleCost : $netCost,
             'external_provider_cost' => $netCost,
             'internal_fulfilment_cost' => 0.0,
             'provider_debit' => $providerDebit,
@@ -125,6 +132,7 @@ class ProviderCostExtractor
             'hambak_margin' => round($customerSellingPrice - $netCost, 2),
             'actual_cost_available' => $actualAvailable,
             'cost_source' => $costSource,
+            'cost_classification' => $costClassification,
         ];
     }
 
@@ -143,6 +151,25 @@ class ProviderCostExtractor
             default => round((float)($row['customer_price'] ?? 0), 2),
         };
 
+        $storedBreakdown = null;
+        $rawCb = $row['cost_breakdown'] ?? null;
+        if (is_array($rawCb)) {
+            $storedBreakdown = $rawCb;
+        } elseif (is_string($rawCb) && trim($rawCb) !== '') {
+            $decodedCb = json_decode($rawCb, true);
+            if (is_array($decodedCb)) {
+                $storedBreakdown = $decodedCb;
+            }
+        }
+        if ($storedBreakdown === null && isset($row['metadata'])) {
+            $meta = is_array($row['metadata'])
+                ? $row['metadata']
+                : (is_string($row['metadata']) ? json_decode($row['metadata'], true) : null);
+            if (is_array($meta['cost_breakdown'] ?? null)) {
+                $storedBreakdown = $meta['cost_breakdown'];
+            }
+        }
+
         $status = StatusNormalizationService::normalizeStatus(
             $domain,
             (string)($row['status'] ?? 'pending'),
@@ -153,15 +180,27 @@ class ProviderCostExtractor
         if ($domain === 'printing') {
             $extCost = 0.0;
             $intCost = round(max(0.0, (float)($row['internal_production_cost'] ?? 0)), 2);
+            $costClass = 'internal_manual_cost';
+            $actualAvail = true;
+            $costSource = 'printing_internal_production';
         } elseif ($domain === 'telecom') {
             $extCost = round(max(0.0, (float)($row['cost_price'] ?? 0)), 2);
             $intCost = 0.0;
+            $actualAvail = (bool)($storedBreakdown['actual_cost_available'] ?? false);
+            $costSource = (string)($storedBreakdown['cost_source'] ?? ($extCost > 0 ? 'catalogue_wholesale_estimated' : 'unavailable'));
+            $costClass = (string)($storedBreakdown['cost_classification'] ?? ($actualAvail ? 'actual_provider_cost' : ($extCost > 0 ? 'estimated_catalogue_wholesale' : 'unavailable')));
         } elseif ($isManual) {
             $extCost = 0.0;
             $intCost = round(max(0.0, (float)($row['internal_fulfilment_cost'] ?? 0)), 2);
+            $costClass = 'internal_manual_cost';
+            $actualAvail = true;
+            $costSource = 'internal_manual';
         } else {
             $extCost = round(max(0.0, (float)($row['provider_cost'] ?? 0)), 2);
             $intCost = 0.0;
+            $actualAvail = (bool)($storedBreakdown['actual_cost_available'] ?? false);
+            $costSource = (string)($storedBreakdown['cost_source'] ?? ($extCost > 0 ? 'provider_recorded_cost' : 'unavailable'));
+            $costClass = (string)($storedBreakdown['cost_classification'] ?? ($actualAvail ? 'actual_provider_cost' : ($extCost > 0 ? 'estimated_catalogue_wholesale' : 'unavailable')));
         }
 
         if (in_array($status, [
@@ -176,6 +215,9 @@ class ProviderCostExtractor
                 'internal_fulfilment_cost' => 0.0,
                 'effective_cost' => 0.0,
                 'hambak_margin' => 0.0,
+                'actual_cost_available' => false,
+                'cost_source' => 'failed_or_rejected_no_profit',
+                'cost_classification' => 'failed_or_rejected_no_profit',
             ];
         }
 
@@ -186,6 +228,9 @@ class ProviderCostExtractor
             'internal_fulfilment_cost' => $intCost,
             'effective_cost' => $effectiveCost,
             'hambak_margin' => round($sellingPrice - $effectiveCost, 2),
+            'actual_cost_available' => $actualAvail,
+            'cost_source' => $costSource,
+            'cost_classification' => $costClass,
         ];
     }
 

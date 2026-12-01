@@ -229,6 +229,9 @@ class VtpassAdapter implements TelecomAdapterInterface
             'network' => $network,
             'phone' => $phone,
             'plan_id' => $planId,
+            'amount' => $data['content']['transactions']['amount'] ?? null,
+            'commission' => $data['content']['transactions']['commission'] ?? null,
+            'total_amount' => $data['content']['transactions']['total_amount'] ?? null,
             'raw' => $data,
         ];
     }
@@ -260,6 +263,8 @@ class VtpassAdapter implements TelecomAdapterInterface
             'network' => $network,
             'phone' => $phone,
             'amount' => $amount,
+            'commission' => $data['content']['transactions']['commission'] ?? null,
+            'total_amount' => $data['content']['transactions']['total_amount'] ?? null,
             'raw' => $data,
         ];
     }
@@ -326,6 +331,9 @@ class VtpassAdapter implements TelecomAdapterInterface
             'provider' => $provider,
             'smartcard' => $smartcard,
             'package' => $packageCode,
+            'amount' => $data['content']['transactions']['amount'] ?? null,
+            'commission' => $data['content']['transactions']['commission'] ?? null,
+            'total_amount' => $data['content']['transactions']['total_amount'] ?? null,
             'raw' => $data,
         ];
     }
@@ -381,6 +389,8 @@ class VtpassAdapter implements TelecomAdapterInterface
             'token' => $data['purchased_code'] ?? ($data['token'] ?? ($data['mainToken'] ?? null)),
             'units' => $data['units'] ?? ($data['mainTokenUnits'] ?? null),
             'amount' => $amount,
+            'commission' => $data['content']['transactions']['commission'] ?? null,
+            'total_amount' => $data['content']['transactions']['total_amount'] ?? null,
             'raw' => $data,
         ];
     }
@@ -407,6 +417,9 @@ class VtpassAdapter implements TelecomAdapterInterface
             'provider_reference' => (string)($data['content']['transactions']['transactionId'] ?? $requestId),
             'exam' => $examName,
             'quantity' => $quantity,
+            'amount' => $data['content']['transactions']['amount'] ?? null,
+            'commission' => $data['content']['transactions']['commission'] ?? null,
+            'total_amount' => $data['content']['transactions']['total_amount'] ?? null,
             'cards' => $data['cards'] ?? [['pin' => $data['purchased_code'] ?? '', 'serial' => $requestId]],
             'raw' => $data,
         ];
