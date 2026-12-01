@@ -27,6 +27,7 @@ use HambakTech\Core\Security;
 use HambakTech\Services\CustomerNotificationDispatcher;
 use HambakTech\Services\FootprintService;
 use HambakTech\Services\FulfilmentRouterService;
+use HambakTech\Services\ManualCostAndAuditService;
 use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ReferralEngineService;
 use HambakTech\Services\RefundGuardService;
@@ -253,6 +254,59 @@ class HambakManualController
         }
 
         Response::success(null, (string)($res['message'] ?? 'Provider mapping deleted.'));
+    }
+
+    /**
+     * GET /api/admin/manual-costs
+     */
+    public function manualCosts(Request $request): void
+    {
+        Auth::requirePermission($request, 'routing_config');
+        $service = new ManualCostAndAuditService($this->db);
+        Response::success($service->listManualCostOverview());
+    }
+
+    /**
+     * PUT /api/admin/manual-costs/:key
+     */
+    public function updateManualCost(Request $request, array $params): void
+    {
+        $actor = Auth::requirePermission($request, 'routing_config');
+        $key = trim((string)($params['key'] ?? ''));
+        $body = $request->getBody();
+        $service = new ManualCostAndAuditService($this->db);
+        $res = $service->updateManualCost(
+            $key,
+            is_array($body) ? $body : [],
+            $actor,
+            Security::resolveClientIp()
+        );
+        if (empty($res['ok'])) {
+            Response::error((string)($res['message'] ?? 'Unable to update manual internal cost configuration.'), (int)($res['code'] ?? 422));
+        }
+
+        Response::success($service->listManualCostOverview(), (string)($res['message'] ?? 'Manual cost configuration updated.'));
+    }
+
+    /**
+     * GET /api/admin/provider-price-audit
+     */
+    public function providerPriceAudit(Request $request): void
+    {
+        Auth::requirePermission($request, 'routing_config');
+        $service = new ManualCostAndAuditService($this->db);
+        Response::success($service->getProviderPriceAudit());
+    }
+
+    /**
+     * POST /api/admin/provider-price-audit/refresh
+     */
+    public function refreshProviderPriceAudit(Request $request): void
+    {
+        $actor = Auth::requirePermission($request, 'routing_config');
+        $service = new ManualCostAndAuditService($this->db);
+        $result = $service->runExternalProviderPriceAudit($actor, Security::resolveClientIp());
+        Response::success($result, 'External provider price audit completed (read-only).');
     }
 
     // =========================================================================

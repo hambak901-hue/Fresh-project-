@@ -22,6 +22,12 @@ import {
   Ban,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
 import {
   AdditionalServiceCatalogItem,
@@ -131,13 +137,6 @@ function isFieldConditionMet(field: ModificationFormField, values: Record<string
   return cond.values.map(v => String(v)).includes(actual);
 }
 
-function generateIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `add_${crypto.randomUUID()}`;
-  }
-  return `add_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-}
-
 const SECTION_TITLES: Record<string, { title: string; subtitle: string }> = {
   applicant: {
     title: '1. Applicant Biodata & Residential Address',
@@ -189,7 +188,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [pinValue, setPinValue] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => generateIdempotencyKey());
+  const addSvcIdemp = useIdempotentOperation('ADD');
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -316,7 +315,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     setNonRefundableAck(false);
     setError(null);
     setSuccessMsg(null);
-    setIdempotencyKey(generateIdempotencyKey());
+    addSvcIdemp.retireKey();
   }, [selectedService?.service_key]);
 
   const visibleFields = useMemo(() => {
@@ -347,7 +346,6 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   const handleFieldChange = (key: string, val: any) => {
     setFormValues(prev => ({ ...prev, [key]: val }));
     setError(null);
-    setIdempotencyKey(generateIdempotencyKey());
   };
 
   const handleUploadDoc = async (docKey: string, file?: File | null) => {
@@ -417,26 +415,39 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
       setError('Please enter your transaction PIN.');
       return;
     }
+    if (!addSvcIdemp.tryEnterFlight()) return;
     setSubmitting(true);
     setError(null);
+
+    const docIds: Record<string, string> = {};
+    const supportingDocs: Array<{ id: string; doc_key: string }> = [];
+    Object.entries(uploadedDocs).forEach(([dk, doc]) => {
+      if (doc?.id) {
+        docIds[dk] = doc.id;
+        supportingDocs.push({ id: doc.id, doc_key: dk });
+      }
+    });
+
+    const cleanFields: Record<string, any> = {};
+    visibleFields.forEach(f => {
+      const val = formValues[f.key];
+      if (val !== undefined && val !== null && String(val).trim() !== '') {
+        cleanFields[f.key] = String(val).trim();
+      }
+    });
+
+    const servicePrice = Number(selectedService.selling_price ?? selectedService.price ?? 0);
+    const opSig = buildOperationSignature([
+      'submitAdditionalService',
+      user?.id || '',
+      selectedService.service_key,
+      servicePrice,
+      cleanFields,
+      docIds,
+    ]);
+    const idempotencyKey = addSvcIdemp.acquireKey(opSig, 'ADD');
+
     try {
-      const docIds: Record<string, string> = {};
-      const supportingDocs: Array<{ id: string; doc_key: string }> = [];
-      Object.entries(uploadedDocs).forEach(([dk, doc]) => {
-        if (doc?.id) {
-          docIds[dk] = doc.id;
-          supportingDocs.push({ id: doc.id, doc_key: dk });
-        }
-      });
-
-      const cleanFields: Record<string, any> = {};
-      visibleFields.forEach(f => {
-        const val = formValues[f.key];
-        if (val !== undefined && val !== null && String(val).trim() !== '') {
-          cleanFields[f.key] = String(val).trim();
-        }
-      });
-
       const res = await api.submitAdditionalServiceRequest({
         service_key: selectedService.service_key,
         fields: cleanFields,
@@ -447,10 +458,10 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         idempotency_key: idempotencyKey,
       });
 
+      addSvcIdemp.retireKey(opSig);
       setPinModalOpen(false);
       setPinValue('');
       setSuccessMsg(res.message || `Submitted ${res.request?.request_number || ''} successfully.`);
-      setIdempotencyKey(generateIdempotencyKey());
       setFormValues(prev => {
         const reset: Record<string, any> = {};
         for (const f of selectedService.form_schema || []) {
@@ -470,8 +481,41 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
       }
     } catch (e: any) {
       setPinModalOpen(false);
-      setError(e?.message || 'Submission failed. Please check your details and try again.');
+      if (isUncertainNetworkOutcome(e)) {
+        try {
+          const hist = await api.getAdditionalServiceHistory({
+            service_key: selectedService.service_key,
+            limit: 15,
+          });
+          if (hist?.success && Array.isArray(hist.requests)) {
+            setRequests(hist.requests);
+            const matched = hist.requests.find((r: any) => r?.idempotency_key === idempotencyKey);
+            if (matched) {
+              addSvcIdemp.retireKey(opSig);
+              setPinValue('');
+              setSuccessMsg(
+                `Connection interrupted, but your request (${matched.request_number}) was received safely without a duplicate charge.`
+              );
+              setDetailReq(matched);
+              void refreshUser();
+              if (onRequestUpdated) onRequestUpdated();
+              return;
+            }
+          }
+        } catch {
+        }
+        setError(
+          e?.message ||
+            'Connection timed out during submission. Your safety key is preserved so you can retry safely without duplicate charges.'
+        );
+      } else {
+        if (isTerminalRejectionError(e)) {
+          addSvcIdemp.retireKey(opSig);
+        }
+        setError(e?.message || 'Submission failed. Please check your details and try again.');
+      }
     } finally {
+      addSvcIdemp.leaveFlight();
       setSubmitting(false);
     }
   };

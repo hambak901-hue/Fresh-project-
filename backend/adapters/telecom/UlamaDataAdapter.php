@@ -58,6 +58,24 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         return 'ulamadata';
     }
 
+    public function hasCredentials(): bool
+    {
+        return trim($this->apiKey) !== '';
+    }
+
+    /**
+     * Strictly read-only tariff snapshot from /api/data_plans (no DB writes).
+     */
+    public function fetchDataPlansSnapshot(): array
+    {
+        $res = $this->executeHttp('/api/data_plans', 'GET');
+        $rows = $res['data'];
+        if (isset($rows['data']) && is_array($rows['data'])) {
+            $rows = $rows['data'];
+        }
+        return is_array($rows) ? $rows : [];
+    }
+
     /**
      * Map network name to Ulamadata network ID (GET /api/get-networks?service=airtime)
      * 1 = MTN, 2 = AIRTEL, 3 = GLO, 4 = 9MOBILE

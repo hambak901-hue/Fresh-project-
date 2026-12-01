@@ -23,6 +23,12 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
 import { ReferralDashboardData } from '../../types';
 import { TransactionPinModal } from './TransactionPinModal';
@@ -55,6 +61,7 @@ const STATUS_STYLE: Record<string, string> = {
 
 export const ReferralCentrePage: React.FC = () => {
   const { user, pinPolicy, updateBalance, refreshUser } = useAuth();
+  const referralIdemp = useIdempotentOperation('REF');
 
   const [data, setData] = useState<ReferralDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -152,36 +159,57 @@ export const ReferralCentrePage: React.FC = () => {
 
   const executeAction = async (action: PendingAction, verifiedPin: string) => {
     if (!action) return;
+    if (!referralIdemp.tryEnterFlight()) return;
     setSubmitting(true);
     setNotice(null);
+
+    const opSig = buildOperationSignature([
+      'referralAction',
+      user?.id || '',
+      action,
+    ]);
+    const prefix =
+      action.type === 'wallet_convert'
+        ? 'REFWAL'
+        : action.type === 'points_convert'
+        ? 'REFPTS'
+        : 'REFWD';
+    const idempotencyKey = referralIdemp.acquireKey(opSig, prefix);
+
     try {
       if (action.type === 'wallet_convert') {
         const res = await api.convertReferralToWallet(
           action.amount,
           verifiedPin,
-          `REF-WAL-${Date.now()}`
+          idempotencyKey
         );
+        referralIdemp.retireKey(opSig);
         if (typeof res.new_wallet_balance === 'number') {
           updateBalance(res.new_wallet_balance);
         }
         setWalletAmount('');
         setNotice({ type: 'success', text: res.message || 'Referral reward transferred to main wallet!' });
       } else if (action.type === 'points_convert') {
-        const res = await api.convertReferralPoints(action.points, verifiedPin);
+        const res = await api.convertReferralPoints(action.points, verifiedPin, idempotencyKey);
+        referralIdemp.retireKey(opSig);
         if (typeof res.new_wallet_balance === 'number') {
           updateBalance(res.new_wallet_balance);
         }
         setPointsInput('');
         setNotice({ type: 'success', text: res.message || 'Loyalty points converted to wallet balance!' });
       } else if (action.type === 'withdraw') {
-        const res = await api.requestReferralWithdrawal({
-          amount: action.amount,
-          bank_name: action.bank_name,
-          account_number: action.account_number,
-          account_name: action.account_name,
-          pin: verifiedPin,
-          idempotency_key: `REF-WD-${Date.now()}`,
-        });
+        const res = await api.requestReferralWithdrawal(
+          {
+            amount: action.amount,
+            bank_name: action.bank_name,
+            account_number: action.account_number,
+            account_name: action.account_name,
+            pin: verifiedPin,
+            idempotency_key: idempotencyKey,
+          },
+          idempotencyKey
+        );
+        referralIdemp.retireKey(opSig);
         setWithdrawAmount('');
         setNotice({
           type: 'success',
@@ -190,8 +218,25 @@ export const ReferralCentrePage: React.FC = () => {
       }
       await Promise.all([loadDashboard(), refreshUser()]);
     } catch (err: any) {
-      setNotice({ type: 'error', text: err?.message || 'Action could not be completed.' });
+      if (isUncertainNetworkOutcome(err)) {
+        try {
+          await Promise.all([loadDashboard(), refreshUser()]);
+        } catch {
+        }
+        setNotice({
+          type: 'error',
+          text:
+            err?.message ||
+            'Connection timed out during referral action. Your safety key is preserved so you can check your updated balance and retry safely without duplicate payouts.',
+        });
+      } else {
+        if (isTerminalRejectionError(err)) {
+          referralIdemp.retireKey(opSig);
+        }
+        setNotice({ type: 'error', text: err?.message || 'Action could not be completed.' });
+      }
     } finally {
+      referralIdemp.leaveFlight();
       setSubmitting(false);
       setPendingAction(null);
     }

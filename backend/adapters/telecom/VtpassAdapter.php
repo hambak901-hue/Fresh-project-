@@ -436,6 +436,21 @@ class VtpassAdapter implements TelecomAdapterInterface
         return $res['data'];
     }
 
+    public function hasCredentials(): bool
+    {
+        return trim($this->apiKey) !== '' && trim($this->publicKey) !== '';
+    }
+
+    /**
+     * Strictly read-only service variations tariff lookup (no DB writes).
+     */
+    public function fetchServiceVariations(string $serviceId): array
+    {
+        $res = $this->executeHttp('/service-variations?serviceID=' . urlencode($serviceId), 'GET');
+        $variations = $res['data']['content']['varations'] ?? ($res['data']['content']['variations'] ?? []);
+        return is_array($variations) ? $variations : [];
+    }
+
     public function syncLivePlans(): array
     {
         $services = ['MTN' => 'mtn-data', 'AIRTEL' => 'airtel-data', 'GLO' => 'glo-data', '9MOBILE' => 'etisalat-data'];

@@ -13,6 +13,12 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
 import {
   EnrolmentOrderItem,
@@ -51,13 +57,6 @@ interface EnrolmentSectionProps {
   onBackToHub?: () => void;
   onOrderUpdated?: () => void;
   onOpenHistoryTab?: () => void;
-}
-
-function createIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `enr_${crypto.randomUUID()}`;
-  }
-  return `enr_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 function formatFileSize(bytes?: number): string {
@@ -143,9 +142,8 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
   const [consentChecked, setConsentChecked] = useState<boolean>(false);
 
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const inFlightRef = useRef<boolean>(false);
   const serviceSeqRef = useRef<number>(0);
-  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => createIdempotencyKey());
+  const enrolmentIdemp = useIdempotentOperation('ENR');
   const [confirmModalOpen, setConfirmModalOpen] = useState<boolean>(false);
   const [pinModalOpen, setPinModalOpen] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -296,7 +294,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
     setFormError(null);
     setSubmitSuccessMsg(null);
     setSubmittedOrder(null);
-    setIdempotencyKey(createIdempotencyKey());
+    enrolmentIdemp.retireKey();
   };
 
   const handleFieldChange = (field: ModificationFormField, rawValue: string) => {
@@ -493,24 +491,35 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
   };
 
   const executeSubmit = async (verifiedPin?: string) => {
-    if (!selectedService || inFlightRef.current) return;
-    inFlightRef.current = true;
+    if (!selectedService) return;
+    if (!enrolmentIdemp.tryEnterFlight()) return;
     setSubmitting(true);
     setFormError(null);
     setSubmitSuccessMsg(null);
 
-    try {
-      const docIdMap: Record<string, string> = {};
-      const supportingDocsList: Array<{ id: string; doc_key: string }> = [];
-      Object.entries(uploadedDocs).forEach(([k, doc]) => {
-        if (doc?.id) {
-          docIdMap[k] = doc.id;
-          supportingDocsList.push({ id: doc.id, doc_key: k });
-        }
-      });
+    const docIdMap: Record<string, string> = {};
+    const supportingDocsList: Array<{ id: string; doc_key: string }> = [];
+    Object.entries(uploadedDocs).forEach(([k, doc]) => {
+      if (doc?.id) {
+        docIdMap[k] = doc.id;
+        supportingDocsList.push({ id: doc.id, doc_key: k });
+      }
+    });
 
+    const serviceKey = selectedService.service_key || selectedService.key;
+    const opSig = buildOperationSignature([
+      'submitEnrolment',
+      user?.id || '',
+      serviceKey,
+      finalCharge,
+      formValues,
+      docIdMap,
+    ]);
+    const idempotencyKey = enrolmentIdemp.acquireKey(opSig, 'ENR');
+
+    try {
       const res = await api.submitEnrolmentOrder({
-        service_key: selectedService.service_key || selectedService.key,
+        service_key: serviceKey,
         fields: formValues,
         document_ids: docIdMap,
         supporting_documents: supportingDocsList,
@@ -520,6 +529,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
       });
 
       if (res?.success && res.order) {
+        enrolmentIdemp.retireKey(opSig);
         setSubmittedOrder(res.order);
         setSubmitSuccessMsg(
           res.message ||
@@ -533,7 +543,6 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
         await Promise.all([refreshUser(), loadOrders()]);
         onOrderUpdated?.();
 
-        // Prepare fresh form & idempotency key for next distinct order
         revokeLocalPreviews(localDocPreviewUrls);
         setFormValues({});
         setUploadedDocs({});
@@ -541,16 +550,45 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
         setConsentChecked(false);
         setFieldErrors({});
         setDocErrors({});
-        setIdempotencyKey(createIdempotencyKey());
+      } else {
+        enrolmentIdemp.retireKey(opSig);
       }
     } catch (err: any) {
-      setFormError(
-        err?.message ||
-          'Unable to submit your NIN Enrolment order right now. Your wallet has not been charged unless an order record appears below.'
-      );
-      await loadOrders();
+      if (isUncertainNetworkOutcome(err)) {
+        try {
+          const hist = await api.getEnrolmentHistory({ limit: 15 });
+          if (hist?.success && Array.isArray(hist.orders)) {
+            setOrders(hist.orders);
+            const matched = hist.orders.find(o => (o as any).idempotency_key === idempotencyKey);
+            if (matched) {
+              enrolmentIdemp.retireKey(opSig);
+              setSubmittedOrder(matched);
+              setSubmitSuccessMsg(
+                `Connection interrupted, but your NIN Enrolment order (${matched.order_number}) was received safely without a duplicate debit.`
+              );
+              await refreshUser();
+              onOrderUpdated?.();
+              return;
+            }
+          }
+        } catch {
+        }
+        setFormError(
+          err?.message ||
+            'Connection timed out while submitting your NIN Enrolment order. Your safety key is preserved so you can retry safely without duplicate charges.'
+        );
+      } else {
+        if (isTerminalRejectionError(err)) {
+          enrolmentIdemp.retireKey(opSig);
+        }
+        setFormError(
+          err?.message ||
+            'Unable to submit your NIN Enrolment order right now. Your wallet has not been charged unless an order record appears below.'
+        );
+        await loadOrders();
+      }
     } finally {
-      inFlightRef.current = false;
+      enrolmentIdemp.leaveFlight();
       setSubmitting(false);
     }
   };

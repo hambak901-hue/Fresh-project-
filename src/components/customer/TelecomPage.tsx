@@ -16,6 +16,12 @@
 
 import React, { useState, useEffect } from 'react';
 import { api } from '../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
 import {
   TelecomOrder,
@@ -64,6 +70,7 @@ type TelecomTab =
 
 export const TelecomPage: React.FC = () => {
   const { user, refreshUser, openPinSetupModal } = useAuth();
+  const telecomIdemp = useIdempotentOperation('TEL');
   const [activeTab, setActiveTab] = useState<TelecomTab>('airtime');
 
   // Wallet & service status
@@ -379,9 +386,37 @@ export const TelecomPage: React.FC = () => {
     setIsPinModalOpen(true);
   };
 
+  const checkExistingOrderByKey = async (
+    idempotencyKey: string,
+    opSig: string,
+    label: string
+  ): Promise<{ found: boolean; order?: TelecomOrder; vouchers?: TelecomVoucherItem[] }> => {
+    try {
+      const probe = await api.verifyTelecomTransaction(idempotencyKey);
+      if (probe?.order) {
+        telecomIdemp.retireKey(opSig);
+        const ord = probe.order;
+        if (ord.status === 'failed') {
+          setError(`${label} did not succeed cleanly (Ref: ${ord.provider_ref || ord.id}). Any wallet charge is automatically refunded.`);
+        } else {
+          setSuccessMsg(`Connection interrupted, but your ${label} was received safely (Ref: ${ord.provider_ref || ord.id}).`);
+        }
+        await refreshUser().catch(() => {});
+        await loadOrders().catch(() => {});
+        return { found: true, order: ord, vouchers: probe.vouchers };
+      }
+    } catch {
+    }
+    setError(
+      `Connection interrupted during ${label}. Your safety key is preserved so retrying will not double-charge your wallet.`
+    );
+    return { found: false };
+  };
+
   // 1. Purchase Airtime
   const handlePurchaseAirtime = (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || telecomIdemp.isInFlight()) return;
     setError(null);
     setSuccessMsg(null);
     const cleanPhone = airtimePhone.trim().replace(/\s+/g, '');
@@ -394,15 +429,22 @@ export const TelecomPage: React.FC = () => {
       return;
     }
 
+    const networkSnap = airtimeNetwork;
+    const amountSnap = Number(airtimeAmount);
+    const opSig = buildOperationSignature(['telecomAirtime', user?.id || '', networkSnap, cleanPhone, amountSnap]);
+    const idempotencyKey = telecomIdemp.acquireKey(opSig, 'TELAIR');
     const pinLen = user?.pin_length || 4;
+
     launchWithPin(
       'Authorize Airtime Top-Up',
-      `Enter your ${pinLen}-digit security PIN to authorize ₦${airtimeAmount.toLocaleString()} recharge on ${airtimeNetwork} for ${cleanPhone}.`,
-      airtimeAmount,
+      `Enter your ${pinLen}-digit security PIN to authorize ₦${amountSnap.toLocaleString()} recharge on ${networkSnap} for ${cleanPhone}.`,
+      amountSnap,
       async (verifiedPin?: string) => {
+        if (!telecomIdemp.tryEnterFlight()) return;
         try {
           setLoading(true);
-          const res = await api.purchaseAirtime(airtimeNetwork, cleanPhone, airtimeAmount, verifiedPin);
+          const res = await api.purchaseAirtime(networkSnap, cleanPhone, amountSnap, verifiedPin, idempotencyKey);
+          telecomIdemp.retireKey(opSig);
           if (res.success) {
             setSuccessMsg(res.message);
             setAirtimePhone('');
@@ -410,8 +452,19 @@ export const TelecomPage: React.FC = () => {
             await loadOrders();
           }
         } catch (err: any) {
-          setError(err.message || 'Failed to recharge airtime.');
+          if (isUncertainNetworkOutcome(err)) {
+            const recovered = await checkExistingOrderByKey(idempotencyKey, opSig, `${networkSnap} airtime recharge`);
+            if (recovered.found && recovered.order?.status !== 'failed') {
+              setAirtimePhone('');
+            }
+          } else {
+            if (isTerminalRejectionError(err)) {
+              telecomIdemp.retireKey(opSig);
+            }
+            setError(err.message || 'Failed to recharge airtime.');
+          }
         } finally {
+          telecomIdemp.leaveFlight();
           setLoading(false);
         }
       }
@@ -421,6 +474,7 @@ export const TelecomPage: React.FC = () => {
   // 2. Purchase Data (10-Step Flow)
   const handlePurchaseData = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || telecomIdemp.isInFlight()) return;
     setError(null);
     setSuccessMsg(null);
     setDataOrderResult(null);
@@ -454,7 +508,16 @@ export const TelecomPage: React.FC = () => {
     const verifiedPhone = validation.formatted_phone || rawTrimmed;
     const price = selectedDataPlan.price || 0;
     const planSnapshot = selectedDataPlan;
-    const idempotencyKey = `DATA_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const networkSnap = dataNetwork;
+    const opSig = buildOperationSignature([
+      'telecomData',
+      user?.id || '',
+      networkSnap,
+      planSnapshot.id,
+      verifiedPhone,
+      Number(price),
+    ]);
+    const idempotencyKey = telecomIdemp.acquireKey(opSig, 'TELDTA');
     const pinLen = user?.pin_length || 4;
 
     launchWithPin(
@@ -462,22 +525,24 @@ export const TelecomPage: React.FC = () => {
       `Enter your ${pinLen}-digit security PIN to send ${planSnapshot.network} ${planSnapshot.size} (${planSnapshot.type} • ${planSnapshot.validity}) to ${verifiedPhone} for ₦${price.toLocaleString()}.`,
       price,
       async (verifiedPin?: string) => {
+        if (!telecomIdemp.tryEnterFlight()) return;
         try {
           setLoading(true);
           const res = await api.purchaseData(
             planSnapshot.id,
             verifiedPhone,
-            dataNetwork,
+            networkSnap,
             idempotencyKey,
             verifiedPin
           );
+          telecomIdemp.retireKey(opSig);
           const orderStatus = res.status || res.order?.status || 'successful';
           const ref = res.reference || res.order?.provider_ref || res.order?.id || '';
           setDataOrderResult({
             status: orderStatus,
             reference: ref,
             plan: res.order?.plan || `${planSnapshot.network} ${planSnapshot.size} (${planSnapshot.type})`,
-            network: dataNetwork,
+            network: networkSnap,
             phone: verifiedPhone,
             amount: res.order?.amount ?? price,
             message: res.message,
@@ -490,10 +555,33 @@ export const TelecomPage: React.FC = () => {
             await loadOrders();
           }
         } catch (err: any) {
-          setError(err.message || 'Failed to dispatch data. Check wallet balance.');
-          await refreshUser().catch(() => {});
-          await loadOrders().catch(() => {});
+          if (isUncertainNetworkOutcome(err)) {
+            const recovered = await checkExistingOrderByKey(idempotencyKey, opSig, `${networkSnap} data bundle`);
+            if (recovered.found && recovered.order) {
+              setDataOrderResult({
+                status: recovered.order.status || 'pending',
+                reference: recovered.order.provider_ref || recovered.order.id || '',
+                plan: recovered.order.plan || `${planSnapshot.network} ${planSnapshot.size}`,
+                network: networkSnap,
+                phone: verifiedPhone,
+                amount: recovered.order.amount ?? price,
+                message: 'Recovered from connection interruption.',
+              });
+              if (recovered.order.status !== 'failed') {
+                setDataPhone('');
+                setPhoneValidation(null);
+              }
+            }
+          } else {
+            if (isTerminalRejectionError(err)) {
+              telecomIdemp.retireKey(opSig);
+            }
+            setError(err.message || 'Failed to dispatch data. Check wallet balance.');
+            await refreshUser().catch(() => {});
+            await loadOrders().catch(() => {});
+          }
         } finally {
+          telecomIdemp.leaveFlight();
           setLoading(false);
         }
       }
@@ -503,6 +591,7 @@ export const TelecomPage: React.FC = () => {
   // 3. Purchase Airtime PINs
   const handlePurchaseAirtimePin = (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || telecomIdemp.isInFlight()) return;
     setError(null);
     setSuccessMsg(null);
     setGeneratedAirtimePins([]);
@@ -530,16 +619,28 @@ export const TelecomPage: React.FC = () => {
     }
 
     const cleanBiz = pinBusinessName.trim() || 'HambakTech';
+    const qtySnap = pinQuantity;
     const unitPrice = chosen.selling_price ?? chosen.price;
-    const totalAmount = Math.round(unitPrice * pinQuantity * 100) / 100;
-    const idempotencyKey = `APIN_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const totalAmount = Math.round(unitPrice * qtySnap * 100) / 100;
+    const opSig = buildOperationSignature([
+      'telecomAirtimePin',
+      user?.id || '',
+      chosen.id,
+      chosen.network,
+      chosen.denomination,
+      qtySnap,
+      cleanBiz,
+      totalAmount,
+    ]);
+    const idempotencyKey = telecomIdemp.acquireKey(opSig, 'TELAPIN');
     const pinLen = user?.pin_length || 4;
 
     launchWithPin(
       'Authorize Airtime PIN Generation',
-      `Enter your ${pinLen}-digit security PIN to generate ${pinQuantity}x ${pinNetwork} ₦${chosen.denomination.toLocaleString()} Recharge PIN(s) at ₦${unitPrice.toLocaleString()}/card (Total: ₦${totalAmount.toLocaleString()}).`,
+      `Enter your ${pinLen}-digit security PIN to generate ${qtySnap}x ${pinNetwork} ₦${chosen.denomination.toLocaleString()} Recharge PIN(s) at ₦${unitPrice.toLocaleString()}/card (Total: ₦${totalAmount.toLocaleString()}).`,
       totalAmount,
       async (verifiedPin?: string) => {
+        if (!telecomIdemp.tryEnterFlight()) return;
         try {
           setLoading(true);
           const res = await api.purchaseAirtimePin(
@@ -547,7 +648,7 @@ export const TelecomPage: React.FC = () => {
               denominationId: chosen.id,
               network: chosen.network,
               denomination: chosen.denomination,
-              quantity: pinQuantity,
+              quantity: qtySnap,
               businessName: cleanBiz,
               card_name: cleanBiz,
               transaction_pin: verifiedPin || '',
@@ -555,6 +656,7 @@ export const TelecomPage: React.FC = () => {
             },
             idempotencyKey
           );
+          telecomIdemp.retireKey(opSig);
           if (res.status === 'pending' || res.incomplete_vouchers) {
             setPendingAirtimePinOrder(res.order);
             setSuccessMsg(res.message || 'Airtime PIN order is pending verification.');
@@ -566,11 +668,27 @@ export const TelecomPage: React.FC = () => {
           await loadAirtimePins();
           await loadOrders();
         } catch (err: any) {
-          setError(err.message || 'Airtime PIN generation failed.');
-          await refreshUser().catch(() => {});
-          await loadAirtimePins().catch(() => {});
-          await loadOrders().catch(() => {});
+          if (isUncertainNetworkOutcome(err)) {
+            const recovered = await checkExistingOrderByKey(idempotencyKey, opSig, `${chosen.network} Airtime PIN order`);
+            if (recovered.found && recovered.order) {
+              if (recovered.vouchers && recovered.vouchers.length > 0) {
+                setGeneratedAirtimePins(recovered.vouchers);
+              } else if (recovered.order.status === 'pending') {
+                setPendingAirtimePinOrder(recovered.order);
+              }
+              await loadAirtimePins().catch(() => {});
+            }
+          } else {
+            if (isTerminalRejectionError(err)) {
+              telecomIdemp.retireKey(opSig);
+            }
+            setError(err.message || 'Airtime PIN generation failed.');
+            await refreshUser().catch(() => {});
+            await loadAirtimePins().catch(() => {});
+            await loadOrders().catch(() => {});
+          }
         } finally {
+          telecomIdemp.leaveFlight();
           setLoading(false);
         }
       }
@@ -580,6 +698,7 @@ export const TelecomPage: React.FC = () => {
   // 4. Purchase Data PINs
   const handlePurchaseDataPin = (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || telecomIdemp.isInFlight()) return;
     setError(null);
     setSuccessMsg(null);
     setGeneratedDataPins([]);
@@ -602,23 +721,34 @@ export const TelecomPage: React.FC = () => {
     }
 
     const cleanBiz = dataPinBusinessName.trim() || 'HambakTech';
+    const qtySnap = dataPinQuantity;
     const unitPrice = chosen.selling_price ?? chosen.price;
-    const totalAmount = Math.round(unitPrice * dataPinQuantity * 100) / 100;
-    const idempotencyKey = `DPIN_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const totalAmount = Math.round(unitPrice * qtySnap * 100) / 100;
+    const opSig = buildOperationSignature([
+      'telecomDataPin',
+      user?.id || '',
+      chosen.id,
+      chosen.network,
+      qtySnap,
+      cleanBiz,
+      totalAmount,
+    ]);
+    const idempotencyKey = telecomIdemp.acquireKey(opSig, 'TELDPIN');
     const pinLen = user?.pin_length || 4;
 
     launchWithPin(
       'Authorize Data PIN Generation',
-      `Enter your ${pinLen}-digit security PIN to generate ${dataPinQuantity}x ${dataPinNetwork} ${chosen.size} Data PIN card(s) at ₦${unitPrice.toLocaleString()}/card (Total: ₦${totalAmount.toLocaleString()}).`,
+      `Enter your ${pinLen}-digit security PIN to generate ${qtySnap}x ${dataPinNetwork} ${chosen.size} Data PIN card(s) at ₦${unitPrice.toLocaleString()}/card (Total: ₦${totalAmount.toLocaleString()}).`,
       totalAmount,
       async (verifiedPin?: string) => {
+        if (!telecomIdemp.tryEnterFlight()) return;
         try {
           setLoading(true);
           const res = await api.purchaseDataPin(
             {
               network: chosen.network,
               planId: chosen.id,
-              quantity: dataPinQuantity,
+              quantity: qtySnap,
               businessName: cleanBiz,
               card_name: cleanBiz,
               transaction_pin: verifiedPin || '',
@@ -626,6 +756,7 @@ export const TelecomPage: React.FC = () => {
             },
             idempotencyKey
           );
+          telecomIdemp.retireKey(opSig);
           if (res.status === 'pending' || res.incomplete_vouchers) {
             setPendingDataPinOrder(res.order);
             setSuccessMsg(res.message || 'Data PIN order is pending verification.');
@@ -637,11 +768,27 @@ export const TelecomPage: React.FC = () => {
           await loadDataPins();
           await loadOrders();
         } catch (err: any) {
-          setError(err.message || 'Data PIN generation failed.');
-          await refreshUser().catch(() => {});
-          await loadDataPins().catch(() => {});
-          await loadOrders().catch(() => {});
+          if (isUncertainNetworkOutcome(err)) {
+            const recovered = await checkExistingOrderByKey(idempotencyKey, opSig, `${chosen.network} Data PIN order`);
+            if (recovered.found && recovered.order) {
+              if (recovered.vouchers && recovered.vouchers.length > 0) {
+                setGeneratedDataPins(recovered.vouchers);
+              } else if (recovered.order.status === 'pending') {
+                setPendingDataPinOrder(recovered.order);
+              }
+              await loadDataPins().catch(() => {});
+            }
+          } else {
+            if (isTerminalRejectionError(err)) {
+              telecomIdemp.retireKey(opSig);
+            }
+            setError(err.message || 'Data PIN generation failed.');
+            await refreshUser().catch(() => {});
+            await loadDataPins().catch(() => {});
+            await loadOrders().catch(() => {});
+          }
         } finally {
+          telecomIdemp.leaveFlight();
           setLoading(false);
         }
       }
@@ -651,6 +798,7 @@ export const TelecomPage: React.FC = () => {
   // 5. Initiate Airtime Swap
   const handleInitiateSwap = (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || telecomIdemp.isInFlight()) return;
     setError(null);
     setSuccessMsg(null);
     setSwapResult(null);
@@ -661,23 +809,42 @@ export const TelecomPage: React.FC = () => {
       return;
     }
 
+    const netSnap = swapNetwork;
+    const amtSnap = Number(swapAmount);
+    const opSig = buildOperationSignature([
+      'telecomAirtimeSwap',
+      user?.id || '',
+      netSnap,
+      cleanPhone,
+      amtSnap,
+      swapBankName,
+      swapAccountNumber.trim(),
+    ]);
+    const idempotencyKey = telecomIdemp.acquireKey(opSig, 'TELSWP');
     const pinLen = user?.pin_length || 4;
+
     launchWithPin(
       'Authorize Airtime Swap',
-      `Enter your ${pinLen}-digit security PIN to initiate ₦${swapAmount.toLocaleString()} ${swapNetwork} airtime swap.`,
-      swapAmount,
+      `Enter your ${pinLen}-digit security PIN to initiate ₦${amtSnap.toLocaleString()} ${netSnap} airtime swap.`,
+      amtSnap,
       async (verifiedPin?: string) => {
+        if (!telecomIdemp.tryEnterFlight()) return;
         try {
           setLoading(true);
-          const res = await api.initiateAirtimeSwap({
-            network: swapNetwork,
-            phone: cleanPhone,
-            amount: swapAmount,
-            bankName: swapBankName,
-            accountNumber: swapAccountNumber,
-            accountName: swapAccountName,
-            transaction_pin: verifiedPin,
-          });
+          const res = await api.initiateAirtimeSwap(
+            {
+              network: netSnap,
+              phone: cleanPhone,
+              amount: amtSnap,
+              bankName: swapBankName,
+              accountNumber: swapAccountNumber,
+              accountName: swapAccountName,
+              transaction_pin: verifiedPin,
+              idempotency_key: idempotencyKey,
+            },
+            idempotencyKey
+          );
+          telecomIdemp.retireKey(opSig);
           if (res.success) {
             setSuccessMsg(res.message);
             setSwapResult(res.swapDetails);
@@ -685,8 +852,16 @@ export const TelecomPage: React.FC = () => {
             await loadOrders();
           }
         } catch (err: any) {
-          setError(err.message || 'Airtime swap request failed.');
+          if (isUncertainNetworkOutcome(err)) {
+            await checkExistingOrderByKey(idempotencyKey, opSig, `${netSnap} airtime swap`);
+          } else {
+            if (isTerminalRejectionError(err)) {
+              telecomIdemp.retireKey(opSig);
+            }
+            setError(err.message || 'Airtime swap request failed.');
+          }
         } finally {
+          telecomIdemp.leaveFlight();
           setLoading(false);
         }
       }
@@ -715,6 +890,7 @@ export const TelecomPage: React.FC = () => {
 
   const handlePurchaseCable = (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || telecomIdemp.isInFlight()) return;
     setError(null);
     setSuccessMsg(null);
 
@@ -724,20 +900,39 @@ export const TelecomPage: React.FC = () => {
     }
 
     const pkg = (cablePackages[cableProvider] || []).find(p => p.id === selectedCablePackageId);
+    const providerSnap = cableProvider;
+    const cardSnap = smartcardNumber.trim();
+    const pkgIdSnap = selectedCablePackageId;
+    const opSig = buildOperationSignature([
+      'telecomCable',
+      user?.id || '',
+      providerSnap,
+      cardSnap,
+      pkgIdSnap,
+      Number(pkg?.price ?? 0),
+    ]);
+    const idempotencyKey = telecomIdemp.acquireKey(opSig, 'TELCBL');
     const pinLen = user?.pin_length || 4;
+
     launchWithPin(
       'Authorize Cable TV Subscription',
-      `Enter your ${pinLen}-digit security PIN to renew ${cableProvider} (${pkg?.name || selectedCablePackageId}) for smartcard ${smartcardNumber}.`,
+      `Enter your ${pinLen}-digit security PIN to renew ${providerSnap} (${pkg?.name || pkgIdSnap}) for smartcard ${cardSnap}.`,
       pkg?.price,
       async (verifiedPin?: string) => {
+        if (!telecomIdemp.tryEnterFlight()) return;
         try {
           setLoading(true);
-          const res = await api.purchaseCable({
-            provider: cableProvider,
-            smartcardNumber,
-            packageId: selectedCablePackageId,
-            transaction_pin: verifiedPin,
-          });
+          const res = await api.purchaseCable(
+            {
+              provider: providerSnap,
+              smartcardNumber: cardSnap,
+              packageId: pkgIdSnap,
+              transaction_pin: verifiedPin,
+              idempotency_key: idempotencyKey,
+            },
+            idempotencyKey
+          );
+          telecomIdemp.retireKey(opSig);
           if (res.success) {
             setSuccessMsg(res.message);
             setSmartcardCustomer(null);
@@ -746,8 +941,20 @@ export const TelecomPage: React.FC = () => {
             await loadOrders();
           }
         } catch (err: any) {
-          setError(err.message || 'Cable renewal failed.');
+          if (isUncertainNetworkOutcome(err)) {
+            const recovered = await checkExistingOrderByKey(idempotencyKey, opSig, `${providerSnap} subscription`);
+            if (recovered.found && recovered.order?.status !== 'failed') {
+              setSmartcardCustomer(null);
+              setSmartcardNumber('');
+            }
+          } else {
+            if (isTerminalRejectionError(err)) {
+              telecomIdemp.retireKey(opSig);
+            }
+            setError(err.message || 'Cable renewal failed.');
+          }
         } finally {
+          telecomIdemp.leaveFlight();
           setLoading(false);
         }
       }
@@ -776,6 +983,7 @@ export const TelecomPage: React.FC = () => {
 
   const handlePurchaseElectricity = (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || telecomIdemp.isInFlight()) return;
     setError(null);
     setSuccessMsg(null);
     setElectricityReceipt(null);
@@ -787,24 +995,40 @@ export const TelecomPage: React.FC = () => {
 
     const pinLen = user?.pin_length || 4;
     const customerSnapshot = meterCustomer;
-    const meterNumSnapshot = meterNumber;
+    const meterNumSnapshot = meterNumber.trim();
     const discoSnapshot = selectedDiscoId;
-    const amtSnapshot = meterAmount;
+    const meterTypeSnapshot = meterType;
+    const amtSnapshot = Number(meterAmount);
+    const opSig = buildOperationSignature([
+      'telecomElectricity',
+      user?.id || '',
+      discoSnapshot,
+      meterNumSnapshot,
+      meterTypeSnapshot,
+      amtSnapshot,
+    ]);
+    const idempotencyKey = telecomIdemp.acquireKey(opSig, 'TELELC');
 
     launchWithPin(
       'Authorize Electricity Payment',
       `Enter your ${pinLen}-digit security PIN to vend ₦${amtSnapshot.toLocaleString()} electricity token for meter ${meterNumSnapshot}.`,
       amtSnapshot,
       async (verifiedPin?: string) => {
+        if (!telecomIdemp.tryEnterFlight()) return;
         try {
           setLoading(true);
-          const res = await api.purchaseElectricity({
-            discoId: discoSnapshot,
-            meterNumber: meterNumSnapshot,
-            meterType,
-            amount: amtSnapshot,
-            transaction_pin: verifiedPin,
-          });
+          const res = await api.purchaseElectricity(
+            {
+              discoId: discoSnapshot,
+              meterNumber: meterNumSnapshot,
+              meterType: meterTypeSnapshot,
+              amount: amtSnapshot,
+              transaction_pin: verifiedPin,
+              idempotency_key: idempotencyKey,
+            },
+            idempotencyKey
+          );
+          telecomIdemp.retireKey(opSig);
           if (res.success) {
             setSuccessMsg(res.message);
             setElectricityReceipt({
@@ -822,8 +1046,30 @@ export const TelecomPage: React.FC = () => {
             await loadOrders();
           }
         } catch (err: any) {
-          setError(err.message || 'Electricity payment failed.');
+          if (isUncertainNetworkOutcome(err)) {
+            const recovered = await checkExistingOrderByKey(idempotencyKey, opSig, `electricity payment (${meterNumSnapshot})`);
+            if (recovered.found && recovered.order && recovered.order.status !== 'failed') {
+              const meta = (recovered.order.metadata || {}) as Record<string, any>;
+              setElectricityReceipt({
+                token: meta.token || '',
+                units: meta.units || '',
+                meterNumber: meterNumSnapshot,
+                discoId: discoSnapshot,
+                amount: amtSnapshot,
+                customerName: customerSnapshot.customerName,
+                address: customerSnapshot.address,
+              });
+              setMeterCustomer(null);
+              setMeterNumber('');
+            }
+          } else {
+            if (isTerminalRejectionError(err)) {
+              telecomIdemp.retireKey(opSig);
+            }
+            setError(err.message || 'Electricity payment failed.');
+          }
         } finally {
+          telecomIdemp.leaveFlight();
           setLoading(false);
         }
       }
@@ -833,26 +1079,43 @@ export const TelecomPage: React.FC = () => {
   // 8. Exam Scratch Card Purchase
   const handlePurchaseExam = (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || telecomIdemp.isInFlight()) return;
     setError(null);
     setSuccessMsg(null);
     setGeneratedExamPins([]);
 
     const examPkg = examPackages.find(ex => ex.id === selectedExamId);
-    const totalAmount = examPkg ? Math.round(examPkg.price * examQuantity * 100) / 100 : undefined;
+    const examSnap = selectedExamId;
+    const qtySnap = examQuantity;
+    const totalAmount = examPkg ? Math.round(examPkg.price * qtySnap * 100) / 100 : undefined;
+    const opSig = buildOperationSignature([
+      'telecomExam',
+      user?.id || '',
+      examSnap,
+      qtySnap,
+      Number(totalAmount ?? 0),
+    ]);
+    const idempotencyKey = telecomIdemp.acquireKey(opSig, 'TELEXM');
     const pinLen = user?.pin_length || 4;
 
     launchWithPin(
       'Authorize Exam Scratch Card',
-      `Enter your ${pinLen}-digit security PIN to purchase ${examQuantity}x ${examPkg?.name || selectedExamId} PIN(s).`,
+      `Enter your ${pinLen}-digit security PIN to purchase ${qtySnap}x ${examPkg?.name || examSnap} PIN(s).`,
       totalAmount,
       async (verifiedPin?: string) => {
+        if (!telecomIdemp.tryEnterFlight()) return;
         try {
           setLoading(true);
-          const res = await api.purchaseExamPin({
-            examId: selectedExamId,
-            quantity: examQuantity,
-            transaction_pin: verifiedPin,
-          });
+          const res = await api.purchaseExamPin(
+            {
+              examId: examSnap,
+              quantity: qtySnap,
+              transaction_pin: verifiedPin,
+              idempotency_key: idempotencyKey,
+            },
+            idempotencyKey
+          );
+          telecomIdemp.retireKey(opSig);
           if (res.success) {
             setSuccessMsg(res.message);
             setGeneratedExamPins(res.pins || []);
@@ -860,8 +1123,16 @@ export const TelecomPage: React.FC = () => {
             await loadOrders();
           }
         } catch (err: any) {
-          setError(err.message || 'Exam token generation failed.');
+          if (isUncertainNetworkOutcome(err)) {
+            await checkExistingOrderByKey(idempotencyKey, opSig, `${examPkg?.name || examSnap} exam PIN order`);
+          } else {
+            if (isTerminalRejectionError(err)) {
+              telecomIdemp.retireKey(opSig);
+            }
+            setError(err.message || 'Exam token generation failed.');
+          }
         } finally {
+          telecomIdemp.leaveFlight();
           setLoading(false);
         }
       }
@@ -871,23 +1142,42 @@ export const TelecomPage: React.FC = () => {
   // 9. Bulk SMS Send
   const handleSendBulkSms = (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || telecomIdemp.isInFlight()) return;
     setError(null);
     setSuccessMsg(null);
 
+    const senderSnap = smsSenderId.trim();
+    const recipsSnap = smsRecipients.trim();
+    const msgSnap = smsMessage;
+    const opSig = buildOperationSignature([
+      'telecomBulkSms',
+      user?.id || '',
+      senderSnap,
+      recipsSnap,
+      msgSnap,
+    ]);
+    const idempotencyKey = telecomIdemp.acquireKey(opSig, 'TELSMS');
     const pinLen = user?.pin_length || 4;
+
     launchWithPin(
       'Authorize Bulk SMS Dispatch',
-      `Enter your ${pinLen}-digit security PIN to dispatch Bulk SMS campaign from Sender ID "${smsSenderId}".`,
+      `Enter your ${pinLen}-digit security PIN to dispatch Bulk SMS campaign from Sender ID "${senderSnap}".`,
       undefined,
       async (verifiedPin?: string) => {
+        if (!telecomIdemp.tryEnterFlight()) return;
         try {
           setLoading(true);
-          const res = await api.sendBulkSms({
-            senderId: smsSenderId,
-            recipients: smsRecipients,
-            message: smsMessage,
-            transaction_pin: verifiedPin,
-          });
+          const res = await api.sendBulkSms(
+            {
+              senderId: senderSnap,
+              recipients: recipsSnap,
+              message: msgSnap,
+              transaction_pin: verifiedPin,
+              idempotency_key: idempotencyKey,
+            },
+            idempotencyKey
+          );
+          telecomIdemp.retireKey(opSig);
           if (res.success) {
             setSuccessMsg(res.message);
             setSmsMessage('');
@@ -896,8 +1186,20 @@ export const TelecomPage: React.FC = () => {
             await loadOrders();
           }
         } catch (err: any) {
-          setError(err.message || 'Bulk SMS dispatch failed.');
+          if (isUncertainNetworkOutcome(err)) {
+            const recovered = await checkExistingOrderByKey(idempotencyKey, opSig, 'Bulk SMS dispatch');
+            if (recovered.found && recovered.order?.status !== 'failed') {
+              setSmsMessage('');
+              setSmsRecipients('');
+            }
+          } else {
+            if (isTerminalRejectionError(err)) {
+              telecomIdemp.retireKey(opSig);
+            }
+            setError(err.message || 'Bulk SMS dispatch failed.');
+          }
         } finally {
+          telecomIdemp.leaveFlight();
           setLoading(false);
         }
       }

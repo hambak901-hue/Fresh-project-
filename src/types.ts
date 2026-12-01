@@ -3160,6 +3160,13 @@ export interface ServiceRoutingItem {
   active_cost: number;
   profit_per_transaction: number;
   margin_percent: number;
+  turnaround_unit?: 'hours' | 'days';
+  manual_margin?: number;
+  manual_margin_percent?: number;
+  external_margin?: number | null;
+  external_margin_percent?: number | null;
+  manual_cost_updated_at?: string | null;
+  manual_cost_updated_by?: string | null;
   application_counts?: ServiceApplicationCounts;
 }
 
@@ -3371,4 +3378,110 @@ export interface ManualFulfilmentOrdersResponse {
   staff_members: StaffAssigneeItem[];
   can_approve_completion: boolean;
 }
+
+// ===========================================================================
+// Phase 7G — Confidential HAMBAK MANUAL Cost Management & External Price Audit
+// ===========================================================================
+
+export interface ManualCostTierItem {
+  id: string;
+  service_key: string;
+  tier_key: string;
+  tier_label: string;
+  internal_cost: number;
+  turnaround_min_value: number;
+  turnaround_max_value: number | null;
+  turnaround_unit: 'hours' | 'days';
+  turnaround_label: string;
+  sla_hours: number;
+  is_default: boolean;
+  display_order: number;
+  manual_margin: number;
+  manual_margin_percent: number;
+  updated_by?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ManualCostServiceItem extends ServiceRoutingItem {
+  is_priority_cost_service: boolean;
+  priority_rank: number;
+  turnaround_unit: 'hours' | 'days';
+  manual_margin: number;
+  manual_margin_percent: number;
+  external_margin: number | null;
+  external_margin_percent: number | null;
+  cost_tiers: ManualCostTierItem[];
+}
+
+export interface ManualCostAuditLogItem {
+  id: string;
+  service_key: string;
+  tier_key: string;
+  tier_label?: string | null;
+  action_type: string;
+  previous_cost: number | null;
+  new_cost: number | null;
+  previous_sla_hours: number | null;
+  new_sla_hours: number | null;
+  previous_turnaround?: string | null;
+  new_turnaround?: string | null;
+  previous_turnaround_unit?: 'hours' | 'days' | string | null;
+  new_turnaround_unit?: 'hours' | 'days' | string | null;
+  previous_is_default?: boolean | null;
+  new_is_default?: boolean | null;
+  reason: string;
+  actor_user_id?: string | null;
+  actor_email?: string | null;
+  actor_name?: string | null;
+  actor_role?: string | null;
+  ip_address?: string | null;
+  created_at: string;
+}
+
+export interface ProviderPriceAuditItem {
+  id: string;
+  provider_id: string;
+  provider_name: string;
+  service_key: string;
+  service_name: string;
+  provider_endpoint?: string | null;
+  provider_cost: number | null;
+  currency: string;
+  availability_status: 'AVAILABLE' | 'NOT AVAILABLE' | 'ERROR' | string;
+  last_successful_check_at?: string | null;
+  last_checked_at?: string | null;
+  retrieval_error?: string | null;
+  raw_summary?: Record<string, any> | null;
+  updated_at?: string | null;
+}
+
+export interface ProviderPriceAuditSummary {
+  total_audited_items: number;
+  available_count: number;
+  not_available_count: number;
+  error_count: number;
+  last_checked_at?: string | null;
+}
+
+export interface ProviderPriceAuditResponse {
+  success?: boolean;
+  snapshots: ProviderPriceAuditItem[];
+  summary: ProviderPriceAuditSummary;
+}
+
+export interface ManualCostsOverviewResponse {
+  success: boolean;
+  services: ManualCostServiceItem[];
+  providers: Array<{
+    id: string;
+    name: string;
+    provider_type?: string;
+    is_active?: boolean;
+    is_configured?: boolean;
+  }>;
+  hambak_manual_active: boolean;
+  audit_logs: ManualCostAuditLogItem[];
+  provider_price_audit: ProviderPriceAuditResponse;
+}
+
 

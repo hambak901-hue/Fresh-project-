@@ -1779,6 +1779,16 @@ class SchemaSync
             $errors[] = 'syncPhase7FinancialIdempotencySchema => ' . $e->getMessage();
         }
 
+        // Ensure Phase 7G Confidential Manual Internal Costs, Turnaround Tiers, Cost Audit Logs,
+        // Provider Price Audit Snapshots & Initial HAMBAK_MANUAL Routing are synced idempotently
+        try {
+            $p7gSync = self::syncManualCostSchemaAndDefaults($db, true);
+            $applied = array_merge($applied, $p7gSync['applied'] ?? []);
+            $errors = array_merge($errors, $p7gSync['errors'] ?? []);
+        } catch (Throwable $e) {
+            $errors[] = 'syncManualCostSchemaAndDefaults => ' . $e->getMessage();
+        }
+
         return [
             'applied_count' => count($applied),
             'applied' => $applied,
@@ -2242,7 +2252,7 @@ class SchemaSync
                 'endpoint' => '/api/v1/nin_mod_phone.php',
                 'wholesale_cost' => 4000.00,
                 'selling_price' => 6000.00,
-                'estimated_turnaround' => '2 – 5 Business Days (Subject to NIMC review)',
+                'estimated_turnaround' => '24 – 48 Hours',
                 'supported_notes' => 'Provided 11-digit phone number must be active and registered in Nigeria.',
                 'required_fields' => ['nin', 'phone'],
                 'required_documents' => [$docNinSlip, $docPassport],
@@ -2257,7 +2267,7 @@ class SchemaSync
                 'endpoint' => '/api/v1/nin_mod_address.php',
                 'wholesale_cost' => 4000.00,
                 'selling_price' => 6000.00,
-                'estimated_turnaround' => '2 – 5 Business Days (Subject to NIMC review)',
+                'estimated_turnaround' => '24 – 48 Hours',
                 'supported_notes' => 'Provide complete residential house number, street, town, LGA, and State.',
                 'required_fields' => ['nin', 'address', 'state', 'lga'],
                 'required_documents' => [$docNinSlip, $docUtilityBill],
@@ -5841,6 +5851,278 @@ class SchemaSync
             }
         } catch (Throwable $e) {
             $errors[] = 'idx:identity_webhook_deliveries => ' . $e->getMessage();
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Phase 7G: Idempotent Manual Internal Cost Management, Turnaround Units,
+     * SLA Cost Tiers, Audit Logs, Provider Price Audit Snapshots & Initial
+     * HAMBAK_MANUAL Routing Backfill (never clobbers admin cost/routing edits
+     * and preserves all selling prices, order rows, and routing_snapshot values).
+     */
+    public static function syncManualCostSchemaAndDefaults(Database $db, bool $force = false): array
+    {
+        static $syncedP7g = false;
+        if ($syncedP7g && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $syncedP7g = true;
+
+        $applied = [];
+        $errors = [];
+
+        $colSpecs = [
+            'turnaround_unit' => 'ADD COLUMN turnaround_unit ENUM("hours", "days") NOT NULL DEFAULT "hours" AFTER sla_hours',
+            'manual_cost_updated_at' => 'ADD COLUMN manual_cost_updated_at DATETIME NULL AFTER internal_fulfilment_cost',
+            'manual_cost_updated_by' => 'ADD COLUMN manual_cost_updated_by VARCHAR(36) NULL AFTER manual_cost_updated_at',
+            'phase7g_routing_initialized_at' => 'ADD COLUMN phase7g_routing_initialized_at DATETIME NULL AFTER routing_initialized_at',
+        ];
+        foreach ($colSpecs as $col => $clause) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "service_catalogue" AND COLUMN_NAME = :col LIMIT 1',
+                    ['col' => $col]
+                );
+                if (!$exists) {
+                    $db->execute("ALTER TABLE service_catalogue {$clause}");
+                    $applied[] = "col:service_catalogue.{$col}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "col:service_catalogue.{$col} => " . $e->getMessage();
+            }
+        }
+
+        try {
+            $db->execute(
+                'CREATE TABLE IF NOT EXISTS service_manual_cost_tiers (
+                    id VARCHAR(36) PRIMARY KEY,
+                    service_key VARCHAR(100) NOT NULL,
+                    tier_key VARCHAR(64) NOT NULL,
+                    tier_label VARCHAR(150) NOT NULL,
+                    internal_cost DECIMAL(15, 2) NOT NULL DEFAULT 0.00,
+                    turnaround_min_value INT NOT NULL DEFAULT 24,
+                    turnaround_max_value INT NULL,
+                    turnaround_unit ENUM("hours", "days") NOT NULL DEFAULT "hours",
+                    sla_hours INT NOT NULL DEFAULT 24,
+                    is_default TINYINT(1) NOT NULL DEFAULT 0,
+                    display_order INT NOT NULL DEFAULT 1,
+                    updated_by VARCHAR(36) NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    UNIQUE KEY uniq_smct_service_tier (service_key, tier_key),
+                    INDEX idx_smct_service_default (service_key, is_default)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+            );
+            $db->execute(
+                'CREATE TABLE IF NOT EXISTS manual_cost_audit_logs (
+                    id VARCHAR(36) PRIMARY KEY,
+                    service_key VARCHAR(100) NOT NULL,
+                    tier_key VARCHAR(64) NULL,
+                    tier_label VARCHAR(150) NULL,
+                    action_type VARCHAR(64) NOT NULL DEFAULT "MANUAL_COST_UPDATED",
+                    previous_cost DECIMAL(15, 2) NULL,
+                    new_cost DECIMAL(15, 2) NULL,
+                    previous_sla_hours INT NULL,
+                    new_sla_hours INT NULL,
+                    previous_turnaround VARCHAR(150) NULL,
+                    new_turnaround VARCHAR(150) NULL,
+                    previous_turnaround_unit VARCHAR(16) NULL,
+                    new_turnaround_unit VARCHAR(16) NULL,
+                    previous_is_default TINYINT(1) NULL,
+                    new_is_default TINYINT(1) NULL,
+                    reason TEXT NOT NULL,
+                    actor_user_id VARCHAR(36) NULL,
+                    actor_email VARCHAR(191) NULL,
+                    actor_name VARCHAR(191) NULL,
+                    actor_role VARCHAR(50) NULL,
+                    ip_address VARCHAR(45) NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    INDEX idx_mcal_service (service_key, created_at),
+                    INDEX idx_mcal_created (created_at)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+            );
+            $db->execute(
+                'CREATE TABLE IF NOT EXISTS provider_price_audit_snapshots (
+                    id VARCHAR(64) PRIMARY KEY,
+                    provider_id VARCHAR(64) NOT NULL,
+                    provider_name VARCHAR(150) NOT NULL,
+                    service_key VARCHAR(120) NOT NULL,
+                    service_name VARCHAR(191) NOT NULL,
+                    provider_endpoint VARCHAR(191) NULL,
+                    provider_cost DECIMAL(15, 2) NULL,
+                    currency VARCHAR(12) NOT NULL DEFAULT "NGN",
+                    availability_status ENUM("AVAILABLE", "NOT AVAILABLE", "ERROR") NOT NULL DEFAULT "NOT AVAILABLE",
+                    last_successful_check_at DATETIME NULL,
+                    last_checked_at DATETIME NOT NULL,
+                    retrieval_error TEXT NULL,
+                    raw_summary_json JSON NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    UNIQUE KEY uniq_ppas_prov_svc (provider_id, service_key),
+                    INDEX idx_ppas_status (provider_id, availability_status)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+            );
+            $applied[] = 'tables:phase7g';
+        } catch (Throwable $e) {
+            $errors[] = 'tables:phase7g => ' . $e->getMessage();
+        }
+
+        // Activate hambak_manual desk strictly once via marker
+        try {
+            $hmMarker = $db->fetchOne('SELECT setting_key FROM system_settings WHERE setting_key = "phase7g_hambak_manual_desk_initialized" LIMIT 1');
+            if (!$hmMarker) {
+                $db->execute('UPDATE providers SET is_active = 1 WHERE id = "hambak_manual" AND LOWER(COALESCE(provider_type, "")) = "internal"');
+                $db->execute(
+                    'INSERT INTO system_settings (id, setting_key, setting_value, category, description)
+                     SELECT "set_p7g_hm_desk_init", "phase7g_hambak_manual_desk_initialized", NOW(), "routing", "One-time Phase 7G initialization marker for HAMBAK MANUAL desk activation"
+                     FROM DUAL
+                     WHERE NOT EXISTS (SELECT 1 FROM system_settings WHERE setting_key = "phase7g_hambak_manual_desk_initialized")'
+                );
+                $applied[] = 'provider:hambak_manual_activated';
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'provider:hambak_manual => ' . $e->getMessage();
+        }
+
+        // Seed confidential internal cost defaults only where admin has not manually updated costs
+        try {
+            $db->execute('UPDATE service_catalogue SET internal_fulfilment_cost = 100.00, turnaround_unit = "hours", sla_hours = COALESCE(NULLIF(sla_hours, 0), 24) WHERE service_key IN ("nin_personalization", "nin_personalization_2") AND manual_cost_updated_at IS NULL');
+            $db->execute('UPDATE service_catalogue SET internal_fulfilment_cost = 2200.00, turnaround_unit = "days", sla_hours = 72 WHERE service_key = "nin_mod_name" AND manual_cost_updated_at IS NULL');
+            $db->execute(
+                'UPDATE service_catalogue
+                 SET internal_fulfilment_cost = 2200.00,
+                     turnaround_unit = "hours",
+                     sla_hours = 48,
+                     estimated_turnaround = CASE
+                         WHEN estimated_turnaround IS NULL OR TRIM(estimated_turnaround) = "" OR estimated_turnaround LIKE "%Business Days%"
+                             THEN "24 – 48 Hours"
+                         ELSE estimated_turnaround
+                     END
+                 WHERE service_key IN ("nin_mod_phone", "nin_mod_address") AND manual_cost_updated_at IS NULL'
+            );
+            $db->execute(
+                'UPDATE service_catalogue
+                 SET internal_fulfilment_cost = 45500.00,
+                     turnaround_unit = "days",
+                     sla_hours = 168,
+                     estimated_turnaround = CASE
+                         WHEN estimated_turnaround IS NULL OR TRIM(estimated_turnaround) = "" OR estimated_turnaround LIKE "5 – 14%"
+                             THEN "7 Days (Express 24 – 48 Hours available)"
+                         ELSE estimated_turnaround
+                     END
+                 WHERE service_key = "nin_mod_dob" AND manual_cost_updated_at IS NULL'
+            );
+            $db->execute(
+                'UPDATE service_catalogue
+                 SET internal_fulfilment_cost = 15225.00,
+                     turnaround_unit = "days",
+                     sla_hours = 168,
+                     estimated_turnaround = CASE
+                         WHEN estimated_turnaround IS NULL OR TRIM(estimated_turnaround) = "" OR estimated_turnaround LIKE "3 – 10%"
+                             THEN "6 – 7 Days (Express 24 – 48 Hours available)"
+                         ELSE estimated_turnaround
+                     END
+                 WHERE service_key = "npc_attestation" AND manual_cost_updated_at IS NULL'
+            );
+
+            $tierSeeds = [
+                ['smct_pers_std', 'nin_personalization', 'standard', 'Standard Personalization', 100.00, 1, 24, 'hours', 24, 1, 1],
+                ['smct_pers2_std', 'nin_personalization_2', 'standard', 'Standard Personalization V2', 100.00, 1, 24, 'hours', 24, 1, 1],
+                ['smct_mod_name_std', 'nin_mod_name', 'standard', 'Standard Name Modification', 2200.00, 2, 3, 'days', 72, 1, 1],
+                ['smct_mod_phone_hrs', 'nin_mod_phone', 'standard_hours', 'Phone Modification (Hours Turnaround)', 2200.00, 24, 48, 'hours', 48, 1, 1],
+                ['smct_mod_addr_hrs', 'nin_mod_address', 'standard_hours', 'Address Modification (Hours Turnaround)', 2200.00, 24, 48, 'hours', 48, 1, 1],
+                ['smct_mod_dob_7d', 'nin_mod_dob', 'standard_7d', 'DOB Modification — 7 Days Tier', 45500.00, 7, 7, 'days', 168, 1, 1],
+                ['smct_mod_dob_exp', 'nin_mod_dob', 'express_24_48h', 'DOB Modification — 24–48 Hours Express Tier', 48500.00, 24, 48, 'hours', 48, 0, 2],
+                ['smct_npc_6_7d', 'npc_attestation', 'standard_6_7d', 'NPC Attestation — 6–7 Days Tier', 15225.00, 6, 7, 'days', 168, 1, 1],
+                ['smct_npc_exp', 'npc_attestation', 'express_24_48h', 'NPC Attestation — 24–48 Hours Express Tier', 18225.00, 24, 48, 'hours', 48, 0, 2],
+            ];
+            foreach ($tierSeeds as [$tid, $sk, $tk, $tl, $ic, $tmin, $tmax, $unit, $sla, $isDef, $ord]) {
+                $db->execute(
+                    'INSERT INTO service_manual_cost_tiers
+                        (id, service_key, tier_key, tier_label, internal_cost, turnaround_min_value, turnaround_max_value, turnaround_unit, sla_hours, is_default, display_order)
+                     SELECT :id, :sk, :tk, :tl, :ic, :tmin, :tmax, :unit, :sla, :def, :ord
+                     FROM DUAL
+                     WHERE NOT EXISTS (SELECT 1 FROM service_manual_cost_tiers WHERE service_key = :sk2 AND tier_key = :tk2)',
+                    [
+                        'id' => $tid,
+                        'sk' => $sk,
+                        'tk' => $tk,
+                        'tl' => $tl,
+                        'ic' => $ic,
+                        'tmin' => $tmin,
+                        'tmax' => $tmax,
+                        'unit' => $unit,
+                        'sla' => $sla,
+                        'def' => $isDef,
+                        'ord' => $ord,
+                        'sk2' => $sk,
+                        'tk2' => $tk,
+                    ]
+                );
+            }
+            $applied[] = 'tiers:seeded';
+        } catch (Throwable $e) {
+            $errors[] = 'tiers:seed => ' . $e->getMessage();
+        }
+
+        // Idempotent initial routing to HAMBAK_MANUAL guarded by phase7g_routing_initialized_at IS NULL AND routing_updated_at IS NULL
+        try {
+            $db->execute(
+                'UPDATE service_catalogue
+                 SET fulfilment_mode = "provider_instant",
+                     internal_manual_eligible = 0,
+                     phase7g_routing_initialized_at = NOW()
+                 WHERE phase7g_routing_initialized_at IS NULL
+                   AND routing_updated_at IS NULL
+                   AND service_key IN ("nin_v1","nin_v2","nin_v3","phone_v1","phone_v2","phone_v3","demo_v1","demo_v2","demo_v3","vnin_verification","bvn_v1","bvn_v2","bvn_v3")'
+            );
+            $db->execute(
+                'UPDATE service_catalogue
+                 SET internal_manual_eligible = 1,
+                     phase7g_routing_initialized_at = NOW()
+                 WHERE phase7g_routing_initialized_at IS NULL
+                   AND routing_updated_at IS NULL
+                   AND service_key = "bvn_retrieval"'
+            );
+            $db->execute(
+                'UPDATE service_catalogue
+                 SET fulfilment_mode = "internal_manual",
+                     provider_id = "hambak_manual",
+                     processing_type = "manual",
+                     manual_label = "Manual Processing",
+                     internal_manual_eligible = 1,
+                     sla_hours = CASE
+                         WHEN sla_hours IS NOT NULL AND sla_hours > 0 THEN sla_hours
+                         WHEN service_key IN ("nin_personalization", "nin_personalization_2") THEN 24
+                         WHEN service_key IN ("nin_mod_phone", "nin_mod_address", "ipe_clearance", "nin_validation", "modification_clearance", "nin_delinking") THEN 48
+                         WHEN service_key IN ("bvn_enroll_adult", "bvn_enroll_child") THEN 120
+                         ELSE 168
+                     END,
+                     turnaround_unit = CASE
+                         WHEN service_key IN ("nin_personalization", "nin_personalization_2", "nin_mod_phone", "nin_mod_address") THEN "hours"
+                         ELSE "days"
+                     END,
+                     eligibility_notes = "Initialized to HAMBAK_MANUAL for internal fulfilment; admin may switch between HAMBAK_MANUAL and EXTERNAL_PROVIDER with mandatory reason.",
+                     phase7g_routing_initialized_at = NOW()
+                 WHERE phase7g_routing_initialized_at IS NULL
+                   AND routing_updated_at IS NULL
+                   AND service_key IN (
+                       "nin_mod_name","nin_mod_phone","nin_mod_address","nin_mod_dob",
+                       "nin_mod_dob_name","nin_mod_name_phone","gender_modification",
+                       "suspended_modification","bvn_generated_modification","child_modification",
+                       "nin_over_age","second_nin_mod_name","second_nin_mod_phone",
+                       "second_nin_mod_name_auth","second_nin_mod_phone_auth","bvn_modification",
+                       "bvn_enroll_adult","bvn_enroll_child",
+                       "ipe_clearance","nin_validation","modification_clearance",
+                       "nin_personalization","nin_personalization_2","npc_attestation","nin_delinking"
+                   )'
+            );
+            $db->execute('UPDATE service_catalogue SET phase7g_routing_initialized_at = NOW() WHERE phase7g_routing_initialized_at IS NULL');
+            $applied[] = 'routing:phase7g_initialized';
+        } catch (Throwable $e) {
+            $errors[] = 'routing:phase7g => ' . $e->getMessage();
         }
 
         return ['applied' => $applied, 'errors' => $errors];

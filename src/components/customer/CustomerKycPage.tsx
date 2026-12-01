@@ -299,7 +299,7 @@ export function CustomerKycPage({ user, onRefreshUser }: CustomerKycPageProps) {
             if (statusRes.active_submission.target_level === selectedTargetLevel) {
               kycIdemp.retireKey(opSig);
               setSuccessMessage(
-                'Connection was interrupted, but your KYC submission was received cleanly without any duplicate charge.'
+                'Connection was interrupted, but your free KYC submission was received cleanly without creating a duplicate.'
               );
               if (onRefreshUser) onRefreshUser();
               return;
@@ -309,7 +309,7 @@ export function CustomerKycPage({ user, onRefreshUser }: CustomerKycPageProps) {
         }
         setErrorMessage(
           err?.message ||
-            'Connection timed out during KYC verification. Your safety key is preserved so you can retry safely without double charging.'
+            'Connection timed out during KYC verification. Your safety key is preserved so you can retry safely without creating duplicate submissions.'
         );
       } else {
         if (isTerminalRejectionError(err)) {

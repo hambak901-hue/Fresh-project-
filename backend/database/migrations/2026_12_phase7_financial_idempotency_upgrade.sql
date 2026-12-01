@@ -265,7 +265,7 @@ SET @vr_has_uniq := (
 DROP TEMPORARY TABLE IF EXISTS _hambak_p7_guard_vr;
 CREATE TEMPORARY TABLE _hambak_p7_guard_vr (
     ok TINYINT NOT NULL,
-    CONSTRAINT Phase7_ABORTED_verification_records_duplicate_or_empty_idempotency_key CHECK (ok = 1)
+    CONSTRAINT Phase7_ABORT_vr_dup_or_empty_idemp_key CHECK (ok = 1)
 ) ENGINE=InnoDB;
 INSERT INTO _hambak_p7_guard_vr (ok)
 SELECT 0 FROM DUAL
@@ -305,7 +305,7 @@ SET @mr_has_uniq := (
 DROP TEMPORARY TABLE IF EXISTS _hambak_p7_guard_mr;
 CREATE TEMPORARY TABLE _hambak_p7_guard_mr (
     ok TINYINT NOT NULL,
-    CONSTRAINT Phase7_ABORTED_modification_requests_duplicate_or_empty_idempotency_key CHECK (ok = 1)
+    CONSTRAINT Phase7_ABORT_mr_dup_or_empty_idemp_key CHECK (ok = 1)
 ) ENGINE=InnoDB;
 INSERT INTO _hambak_p7_guard_mr (ok)
 SELECT 0 FROM DUAL
@@ -345,7 +345,7 @@ SET @eo_has_uniq := (
 DROP TEMPORARY TABLE IF EXISTS _hambak_p7_guard_eo;
 CREATE TEMPORARY TABLE _hambak_p7_guard_eo (
     ok TINYINT NOT NULL,
-    CONSTRAINT Phase7_ABORTED_enrolment_orders_duplicate_or_empty_idempotency_key CHECK (ok = 1)
+    CONSTRAINT Phase7_ABORT_eo_dup_or_empty_idemp_key CHECK (ok = 1)
 ) ENGINE=InnoDB;
 INSERT INTO _hambak_p7_guard_eo (ok)
 SELECT 0 FROM DUAL
@@ -425,7 +425,7 @@ SET @rw_has_uniq := (
 DROP TEMPORARY TABLE IF EXISTS _hambak_p7_guard_rw;
 CREATE TEMPORARY TABLE _hambak_p7_guard_rw (
     ok TINYINT NOT NULL,
-    CONSTRAINT Phase7_ABORTED_referral_withdrawals_duplicate_or_empty_idempotency_key CHECK (ok = 1)
+    CONSTRAINT Phase7_ABORT_rw_dup_or_empty_idemp_key CHECK (ok = 1)
 ) ENGINE=InnoDB;
 INSERT INTO _hambak_p7_guard_rw (ok)
 SELECT 0 FROM DUAL
@@ -465,7 +465,7 @@ SET @po_has_uniq := (
 DROP TEMPORARY TABLE IF EXISTS _hambak_p7_guard_po;
 CREATE TEMPORARY TABLE _hambak_p7_guard_po (
     ok TINYINT NOT NULL,
-    CONSTRAINT Phase7_ABORTED_printing_orders_duplicate_or_empty_idempotency_key CHECK (ok = 1)
+    CONSTRAINT Phase7_ABORT_po_dup_or_empty_idemp_key CHECK (ok = 1)
 ) ENGINE=InnoDB;
 INSERT INTO _hambak_p7_guard_po (ok)
 SELECT 0 FROM DUAL
@@ -488,7 +488,7 @@ SET @po_ref_has_uniq := (
 DROP TEMPORARY TABLE IF EXISTS _hambak_p7_guard_po_ref;
 CREATE TEMPORARY TABLE _hambak_p7_guard_po_ref (
     ok TINYINT NOT NULL,
-    CONSTRAINT Phase7_ABORTED_printing_orders_duplicate_or_empty_refund_reference CHECK (ok = 1)
+    CONSTRAINT Phase7_ABORT_po_dup_or_empty_refund_ref CHECK (ok = 1)
 ) ENGINE=InnoDB;
 INSERT INTO _hambak_p7_guard_po_ref (ok)
 SELECT 0 FROM DUAL
@@ -514,7 +514,7 @@ SET @kyc_has_uniq := (
 DROP TEMPORARY TABLE IF EXISTS _hambak_p7_guard_kyc;
 CREATE TEMPORARY TABLE _hambak_p7_guard_kyc (
     ok TINYINT NOT NULL,
-    CONSTRAINT Phase7_ABORTED_kyc_submissions_duplicate_or_empty_idempotency_key CHECK (ok = 1)
+    CONSTRAINT Phase7_ABORT_kyc_dup_or_empty_idemp_key CHECK (ok = 1)
 ) ENGINE=InnoDB;
 INSERT INTO _hambak_p7_guard_kyc (ok)
 SELECT 0 FROM DUAL
@@ -537,7 +537,7 @@ SET @kyc_pref_has_uniq := (
 DROP TEMPORARY TABLE IF EXISTS _hambak_p7_guard_kyc_pref;
 CREATE TEMPORARY TABLE _hambak_p7_guard_kyc_pref (
     ok TINYINT NOT NULL,
-    CONSTRAINT Phase7_ABORTED_kyc_submissions_duplicate_or_empty_payment_reference CHECK (ok = 1)
+    CONSTRAINT Phase7_ABORT_kyc_dup_or_empty_pay_ref CHECK (ok = 1)
 ) ENGINE=InnoDB;
 INSERT INTO _hambak_p7_guard_kyc_pref (ok)
 SELECT 0 FROM DUAL
@@ -565,7 +565,7 @@ SET @iwd_has_comp_uniq := (
 DROP TEMPORARY TABLE IF EXISTS _hambak_p7_guard_iwd;
 CREATE TEMPORARY TABLE _hambak_p7_guard_iwd (
     ok TINYINT NOT NULL,
-    CONSTRAINT Phase7_ABORTED_identity_webhook_deliveries_duplicate_or_empty_key CHECK (ok = 1)
+    CONSTRAINT Phase7_ABORT_iwd_dup_or_empty_key CHECK (ok = 1)
 ) ENGINE=InnoDB;
 INSERT INTO _hambak_p7_guard_iwd (ok)
 SELECT 0 FROM DUAL

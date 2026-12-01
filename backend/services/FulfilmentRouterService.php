@@ -608,6 +608,11 @@ class FulfilmentRouterService
      */
     public function listServicesWithRouting(): array
     {
+        try {
+            SchemaSync::syncManualCostSchemaAndDefaults($this->db);
+        } catch (Throwable) {
+        }
+
         $hambakDesk = null;
         $providers = [];
         try {
@@ -638,7 +643,8 @@ class FulfilmentRouterService
                     s.selling_price, s.selling_price AS price, s.wholesale_cost,
                     s.provider_id, s.provider_id AS provider, s.endpoint, s.is_active,
                     s.processing_type, s.manual_label, s.estimated_turnaround, s.is_refundable,
-                    s.fulfilment_mode, s.internal_fulfilment_cost, s.sla_hours,
+                    s.fulfilment_mode, s.internal_fulfilment_cost, s.sla_hours, s.turnaround_unit,
+                    s.manual_cost_updated_at, s.manual_cost_updated_by,
                     s.internal_manual_eligible, s.provider_schema_verified, s.eligibility_notes,
                     s.routing_initialized_at, s.routing_updated_at, s.routing_updated_by,
                     COALESCE(c.code, "nin_verification") AS category_code,
@@ -698,6 +704,15 @@ class FulfilmentRouterService
             $r['active_cost'] = round($activeCost, 2);
             $r['profit_per_transaction'] = round($margin, 2);
             $r['margin_percent'] = $r['selling_price'] > 0 ? (int)round(($margin / $r['selling_price']) * 100) : 0;
+
+            $manualMargin = round($r['selling_price'] - $r['internal_fulfilment_cost'], 2);
+            $r['manual_margin'] = $manualMargin;
+            $r['manual_margin_percent'] = $r['selling_price'] > 0 ? round(($manualMargin / $r['selling_price']) * 100, 1) : 0.0;
+            $hasExtCost = $r['wholesale_cost'] > 0;
+            $extMargin = $hasExtCost ? round($r['selling_price'] - $r['wholesale_cost'], 2) : null;
+            $r['external_margin'] = $extMargin;
+            $r['external_margin_percent'] = ($hasExtCost && $r['selling_price'] > 0) ? round(($extMargin / $r['selling_price']) * 100, 1) : null;
+            $r['turnaround_unit'] = strtolower((string)($r['turnaround_unit'] ?? '')) === 'days' ? 'days' : 'hours';
 
             $sk = (string)$r['service_key'];
             $r['application_counts'] = $countsByService[$sk] ?? [

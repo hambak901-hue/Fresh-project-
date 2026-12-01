@@ -540,16 +540,7 @@ class CustomerController
         $instantVerified = false;
         $verifRef = null;
         $autoResult = null;
-        $feeCharged = 0.0;
-        $needsAutoPaidLookup = ($autoVerify && ($nin !== '' || $bvn !== '') && $targetLevel < 3);
-        $feeRef = $needsAutoPaidLookup
-            ? ($idempKeyNorm !== null
-                ? 'KYC_FEE_' . strtoupper(substr(hash('sha256', (string)$user['id'] . '|kyc|' . $idempKeyNorm), 0, 12))
-                : 'KYC_FEE_' . strtoupper(bin2hex(random_bytes(5))))
-            : null;
-        $txIdempKey = ($needsAutoPaidLookup && $idempKeyNorm !== null)
-            ? 'kyc:' . hash('sha256', (string)$user['id'] . '|' . $idempKeyNorm)
-            : null;
+        $needsAutoLookup = ($autoVerify && ($nin !== '' || $bvn !== '') && $targetLevel < 3);
 
         if ($autoVerify && ($nin !== '' || $bvn !== '') && $targetLevel >= 3) {
             $autoResult = [
@@ -557,18 +548,6 @@ class CustomerController
                 'status' => 'pending_manual_review',
                 'reason' => 'Level 3 Enhanced KYC requires manual compliance inspection of selfie and proof of address.',
             ];
-        }
-
-        $kycFee = 0.0;
-        if ($needsAutoPaidLookup) {
-            $feeKey = $nin !== '' ? 'nin_v1' : 'bvn_v1';
-            $feeRow = $this->db->fetchOne(
-                'SELECT selling_price FROM service_catalogue WHERE service_key = :sk AND is_active = 1 LIMIT 1',
-                ['sk' => $feeKey]
-            );
-            $kycFee = ($feeRow && (float)$feeRow['selling_price'] > 0)
-                ? (float)$feeRow['selling_price']
-                : ($nin !== '' ? 200.00 : 250.00);
         }
 
         $historyEntry = [[
@@ -579,18 +558,11 @@ class CustomerController
             'timestamp' => date('c'),
         ]];
 
-        $walletService = new \HambakTech\Services\WalletService();
-
-        // Atomically reserve KYC submission record + debit wallet fee (if applicable) BEFORE any external provider call
+        // Atomically reserve KYC submission record (free — no wallet debit or fee) BEFORE any external provider call
         try {
             $txResult = $this->db->withTransaction(function (Database $db) use (
                 $user,
                 $idempKeyNorm,
-                $needsAutoPaidLookup,
-                $walletService,
-                $kycFee,
-                $feeRef,
-                $txIdempKey,
                 $kycId,
                 $targetLevel,
                 $nin,
@@ -622,21 +594,6 @@ class CustomerController
                     }
                 }
 
-                $debited = 0.0;
-                if ($needsAutoPaidLookup) {
-                    $walletService->debit(
-                        (string)$user['id'],
-                        $kycFee,
-                        'verification',
-                        (string)$feeRef,
-                        'Automated KYC Identity Verification Fee (' . ($nin !== '' ? 'NIN' : 'BVN') . ')',
-                        'internal',
-                        ['kyc_id' => $kycId, 'target_level' => $targetLevel],
-                        $txIdempKey
-                    );
-                    $debited = $kycFee;
-                }
-
                 try {
                     $db->execute(
                         'INSERT INTO kyc_submissions
@@ -656,7 +613,7 @@ class CustomerController
                             'meth' => strtolower($idType),
                             'vref' => null,
                             'ikey' => $idempKeyNorm,
-                            'pref' => $feeRef,
+                            'pref' => null,
                             'fname' => $fullLegalName,
                             'dob' => $dob ?: null,
                             'phone' => $phone,
@@ -707,22 +664,18 @@ class CustomerController
                     );
                 }
 
-                return ['fee_charged' => $debited];
+                return ['reserved' => true];
             });
         } catch (RuntimeException $e) {
             if ((int)$e->getCode() === 409) {
                 Response::error($e->getMessage(), 409);
                 return;
             }
-            if (Security::isCustomerWalletInsufficient($e)) {
-                Response::error(Security::ERR_CUSTOMER_WALLET, 400);
-                return;
-            }
             if (str_contains($e->getMessage(), 'already linked')) {
                 Response::error($e->getMessage(), 409);
                 return;
             }
-            Security::logPrivateError('KycWalletDebit', $e, ['user_id' => $user['id'], 'kyc_id' => $kycId]);
+            Security::logPrivateError('KycSubmissionTx', $e, ['user_id' => $user['id'], 'kyc_id' => $kycId]);
             Response::error(Security::ERR_PROVIDER_UNAVAILABLE, 500);
             return;
         } catch (Throwable $e) {
@@ -753,11 +706,7 @@ class CustomerController
                     return;
                 }
             }
-            if (Security::isCustomerWalletInsufficient($e)) {
-                Response::error(Security::ERR_CUSTOMER_WALLET, 400);
-                return;
-            }
-            Security::logPrivateError('KycWalletDebit', $e, ['user_id' => $user['id'], 'kyc_id' => $kycId]);
+            Security::logPrivateError('KycSubmissionTx', $e, ['user_id' => $user['id'], 'kyc_id' => $kycId]);
             Response::error(Security::ERR_PROVIDER_UNAVAILABLE, 500);
             return;
         }
@@ -781,8 +730,6 @@ class CustomerController
             return;
         }
 
-        $feeCharged = (float)($txResult['fee_charged'] ?? 0.0);
-
         if (!empty($kycDocIds)) {
             ResultDocumentService::recordDocumentAudit($this->db, $user, 'KYC_DOCUMENTS_LINKED', [
                 'kyc_id' => $kycId,
@@ -791,8 +738,8 @@ class CustomerController
             ], $request->getIp());
         }
 
-        // External provider auto-verification executes strictly outside DB transaction
-        if ($needsAutoPaidLookup) {
+        // External provider auto-verification executes strictly outside DB transaction (free for customer)
+        if ($needsAutoLookup) {
             try {
                 $veripine = new VeripineAdapter();
                 $twoSure = new TwoSureVerifyAdapter();
@@ -821,7 +768,9 @@ class CustomerController
                 }
 
                 if (is_array($res) && !empty($res['success']) && empty($res['is_simulated'])) {
-                    $verifRef = $res['reference'] ?? $feeRef;
+                    $verifRef = !empty($res['reference'])
+                        ? (string)$res['reference']
+                        : 'KYC_VER_' . strtoupper(bin2hex(random_bytes(5)));
                     $rawData = is_array($res['data'] ?? null) ? $res['data'] : $res;
 
                     $registryName = strtolower(trim(implode(' ', array_filter([
@@ -866,8 +815,6 @@ class CustomerController
                         'legal_name_matched' => $legalMatched,
                         'account_name_matched' => $accountMatched,
                         'dob_matched' => $dobMatched,
-                        'fee_paid' => $feeCharged,
-                        'fee_reference' => $feeRef,
                         'reference' => $verifRef,
                         'timestamp' => date('c'),
                     ];
@@ -877,46 +824,17 @@ class CustomerController
                         $status = 'verified';
                         $instantVerified = true;
                         $historyEntry[0]['status'] = 'verified';
-                        $historyEntry[0]['notes'] = 'Submitted, paid, and identity-matched via live verification gateway.';
+                        $historyEntry[0]['notes'] = 'Submitted and identity-matched via live verification gateway.';
                     } else {
                         $status = 'pending';
                         $instantVerified = false;
                         $autoResult['reason'] = 'Identity details returned by registry do not match your account profile / submitted legal details. Escalated for manual compliance review.';
                     }
                 } else {
-                    // Provider lookup failed/unavailable — refund KYC fee immediately and route to manual review
-                    if ($feeCharged > 0 && $feeRef !== null) {
-                        $refundCheck = $walletService->attemptConfirmedRefund(
-                            (string)$user['id'],
-                            $feeCharged,
-                            'manual_adjustment',
-                            'REFUND_' . $feeRef,
-                            'Refund for unavailable automated KYC lookup',
-                            ['submission_id' => $kycId, 'original_reference' => $feeRef],
-                            ['original_reference' => $feeRef, 'idempotency_key' => 'refund:' . $feeRef]
-                        );
-                        if (!empty($refundCheck['confirmed'])) {
-                            $feeCharged = 0.0;
-                        }
-                    }
                     $autoResult = ['error' => 'Automated verification unavailable; routed to manual review'];
                 }
             } catch (Throwable $e) {
                 Security::logPrivateError('KycAutoVerify', $e, ['user_id' => $user['id'], 'kyc_id' => $kycId]);
-                if ($feeCharged > 0 && $feeRef !== null) {
-                    $refundCheck = $walletService->attemptConfirmedRefund(
-                        (string)$user['id'],
-                        $feeCharged,
-                        'manual_adjustment',
-                        'REFUND_' . $feeRef,
-                        'Refund for failed automated KYC lookup',
-                        ['submission_id' => $kycId, 'original_reference' => $feeRef],
-                        ['original_reference' => $feeRef, 'idempotency_key' => 'refund:' . $feeRef]
-                    );
-                    if (!empty($refundCheck['confirmed'])) {
-                        $feeCharged = 0.0;
-                    }
-                }
                 $autoResult = ['error' => 'Automated verification unavailable; routed to manual review.'];
             }
 

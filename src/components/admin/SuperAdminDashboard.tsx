@@ -121,6 +121,7 @@ import {
 import { AdminPrintingManagement } from './AdminPrintingManagement';
 import { PaystackDvaManagement } from './PaystackDvaManagement';
 import { HambakManualDashboard } from './HambakManualDashboard';
+import { ManualProviderCostManagement } from './ManualProviderCostManagement';
 import { ManualFulfilmentSectionKey } from '../../types';
 
 interface SuperAdminDashboardProps {
@@ -145,6 +146,7 @@ export type AdminTabKey =
   | 'website'
   | 'modules'
   | 'services'
+  | 'manual_cost_management'
   | 'hambak_manual'
   | 'hm_overview'
   | 'hm_queue'
@@ -290,6 +292,9 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     acc_daily_report: 'acc_daily_report',
     acc_config: 'acc_config',
     services: 'services',
+    manual_cost_management: 'manual_cost_management',
+    manual_costs: 'manual_cost_management',
+    provider_price_audit: 'manual_cost_management',
     hambak_manual: 'hm_overview',
     manual_fulfilment: 'hm_overview',
     hm_overview: 'hm_overview',
@@ -334,6 +339,7 @@ const CONSOLE_TAB_MODULE_MAP: Record<string, string> = {
   academy_admin: 'academy_admin',
   kyc_admin: 'kyc_admin',
   services: 'services',
+  manual_cost_management: 'services',
   modifications_admin: 'services',
   enrolments_admin: 'services',
   additional_admin: 'services',
@@ -368,6 +374,7 @@ const CONSOLE_TAB_REQUIRED_PERMS: Record<string, string[]> = {
   acc_daily_report: ['accounting', 'accounting_config'],
   acc_config: ['accounting', 'accounting_config'],
   services: ['services'],
+  manual_cost_management: ['routing_config'],
   hambak_manual: ['manual_fulfilment'],
   printing: ['printing', 'printing_pricing'],
   modifications_admin: ['services'],
@@ -1081,6 +1088,7 @@ export function SuperAdminDashboard({
       title: 'Commercial & Services',
       items: [
         { id: 'services', label: 'Core Services & Pricing', icon: Cpu, permission: 'services' },
+        { id: 'manual_cost_management', label: 'Manual & Provider Cost Management', icon: Scale, badge: 'Costs', permission: 'routing_config' },
         { id: 'printing', label: 'Printing & Document Services', icon: Printer, badge: 'Print', permissionsAny: ['printing', 'printing_pricing'] },
         { id: 'modifications_admin', label: 'NIN & BVN Modifications', icon: ShieldCheck, badge: 'Stage 3', permission: 'services' },
         { id: 'enrolments_admin', label: 'Enrolment Centre', icon: UserPlus, badge: 'Stage 4', permission: 'services' },
@@ -1402,6 +1410,8 @@ export function SuperAdminDashboard({
             {safeActiveTab === 'services' && (
               <ServiceManagement onOpenAcademyAdmin={() => setActiveTab('academy_admin')} />
             )}
+
+            {safeActiveTab === 'manual_cost_management' && <ManualProviderCostManagement />}
 
             {(safeActiveTab === 'hambak_manual' || safeActiveTab.startsWith('hm_')) && (
               <HambakManualDashboard

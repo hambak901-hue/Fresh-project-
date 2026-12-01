@@ -13,6 +13,12 @@ import {
   Ban,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../lib/idempotency';
 import { ReferralWithdrawalItem } from '../../types';
 
 type WithdrawalAction = 'approve' | 'process' | 'mark_paid' | 'reject' | 'fail';
@@ -20,6 +26,7 @@ type WithdrawalAction = 'approve' | 'process' | 'mark_paid' | 'reject' | 'fail';
 const STATUS_FILTERS = ['all', 'pending', 'approved', 'processing', 'paid', 'rejected', 'failed', 'cancelled'];
 
 export function AdminWithdrawalCentre() {
+  const withdrawalIdemp = useIdempotentOperation('ADMWD');
   const [withdrawals, setWithdrawals] = useState<ReferralWithdrawalItem[]>([]);
   const [stats, setStats] = useState<{
     pending_count: number;
@@ -83,20 +90,51 @@ export function AdminWithdrawalCentre() {
       return;
     }
 
+    if (!withdrawalIdemp.tryEnterFlight()) return;
+    const opSig = buildOperationSignature([
+      'adminWithdrawalAction',
+      item.id,
+      action,
+      paymentReference.trim(),
+      rejectionReason.trim(),
+    ]);
+    const idempotencyKey = withdrawalIdemp.acquireKey(opSig, 'ADMWD');
+
     setSubmitting(true);
     setFeedback(null);
     try {
-      const res = await api.adminProcessWithdrawal(item.id, action, {
-        payment_reference: paymentReference.trim() || undefined,
-        admin_note: adminNote.trim() || undefined,
-        rejection_reason: rejectionReason.trim() || undefined,
-      });
+      const res = await api.adminProcessWithdrawal(
+        item.id,
+        action,
+        {
+          payment_reference: paymentReference.trim() || undefined,
+          admin_note: adminNote.trim() || undefined,
+          rejection_reason: rejectionReason.trim() || undefined,
+          idempotency_key: idempotencyKey,
+        },
+        idempotencyKey
+      );
+      withdrawalIdemp.retireKey(opSig);
       setFeedback({ type: 'success', message: res.message || `Withdrawal ${item.withdrawal_number} updated.` });
       setModal(null);
       await loadWithdrawals();
     } catch (err: any) {
-      setFeedback({ type: 'error', message: err?.message || 'Withdrawal update failed.' });
+      if (isUncertainNetworkOutcome(err)) {
+        await loadWithdrawals().catch(() => {});
+        setFeedback({
+          type: 'error',
+          message:
+            err?.message ||
+            'Connection interrupted while processing withdrawal. Your safety key is preserved; check the queue before retrying.',
+        });
+      } else {
+        if (isTerminalRejectionError(err)) {
+          withdrawalIdemp.retireKey(opSig);
+        }
+        setFeedback({ type: 'error', message: err?.message || 'Withdrawal update failed.' });
+      }
     } finally {
+      withdrawalIdemp.leaveFlight();
       setSubmitting(false);
     }
   };

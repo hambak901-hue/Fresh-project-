@@ -383,6 +383,10 @@ $router->get('/api/admin/routing/provider-mappings', [HambakManualController::cl
 $router->post('/api/admin/routing/provider-mappings', [HambakManualController::class, 'createProviderMapping']);
 $router->put('/api/admin/routing/provider-mappings/:id', [HambakManualController::class, 'updateProviderMapping']);
 $router->delete('/api/admin/routing/provider-mappings/:id', [HambakManualController::class, 'deleteProviderMapping']);
+$router->get('/api/admin/manual-costs', [HambakManualController::class, 'manualCosts']);
+$router->put('/api/admin/manual-costs/:key', [HambakManualController::class, 'updateManualCost']);
+$router->get('/api/admin/provider-price-audit', [HambakManualController::class, 'providerPriceAudit']);
+$router->post('/api/admin/provider-price-audit/refresh', [HambakManualController::class, 'refreshProviderPriceAudit']);
 $router->get('/api/admin/manual-fulfilment/orders', [HambakManualController::class, 'orders']);
 $router->get('/api/admin/manual-fulfilment/orders/:domain/:id', [HambakManualController::class, 'orderDetail']);
 $router->post('/api/admin/manual-fulfilment/orders/:domain/:id/claim', [HambakManualController::class, 'claimOrder']);

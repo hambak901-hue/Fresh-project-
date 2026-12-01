@@ -227,7 +227,7 @@ class AdditionalServicesController
             $formatted['profit'] = round($selling - $effectiveCost, 2);
             $formatted['margin_percent'] = $selling > 0 ? round((($selling - $effectiveCost) / $selling) * 100, 1) : 0.0;
             $formatted['internal_manual_eligible'] = !empty($row['internal_manual_eligible']);
-            $formatted['provider_schema_verified'] = true;
+            $formatted['provider_schema_verified'] = !empty($row['provider_schema_verified']);
             $formatted['payload_mapping'] = $spec;
         }
 

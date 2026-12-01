@@ -1,6 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Tv, Zap, CheckCircle2, AlertCircle, Loader2, RefreshCw, Receipt, ShieldCheck, ArrowRight, Copy, Check } from 'lucide-react';
 import { api } from '../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
 import { User } from '../../types';
 import { TransactionPinModal } from './TransactionPinModal';
@@ -12,6 +18,7 @@ interface DigitalServicesPageProps {
 
 export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesPageProps) {
   const { openPinSetupModal } = useAuth();
+  const digitalIdemp = useIdempotentOperation('DIG');
   const [activeTab, setActiveTab] = useState<'cable' | 'electricity'>('cable');
 
   // PIN Authorization Modal State
@@ -118,22 +125,64 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
     const pkgs = cablePackages[selectedProvider] || [];
     const pkg = pkgs.find(p => p.id === selectedPackageId);
     if (!pkg) return;
+    if (!digitalIdemp.tryEnterFlight()) return;
+
+    const opSig = buildOperationSignature([
+      'digitalCable',
+      user?.id || '',
+      selectedProvider,
+      smartcardNumber.trim(),
+      selectedPackageId,
+      Number(pkg.price ?? 0),
+    ]);
+    const idempotencyKey = digitalIdemp.acquireKey(opSig, 'DIGCBL');
 
     setSubmittingCable(true);
     setCableError(null);
     setCableSuccess(null);
     try {
-      const res = await api.purchaseCable({
-        provider: selectedProvider,
-        smartcardNumber,
-        packageId: selectedPackageId,
-        transaction_pin: verifiedPin,
-      });
+      const res = await api.purchaseCable(
+        {
+          provider: selectedProvider,
+          smartcardNumber,
+          packageId: selectedPackageId,
+          transaction_pin: verifiedPin,
+          idempotency_key: idempotencyKey,
+        },
+        idempotencyKey
+      );
+      digitalIdemp.retireKey(opSig);
       setCableSuccess(res.message);
       onRefreshBalance();
     } catch (err: any) {
-      setCableError(err.message || 'Cable renewal failed');
+      if (isUncertainNetworkOutcome(err)) {
+        try {
+          const probe = await api.verifyTelecomTransaction(idempotencyKey);
+          const matched = probe?.order;
+          if (matched) {
+            digitalIdemp.retireKey(opSig);
+            if (matched.status === 'failed') {
+              setCableError(`Cable renewal failed cleanly (Ref: ${matched.provider_ref || matched.id}). Any wallet charge is refunded automatically.`);
+            } else {
+              setCableSuccess(`Connection interrupted, but your ${selectedProvider} renewal was processed cleanly (Ref: ${matched.provider_ref || matched.id}).`);
+            }
+            onRefreshBalance();
+            return;
+          }
+        } catch {
+        }
+        setCableError(
+          err?.message ||
+            'Connection timed out during cable renewal. Your safety key is preserved so retrying will not double-charge your wallet.'
+        );
+      } else {
+        if (isTerminalRejectionError(err)) {
+          digitalIdemp.retireKey(opSig);
+        }
+        setCableError(err.message || 'Cable renewal failed');
+      }
     } finally {
+      digitalIdemp.leaveFlight();
       setSubmittingCable(false);
     }
   };
@@ -171,22 +220,68 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
   };
 
   const handlePurchaseElectricity = async (verifiedPin?: string) => {
+    if (!digitalIdemp.tryEnterFlight()) return;
+    const opSig = buildOperationSignature([
+      'digitalElectricity',
+      user?.id || '',
+      selectedDisco,
+      meterNumber.trim(),
+      meterType,
+      Number(electricityAmount || 0),
+    ]);
+    const idempotencyKey = digitalIdemp.acquireKey(opSig, 'DIGELC');
+
     setSubmittingElectricity(true);
     setElectricityError(null);
     setElectricitySuccess(null);
     try {
-      const res = await api.purchaseElectricity({
-        discoId: selectedDisco,
-        meterNumber,
-        meterType,
-        amount: electricityAmount,
-        transaction_pin: verifiedPin,
-      });
+      const res = await api.purchaseElectricity(
+        {
+          discoId: selectedDisco,
+          meterNumber,
+          meterType,
+          amount: electricityAmount,
+          transaction_pin: verifiedPin,
+          idempotency_key: idempotencyKey,
+        },
+        idempotencyKey
+      );
+      digitalIdemp.retireKey(opSig);
       setElectricitySuccess(res);
       onRefreshBalance();
     } catch (err: any) {
-      setElectricityError(err.message || 'Electricity recharge failed');
+      if (isUncertainNetworkOutcome(err)) {
+        try {
+          const probe = await api.verifyTelecomTransaction(idempotencyKey);
+          const matched = probe?.order;
+          if (matched) {
+            digitalIdemp.retireKey(opSig);
+            if (matched.status === 'failed') {
+              setElectricityError(`Electricity vending failed cleanly (Ref: ${matched.provider_ref || matched.id}). Any wallet charge is refunded automatically.`);
+            } else {
+              setElectricitySuccess({
+                message: `Connection interrupted, but your electricity order was received safely (Ref: ${matched.provider_ref || matched.id}).`,
+                token: (matched.metadata as any)?.token || '',
+                units: (matched.metadata as any)?.units || '',
+              });
+            }
+            onRefreshBalance();
+            return;
+          }
+        } catch {
+        }
+        setElectricityError(
+          err?.message ||
+            'Connection timed out during electricity vending. Your safety key is preserved so retrying will not double-charge your wallet.'
+        );
+      } else {
+        if (isTerminalRejectionError(err)) {
+          digitalIdemp.retireKey(opSig);
+        }
+        setElectricityError(err.message || 'Electricity recharge failed');
+      }
     } finally {
+      digitalIdemp.leaveFlight();
       setSubmittingElectricity(false);
     }
   };

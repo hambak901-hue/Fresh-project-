@@ -6,8 +6,14 @@
  * alongside BVN, Modification, Enrolment, Additional Services, and Verification History.
  */
 
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
 import { useCms } from '../../context/CmsContext';
 import {
@@ -110,17 +116,16 @@ const PENDING_RECOVERY_KEY = 'hambak_pending_nin_recovery';
 interface PendingRecoveryAttempt {
   idempotencyKey: string;
   serviceKey: string;
-  searchValue: string;
+  searchValue?: string;
   slipType?: string;
   slipName?: string;
   startedAt: string;
 }
 
-function createIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `idemp_${crypto.randomUUID()}`;
-  }
-  return `idemp_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+function maskSearchIdentifier(val: string): string {
+  const s = String(val || '').trim();
+  if (s.length <= 4) return s ? '****' : '';
+  return `${'*'.repeat(Math.max(4, s.length - 4))}${s.slice(-4)}`;
 }
 
 export const NinServicesPage: React.FC<NinServicesPageProps> = ({
@@ -172,8 +177,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   const [modBanks, setModBanks] = useState<Array<{ bank_name: string; price: number }>>([]);
 
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const inFlightRef = useRef<boolean>(false);
-  const idempotencyKeyRef = useRef<string>(createIdempotencyKey());
+  const verifyIdemp = useIdempotentOperation('VRF');
   const [recoveryAttempt, setRecoveryAttempt] = useState<PendingRecoveryAttempt | null>(() => {
     try {
       const saved = sessionStorage.getItem(PENDING_RECOVERY_KEY);
@@ -553,13 +557,12 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   const insufficientBalance = walletBalance < finalCharge;
 
   const resetIdempotency = () => {
-    idempotencyKeyRef.current = createIdempotencyKey();
+    verifyIdemp.retireKey();
   };
 
   const handleFieldChange = (field: string, value: any) => {
     setFormData(prev => ({ ...prev, [field]: value }));
     setError(null);
-    resetIdempotency();
   };
 
   const pendingQueryCount = useMemo(() => {
@@ -625,7 +628,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || inFlightRef.current) return;
+    if (submitting || verifyIdemp.isInFlight()) return;
 
     setError(null);
     setSuccessMessage(null);
@@ -814,14 +817,12 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   };
 
   const executeVerification = async (verifiedPin?: string) => {
-    if (inFlightRef.current || submitting) return;
-    inFlightRef.current = true;
+    if (!verifyIdemp.tryEnterFlight()) return;
     setSubmitting(true);
     setError(null);
     setSuccessMessage(null);
     setPendingVerification(null);
 
-    const activeIkey = idempotencyKeyRef.current;
     const cleanSearchVal =
       activeCategory === 'nin_verify'
         ? ninSearchType === 'demo_v1'
@@ -836,23 +837,44 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         : activeCategory === 'bvn_verify'
         ? bvnTargetServiceKey
         : currentService.key;
+    const resolvedSlipType =
+      activeCategory === 'nin_verify'
+        ? (ninSearchType === 'vnin_verification' ? 'ninVnin' : selectedNinSlip?.slip_code)
+        : activeCategory === 'bvn_verify'
+        ? selectedBvnSlip?.slip_code
+        : formData.slip_type;
+    const resolvedSlipName =
+      activeCategory === 'nin_verify'
+        ? (ninSearchType === 'vnin_verification' ? 'VNIN Slip' : selectedNinSlip?.name)
+        : activeCategory === 'bvn_verify'
+        ? selectedBvnSlip?.name
+        : currentService.name;
+
+    const opSig = buildOperationSignature([
+      'executeIdentity',
+      user?.id || '',
+      activeCategory,
+      targetKey,
+      cleanSearchVal,
+      resolvedSlipType || '',
+      finalCharge,
+      consentAccepted,
+      activeCategory === 'nin_verify' && ninSearchType === 'demo_v1'
+        ? { demoFirstName, demoLastName, demoDob, demoGender }
+        : activeCategory === 'bvn_verify' && bvnSearchMode === 'bvn_retrieval'
+        ? { bvnFirstName, bvnLastName }
+        : activeCategory !== 'nin_verify' && activeCategory !== 'bvn_verify'
+        ? formData
+        : null,
+    ]);
+    const activeIkey = verifyIdemp.acquireKey(opSig, 'VRF');
 
     const attemptSnapshot: PendingRecoveryAttempt = {
       idempotencyKey: activeIkey,
       serviceKey: targetKey,
-      searchValue: cleanSearchVal,
-      slipType:
-        activeCategory === 'nin_verify'
-          ? (ninSearchType === 'vnin_verification' ? 'ninVnin' : selectedNinSlip?.slip_code)
-          : activeCategory === 'bvn_verify'
-          ? selectedBvnSlip?.slip_code
-          : formData.slip_type,
-      slipName:
-        activeCategory === 'nin_verify'
-          ? (ninSearchType === 'vnin_verification' ? 'VNIN Slip' : selectedNinSlip?.name)
-          : activeCategory === 'bvn_verify'
-          ? selectedBvnSlip?.name
-          : currentService.name,
+      searchValue: maskSearchIdentifier(cleanSearchVal),
+      slipType: resolvedSlipType,
+      slipName: resolvedSlipName,
       startedAt: new Date().toISOString(),
     };
     saveRecoveryAttempt(attemptSnapshot);
@@ -936,7 +958,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         });
         setSuccessMessage(pMsg);
         clearRecoveryAttempt();
-        resetIdempotency();
+        verifyIdemp.retireKey(opSig);
 
         if (typeof res.newBalance === 'number') {
           updateBalance(res.newBalance);
@@ -971,7 +993,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         setVerifiedRecord(recordPayload);
         setActiveSlipRecord(recordPayload);
         clearRecoveryAttempt();
-        resetIdempotency();
+        verifyIdemp.retireKey(opSig);
 
         if (typeof res.newBalance === 'number') {
           updateBalance(res.newBalance);
@@ -984,10 +1006,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         );
       }
     } catch (err: any) {
-      const isInterrupted = Boolean(err?.isTimeout || err?.isNetworkError || err?.isEmptyResponse);
       const isPendingConflict = err?.payload?.code === 'VERIFICATION_IN_PROGRESS' || err?.statusCode === 409;
 
-      if (isInterrupted || isPendingConflict) {
+      if (isUncertainNetworkOutcome(err) || isPendingConflict) {
         try {
           const rec = await api.recoverVerification({ idempotencyKey: activeIkey });
           if (rec && rec.found && rec.status === 'completed') {
@@ -1002,7 +1023,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
               updateBalance(rec.newBalance);
             }
             clearRecoveryAttempt();
-            resetIdempotency();
+            verifyIdemp.retireKey(opSig);
             setError('Verification could not be completed. Your wallet has been automatically refunded.');
             void Promise.allSettled([refreshUser(), loadHistory()]);
             return;
@@ -1016,6 +1037,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         );
       } else {
         clearRecoveryAttempt();
+        if (isTerminalRejectionError(err)) {
+          verifyIdemp.retireKey(opSig);
+        }
         if (typeof err?.payload?.errors?.balance_after === 'number') {
           updateBalance(err.payload.errors.balance_after);
         }
@@ -1023,7 +1047,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         void Promise.allSettled([refreshUser(), loadHistory()]);
       }
     } finally {
-      inFlightRef.current = false;
+      verifyIdemp.leaveFlight();
       setSubmitting(false);
     }
   };

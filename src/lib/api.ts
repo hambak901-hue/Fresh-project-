@@ -1366,17 +1366,15 @@ export const api = {
     newBalance: number;
     balance_after?: number;
   }> {
-    const ikey = idempotencyKey || data.idempotency_key;
-    const headers: Record<string, string> = {};
-    if (ikey) headers['X-Idempotency-Key'] = ikey;
+    const idemp = withIdempotency(idempotencyKey || data.idempotency_key);
     return request('/api/telecom/purchase-airtime-pin', {
       method: 'POST',
-      headers,
+      headers: idemp.headers,
       timeoutMs: 45000,
       body: JSON.stringify({
         ...data,
         card_name: data.card_name || data.businessName,
-        idempotency_key: ikey,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
       }),
     });
   },
@@ -1497,17 +1495,15 @@ export const api = {
     newBalance: number;
     balance_after?: number;
   }> {
-    const ikey = idempotencyKey || data.idempotency_key;
-    const headers: Record<string, string> = {};
-    if (ikey) headers['X-Idempotency-Key'] = ikey;
+    const idemp = withIdempotency(idempotencyKey || data.idempotency_key);
     return request('/api/telecom/purchase-data-pin', {
       method: 'POST',
-      headers,
+      headers: idemp.headers,
       timeoutMs: 45000,
       body: JSON.stringify({
         ...data,
         card_name: data.card_name || data.businessName,
-        idempotency_key: ikey,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
       }),
     });
   },
@@ -4876,11 +4872,19 @@ export const api = {
       rejection_reason?: string;
       admin_note?: string;
       receipt_url?: string;
-    }
+      idempotency_key?: string;
+    },
+    idempotencyKey?: string
   ): Promise<{ success: boolean; message: string }> {
+    const idemp = withIdempotency(idempotencyKey || payload?.idempotency_key);
     return request(`/api/admin/withdrawals/${encodeURIComponent(id)}/action`, {
       method: 'POST',
-      body: JSON.stringify({ action, ...payload }),
+      headers: idemp.headers,
+      body: JSON.stringify({
+        action,
+        ...payload,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -5695,11 +5699,18 @@ export const api = {
       note?: string;
       tracking_note?: string;
       refund_to_wallet?: boolean;
-    }
+      idempotency_key?: string;
+    },
+    idempotencyKey?: string
   ): Promise<{ success: boolean; message: string; order: import('../types').PrintingOrder }> {
+    const idemp = withIdempotency(idempotencyKey || payload?.idempotency_key);
     return request(`/api/admin/printing/orders/${encodeURIComponent(id)}/status`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      headers: idemp.headers,
+      body: JSON.stringify({
+        ...payload,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -5731,11 +5742,18 @@ export const api = {
       gateway: 'cash' | 'pos' | 'manual_transfer' | 'paystack';
       reference?: string;
       remarks?: string;
-    }
+      idempotency_key?: string;
+    },
+    idempotencyKey?: string
   ): Promise<{ success: boolean; message: string; order: import('../types').PrintingOrder }> {
+    const idemp = withIdempotency(idempotencyKey || payload?.idempotency_key);
     return request(`/api/admin/printing/orders/${encodeURIComponent(id)}/payments`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      headers: idemp.headers,
+      body: JSON.stringify({
+        ...payload,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
     });
   },
 
@@ -6283,7 +6301,49 @@ export const api = {
   }> {
     return request(`/api/admin/manual-fulfilment/orders/${encodeURIComponent(domain)}/${encodeURIComponent(id)}/history`);
   },
+
+  // ===========================================================================
+  // Phase 7G — Confidential HAMBAK MANUAL Costs & External Provider Price Audit
+  // ===========================================================================
+
+  async getManualCostOverview(): Promise<import('../types').ManualCostsOverviewResponse> {
+    return request('/api/admin/manual-costs');
+  },
+
+  async updateManualCostService(
+    serviceKey: string,
+    payload: {
+      tier_key?: string;
+      tier_label?: string;
+      internal_cost: number;
+      turnaround_min_value: number;
+      turnaround_max_value?: number | null;
+      turnaround_unit: 'hours' | 'days';
+      sla_hours?: number;
+      estimated_turnaround?: string;
+      is_default?: boolean;
+      reason: string;
+    }
+  ): Promise<import('../types').ManualCostsOverviewResponse & { message?: string }> {
+    return request(`/api/admin/manual-costs/${encodeURIComponent(serviceKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getProviderPriceAudit(): Promise<import('../types').ProviderPriceAuditResponse> {
+    return request('/api/admin/provider-price-audit');
+  },
+
+  async refreshProviderPriceAudit(): Promise<
+    import('../types').ProviderPriceAuditResponse & { message?: string }
+  > {
+    return request('/api/admin/provider-price-audit/refresh', {
+      method: 'POST',
+    });
+  },
 };
+
 
 
 

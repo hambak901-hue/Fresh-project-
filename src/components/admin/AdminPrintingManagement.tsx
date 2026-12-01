@@ -6,6 +6,12 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
 import {
   PrintingAdminMetrics,
@@ -103,6 +109,7 @@ function statusBadge(status: string): string {
 
 export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = ({ initialOrderRef }) => {
   const { user } = useAuth();
+  const printingOpsIdemp = useIdempotentOperation('ADMPRT');
   const perms = Array.isArray(user?.permissions) ? user.permissions : [];
   const isSuper = user?.role === 'superadmin' || perms.includes('*');
   const canOperateOrders = isSuper || perms.includes('printing');
@@ -313,24 +320,57 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
   const handleUpdateStatus = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedOrder) return;
+    if (!printingOpsIdemp.tryEnterFlight()) return;
+    const opSig = buildOperationSignature([
+      'adminPrintingStatus',
+      user?.id || '',
+      selectedOrder.id,
+      statusInput,
+      refundToWallet ? 'refund' : 'status',
+      statusNote.trim(),
+      trackingNote.trim(),
+    ]);
+    const idempotencyKey = printingOpsIdemp.acquireKey(
+      opSig,
+      statusInput === 'Refunded' && refundToWallet ? 'ADMPREF' : 'ADMPST'
+    );
     setDetailBusy(true);
     setError(null);
     try {
-      const res = await api.updateAdminPrintingStatus(selectedOrder.id, {
-        status: statusInput,
-        note: statusNote,
-        tracking_note: trackingNote,
-        refund_to_wallet: refundToWallet,
-      });
+      const res = await api.updateAdminPrintingStatus(
+        selectedOrder.id,
+        {
+          status: statusInput,
+          note: statusNote,
+          tracking_note: trackingNote,
+          refund_to_wallet: refundToWallet,
+          idempotency_key: idempotencyKey,
+        },
+        idempotencyKey
+      );
       if (res.success) {
+        printingOpsIdemp.retireKey(opSig);
         setSuccess(res.message);
         setStatusNote('');
         await loadAll();
         await openOrder(selectedOrder.id);
       }
     } catch (err: any) {
-      setError(err.message || 'Failed to update status.');
+      if (isUncertainNetworkOutcome(err)) {
+        await loadAll().catch(() => {});
+        await openOrder(selectedOrder.id).catch(() => {});
+        setError(
+          err?.message ||
+            'Connection interrupted while updating order status. Your safety key is preserved; check the order status above before retrying.'
+        );
+      } else {
+        if (isTerminalRejectionError(err)) {
+          printingOpsIdemp.retireKey(opSig);
+        }
+        setError(err.message || 'Failed to update status.');
+      }
     } finally {
+      printingOpsIdemp.leaveFlight();
       setDetailBusy(false);
     }
   };
@@ -377,17 +417,34 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
   const handleRecordOfflinePayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedOrder) return;
+    if (!printingOpsIdemp.tryEnterFlight()) return;
+    const opSig = buildOperationSignature([
+      'adminPrintingOfflinePayment',
+      user?.id || '',
+      selectedOrder.id,
+      Number(offPayAmount || 0),
+      offPayScope,
+      offPayGateway,
+      offPayRef.trim(),
+    ]);
+    const idempotencyKey = printingOpsIdemp.acquireKey(opSig, 'ADMPOFF');
     setDetailBusy(true);
     setError(null);
     try {
-      const res = await api.recordAdminPrintingPayment(selectedOrder.id, {
-        amount: offPayAmount,
-        payment_scope: offPayScope,
-        gateway: offPayGateway,
-        reference: offPayRef || undefined,
-        remarks: offPayRemarks || undefined,
-      });
+      const res = await api.recordAdminPrintingPayment(
+        selectedOrder.id,
+        {
+          amount: offPayAmount,
+          payment_scope: offPayScope,
+          gateway: offPayGateway,
+          reference: offPayRef || undefined,
+          remarks: offPayRemarks || undefined,
+          idempotency_key: idempotencyKey,
+        },
+        idempotencyKey
+      );
       if (res.success) {
+        printingOpsIdemp.retireKey(opSig);
         setSuccess(res.message);
         setOffPayRef('');
         setOffPayRemarks('');
@@ -395,8 +452,21 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
         await openOrder(selectedOrder.id);
       }
     } catch (err: any) {
-      setError(err.message || 'Failed to record payment.');
+      if (isUncertainNetworkOutcome(err)) {
+        await loadAll().catch(() => {});
+        await openOrder(selectedOrder.id).catch(() => {});
+        setError(
+          err?.message ||
+            'Connection interrupted while recording payment. Your safety key is preserved; verify payment history before retrying.'
+        );
+      } else {
+        if (isTerminalRejectionError(err)) {
+          printingOpsIdemp.retireKey(opSig);
+        }
+        setError(err.message || 'Failed to record payment.');
+      }
     } finally {
+      printingOpsIdemp.leaveFlight();
       setDetailBusy(false);
     }
   };

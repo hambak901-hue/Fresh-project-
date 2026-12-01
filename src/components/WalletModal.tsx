@@ -23,6 +23,12 @@ import {
   Building,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../lib/idempotency';
 import { useAuth } from '../context/AuthContext';
 import { VirtualAccountStateResponse } from '../types';
 import confetti from 'canvas-confetti';
@@ -34,6 +40,7 @@ interface WalletModalProps {
 
 export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => {
   const { user, updateBalance, refreshUser } = useAuth();
+  const fundInitIdemp = useIdempotentOperation('WFINIT');
   const [amount, setAmount] = useState<string>('5000');
   const [loading, setLoading] = useState<boolean>(false);
   const [verifyingOnline, setVerifyingOnline] = useState<boolean>(false);
@@ -157,19 +164,26 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
       return;
     }
 
+    if (!fundInitIdemp.tryEnterFlight()) return;
+    const opSig = buildOperationSignature(['paystackFundInit', user?.id || '', num]);
+    const idempotencyKey = fundInitIdemp.acquireKey(opSig, 'WFINIT');
+
     setLoading(true);
     try {
       const callbackUrl =
         typeof window !== 'undefined'
           ? `${window.location.origin}/?payment=verify#portal`
           : 'https://hambaktech.com.ng/?payment=verify#portal';
-      const initRes = await api.initializePayment('paystack', num, callbackUrl);
+      const initRes = await api.initializePayment('paystack', num, callbackUrl, idempotencyKey);
       const checkoutUrl = initRes.authorization_url || initRes.link || '';
       const transferDetails = initRes.transfer_details || null;
 
       if (!initRes.success || (!checkoutUrl && !transferDetails)) {
+        fundInitIdemp.retireKey(opSig);
         throw new Error(initRes.message || 'Payment initiation failed.');
       }
+
+      fundInitIdemp.retireKey(opSig);
 
       if (transferDetails) {
         setPendingCheckout({
@@ -211,8 +225,12 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
 
       setSuccessMessage(`Checkout opened in a new window (Ref: ${initRes.reference}). Complete payment there, then return here or click Verify Payment.`);
     } catch (err: any) {
+      if (!isUncertainNetworkOutcome(err) && isTerminalRejectionError(err)) {
+        fundInitIdemp.retireKey(opSig);
+      }
       setErrorMessage(err.message || 'Failed to initialize Paystack checkout.');
     } finally {
+      fundInitIdemp.leaveFlight();
       setLoading(false);
     }
   };

@@ -8,6 +8,12 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
 import {
   ModificationBvnTypeItem,
@@ -47,13 +53,6 @@ interface ModificationSectionProps {
   services: ModificationServiceItem[];
   loadingServices?: boolean;
   onOpenHistoryTab?: () => void;
-}
-
-function createIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `mod_${crypto.randomUUID()}`;
-  }
-  return `mod_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 function formatFileSize(bytes?: number): string {
@@ -160,9 +159,8 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
 
   // Submission & Confirmation state
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const inFlightRef = useRef<boolean>(false);
   const serviceSeqRef = useRef<number>(0);
-  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => createIdempotencyKey());
+  const modIdemp = useIdempotentOperation('MOD');
   const [pinModalOpen, setPinModalOpen] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitSuccessMsg, setSubmitSuccessMsg] = useState<string | null>(null);
@@ -211,7 +209,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
     setSubmittedRequest(null);
     setPasswordVisible(false);
     setQueryTargetId(null);
-    setIdempotencyKey(createIdempotencyKey());
+    modIdemp.retireKey();
     if (mode === 'BVN' && domainServices.length > 0) {
       setSelectedServiceKey(domainServices[0].key || domainServices[0].service_key);
     } else {
@@ -366,7 +364,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
     setFormError(null);
     setSubmitSuccessMsg(null);
     setSubmittedRequest(null);
-    setIdempotencyKey(createIdempotencyKey());
+    modIdemp.retireKey();
   };
 
   const handleFieldChange = (key: string, val: string) => {
@@ -587,7 +585,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
 
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || inFlightRef.current) return;
+    if (submitting || modIdemp.isInFlight()) return;
 
     const validationError = validateBeforeSubmit();
     if (validationError) {
@@ -604,37 +602,48 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
   };
 
   const executeSubmit = async (verifiedPin?: string) => {
-    if (!selectedService || submitting || inFlightRef.current) return;
-    inFlightRef.current = true;
+    if (!selectedService) return;
+    if (!modIdemp.tryEnterFlight()) return;
     setSubmitting(true);
     setFormError(null);
     setSubmitSuccessMsg(null);
 
+    const payloadFields: Record<string, any> = {};
+    for (const f of visibleSchemaFields) {
+      const v = formValues[f.key];
+      if (v !== undefined && String(v).trim() !== '') {
+        payloadFields[f.key] = String(v).trim();
+      }
+    }
+    if (mode === 'BVN' && !payloadFields.enrollment_type && selectedBvnType) {
+      payloadFields.enrollment_type = selectedBvnType.enrollment_type;
+    }
+
+    const documentIdsMap: Record<string, string> = {};
+    const supportingDocsArr: Array<{ id: string; doc_key: string }> = [];
+    Object.entries(uploadedDocs).forEach(([key, doc]) => {
+      if (doc?.id) {
+        documentIdsMap[key] = doc.id;
+        supportingDocsArr.push({ id: doc.id, doc_key: doc.doc_key || key });
+      }
+    });
+
+    const serviceKey = selectedService.key || selectedService.service_key;
+    const opSig = buildOperationSignature([
+      'submitModification',
+      user?.id || '',
+      mode,
+      serviceKey,
+      finalCharge,
+      payloadFields,
+      documentIdsMap,
+    ]);
+    const idempotencyKey = modIdemp.acquireKey(opSig, 'MOD');
+
     try {
-      // Strictly include only visible fields belonging to the active service schema
-      const payloadFields: Record<string, any> = {};
-      for (const f of visibleSchemaFields) {
-        const v = formValues[f.key];
-        if (v !== undefined && String(v).trim() !== '') {
-          payloadFields[f.key] = String(v).trim();
-        }
-      }
-      if (mode === 'BVN' && !payloadFields.enrollment_type && selectedBvnType) {
-        payloadFields.enrollment_type = selectedBvnType.enrollment_type;
-      }
-
-      const documentIdsMap: Record<string, string> = {};
-      const supportingDocsArr: Array<{ id: string; doc_key: string }> = [];
-      Object.entries(uploadedDocs).forEach(([key, doc]) => {
-        if (doc?.id) {
-          documentIdsMap[key] = doc.id;
-          supportingDocsArr.push({ id: doc.id, doc_key: doc.doc_key || key });
-        }
-      });
-
       const res = await api.submitModificationRequest({
         identity_type: mode,
-        service_key: selectedService.key || selectedService.service_key,
+        service_key: serviceKey,
         fields: payloadFields,
         document_ids: documentIdsMap,
         supporting_documents: supportingDocsArr,
@@ -644,6 +653,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
       });
 
       if (res?.success && res.request) {
+        modIdemp.retireKey(opSig);
         if (typeof res.balance_after === 'number') {
           updateBalance(res.balance_after);
         } else if (typeof res.newBalance === 'number') {
@@ -669,21 +679,48 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
         setLocalDocPreviewUrls({});
         setConsentChecked(false);
         setPasswordVisible(false);
-        setIdempotencyKey(createIdempotencyKey());
         void Promise.allSettled([refreshUser(), loadRequests()]);
       } else {
+        modIdemp.retireKey(opSig);
         setFormError(res?.message || 'Unable to submit modification request.');
       }
     } catch (err: any) {
       if (err?.payload?.requires_pin || err?.payload?.data?.requires_pin) {
         setPinModalOpen(true);
         setFormError(null);
+      } else if (isUncertainNetworkOutcome(err)) {
+        try {
+          const hist = await api.getModificationHistory({ identity_type: mode, limit: 15 });
+          if (hist?.success && Array.isArray(hist.requests)) {
+            setRequests(hist.requests);
+            const matched = hist.requests.find(
+              r => (r as any).idempotency_key === idempotencyKey
+            );
+            if (matched) {
+              modIdemp.retireKey(opSig);
+              setSubmittedRequest(matched);
+              setSubmitSuccessMsg(
+                `Connection was interrupted, but your ${mode} modification request (${matched.request_number}) was received safely without a duplicate debit.`
+              );
+              void refreshUser();
+              return;
+            }
+          }
+        } catch {
+        }
+        setFormError(
+          err?.message ||
+            'Connection interrupted while submitting modification request. Check your request history or retry safely without creating a duplicate charge.'
+        );
       } else {
+        if (isTerminalRejectionError(err)) {
+          modIdemp.retireKey(opSig);
+        }
         setFormError(err?.message || 'Modification submission failed. Please review your details and try again.');
         void Promise.allSettled([refreshUser(), loadRequests()]);
       }
     } finally {
-      inFlightRef.current = false;
+      modIdemp.leaveFlight();
       setSubmitting(false);
     }
   };
