@@ -79,6 +79,7 @@ export const TelecomPage: React.FC = () => {
   // General Loading & alerts
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState<string | null>(null);
 
@@ -93,7 +94,7 @@ export const TelecomPage: React.FC = () => {
   const [airtimeNetwork, setAirtimeNetwork] = useState<'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE'>('MTN');
   const [airtimePhone, setAirtimePhone] = useState('');
   const [airtimeAmount, setAirtimeAmount] = useState<number>(1000);
-  const [airtimeDiscountPercent, setAirtimeDiscountPercent] = useState<number>(2.5);
+  const [airtimeDiscountPercent, setAirtimeDiscountPercent] = useState<number>(1);
 
   // 2. Data State
   const [dataPlans, setDataPlans] = useState<TelecomPlanItem[]>([]);
@@ -102,6 +103,7 @@ export const TelecomPage: React.FC = () => {
   const [dataCategory, setDataCategory] = useState<string>('');
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [dataPhone, setDataPhone] = useState('');
+  const [isPortedNumber, setIsPortedNumber] = useState<boolean>(false);
   const [validatingPhone, setValidatingPhone] = useState(false);
   const [phoneValidation, setPhoneValidation] = useState<{
     checked: boolean;
@@ -146,6 +148,7 @@ export const TelecomPage: React.FC = () => {
 
   // 5. Airtime Swap State
   const [swapConfigs, setSwapConfigs] = useState<AirtimeSwapConfigItem[]>([]);
+  const [airtimeSwapEnabled, setAirtimeSwapEnabled] = useState<boolean>(true);
   const [swapNetwork, setSwapNetwork] = useState<'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE'>('MTN');
   const [swapSenderPhone, setSwapSenderPhone] = useState<string>('');
   const [swapAmount, setSwapAmount] = useState<number>(2000);
@@ -174,12 +177,23 @@ export const TelecomPage: React.FC = () => {
 
   // 8. Exam Scratch Cards State
   const [examPackages, setExamPackages] = useState<ExamPackageItem[]>([]);
-  const [selectedExamId, setSelectedExamId] = useState<string>('waec');
+  const [selectedExamId, setSelectedExamId] = useState<string>('');
   const [examQuantity, setExamQuantity] = useState<number>(1);
   const [generatedExamPins, setGeneratedExamPins] = useState<any[]>([]);
 
   // 9. Bulk SMS State
-  const [smsSenderId, setSmsSenderId] = useState<string>('HambakTech');
+  const [bulkSmsConfig, setBulkSmsConfig] = useState<{
+    enabled: boolean;
+    unit_price: number;
+    max_recipients: number;
+    default_sender: string;
+  }>({
+    enabled: true,
+    unit_price: 3.5,
+    max_recipients: 500,
+    default_sender: 'HAMBAK',
+  });
+  const [smsSenderId, setSmsSenderId] = useState<string>('HAMBAK');
   const [smsRecipients, setSmsRecipients] = useState<string>('');
   const [smsMessage, setSmsMessage] = useState<string>('');
 
@@ -194,7 +208,33 @@ export const TelecomPage: React.FC = () => {
   const [queryStatusResult, setQueryStatusResult] = useState<any | null>(null);
 
   // Load Initial Data
-  useEffect(() => {
+  const loadTelecomConfig = async () => {
+    try {
+      const cfg = await api.getTelecomConfig();
+      if (typeof cfg.airtime_discount_percent === 'number') {
+        setAirtimeDiscountPercent(cfg.airtime_discount_percent);
+      }
+      if (typeof cfg.airtime_swap_enabled === 'boolean') {
+        setAirtimeSwapEnabled(cfg.airtime_swap_enabled);
+      }
+      if (cfg.bulksms) {
+        setBulkSmsConfig({
+          enabled: Boolean(cfg.bulksms.enabled),
+          unit_price: Number(cfg.bulksms.unit_price ?? 3.5),
+          max_recipients: Number(cfg.bulksms.max_recipients ?? 500),
+          default_sender: String(cfg.bulksms.default_sender || 'HAMBAK'),
+        });
+        if (cfg.bulksms.default_sender) {
+          setSmsSenderId(prev => (!prev || prev === 'HAMBAK' || prev === 'HambakTech' ? cfg.bulksms.default_sender : prev));
+        }
+      }
+    } catch {
+    }
+  };
+
+  const loadAllCatalogs = () => {
+    setCatalogError(null);
+    loadTelecomConfig();
     loadDataPlans();
     loadAirtimePins();
     loadDataPins();
@@ -203,6 +243,10 @@ export const TelecomPage: React.FC = () => {
     loadDiscos();
     loadExamPackages();
     loadOrders();
+  };
+
+  useEffect(() => {
+    loadAllCatalogs();
   }, []);
 
   const loadDataPlans = async () => {
@@ -223,7 +267,9 @@ export const TelecomPage: React.FC = () => {
         loadedPlans.find(p => p.network === 'MTN' && (!firstCat || p.type === firstCat)) ||
         loadedPlans.find(p => p.network === 'MTN');
       if (first) setSelectedPlanId(first.id);
-    } catch {}
+    } catch (err: any) {
+      setCatalogError(err?.message || 'Unable to load live telecom catalog. Please check your connection and retry.');
+    }
   };
 
   const runPhoneValidation = async (networkToCheck: string, phoneToCheck: string) => {
@@ -275,9 +321,9 @@ export const TelecomPage: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [dataPhone, dataNetwork]);
 
-  const loadAirtimePins = async () => {
+  const loadAirtimePins = async (forceRefresh = false) => {
     try {
-      const res = await api.getAirtimePinDenominations();
+      const res = await api.getAirtimePinDenominations(forceRefresh);
       const list = res.denominations || [];
       setAirtimePinDenoms(list);
       setAirtimePinCatalogueStatus(res.catalogue_status || '');
@@ -309,23 +355,44 @@ export const TelecomPage: React.FC = () => {
     try {
       const res = await api.getAirtimeSwapConfig();
       setSwapConfigs(res.configs || []);
+      if (typeof (res as any).enabled === 'boolean') {
+        setAirtimeSwapEnabled((res as any).enabled);
+      }
     } catch {}
   };
 
   const loadCablePackages = async () => {
     try {
       const res = await api.getCablePackages();
-      setCablePackages(res.packages || {});
-      const firstGroup = res.packages?.['GOTV'] || [];
-      if (firstGroup.length) setSelectedCablePackageId(firstGroup[0].id);
+      const rawGroups = res.packages || {};
+      const normalized: Record<string, CablePackageItem[]> = {};
+      Object.entries(rawGroups).forEach(([k, list]) => {
+        normalized[k.toUpperCase()] = Array.isArray(list) ? list : [];
+      });
+      setCablePackages(normalized);
+      const activeGroup =
+        normalized[cableProvider] ||
+        normalized['GOTV'] ||
+        Object.values(normalized).find(list => list.length > 0) ||
+        [];
+      if (activeGroup.length) {
+        setSelectedCablePackageId(prev =>
+          prev && activeGroup.some(p => p.id === prev) ? prev : activeGroup[0].id
+        );
+      }
     } catch {}
   };
 
   const loadDiscos = async () => {
     try {
       const res = await api.getElectricityDiscos();
-      setDiscos(res.discos || []);
-      if (res.discos?.length) setSelectedDiscoId(res.discos[0].id);
+      const list = res.discos || [];
+      setDiscos(list);
+      if (list.length) {
+        setSelectedDiscoId(list[0].id);
+        const minAmt = Math.max(500, Number(list[0].minimum_amount ?? list[0].min ?? 500));
+        setMeterAmount(prev => (prev < minAmt ? minAmt : prev));
+      }
     } catch {}
   };
 
@@ -492,7 +559,7 @@ export const TelecomPage: React.FC = () => {
         ? phoneValidation
         : await runPhoneValidation(dataNetwork, rawTrimmed);
 
-    if (!validation || !validation.valid || !validation.matches_network) {
+    if (!validation || !validation.valid || (!validation.matches_network && !isPortedNumber)) {
       setError(
         validation?.message ||
           `Please enter a valid ${dataNetwork} Nigerian phone number before proceeding.`
@@ -509,6 +576,7 @@ export const TelecomPage: React.FC = () => {
     const price = selectedDataPlan.price || 0;
     const planSnapshot = selectedDataPlan;
     const networkSnap = dataNetwork;
+    const portedSnap = isPortedNumber;
     const opSig = buildOperationSignature([
       'telecomData',
       user?.id || '',
@@ -516,6 +584,7 @@ export const TelecomPage: React.FC = () => {
       planSnapshot.id,
       verifiedPhone,
       Number(price),
+      portedSnap ? 'MNP' : 'STD',
     ]);
     const idempotencyKey = telecomIdemp.acquireKey(opSig, 'TELDTA');
     const pinLen = user?.pin_length || 4;
@@ -533,7 +602,8 @@ export const TelecomPage: React.FC = () => {
             verifiedPhone,
             networkSnap,
             idempotencyKey,
-            verifiedPin
+            verifiedPin,
+            portedSnap
           );
           telecomIdemp.retireKey(opSig);
           const orderStatus = res.status || res.order?.status || 'successful';
@@ -803,9 +873,20 @@ export const TelecomPage: React.FC = () => {
     setSuccessMsg(null);
     setSwapResult(null);
 
+    if (!airtimeSwapEnabled) {
+      setError('Airtime to Cash conversion is temporarily disabled by administrator.');
+      return;
+    }
+
     const cleanPhone = swapSenderPhone.trim().replace(/\s+/g, '');
     if (cleanPhone.length < 11) {
       setError('Valid 11-digit sender phone number required.');
+      return;
+    }
+    const minAmt = selectedSwapConfig?.min_amount ?? 500;
+    const maxAmt = selectedSwapConfig?.max_amount ?? 50000;
+    if (swapAmount < minAmt || swapAmount > maxAmt) {
+      setError(`Swap amount must be between ₦${minAmt.toLocaleString()} and ₦${maxAmt.toLocaleString()} for ${swapNetwork}.`);
       return;
     }
 
@@ -992,6 +1073,10 @@ export const TelecomPage: React.FC = () => {
       setError('Please verify meter number before proceeding.');
       return;
     }
+    if (meterAmount < selectedDiscoMinAmount) {
+      setError(`Minimum payment for ${selectedDisco?.name || 'selected DISCO'} is ₦${selectedDiscoMinAmount.toLocaleString()}.`);
+      return;
+    }
 
     const pinLen = user?.pin_length || 4;
     const customerSnapshot = meterCustomer;
@@ -1146,9 +1231,23 @@ export const TelecomPage: React.FC = () => {
     setError(null);
     setSuccessMsg(null);
 
+    if (!bulkSmsConfig.enabled) {
+      setError('Bulk SMS service is currently disabled by administrator.');
+      return;
+    }
+    if (recipientCount === 0) {
+      setError('Enter at least one valid recipient phone number.');
+      return;
+    }
+    if (recipientCount > bulkSmsConfig.max_recipients) {
+      setError(`Maximum allowed recipients per dispatch is ${bulkSmsConfig.max_recipients}.`);
+      return;
+    }
+
     const senderSnap = smsSenderId.trim();
     const recipsSnap = smsRecipients.trim();
     const msgSnap = smsMessage;
+    const costSnap = totalSmsCost;
     const opSig = buildOperationSignature([
       'telecomBulkSms',
       user?.id || '',
@@ -1161,8 +1260,8 @@ export const TelecomPage: React.FC = () => {
 
     launchWithPin(
       'Authorize Bulk SMS Dispatch',
-      `Enter your ${pinLen}-digit security PIN to dispatch Bulk SMS campaign from Sender ID "${senderSnap}".`,
-      undefined,
+      `Enter your ${pinLen}-digit security PIN to dispatch Bulk SMS campaign (${recipientCount} recipient(s), ${smsPages} page(s)) from Sender ID "${senderSnap}" for ₦${costSnap.toLocaleString()}.`,
+      costSnap,
       async (verifiedPin?: string) => {
         if (!telecomIdemp.tryEnterFlight()) return;
         try {
@@ -1276,10 +1375,25 @@ export const TelecomPage: React.FC = () => {
   const airtimeDiscount = Math.round(((airtimeAmount * airtimeDiscountPercent) / 100) * 100) / 100;
   const airtimePayable = Math.max(0, Math.round((airtimeAmount - airtimeDiscount) * 100) / 100);
 
-  const currentCableBouquets = cablePackages[cableProvider] || [];
+  const selectedSwapConfig = swapConfigs.find(c => c.network === swapNetwork) || null;
+  const swapConversionRate = selectedSwapConfig?.conversion_rate_percent ?? selectedSwapConfig?.conversion_rate ?? 80;
+  const swapMinAmount = selectedSwapConfig?.min_amount ?? 500;
+  const swapMaxAmount = selectedSwapConfig?.max_amount ?? 50000;
+  const estimatedSwapPayout = Math.round(swapAmount * (swapConversionRate / 100) * 100) / 100;
+
+  const currentCableBouquets =
+    cablePackages[cableProvider] || cablePackages[cableProvider.toLowerCase()] || [];
   const selectedCableBouquet = currentCableBouquets.find(p => p.id === selectedCablePackageId);
 
+  const selectedDisco =
+    discos.find(d => d.id === selectedDiscoId || d.code === selectedDiscoId) || discos[0] || null;
+  const selectedDiscoMinAmount = Math.max(
+    500,
+    Number(selectedDisco?.minimum_amount ?? selectedDisco?.min ?? 500)
+  );
+
   const selectedExamPkg = examPackages.find(p => p.id === selectedExamId);
+  const maxExamQty = selectedExamPkg?.max_quantity || 10;
 
   // Bulk SMS character counter
   const smsLength = smsMessage.length;
@@ -1288,7 +1402,7 @@ export const TelecomPage: React.FC = () => {
     .split(/[\n,;]+/)
     .map(r => r.trim())
     .filter(r => r.length >= 10).length;
-  const totalSmsCost = recipientCount * smsPages * 3.5;
+  const totalSmsCost = Math.round(recipientCount * smsPages * bulkSmsConfig.unit_price * 100) / 100;
 
   return (
     <div className="space-y-8">
@@ -1433,6 +1547,22 @@ export const TelecomPage: React.FC = () => {
       </div>
 
       {/* Global Alerts */}
+      {catalogError && (
+        <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+            <span className="font-semibold">{catalogError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadAllCatalogs}
+            className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-bold whitespace-nowrap"
+          >
+            Retry Load
+          </button>
+        </div>
+      )}
+
       {error && (
         <div className="flex items-start gap-3 p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs animate-in fade-in">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -1621,6 +1751,7 @@ export const TelecomPage: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setDataNetwork(net);
+                        setIsPortedNumber(false);
                         setError(null);
                         setDataOrderResult(null);
                         const cats =
@@ -1657,6 +1788,7 @@ export const TelecomPage: React.FC = () => {
                     value={dataPhone}
                     onChange={e => {
                       setDataPhone(e.target.value);
+                      setIsPortedNumber(false);
                       setError(null);
                     }}
                     placeholder="e.g. 08147837664 or +2348147837664"
@@ -1676,38 +1808,56 @@ export const TelecomPage: React.FC = () => {
                 {phoneValidation && (
                   <div
                     className={`mt-2 p-3 rounded-xl border text-xs flex items-start gap-2 ${
-                      phoneValidation.valid && phoneValidation.matches_network
+                      phoneValidation.valid && (phoneValidation.matches_network || isPortedNumber)
                         ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                         : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
                     }`}
                   >
-                    {phoneValidation.valid && phoneValidation.matches_network ? (
+                    {phoneValidation.valid && (phoneValidation.matches_network || isPortedNumber) ? (
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                     ) : (
                       <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                     )}
                     <div className="flex-1">
-                      <div className="font-semibold">{phoneValidation.message}</div>
-                      {phoneValidation.detected_network && !phoneValidation.matches_network && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const detected = phoneValidation.detected_network as 'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE';
-                            if (['MTN', 'AIRTEL', 'GLO', '9MOBILE'].includes(detected)) {
-                              setDataNetwork(detected);
-                              const cats =
-                                categoriesByNetwork[detected] ||
-                                Array.from(new Set(dataPlans.filter(p => p.network === detected).map(p => p.type)));
-                              const firstCat = cats[0] || '';
-                              setDataCategory(firstCat);
-                              const firstPlan = dataPlans.find(p => p.network === detected && (!firstCat || p.type === firstCat));
-                              setSelectedPlanId(firstPlan?.id || '');
-                            }
-                          }}
-                          className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-emerald-400 hover:text-emerald-300 text-[11px] font-bold"
-                        >
-                          Switch network to {phoneValidation.detected_network}
-                        </button>
+                      <div className="font-semibold">
+                        {isPortedNumber && !phoneValidation.matches_network
+                          ? `Ported line override active — delivering via ${dataNetwork}.`
+                          : phoneValidation.message}
+                      </div>
+                      {phoneValidation.valid && !phoneValidation.matches_network && (
+                        <div className="mt-2 flex flex-wrap items-center gap-3">
+                          {phoneValidation.detected_network && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const detected = phoneValidation.detected_network as 'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE';
+                                if (['MTN', 'AIRTEL', 'GLO', '9MOBILE'].includes(detected)) {
+                                  setDataNetwork(detected);
+                                  setIsPortedNumber(false);
+                                  const cats =
+                                    categoriesByNetwork[detected] ||
+                                    Array.from(new Set(dataPlans.filter(p => p.network === detected).map(p => p.type)));
+                                  const firstCat = cats[0] || '';
+                                  setDataCategory(firstCat);
+                                  const firstPlan = dataPlans.find(p => p.network === detected && (!firstCat || p.type === firstCat));
+                                  setSelectedPlanId(firstPlan?.id || '');
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-emerald-400 hover:text-emerald-300 text-[11px] font-bold"
+                            >
+                              Switch network to {phoneValidation.detected_network}
+                            </button>
+                          )}
+                          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-200 font-semibold cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={isPortedNumber}
+                              onChange={e => setIsPortedNumber(e.target.checked)}
+                              className="rounded border-slate-700 bg-slate-900 text-emerald-500"
+                            />
+                            <span>Ported number (MNP) — keep {dataNetwork}</span>
+                          </label>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -1774,7 +1924,7 @@ export const TelecomPage: React.FC = () => {
                   loading ||
                   validatingPhone ||
                   !selectedDataPlan ||
-                  Boolean(phoneValidation && (!phoneValidation.valid || !phoneValidation.matches_network))
+                  Boolean(phoneValidation && (!phoneValidation.valid || (!phoneValidation.matches_network && !isPortedNumber)))
                 }
                 className="w-full py-3.5 rounded-xl font-black text-xs uppercase tracking-wider bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
               >
@@ -1901,7 +2051,7 @@ export const TelecomPage: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={loadAirtimePins}
+                onClick={() => loadAirtimePins(true)}
                 className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold flex items-center gap-1"
               >
                 <RefreshCw className="w-3 h-3" />
@@ -2407,28 +2557,42 @@ export const TelecomPage: React.FC = () => {
                 <span>Airtime to Cash Conversion</span>
               </h2>
               <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded border border-emerald-500/20">
-                80% Cash Payout
+                {swapConversionRate}% Cash Payout
               </span>
             </div>
+
+            {!airtimeSwapEnabled && (
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+                Airtime to Cash conversion is temporarily disabled by administrator.
+              </div>
+            )}
 
             <form onSubmit={handleInitiateSwap} className="space-y-5">
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-2">Sender Carrier Network</label>
                 <div className="grid grid-cols-4 gap-2">
-                  {(['MTN', 'AIRTEL', 'GLO', '9MOBILE'] as const).map(net => (
-                    <button
-                      key={net}
-                      type="button"
-                      onClick={() => setSwapNetwork(net)}
-                      className={`py-3 text-center rounded-xl text-xs font-black transition-all border ${
-                        swapNetwork === net
-                          ? 'bg-emerald-500/10 border-emerald-500/50 text-emerald-400'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {net}
-                    </button>
-                  ))}
+                  {(['MTN', 'AIRTEL', 'GLO', '9MOBILE'] as const).map(net => {
+                    const netCfg = swapConfigs.find(c => c.network === net);
+                    return (
+                      <button
+                        key={net}
+                        type="button"
+                        onClick={() => setSwapNetwork(net)}
+                        className={`py-3 text-center rounded-xl text-xs font-black transition-all border ${
+                          swapNetwork === net
+                            ? 'bg-emerald-500/10 border-emerald-500/50 text-emerald-400'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <div>{net}</div>
+                        {netCfg && (
+                          <div className="text-[9px] font-semibold text-slate-400 mt-0.5">
+                            {netCfg.conversion_rate_percent ?? netCfg.conversion_rate}%
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -2445,11 +2609,13 @@ export const TelecomPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Airtime Amount (₦)</label>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Airtime Amount (₦{swapMinAmount.toLocaleString()} – ₦{swapMaxAmount.toLocaleString()})
+                </label>
                 <input
                   type="number"
-                  min="500"
-                  max="50000"
+                  min={swapMinAmount}
+                  max={swapMaxAmount}
                   value={swapAmount}
                   onChange={e => setSwapAmount(Number(e.target.value))}
                   className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono"
@@ -2486,18 +2652,18 @@ export const TelecomPage: React.FC = () => {
                   <span className="font-mono text-white font-bold">₦{swapAmount.toLocaleString()}</span>
                 </div>
                 <div className="flex justify-between text-emerald-400">
-                  <span>Conversion Rate:</span>
-                  <span className="font-mono font-bold">80% Cashout</span>
+                  <span>Conversion Rate ({swapNetwork}):</span>
+                  <span className="font-mono font-bold">{swapConversionRate}% Cashout</span>
                 </div>
                 <div className="border-t border-slate-800 pt-2 flex justify-between font-bold text-white">
                   <span>You Will Receive:</span>
-                  <span className="font-mono text-emerald-400 text-base">₦{Math.round(swapAmount * 0.8).toLocaleString()}</span>
+                  <span className="font-mono text-emerald-400 text-base">₦{estimatedSwapPayout.toLocaleString()}</span>
                 </div>
               </div>
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || !airtimeSwapEnabled || (selectedSwapConfig ? !selectedSwapConfig.enabled : false)}
                 className="w-full py-3.5 rounded-xl font-black text-xs uppercase tracking-wider bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
               >
                 {loading ? (
@@ -2522,23 +2688,26 @@ export const TelecomPage: React.FC = () => {
                 <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
                   <div className="font-bold text-emerald-400">Step 1: Transfer Airtime</div>
                   <p className="text-slate-300 text-[11px]">
-                    Transfer <strong>₦{swapResult.amount_airtime.toLocaleString()}</strong> airtime to our merchant receiving line:
+                    Transfer <strong>₦{Number(swapResult.amount_airtime ?? swapResult.amount ?? swapAmount).toLocaleString()}</strong> airtime to our merchant receiving line:
                   </p>
                   <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between font-mono font-bold text-white">
-                    <span>{swapResult.merchant_phone}</span>
-                    <button
-                      onClick={() => copyToClipboard(swapResult.merchant_phone, 'phone')}
-                      className="text-emerald-400 text-[10px] hover:underline"
-                    >
-                      {copiedText === 'phone' ? 'Copied' : 'Copy'}
-                    </button>
+                    <span>{swapResult.merchant_phone || swapResult.transfer_number || 'Pending Merchant Number'}</span>
+                    {(swapResult.merchant_phone || swapResult.transfer_number) && (
+                      <button
+                        type="button"
+                        onClick={() => copyToClipboard(swapResult.merchant_phone || swapResult.transfer_number, 'phone')}
+                        className="text-emerald-400 text-[10px] hover:underline"
+                      >
+                        {copiedText === 'phone' ? 'Copied' : 'Copy'}
+                      </button>
+                    )}
                   </div>
                 </div>
 
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
                   <div className="font-bold text-white">Step 2: Dial USSD Code</div>
                   <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 font-mono text-amber-400 text-xs">
-                    {swapResult.ussd_transfer_instruction}
+                    {swapResult.ussd_transfer_instruction || swapResult.ussd_code || swapResult.instructions || 'Transfer to merchant number above.'}
                   </div>
                   <p className="text-[10px] text-slate-400">
                     Replace PIN with your carrier share PIN (Default MTN PIN is 0000).
@@ -2546,7 +2715,7 @@ export const TelecomPage: React.FC = () => {
                 </div>
 
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400">
-                  Cash payout of <strong className="text-emerald-400">₦{swapResult.cash_payout.toLocaleString()}</strong> will automatically credit to your wallet within 3 minutes of receipt.
+                  Cash payout of <strong className="text-emerald-400">₦{Number(swapResult.cash_payout ?? swapResult.estimated_payout ?? estimatedSwapPayout).toLocaleString()}</strong> will be credited to your wallet or selected bank once transfer is verified.
                 </div>
               </div>
             ) : (
@@ -2581,8 +2750,8 @@ export const TelecomPage: React.FC = () => {
                       onClick={() => {
                         setCableProvider(p);
                         setSmartcardCustomer(null);
-                        const pkgs = cablePackages[p] || [];
-                        if (pkgs.length) setSelectedCablePackageId(pkgs[0].id);
+                        const pkgs = cablePackages[p] || cablePackages[p.toLowerCase()] || [];
+                        setSelectedCablePackageId(pkgs[0]?.id || '');
                       }}
                       className={`py-3 text-center rounded-xl text-xs font-black transition-all border ${
                         cableProvider === p
@@ -2636,25 +2805,35 @@ export const TelecomPage: React.FC = () => {
 
               {/* Package Selection */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Bouquet Package</label>
-                <div className="grid grid-cols-2 gap-2.5 max-h-60 overflow-y-auto p-1 bg-slate-950 rounded-xl border border-slate-800">
-                  {currentCableBouquets.map(pkg => (
-                    <button
-                      key={pkg.id}
-                      type="button"
-                      onClick={() => setSelectedCablePackageId(pkg.id)}
-                      className={`p-3 text-left rounded-xl border text-xs transition-all ${
-                        selectedCablePackageId === pkg.id
-                          ? 'bg-slate-800 border-emerald-500 text-white'
-                          : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      <div className="font-bold text-white">{pkg.name}</div>
-                      <div className="text-[10px] text-slate-500">{pkg.channels} Channels</div>
-                      <div className="text-emerald-400 font-mono font-bold mt-1">₦{pkg.price.toLocaleString()}</div>
-                    </button>
-                  ))}
-                </div>
+                <label className="block text-xs font-semibold text-slate-300 mb-2">
+                  Bouquet Package ({currentCableBouquets.length})
+                </label>
+                {currentCableBouquets.length === 0 ? (
+                  <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400">
+                    No active bouquets available for {cableProvider}.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2.5 max-h-60 overflow-y-auto p-1 bg-slate-950 rounded-xl border border-slate-800">
+                    {currentCableBouquets.map(pkg => (
+                      <button
+                        key={pkg.id}
+                        type="button"
+                        onClick={() => setSelectedCablePackageId(pkg.id)}
+                        className={`p-3 text-left rounded-xl border text-xs transition-all ${
+                          selectedCablePackageId === pkg.id
+                            ? 'bg-slate-800 border-emerald-500 text-white'
+                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <div className="font-bold text-white">{pkg.name}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {pkg.channels && pkg.channels > 0 ? `${pkg.channels} Channels` : 'Official Bouquet'}
+                        </div>
+                        <div className="text-emerald-400 font-mono font-bold mt-1">₦{pkg.price.toLocaleString()}</div>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <button
@@ -2721,14 +2900,18 @@ export const TelecomPage: React.FC = () => {
                 <select
                   value={selectedDiscoId}
                   onChange={e => {
-                    setSelectedDiscoId(e.target.value);
+                    const nextId = e.target.value;
+                    setSelectedDiscoId(nextId);
                     setMeterCustomer(null);
+                    const nextDisco = discos.find(d => d.id === nextId || d.code === nextId);
+                    const nextMin = Math.max(500, Number(nextDisco?.minimum_amount ?? nextDisco?.min ?? 500));
+                    setMeterAmount(prev => (prev < nextMin ? nextMin : prev));
                   }}
                   className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:border-emerald-500 font-semibold"
                 >
                   {discos.map(disco => (
                     <option key={disco.id} value={disco.id}>
-                      {disco.name} ({disco.state})
+                      {disco.name}{disco.state ? ` (${disco.state})` : ''}
                     </option>
                   ))}
                 </select>
@@ -2804,10 +2987,12 @@ export const TelecomPage: React.FC = () => {
 
               {/* Amount */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Purchase Amount (₦)</label>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Purchase Amount (Min ₦{selectedDiscoMinAmount.toLocaleString()})
+                </label>
                 <input
                   type="number"
-                  min="1000"
+                  min={selectedDiscoMinAmount}
                   max="100000"
                   value={meterAmount}
                   onChange={e => setMeterAmount(Number(e.target.value))}
@@ -2819,7 +3004,7 @@ export const TelecomPage: React.FC = () => {
               <button
                 type="button"
                 onClick={handlePurchaseElectricity}
-                disabled={loading || !meterCustomer || meterAmount < 1000}
+                disabled={loading || !meterCustomer || meterAmount < selectedDiscoMinAmount}
                 className="w-full py-3.5 rounded-xl font-black text-xs uppercase tracking-wider bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
               >
                 {loading ? (
@@ -2913,7 +3098,7 @@ export const TelecomPage: React.FC = () => {
                           : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
                       }`}
                     >
-                      <div className="font-bold">{pkg.code}</div>
+                      <div className="font-bold">{pkg.code || pkg.exam_name || pkg.name}</div>
                       <div className="text-emerald-400 font-mono text-[11px] mt-1">₦{pkg.price.toLocaleString()}</div>
                     </button>
                   ))}
@@ -2921,13 +3106,15 @@ export const TelecomPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Quantity</label>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Quantity (Max {maxExamQty})
+                </label>
                 <input
                   type="number"
                   min="1"
-                  max="20"
+                  max={maxExamQty}
                   value={examQuantity}
-                  onChange={e => setExamQuantity(Math.max(1, Number(e.target.value)))}
+                  onChange={e => setExamQuantity(Math.max(1, Math.min(maxExamQty, Number(e.target.value) || 1)))}
                   className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono"
                   required
                 />
@@ -3012,6 +3199,12 @@ export const TelecomPage: React.FC = () => {
               <span>Bulk SMS Dispatch Portal</span>
             </h2>
 
+            {!bulkSmsConfig.enabled && (
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+                Bulk SMS service is currently disabled by administrator.
+              </div>
+            )}
+
             <form onSubmit={handleSendBulkSms} className="space-y-5">
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
@@ -3022,7 +3215,7 @@ export const TelecomPage: React.FC = () => {
                   maxLength={11}
                   value={smsSenderId}
                   onChange={e => setSmsSenderId(e.target.value)}
-                  placeholder="e.g. HAMBAKTECH"
+                  placeholder="e.g. HAMBAK"
                   className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-bold"
                   required
                 />
@@ -3030,7 +3223,7 @@ export const TelecomPage: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Recipients (Separate with comma or new line)
+                  Recipients (Separate with comma or new line — Max {bulkSmsConfig.max_recipients})
                 </label>
                 <textarea
                   rows={4}
@@ -3076,7 +3269,13 @@ export const TelecomPage: React.FC = () => {
 
               <button
                 type="submit"
-                disabled={loading || recipientCount === 0 || !smsMessage}
+                disabled={
+                  loading ||
+                  !bulkSmsConfig.enabled ||
+                  recipientCount === 0 ||
+                  recipientCount > bulkSmsConfig.max_recipients ||
+                  !smsMessage
+                }
                 className="w-full py-3.5 rounded-xl font-black text-xs uppercase tracking-wider bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
               >
                 {loading ? (
@@ -3103,7 +3302,7 @@ export const TelecomPage: React.FC = () => {
               </div>
               <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
                 <span className="text-slate-400">Price per SMS:</span>
-                <span className="font-mono text-white">₦3.50 / page</span>
+                <span className="font-mono text-white">₦{bulkSmsConfig.unit_price.toFixed(2)} / page</span>
               </div>
               <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
                 <span className="text-slate-400">Standard Page:</span>
@@ -3221,7 +3420,7 @@ export const TelecomPage: React.FC = () => {
                         <td className="py-3.5 px-4 font-black text-white uppercase text-[11px]">
                           {o.service.replace('_', ' ')}
                         </td>
-                        <td className="py-3.5 px-4 font-mono font-bold text-emerald-400">{o.network}</td>
+                        <td className="py-3.5 px-4 font-mono font-bold text-emerald-400">{o.network || 'DIRECT'}</td>
                         <td className="py-3.5 px-4 text-slate-200">
                           <div>{o.plan}</div>
                           {(o.voucher_count ?? 0) > 0 && (
@@ -3321,7 +3520,7 @@ export const TelecomPage: React.FC = () => {
               </div>
               <div className="flex justify-between text-slate-400">
                 <span>Carrier / Gateway:</span>
-                <span className="font-mono text-emerald-400">{selectedOrderReceipt.network}</span>
+                <span className="font-mono text-emerald-400">{selectedOrderReceipt.network || 'DIRECT'}</span>
               </div>
               <div className="flex justify-between text-slate-400">
                 <span>Card Name / Recipient:</span>

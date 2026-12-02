@@ -601,4 +601,23 @@ class Security
 
         return $value;
     }
+
+    /**
+     * Mask sensitive identity numbers (NIN, BVN, vNIN, tracking IDs) cleanly while preserving prefix/suffix context.
+     */
+    public static function maskId(string $id): string
+    {
+        $clean = trim($id);
+        $len = strlen($clean);
+        if ($len === 0) {
+            return '';
+        }
+        if ($len <= 4) {
+            return str_repeat('*', $len);
+        }
+        if ($len <= 7) {
+            return substr($clean, 0, 1) . str_repeat('*', $len - 2) . substr($clean, -1);
+        }
+        return substr($clean, 0, 3) . str_repeat('*', min(8, $len - 5)) . substr($clean, -2);
+    }
 }

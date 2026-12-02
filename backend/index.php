@@ -500,6 +500,7 @@ $router->post('/api/admin/telecom/airtime-pins/sync', [TelecomController::class,
 $router->put('/api/admin/telecom/airtime-pins/:id', [TelecomController::class, 'adminUpdateAirtimePin']);
 $router->post('/api/admin/telecom/airtime-pins/bulk-pricing', [TelecomController::class, 'adminBulkAirtimePinPricing']);
 $router->get('/api/admin/telecom/data-pins', [TelecomController::class, 'adminDataPins']);
+$router->post('/api/admin/telecom/data-pins/sync', [TelecomController::class, 'adminSyncDataPins']);
 $router->post('/api/admin/telecom/data-pins', [TelecomController::class, 'adminCreateDataPin']);
 $router->put('/api/admin/telecom/data-pins/:id', [TelecomController::class, 'adminUpdateDataPin']);
 $router->post('/api/admin/telecom/data-pins/bulk-pricing', [TelecomController::class, 'adminBulkDataPinPricing']);

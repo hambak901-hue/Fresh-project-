@@ -50,6 +50,7 @@ import {
   TelecomOrder,
   AirtimePinDenomination,
   DataPinDenomination,
+  TelecomSyncMeta,
 } from '../../types';
 
 interface ServiceManagementProps {
@@ -159,8 +160,10 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
   const [telecomCategoriesByNet, setTelecomCategoriesByNet] = useState<Record<string, string[]>>({});
   const [telecomNetworkFilter, setTelecomNetworkFilter] = useState<'ALL' | 'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE'>('ALL');
   const [telecomCategoryFilter, setTelecomCategoryFilter] = useState<string>('ALL');
+  const [telecomStatusFilter, setTelecomStatusFilter] = useState<'ALL' | 'active' | 'disabled' | 'anomaly' | 'below_cost'>('ALL');
   const [telecomPlanSearch, setTelecomPlanSearch] = useState<string>('');
   const [syncingDataPlans, setSyncingDataPlans] = useState<boolean>(false);
+  const [dataPlansSyncMeta, setDataPlansSyncMeta] = useState<TelecomSyncMeta | null>(null);
   const [defaultMarkupPercent, setDefaultMarkupPercent] = useState<number>(15);
   const [bulkPricingMode, setBulkPricingMode] = useState<'markup_percent' | 'discount_percent' | 'default_markup'>('markup_percent');
   const [bulkPricingValue, setBulkPricingValue] = useState<number>(15);
@@ -179,6 +182,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
   const [airtimePinDenoms, setAirtimePinDenoms] = useState<AirtimePinDenomination[]>([]);
   const [airtimePinNetFilter, setAirtimePinNetFilter] = useState<'ALL' | 'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE'>('ALL');
   const [syncingAirtimePins, setSyncingAirtimePins] = useState<boolean>(false);
+  const [airtimePinsSyncMeta, setAirtimePinsSyncMeta] = useState<TelecomSyncMeta | null>(null);
   const [pinDefaultMarkupPercent, setPinDefaultMarkupPercent] = useState<number>(1);
   const [pinBulkMode, setPinBulkMode] = useState<'markup_percent' | 'discount_percent' | 'default_markup'>('markup_percent');
   const [pinBulkValue, setPinBulkValue] = useState<number>(1);
@@ -188,8 +192,53 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
   const [savingAirtimePinId, setSavingAirtimePinId] = useState<string | null>(null);
   const [dataPinDenoms, setDataPinDenoms] = useState<DataPinDenomination[]>([]);
   const [dataPinCatalogueStatus, setDataPinCatalogueStatus] = useState<string>('');
-  const [dataPinEdits, setDataPinEdits] = useState<Record<string, { pricing_mode: string; value: number; max_quantity: number }>>({});
+  const [dataPinsSyncMeta, setDataPinsSyncMeta] = useState<TelecomSyncMeta | null>(null);
+  const [syncingDataPins, setSyncingDataPins] = useState<boolean>(false);
+  const [showAddDataPinForm, setShowAddDataPinForm] = useState<boolean>(false);
+  const [savingNewDataPin, setSavingNewDataPin] = useState<boolean>(false);
+  const [newDataPinForm, setNewDataPinForm] = useState({
+    network: 'MTN',
+    provider_plan_id: '',
+    name: '',
+    size: '',
+    validity: '30 Days',
+    wholesale_cost: '',
+    price: '',
+    available_stock: '0',
+    max_quantity: '50',
+    is_active: true,
+  });
+  const [dataPinBulkMode, setDataPinBulkMode] = useState<'markup_percent' | 'discount_percent' | 'default_markup'>('markup_percent');
+  const [dataPinBulkValue, setDataPinBulkValue] = useState<number>(1);
+  const [dataPinBulkSkipFixed, setDataPinBulkSkipFixed] = useState<boolean>(true);
+  const [applyingDataPinBulk, setApplyingDataPinBulk] = useState<boolean>(false);
+  const [dataPinEdits, setDataPinEdits] = useState<Record<string, { pricing_mode: string; value: number; max_quantity: number; available_stock: number; wholesale_cost: number }>>({});
   const [savingDataPinId, setSavingDataPinId] = useState<string | null>(null);
+
+  const formatSyncTimestamp = (ts?: string | null) => {
+    if (!ts) return 'Not yet recorded';
+    const parsed = new Date(ts);
+    if (Number.isNaN(parsed.getTime())) return ts;
+    return parsed.toLocaleString();
+  };
+
+  const renderDisabledReasonBadge = (reason?: string | null) => {
+    if (!reason) return null;
+    const labels: Record<string, { label: string; cls: string }> = {
+      price_anomaly: { label: 'Price Anomaly', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+      missing_upstream: { label: 'Removed Upstream', cls: 'bg-slate-700/60 text-slate-300 border-slate-600' },
+      admin_disabled: { label: 'Admin Disabled', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30' },
+      legacy_placeholder: { label: 'Legacy Placeholder', cls: 'bg-slate-800 text-slate-400 border-slate-700' },
+      sync_disabled: { label: 'Sync Disabled', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+      admin_override: { label: 'Admin Override', cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' },
+    };
+    const meta = labels[reason] || { label: reason.replace(/_/g, ' '), cls: 'bg-slate-800 text-slate-300 border-slate-700' };
+    return (
+      <span className={`inline-block mt-1 px-1.5 py-0.5 rounded border text-[9px] font-semibold ${meta.cls}`}>
+        {meta.label}
+      </span>
+    );
+  };
 
   const fetchAdminTelecomData = async (
     srvFilter: string = ordersServiceFilter,
@@ -207,6 +256,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
         const list = plansRes.plans || [];
         setTelecomPlans(list);
         setTelecomCategoriesByNet(plansRes.categories_by_network || {});
+        setDataPlansSyncMeta(plansRes.sync_meta || null);
         const defMk = plansRes.data_default_markup_percent ?? 15;
         setDefaultMarkupPercent(defMk);
         const editMap: Record<string, { pricing_mode: string; value: number }> = {};
@@ -223,6 +273,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       if (apinRes) {
         const list = apinRes.denominations || [];
         setAirtimePinDenoms(list);
+        setAirtimePinsSyncMeta(apinRes.sync_meta || null);
         const defPinMk = apinRes.pin_default_markup_percent ?? 1;
         setPinDefaultMarkupPercent(defPinMk);
         const apinMap: Record<string, { pricing_mode: string; value: number; max_quantity: number }> = {};
@@ -244,7 +295,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
         const dList = dpinRes.denominations || [];
         setDataPinDenoms(dList);
         setDataPinCatalogueStatus(dpinRes.catalogue_status || '');
-        const dpinMap: Record<string, { pricing_mode: string; value: number; max_quantity: number }> = {};
+        setDataPinsSyncMeta(dpinRes.sync_meta || null);
+        const dpinMap: Record<string, { pricing_mode: string; value: number; max_quantity: number; available_stock: number; wholesale_cost: number }> = {};
         dList.forEach(d => {
           const mode = d.pricing_mode || 'default_markup';
           let val = d.price;
@@ -255,6 +307,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
             pricing_mode: mode,
             value: Number(val),
             max_quantity: Number(d.max_quantity ?? 50),
+            available_stock: Number(d.available_stock ?? 0),
+            wholesale_cost: Number(d.wholesale_cost ?? 0),
           };
         });
         setDataPinEdits(dpinMap);
@@ -358,6 +412,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     setSuccessMsg(null);
     try {
       const res = await api.syncAdminTelecomPlans(false);
+      if (res.sync_meta) {
+        setDataPlansSyncMeta(res.sync_meta);
+      }
       setSuccessMsg(
         res.message ||
           `Synced ${res.synced_count} live plans from Ulamadata (preserved ${res.preserved_overrides} admin-configured prices).`
@@ -365,6 +422,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       await fetchAdminTelecomData();
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to sync live plans from Ulamadata');
+      await fetchAdminTelecomData();
     } finally {
       setSyncingDataPlans(false);
     }
@@ -406,7 +464,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     const nextActive = !(plan.is_active ?? plan.enabled);
     setErrorMsg(null);
     try {
-      await api.updateAdminTelecomPlan(plan.id, {
+      const res = await api.updateAdminTelecomPlan(plan.id, {
         pricing_mode: plan.pricing_mode || 'default_markup',
         fixed_price: plan.fixed_price,
         markup_percent: plan.markup_percent,
@@ -414,7 +472,16 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
         is_active: nextActive,
       });
       setTelecomPlans(prev =>
-        prev.map(item => (item.id === plan.id ? { ...item, is_active: nextActive, enabled: nextActive } : item))
+        prev.map(item =>
+          item.id === plan.id
+            ? {
+                ...item,
+                ...(res.plan || {}),
+                is_active: nextActive,
+                enabled: nextActive,
+              }
+            : item
+        )
       );
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to update plan status');
@@ -481,10 +548,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     setSuccessMsg(null);
     try {
       const res = await api.syncAdminAirtimePins(false);
+      if (res.sync_meta) {
+        setAirtimePinsSyncMeta(res.sync_meta);
+      }
       setSuccessMsg(res.message || `Synced ${res.synced_count} Airtime PIN denominations from Ulamadata.`);
       await fetchAdminTelecomData();
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to sync Airtime PIN catalogue from Ulamadata');
+      await fetchAdminTelecomData();
     } finally {
       setSyncingAirtimePins(false);
     }
@@ -567,11 +638,78 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     }
   };
 
+  const handleSyncDataPins = async () => {
+    setSyncingDataPins(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await api.syncAdminDataPins(false);
+      if (res.sync_meta) {
+        setDataPinsSyncMeta(res.sync_meta);
+      }
+      setSuccessMsg(res.message || 'Probed Ulamadata Data PIN catalogue.');
+      await fetchAdminTelecomData();
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to probe Ulamadata Data PIN catalogue');
+      await fetchAdminTelecomData();
+    } finally {
+      setSyncingDataPins(false);
+    }
+  };
+
+  const handleCreateDataPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const planIdNum = Number(newDataPinForm.provider_plan_id);
+    const sellingPrice = Number(newDataPinForm.price);
+    const wholesaleCost = newDataPinForm.wholesale_cost !== '' ? Number(newDataPinForm.wholesale_cost) : sellingPrice;
+    if (!Number.isFinite(planIdNum) || planIdNum <= 0 || !newDataPinForm.name.trim() || !newDataPinForm.size.trim() || !Number.isFinite(sellingPrice) || sellingPrice <= 0) {
+      setErrorMsg('Provide a valid confirmed Ulamadata data_plan ID (> 0), size, plan name, and selling price (> 0).');
+      return;
+    }
+    setSavingNewDataPin(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.createAdminDataPin({
+        network: newDataPinForm.network,
+        provider_plan_id: Math.trunc(planIdNum),
+        name: newDataPinForm.name.trim(),
+        size: newDataPinForm.size.trim(),
+        validity: newDataPinForm.validity.trim() || '30 Days',
+        wholesale_cost: Math.max(0, wholesaleCost),
+        price: sellingPrice,
+        available_stock: Math.max(0, Math.trunc(Number(newDataPinForm.available_stock) || 0)),
+        max_quantity: Math.max(1, Math.min(500, Math.trunc(Number(newDataPinForm.max_quantity) || 50))),
+        is_active: newDataPinForm.is_active,
+      });
+      setSuccessMsg(res.message || 'Confirmed Data PIN package saved.');
+      setShowAddDataPinForm(false);
+      setNewDataPinForm({
+        network: 'MTN',
+        provider_plan_id: '',
+        name: '',
+        size: '',
+        validity: '30 Days',
+        wholesale_cost: '',
+        price: '',
+        available_stock: '0',
+        max_quantity: '50',
+        is_active: true,
+      });
+      await fetchAdminTelecomData();
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to save confirmed Data PIN package');
+    } finally {
+      setSavingNewDataPin(false);
+    }
+  };
+
   const handleSaveDataPin = async (denom: DataPinDenomination) => {
     const edit = dataPinEdits[denom.id] || {
       pricing_mode: denom.pricing_mode || 'fixed',
       value: denom.price,
       max_quantity: denom.max_quantity ?? 50,
+      available_stock: denom.available_stock ?? 0,
+      wholesale_cost: denom.wholesale_cost ?? 0,
     };
     setSavingDataPinId(denom.id);
     setErrorMsg(null);
@@ -579,6 +717,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       const payload: any = {
         pricing_mode: edit.pricing_mode,
         max_quantity: Number(edit.max_quantity || 50),
+        available_stock: Math.max(0, Number(edit.available_stock ?? 0)),
+        wholesale_cost: Math.max(0, Number(edit.wholesale_cost ?? 0)),
         is_active: denom.is_active ?? denom.enabled,
       };
       if (edit.pricing_mode === 'fixed') {
@@ -596,6 +736,46 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       setErrorMsg(err.message || 'Failed to update Data PIN configuration');
     } finally {
       setSavingDataPinId(null);
+    }
+  };
+
+  const handleToggleDataPinActive = async (denom: DataPinDenomination) => {
+    const nextActive = !(denom.is_active ?? denom.enabled);
+    setErrorMsg(null);
+    try {
+      const res = await api.updateAdminDataPin(denom.id, {
+        pricing_mode: denom.pricing_mode || 'fixed',
+        fixed_price: denom.fixed_price,
+        markup_percent: denom.markup_percent,
+        discount_percent: denom.discount_percent,
+        max_quantity: denom.max_quantity,
+        available_stock: denom.available_stock,
+        is_active: nextActive,
+      });
+      setDataPinDenoms(prev =>
+        prev.map(item => (item.id === denom.id ? { ...item, ...(res.denomination || {}), is_active: nextActive, enabled: nextActive } : item))
+      );
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to update Data PIN status');
+    }
+  };
+
+  const handleApplyBulkDataPinPricing = async () => {
+    setApplyingDataPinBulk(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.bulkUpdateAdminDataPinPricing({
+        network: 'ALL',
+        pricing_mode: dataPinBulkMode,
+        value: Number(dataPinBulkValue),
+        skip_fixed_overrides: dataPinBulkSkipFixed,
+      });
+      setSuccessMsg(res.message || `Updated pricing for ${res.updated_count} Data PIN plans.`);
+      await fetchAdminTelecomData();
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to apply bulk Data PIN pricing');
+    } finally {
+      setApplyingDataPinBulk(false);
     }
   };
 
@@ -2485,6 +2665,13 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
           if (telecomNetworkFilter !== 'ALL' && p.network !== telecomNetworkFilter) return false;
           const cat = p.type || p.plan_type || '';
           if (telecomCategoryFilter !== 'ALL' && cat !== telecomCategoryFilter) return false;
+          const isActive = Boolean(p.is_active ?? p.enabled);
+          const isAnomaly = Boolean(p.price_anomaly || (p.wholesale_cost ?? 0) >= 100000);
+          const isBelowCost = !isAnomaly && (p.price ?? 0) < (p.wholesale_cost ?? 0);
+          if (telecomStatusFilter === 'active' && !isActive) return false;
+          if (telecomStatusFilter === 'disabled' && isActive) return false;
+          if (telecomStatusFilter === 'anomaly' && !isAnomaly && p.disabled_reason !== 'price_anomaly') return false;
+          if (telecomStatusFilter === 'below_cost' && !isBelowCost) return false;
           if (!telecomPlanSearch.trim()) return true;
           const q = telecomPlanSearch.toLowerCase();
           return (
@@ -2494,6 +2681,16 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
             String(p.provider_plan_id || '').includes(q)
           );
         });
+
+        const activePlansCount = telecomPlans.filter(p => Boolean(p.is_active ?? p.enabled)).length;
+        const disabledPlansCount = telecomPlans.length - activePlansCount;
+        const belowCostPlansCount = telecomPlans.filter(
+          p => !p.price_anomaly && (p.wholesale_cost ?? 0) < 100000 && (p.price ?? 0) < (p.wholesale_cost ?? 0)
+        ).length;
+        const anomalyPlansCount = telecomPlans.filter(
+          p => Boolean(p.price_anomaly || (p.wholesale_cost ?? 0) >= 100000 || p.disabled_reason === 'price_anomaly')
+        ).length;
+        const airtimePinInStockCount = airtimePinDenoms.filter(d => (d.available_stock ?? 0) > 0 && Boolean(d.is_active ?? d.enabled)).length;
 
         return (
           <div className="space-y-6 text-xs">
@@ -2610,6 +2807,36 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     <strong className="text-white">2. Plan % Markup / % Discount</strong> &rarr;{' '}
                     <strong className="text-white">3. Default Platform % Markup</strong>. Syncing updates wholesale cost without overwriting admin selling prices.
                   </p>
+                  <div className="flex flex-wrap items-center gap-3 mt-2 text-[11px]">
+                    <span className="inline-flex items-center gap-1 text-slate-400">
+                      <Clock className="w-3 h-3 text-slate-500" />
+                      Last Synced: <strong className="text-slate-200">{formatSyncTimestamp(dataPlansSyncMeta?.last_synced_at)}</strong>
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 font-semibold">
+                      {activePlansCount} Active
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-semibold">
+                      {disabledPlansCount} Disabled
+                    </span>
+                    {belowCostPlansCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setTelecomStatusFilter(prev => (prev === 'below_cost' ? 'ALL' : 'below_cost'))}
+                        className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 font-semibold hover:bg-rose-500/25"
+                      >
+                        {belowCostPlansCount} Below Cost
+                      </button>
+                    )}
+                    {anomalyPlansCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setTelecomStatusFilter(prev => (prev === 'anomaly' ? 'ALL' : 'anomaly'))}
+                        className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold hover:bg-amber-500/25"
+                      >
+                        {anomalyPlansCount} Price Anomaly
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -2622,9 +2849,19 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 </button>
               </div>
 
+              {dataPlansSyncMeta?.last_error && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Last Provider Sync Diagnostic ({formatSyncTimestamp(dataPlansSyncMeta.last_attempt_at)}):</strong>{' '}
+                    {dataPlansSyncMeta.last_error}
+                  </div>
+                </div>
+              )}
+
               {/* Filter & Bulk Pricing Controls */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 bg-slate-950 border border-slate-800 rounded-xl p-4">
-                <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                   <div>
                     <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Network</label>
                     <select
@@ -2656,6 +2893,20 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     </select>
                   </div>
                   <div>
+                    <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Status</label>
+                    <select
+                      value={telecomStatusFilter}
+                      onChange={e => setTelecomStatusFilter(e.target.value as any)}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-semibold"
+                    >
+                      <option value="ALL">All Statuses</option>
+                      <option value="active">Active Only</option>
+                      <option value="disabled">Disabled Only</option>
+                      <option value="below_cost">Below Cost</option>
+                      <option value="anomaly">Price Anomaly</option>
+                    </select>
+                  </div>
+                  <div>
                     <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Search Plan</label>
                     <input
                       type="text"
@@ -2667,7 +2918,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   </div>
                 </div>
 
-                <div className="lg:col-span-7 flex flex-wrap items-end gap-2.5">
+                <div className="lg:col-span-6 flex flex-wrap items-end gap-2.5">
                   <div>
                     <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Bulk Rule</label>
                     <select
@@ -2776,6 +3027,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         }
                         const profit = Math.round((previewPrice - wholesale) * 100) / 100;
                         const active = plan.is_active ?? plan.enabled;
+                        const isAnomaly = Boolean(plan.price_anomaly || wholesale >= 100000);
+                        const isBelowCost = !isAnomaly && profit < 0;
 
                         return (
                           <tr key={plan.id} className="hover:bg-slate-800/30">
@@ -2790,7 +3043,10 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                               <div className="text-[10px] text-slate-400">{plan.type || plan.plan_type}</div>
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono text-slate-300">
-                              ₦{wholesale.toLocaleString()}
+                              <div>₦{wholesale.toLocaleString()}</div>
+                              {isAnomaly && (
+                                <div className="text-[9px] text-amber-400 font-semibold">Upstream Sentinel</div>
+                              )}
                             </td>
                             <td className="py-2.5 px-3">
                               <div className="flex items-center gap-1.5">
@@ -2839,20 +3095,26 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                               )}
                             </td>
                             <td className={`py-2.5 px-3 text-right font-mono font-semibold ${profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                              {profit >= 0 ? `+₦${profit.toLocaleString()}` : `-₦${Math.abs(profit).toLocaleString()}`}
+                              <div>{profit >= 0 ? `+₦${profit.toLocaleString()}` : `-₦${Math.abs(profit).toLocaleString()}`}</div>
+                              {isBelowCost && (
+                                <div className="text-[9px] font-bold text-rose-300">Below Cost</div>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 text-center">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleDataPlanActive(plan)}
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                  active
-                                    ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                                    : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
-                                }`}
-                              >
-                                {active ? 'Active' : 'Disabled'}
-                              </button>
+                              <div className="flex flex-col items-center">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleDataPlanActive(plan)}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    active
+                                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                                      : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
+                                  }`}
+                                >
+                                  {active ? 'Active' : 'Disabled'}
+                                </button>
+                                {!active && renderDisabledReasonBadge(plan.disabled_reason)}
+                              </div>
                             </td>
                             <td className="py-2.5 px-3 text-right">
                               <button
@@ -2885,6 +3147,21 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   <p className="text-slate-400 mt-1">
                     Synced from Ulamadata <span className="font-mono text-slate-300">/api/get-recharge-pins</span>. Fixed overrides stay locked across syncs &amp; bulk updates.
                   </p>
+                  <div className="flex flex-wrap items-center gap-3 mt-2 text-[11px]">
+                    <span className="inline-flex items-center gap-1 text-slate-400">
+                      <Clock className="w-3 h-3 text-slate-500" />
+                      Last Synced: <strong className="text-slate-200">{formatSyncTimestamp(airtimePinsSyncMeta?.last_synced_at)}</strong>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded border font-semibold ${
+                        airtimePinInStockCount > 0
+                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
+                          : 'bg-amber-500/10 text-amber-300 border-amber-500/20'
+                      }`}
+                    >
+                      {airtimePinInStockCount} / {airtimePinDenoms.length} Live In Stock
+                    </span>
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -2896,6 +3173,16 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   <span>{syncingAirtimePins ? 'Syncing PINs...' : 'Sync Airtime PINs from Ulamadata'}</span>
                 </button>
               </div>
+
+              {airtimePinsSyncMeta?.last_error && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Last Airtime PIN Sync Error ({formatSyncTimestamp(airtimePinsSyncMeta.last_attempt_at)}):</strong>{' '}
+                    {airtimePinsSyncMeta.last_error}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 bg-slate-950 border border-slate-800 rounded-xl p-4">
                 <div className="lg:col-span-4 grid grid-cols-2 gap-2.5">
@@ -3119,17 +3406,20 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                 {profit >= 0 ? `+₦${profit.toLocaleString()}` : `-₦${Math.abs(profit).toLocaleString()}`}
                               </td>
                               <td className="py-2.5 px-3 text-center">
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleAirtimePinActive(denom)}
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                    active
-                                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                                      : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
-                                  }`}
-                                >
-                                  {active ? 'Active' : 'Disabled'}
-                                </button>
+                                <div className="flex flex-col items-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleAirtimePinActive(denom)}
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      active
+                                        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                                        : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
+                                    }`}
+                                  >
+                                    {active ? 'Active' : 'Disabled'}
+                                  </button>
+                                  {!active && renderDisabledReasonBadge(denom.disabled_reason)}
+                                </div>
                               </td>
                               <td className="py-2.5 px-3 text-right">
                                 <button
@@ -3153,116 +3443,418 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
             {/* Stage 5 Phase 2: Data PIN Catalogue & Safety Gate Manager */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-              <div className="border-b border-slate-800 pb-3">
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <Sliders className="w-4 h-4 text-amber-400" />
-                  <span>Data PIN Catalogue &amp; Safety Gate ({dataPinDenoms.length} confirmed plans)</span>
-                </h3>
-                <p className="text-slate-400 mt-1">
-                  Separate from ordinary <span className="font-mono text-slate-300">/api/data_plans</span>. Data PIN orders target <span className="font-mono text-slate-300">/api/data_card</span> and remain disabled until confirmed Ulamadata Data PIN plan IDs and pricing are present.
-                </p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-amber-400" />
+                    <span>Data PIN Catalogue &amp; Safety Gate ({dataPinDenoms.length} confirmed plans)</span>
+                  </h3>
+                  <p className="text-slate-400 mt-1">
+                    Targets <span className="font-mono text-slate-300">/api/data_card</span> using confirmed <span className="font-mono text-slate-300">data_plan</span> IDs (separate from ordinary <span className="font-mono text-slate-300">/api/data_plans</span>).
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3 mt-2 text-[11px]">
+                    <span className="inline-flex items-center gap-1 text-slate-400">
+                      <Clock className="w-3 h-3 text-slate-500" />
+                      Last Probe / Sync: <strong className="text-slate-200">{formatSyncTimestamp(dataPinsSyncMeta?.last_attempt_at || dataPinsSyncMeta?.last_synced_at)}</strong>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded border font-semibold ${
+                        dataPinDenoms.filter(d => Boolean(d.is_active ?? d.enabled)).length > 0
+                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
+                          : 'bg-amber-500/10 text-amber-300 border-amber-500/20'
+                      }`}
+                    >
+                      {dataPinDenoms.filter(d => Boolean(d.is_active ?? d.enabled)).length} Active / {dataPinDenoms.length} Total
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={handleSyncDataPins}
+                    disabled={syncingDataPins}
+                    className="px-3.5 py-2 bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 rounded-xl font-bold flex items-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncingDataPins ? 'animate-spin' : ''}`} />
+                    <span>{syncingDataPins ? 'Probing Ulamadata...' : 'Sync / Probe Data PINs'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddDataPinForm(prev => !prev)}
+                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{showAddDataPinForm ? 'Cancel' : 'Add Confirmed Data PIN'}</span>
+                  </button>
+                </div>
               </div>
+
+              {dataPinsSyncMeta?.last_error && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Provider Catalogue Diagnostic:</strong> {dataPinsSyncMeta.last_error}
+                  </div>
+                </div>
+              )}
+
+              {showAddDataPinForm && (
+                <form onSubmit={handleCreateDataPin} className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+                  <div className="text-xs font-bold text-white">Add Confirmed Ulamadata Data PIN Plan (`data_plan` ID)</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Network</label>
+                      <select
+                        value={newDataPinForm.network}
+                        onChange={e => setNewDataPinForm(prev => ({ ...prev, network: e.target.value }))}
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-semibold"
+                      >
+                        <option value="MTN">MTN</option>
+                        <option value="AIRTEL">AIRTEL</option>
+                        <option value="GLO">GLO</option>
+                        <option value="9MOBILE">9MOBILE</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Confirmed `data_plan` ID</label>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={newDataPinForm.provider_plan_id}
+                        onChange={e => setNewDataPinForm(prev => ({ ...prev, provider_plan_id: e.target.value }))}
+                        placeholder="e.g. 12"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Data Size</label>
+                      <input
+                        type="text"
+                        required
+                        value={newDataPinForm.size}
+                        onChange={e => setNewDataPinForm(prev => ({ ...prev, size: e.target.value }))}
+                        placeholder="e.g. 1.5GB"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Plan Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={newDataPinForm.name}
+                        onChange={e => setNewDataPinForm(prev => ({ ...prev, name: e.target.value }))}
+                        placeholder="e.g. MTN 1.5GB Data Card"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Validity</label>
+                      <input
+                        type="text"
+                        value={newDataPinForm.validity}
+                        onChange={e => setNewDataPinForm(prev => ({ ...prev, validity: e.target.value }))}
+                        placeholder="30 Days"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Wholesale Cost (₦)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min={0}
+                        value={newDataPinForm.wholesale_cost}
+                        onChange={e => setNewDataPinForm(prev => ({ ...prev, wholesale_cost: e.target.value }))}
+                        placeholder="e.g. 420"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Selling Price (₦)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min={1}
+                        required
+                        value={newDataPinForm.price}
+                        onChange={e => setNewDataPinForm(prev => ({ ...prev, price: e.target.value }))}
+                        placeholder="e.g. 480"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Stock</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={newDataPinForm.available_stock}
+                          onChange={e => setNewDataPinForm(prev => ({ ...prev, available_stock: e.target.value }))}
+                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Max Qty</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={500}
+                          value={newDataPinForm.max_quantity}
+                          onChange={e => setNewDataPinForm(prev => ({ ...prev, max_quantity: e.target.value }))}
+                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={newDataPinForm.is_active}
+                        onChange={e => setNewDataPinForm(prev => ({ ...prev, is_active: e.target.checked }))}
+                        className="rounded border-slate-700"
+                      />
+                      <span>Enable immediately on Customer Portal</span>
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={savingNewDataPin}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold flex items-center gap-1.5"
+                    >
+                      {savingNewDataPin ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                      <span>Save Confirmed Data PIN</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
               {dataPinDenoms.length === 0 ? (
                 <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
                   {dataPinCatalogueStatus || '0 confirmed Ulamadata Data PIN plans in catalogue — customer Data PIN purchases are safely disabled.'}
                 </div>
               ) : (
-                <div className="overflow-x-auto border border-slate-800 rounded-xl">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-950 text-slate-400 uppercase text-[10px] border-b border-slate-800">
-                      <tr>
-                        <th className="py-2.5 px-3">Plan</th>
-                        <th className="py-2.5 px-3 text-right">Wholesale</th>
-                        <th className="py-2.5 px-3 text-center">Stock</th>
-                        <th className="py-2.5 px-3 text-center">Max Qty</th>
-                        <th className="py-2.5 px-3">Pricing Mode &amp; Value</th>
-                        <th className="py-2.5 px-3 text-right">Selling Price</th>
-                        <th className="py-2.5 px-3 text-right">Save</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/70">
-                      {dataPinDenoms.map(dp => {
-                        const edit = dataPinEdits[dp.id] || {
-                          pricing_mode: dp.pricing_mode || 'fixed',
-                          value: dp.price,
-                          max_quantity: dp.max_quantity ?? 50,
-                        };
-                        return (
-                          <tr key={dp.id}>
-                            <td className="py-2.5 px-3 font-bold text-white">
-                              {dp.network} {dp.size} ({dp.validity || '30 Days'}) — #{dp.provider_plan_id}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono text-slate-300">
-                              ₦{(dp.wholesale_cost ?? 0).toLocaleString()}
-                            </td>
-                            <td className="py-2.5 px-3 text-center font-mono text-slate-300">{dp.available_stock}</td>
-                            <td className="py-2.5 px-3 text-center">
-                              <input
-                                type="number"
-                                min={1}
-                                max={500}
-                                value={edit.max_quantity}
-                                onChange={e =>
-                                  setDataPinEdits(prev => ({
-                                    ...prev,
-                                    [dp.id]: { ...edit, max_quantity: Math.max(1, Number(e.target.value) || 1) },
-                                  }))
-                                }
-                                className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-center text-white font-mono text-[11px]"
-                              />
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <div className="flex items-center gap-1.5">
-                                <select
-                                  value={edit.pricing_mode}
+                <>
+                  <div className="flex flex-wrap items-end gap-2.5 bg-slate-950 border border-slate-800 rounded-xl p-3">
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Bulk Data PIN Rule</label>
+                      <select
+                        value={dataPinBulkMode}
+                        onChange={e => setDataPinBulkMode(e.target.value as any)}
+                        className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                      >
+                        <option value="markup_percent">% Markup over Cost</option>
+                        <option value="discount_percent">% Discount off Base</option>
+                        <option value="default_markup">Reset to Default Markup</option>
+                      </select>
+                    </div>
+                    {dataPinBulkMode !== 'default_markup' && (
+                      <div>
+                        <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Percent (%)</label>
+                        <input
+                          type="number"
+                          step={0.5}
+                          value={dataPinBulkValue}
+                          onChange={e => setDataPinBulkValue(Number(e.target.value))}
+                          className="w-24 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                        />
+                      </div>
+                    )}
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 pb-2">
+                      <input
+                        type="checkbox"
+                        checked={dataPinBulkSkipFixed}
+                        onChange={e => setDataPinBulkSkipFixed(e.target.checked)}
+                        className="rounded border-slate-700"
+                      />
+                      <span>Preserve Fixed Overrides</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleApplyBulkDataPinPricing}
+                      disabled={applyingDataPinBulk}
+                      className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-bold flex items-center gap-1.5"
+                    >
+                      {applyingDataPinBulk ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                      <span>Apply Bulk Data PIN Pricing</span>
+                    </button>
+                  </div>
+
+                  <div className="overflow-x-auto border border-slate-800 rounded-xl">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-950 text-slate-400 uppercase text-[10px] border-b border-slate-800">
+                        <tr>
+                          <th className="py-2.5 px-3">Plan &amp; ID</th>
+                          <th className="py-2.5 px-3 text-right">Wholesale Cost</th>
+                          <th className="py-2.5 px-3 text-center">Stock</th>
+                          <th className="py-2.5 px-3 text-center">Max Qty</th>
+                          <th className="py-2.5 px-3">Pricing Mode &amp; Value</th>
+                          <th className="py-2.5 px-3 text-right">Selling Price</th>
+                          <th className="py-2.5 px-3 text-right">Profit</th>
+                          <th className="py-2.5 px-3 text-center">Status</th>
+                          <th className="py-2.5 px-3 text-right">Save</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70">
+                        {dataPinDenoms.map(dp => {
+                          const edit = dataPinEdits[dp.id] || {
+                            pricing_mode: dp.pricing_mode || 'fixed',
+                            value: dp.price,
+                            max_quantity: dp.max_quantity ?? 50,
+                            available_stock: dp.available_stock ?? 0,
+                            wholesale_cost: dp.wholesale_cost ?? 0,
+                          };
+                          const wholesale = Number(edit.wholesale_cost ?? dp.wholesale_cost ?? 0);
+                          let previewPrice = dp.price;
+                          if (edit.pricing_mode === 'fixed') {
+                            previewPrice = Number(edit.value || 0);
+                          } else if (edit.pricing_mode === 'markup_percent') {
+                            previewPrice = Math.round(wholesale * (1 + Number(edit.value || 0) / 100) * 100) / 100;
+                          } else if (edit.pricing_mode === 'discount_percent') {
+                            const base =
+                              dp.fixed_price && dp.fixed_price > 0
+                                ? dp.fixed_price
+                                : Math.round(wholesale * (1 + pinDefaultMarkupPercent / 100) * 100) / 100;
+                            previewPrice = Math.round(base * (1 - Number(edit.value || 0) / 100) * 100) / 100;
+                          } else {
+                            previewPrice = Math.round(wholesale * (1 + pinDefaultMarkupPercent / 100) * 100) / 100;
+                          }
+                          const profit = Math.round((previewPrice - wholesale) * 100) / 100;
+                          const active = dp.is_active ?? dp.enabled;
+
+                          return (
+                            <tr key={dp.id} className="hover:bg-slate-800/30">
+                              <td className="py-2.5 px-3">
+                                <div className="font-bold text-white">
+                                  {dp.network} {dp.size} ({dp.validity || '30 Days'})
+                                </div>
+                                <div className="text-[10px] text-slate-500 font-mono">
+                                  {dp.name || dp.plan_name} (data_plan #{dp.provider_plan_id})
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min={0}
+                                  value={edit.wholesale_cost}
                                   onChange={e =>
                                     setDataPinEdits(prev => ({
                                       ...prev,
-                                      [dp.id]: { ...edit, pricing_mode: e.target.value },
+                                      [dp.id]: { ...edit, wholesale_cost: Math.max(0, Number(e.target.value) || 0) },
                                     }))
                                   }
-                                  className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 text-[11px]"
-                                >
-                                  <option value="default_markup">Default</option>
-                                  <option value="fixed">Fixed Price (₦)</option>
-                                  <option value="markup_percent">% Markup</option>
-                                  <option value="discount_percent">% Discount</option>
-                                </select>
-                                {edit.pricing_mode !== 'default_markup' && (
-                                  <input
-                                    type="number"
-                                    value={edit.value}
-                                    onChange={e =>
+                                  className="w-24 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-right text-slate-200 font-mono text-[11px]"
+                                />
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={edit.available_stock}
+                                  onChange={e =>
+                                    setDataPinEdits(prev => ({
+                                      ...prev,
+                                      [dp.id]: { ...edit, available_stock: Math.max(0, Number(e.target.value) || 0) },
+                                    }))
+                                  }
+                                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-center text-white font-mono text-[11px]"
+                                />
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={500}
+                                  value={edit.max_quantity}
+                                  onChange={e =>
+                                    setDataPinEdits(prev => ({
+                                      ...prev,
+                                      [dp.id]: { ...edit, max_quantity: Math.max(1, Number(e.target.value) || 1) },
+                                    }))
+                                  }
+                                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-center text-white font-mono text-[11px]"
+                                />
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className="flex items-center gap-1.5">
+                                  <select
+                                    value={edit.pricing_mode}
+                                    onChange={e => {
+                                      const nextMode = e.target.value;
+                                      let nextVal = edit.value;
+                                      if (nextMode === 'fixed') nextVal = dp.fixed_price ?? dp.price;
+                                      else if (nextMode === 'markup_percent') nextVal = dp.markup_percent ?? pinDefaultMarkupPercent;
+                                      else if (nextMode === 'discount_percent') nextVal = dp.discount_percent ?? 0;
                                       setDataPinEdits(prev => ({
                                         ...prev,
-                                        [dp.id]: { ...edit, value: Number(e.target.value) },
-                                      }))
-                                    }
-                                    className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-right text-white font-mono text-[11px]"
-                                  />
-                                )}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono font-bold text-white">
-                              ₦{dp.price.toLocaleString()}
-                            </td>
-                            <td className="py-2.5 px-3 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleSaveDataPin(dp)}
-                                disabled={savingDataPinId === dp.id}
-                                className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-semibold inline-flex items-center gap-1 text-[11px]"
-                              >
-                                <Save className="w-3 h-3" />
-                                <span>Save</span>
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                                        [dp.id]: { ...edit, pricing_mode: nextMode, value: Number(nextVal) },
+                                      }));
+                                    }}
+                                    className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 text-[11px]"
+                                  >
+                                    <option value="default_markup">Default ({pinDefaultMarkupPercent}%)</option>
+                                    <option value="fixed">Fixed Price (₦)</option>
+                                    <option value="markup_percent">% Markup</option>
+                                    <option value="discount_percent">% Discount</option>
+                                  </select>
+                                  {edit.pricing_mode !== 'default_markup' && (
+                                    <input
+                                      type="number"
+                                      step={0.5}
+                                      value={edit.value}
+                                      onChange={e =>
+                                        setDataPinEdits(prev => ({
+                                          ...prev,
+                                          [dp.id]: { ...edit, value: Number(e.target.value) },
+                                        }))
+                                      }
+                                      className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-right text-white font-mono text-[11px]"
+                                    />
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-bold text-white">
+                                ₦{previewPrice.toLocaleString()}
+                              </td>
+                              <td className={`py-2.5 px-3 text-right font-mono font-semibold ${profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                {profit >= 0 ? `+₦${profit.toLocaleString()}` : `-₦${Math.abs(profit).toLocaleString()}`}
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                <div className="flex flex-col items-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleDataPinActive(dp)}
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      active
+                                        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                                        : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
+                                    }`}
+                                  >
+                                    {active ? 'Active' : 'Disabled'}
+                                  </button>
+                                  {!active && renderDisabledReasonBadge(dp.disabled_reason)}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveDataPin(dp)}
+                                  disabled={savingDataPinId === dp.id}
+                                  className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-semibold inline-flex items-center gap-1 text-[11px]"
+                                >
+                                  {savingDataPinId === dp.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
+                                  <span>Save</span>
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
 

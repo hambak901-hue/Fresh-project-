@@ -609,11 +609,70 @@ class UlamaDataAdapter implements TelecomAdapterInterface
     }
 
     /**
+     * Persist and retrieve structured per-catalogue sync telemetry in system_settings.
+     */
+    public function readSyncMetadata(string $catalogKey): array
+    {
+        $settingKey = 'ulamadata_sync_meta_' . preg_replace('/[^a-z0-9_]/', '_', strtolower($catalogKey));
+        try {
+            $row = $this->db->fetchOne('SELECT setting_value, updated_at FROM system_settings WHERE setting_key = :sk LIMIT 1', ['sk' => $settingKey]);
+            if ($row && !empty($row['setting_value'])) {
+                $decoded = json_decode((string)$row['setting_value'], true);
+                if (is_array($decoded)) {
+                    return $decoded;
+                }
+            }
+        } catch (\Throwable) {
+        }
+        return [];
+    }
+
+    public function recordSyncMetadata(string $catalogKey, array $meta): array
+    {
+        $settingKey = 'ulamadata_sync_meta_' . preg_replace('/[^a-z0-9_]/', '_', strtolower($catalogKey));
+        $prev = $this->readSyncMetadata($catalogKey);
+        $merged = array_merge([
+            'last_synced_at' => $prev['last_synced_at'] ?? null,
+            'last_attempt_at' => date('c'),
+            'last_error' => null,
+        ], $meta);
+        if (!array_key_exists('last_attempt_at', $meta)) {
+            $merged['last_attempt_at'] = date('c');
+        }
+        try {
+            $json = json_encode($merged, JSON_UNESCAPED_SLASHES);
+            $this->db->execute(
+                'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
+                 VALUES (:id, :sk, :sv, "telecom", :desc, NOW())
+                 ON DUPLICATE KEY UPDATE setting_value = :sv2, updated_at = NOW()',
+                [
+                    'id' => 'set_' . $settingKey,
+                    'sk' => $settingKey,
+                    'sv' => $json,
+                    'desc' => 'Ulamadata sync telemetry for ' . $catalogKey,
+                    'sv2' => $json,
+                ]
+            );
+        } catch (\Throwable) {
+        }
+        return $merged;
+    }
+
+    /**
      * 4b. Sync Airtime PIN Catalogue into airtime_pin_denominations (preserves fixed/admin-locked prices & disables anomalous upstream costs)
      */
     public function syncAirtimePinCatalogue(bool $recalculateUnlocked = false): array
     {
-        $items = $this->fetchAirtimePinCatalogue();
+        try {
+            $items = $this->fetchAirtimePinCatalogue();
+        } catch (\Throwable $e) {
+            $this->recordSyncMetadata('airtime_pins', [
+                'last_attempt_at' => date('c'),
+                'last_error' => $e->getMessage(),
+            ]);
+            throw $e;
+        }
+
         $defaultMarkup = 1.0;
         try {
             $mRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "pin_default_markup_percent"');
@@ -626,8 +685,10 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         $synced = 0;
         $inserted = 0;
         $updated = 0;
+        $reactivated = 0;
         $preservedOverrides = 0;
         $anomaliesDisabled = 0;
+        $inStockCount = 0;
         $syncedIds = [];
 
         foreach ($items as $item) {
@@ -642,18 +703,26 @@ class UlamaDataAdapter implements TelecomAdapterInterface
             $isAnomaly = $wholesale < ($denomination * 0.70);
             $rowId = 'apin_ud_' . $ppid;
             $defaultSelling = round($wholesale * (1 + ($defaultMarkup / 100)), 2);
+            if ($item['available_stock'] > 0 && !$isAnomaly) {
+                $inStockCount++;
+            }
 
-            $existing = $this->db->fetchOne('SELECT id, price, pricing_mode, admin_price_locked, is_active FROM airtime_pin_denominations WHERE id = :id', ['id' => $rowId]);
+            $existing = $this->db->fetchOne(
+                'SELECT id, price, pricing_mode, admin_price_locked, is_active, sync_disabled, disabled_reason FROM airtime_pin_denominations WHERE id = :id',
+                ['id' => $rowId]
+            );
             if (!$existing) {
                 $activeFlag = $isAnomaly ? 0 : 1;
+                $syncDisabledFlag = $isAnomaly ? 1 : 0;
+                $disabledReason = $isAnomaly ? 'price_anomaly' : null;
                 if ($isAnomaly) {
                     $anomaliesDisabled++;
                 }
                 $this->db->execute(
                     'INSERT INTO airtime_pin_denominations
-                     (id, provider_plan_id, network, network_id, value, wholesale_cost, api_discount, available_stock, max_quantity, price, pricing_mode, admin_price_locked, provider_id, is_active, updated_at)
+                     (id, provider_plan_id, network, network_id, value, wholesale_cost, api_discount, available_stock, max_quantity, price, pricing_mode, admin_price_locked, provider_id, is_active, sync_disabled, disabled_reason, updated_at)
                      VALUES
-                     (:id, :ppid, :net, :nid, :val, :wcost, :adisc, :avail, 50, :price, "default_markup", 0, "ulamadata", :act, NOW())',
+                     (:id, :ppid, :net, :nid, :val, :wcost, :adisc, :avail, 50, :price, "default_markup", 0, "ulamadata", :act, :sdis, :dres, NOW())',
                     [
                         'id' => $rowId,
                         'ppid' => $ppid,
@@ -665,14 +734,18 @@ class UlamaDataAdapter implements TelecomAdapterInterface
                         'avail' => $item['available_stock'],
                         'price' => $defaultSelling,
                         'act' => $activeFlag,
+                        'sdis' => $syncDisabledFlag,
+                        'dres' => $disabledReason,
                     ]
                 );
                 $inserted++;
             } else {
                 $isLocked = (int)($existing['admin_price_locked'] ?? 0) === 1
                     || in_array((string)($existing['pricing_mode'] ?? ''), ['fixed', 'markup_percent', 'discount_percent'], true);
+                $prevReason = (string)($existing['disabled_reason'] ?? '');
+                $wasActive = (int)($existing['is_active'] ?? 1) === 1;
 
-                if ($isAnomaly && !$isLocked) {
+                if ($isAnomaly && $prevReason !== 'admin_override') {
                     $anomaliesDisabled++;
                     $this->db->execute(
                         'UPDATE airtime_pin_denominations
@@ -684,6 +757,8 @@ class UlamaDataAdapter implements TelecomAdapterInterface
                              api_discount = :adisc,
                              available_stock = :avail,
                              is_active = 0,
+                             sync_disabled = 1,
+                             disabled_reason = "price_anomaly",
                              updated_at = NOW()
                          WHERE id = :id',
                         [
@@ -697,57 +772,77 @@ class UlamaDataAdapter implements TelecomAdapterInterface
                             'avail' => $item['available_stock'],
                         ]
                     );
-                } elseif ($isLocked || !$recalculateUnlocked) {
-                    $this->db->execute(
-                        'UPDATE airtime_pin_denominations
-                         SET provider_plan_id = :ppid,
-                             network = :net,
-                             network_id = :nid,
-                             value = :val,
-                             wholesale_cost = :wcost,
-                             api_discount = :adisc,
-                             available_stock = :avail,
-                             updated_at = NOW()
-                         WHERE id = :id',
-                        [
-                            'id' => $rowId,
-                            'ppid' => $ppid,
-                            'net' => $item['network'],
-                            'nid' => $item['network_id'],
-                            'val' => $denomination,
-                            'wcost' => $wholesale,
-                            'adisc' => $item['api_discount'],
-                            'avail' => $item['available_stock'],
-                        ]
-                    );
-                    if ($isLocked) {
-                        $preservedOverrides++;
-                    }
                 } else {
-                    $this->db->execute(
-                        'UPDATE airtime_pin_denominations
-                         SET provider_plan_id = :ppid,
-                             network = :net,
-                             network_id = :nid,
-                             value = :val,
-                             wholesale_cost = :wcost,
-                             api_discount = :adisc,
-                             available_stock = :avail,
-                             price = :price,
-                             updated_at = NOW()
-                         WHERE id = :id',
-                        [
-                            'id' => $rowId,
-                            'ppid' => $ppid,
-                            'net' => $item['network'],
-                            'nid' => $item['network_id'],
-                            'val' => $denomination,
-                            'wcost' => $wholesale,
-                            'adisc' => $item['api_discount'],
-                            'avail' => $item['available_stock'],
-                            'price' => $defaultSelling,
-                        ]
-                    );
+                    $nextActive = $wasActive ? 1 : ($prevReason === 'admin_disabled' ? 0 : 1);
+                    $nextSyncDisabled = 0;
+                    $nextDisabledReason = $prevReason === 'admin_disabled' ? 'admin_disabled' : ($isAnomaly ? $prevReason : null);
+                    if (!$wasActive && $nextActive === 1) {
+                        $reactivated++;
+                    }
+                    if ($isLocked || !$recalculateUnlocked) {
+                        $this->db->execute(
+                            'UPDATE airtime_pin_denominations
+                             SET provider_plan_id = :ppid,
+                                 network = :net,
+                                 network_id = :nid,
+                                 value = :val,
+                                 wholesale_cost = :wcost,
+                                 api_discount = :adisc,
+                                 available_stock = :avail,
+                                 is_active = :act,
+                                 sync_disabled = :sdis,
+                                 disabled_reason = :dres,
+                                 updated_at = NOW()
+                             WHERE id = :id',
+                            [
+                                'id' => $rowId,
+                                'ppid' => $ppid,
+                                'net' => $item['network'],
+                                'nid' => $item['network_id'],
+                                'val' => $denomination,
+                                'wcost' => $wholesale,
+                                'adisc' => $item['api_discount'],
+                                'avail' => $item['available_stock'],
+                                'act' => $nextActive,
+                                'sdis' => $nextSyncDisabled,
+                                'dres' => $nextDisabledReason,
+                            ]
+                        );
+                        if ($isLocked) {
+                            $preservedOverrides++;
+                        }
+                    } else {
+                        $this->db->execute(
+                            'UPDATE airtime_pin_denominations
+                             SET provider_plan_id = :ppid,
+                                 network = :net,
+                                 network_id = :nid,
+                                 value = :val,
+                                 wholesale_cost = :wcost,
+                                 api_discount = :adisc,
+                                 available_stock = :avail,
+                                 price = :price,
+                                 is_active = :act,
+                                 sync_disabled = :sdis,
+                                 disabled_reason = :dres,
+                                 updated_at = NOW()
+                             WHERE id = :id',
+                            [
+                                'id' => $rowId,
+                                'ppid' => $ppid,
+                                'net' => $item['network'],
+                                'nid' => $item['network_id'],
+                                'val' => $denomination,
+                                'wcost' => $wholesale,
+                                'adisc' => $item['api_discount'],
+                                'avail' => $item['available_stock'],
+                                'price' => $defaultSelling,
+                                'act' => $nextActive,
+                                'sdis' => $nextSyncDisabled,
+                                'dres' => $nextDisabledReason,
+                            ]
+                        );
+                    }
                 }
                 $updated++;
             }
@@ -759,19 +854,42 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         if (!empty($syncedIds)) {
             $placeholders = implode(',', array_fill(0, count($syncedIds), '?'));
             $this->db->execute(
-                "UPDATE airtime_pin_denominations SET is_active = 0, updated_at = NOW() WHERE provider_id = 'ulamadata' AND id NOT IN ({$placeholders})",
+                "UPDATE airtime_pin_denominations
+                 SET is_active = 0,
+                     sync_disabled = 1,
+                     disabled_reason = CASE WHEN id LIKE 'apin_ud_%' THEN 'missing_upstream' ELSE 'legacy_placeholder' END,
+                     updated_at = NOW()
+                 WHERE provider_id = 'ulamadata'
+                   AND (disabled_reason IS NULL OR disabled_reason NOT IN ('admin_disabled', 'admin_override'))
+                   AND id NOT IN ({$placeholders})",
                 $syncedIds
             );
         }
+
+        $nowIso = date('c');
+        $syncMeta = $this->recordSyncMetadata('airtime_pins', [
+            'last_synced_at' => $nowIso,
+            'last_attempt_at' => $nowIso,
+            'last_error' => null,
+            'synced_count' => $synced,
+            'inserted_count' => $inserted,
+            'updated_count' => $updated,
+            'reactivated_count' => $reactivated,
+            'in_stock_count' => $inStockCount,
+            'anomalies_disabled' => $anomaliesDisabled,
+        ]);
 
         return [
             'synced_count' => $synced,
             'inserted_count' => $inserted,
             'updated_count' => $updated,
+            'reactivated_count' => $reactivated,
             'preserved_overrides' => $preservedOverrides,
             'anomalies_disabled' => $anomaliesDisabled,
+            'in_stock_count' => $inStockCount,
             'items' => $items,
-            'timestamp' => date('c'),
+            'sync_meta' => $syncMeta,
+            'timestamp' => $nowIso,
         ];
     }
 
@@ -862,6 +980,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
 
     /**
      * 5. Data PIN Vending (POST /api/data_card)
+     * Live /api/data_card expects `data_plan` (integer ID), `card_name`, `quantity`, `network`, `request-id`.
      */
     public function vendDataPin(string $network, string|int $planId, int $quantity, string $businessName, ?string $requestId = null): array
     {
@@ -870,7 +989,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         $cardName = trim($businessName) !== '' ? mb_substr(trim($businessName), 0, 50) : 'HambakTech';
         $payload = [
             'network' => $networkId,
-            'plan' => (int)$planId,
+            'data_plan' => (int)$planId,
             'quantity' => $quantity,
             'card_name' => $cardName,
             'request-id' => $reqId,
@@ -929,6 +1048,179 @@ class UlamaDataAdapter implements TelecomAdapterInterface
             'old_wallet' => $data['old_wallet'] ?? ($data['old_balance'] ?? null),
             'new_wallet' => $data['new_wallet'] ?? ($data['new_balance'] ?? null),
             'raw' => $data,
+        ];
+    }
+
+    /**
+     * 5b. Sync Data PIN Catalogue (read-only GET probe; preserves admin-confirmed data_pin_denominations if Ulamadata does not expose GET catalogue)
+     */
+    public function syncDataPinCatalogue(bool $recalculateUnlocked = false): array
+    {
+        $candidateEndpoints = [
+            '/api/get-pin-networks?service=Datapin',
+            '/api/get-data-pins',
+            '/api/get-data-card',
+        ];
+
+        $discoveredItems = [];
+        $probeErrors = [];
+        $matchedEndpoint = null;
+
+        foreach ($candidateEndpoints as $ep) {
+            try {
+                $res = $this->executeHttp($ep, 'GET');
+                $rows = $res['data'];
+                if (isset($rows['data']) && is_array($rows['data'])) {
+                    $rows = $rows['data'];
+                } elseif (isset($rows['plans']) && is_array($rows['plans'])) {
+                    $rows = $rows['plans'];
+                }
+                if (is_array($rows)) {
+                    $validList = [];
+                    foreach ($rows as $row) {
+                        if (!is_array($row)) continue;
+                        $pid = (int)($row['id'] ?? ($row['data_plan'] ?? ($row['plan_id'] ?? 0)));
+                        $price = (float)($row['price'] ?? ($row['amount'] ?? 0));
+                        if ($pid > 0 && $price > 0) {
+                            $validList[] = $row;
+                        }
+                    }
+                    if (!empty($validList)) {
+                        $discoveredItems = $validList;
+                        $matchedEndpoint = $ep;
+                        break;
+                    }
+                }
+                $probeErrors[] = "{$ep}: returned 0 valid Data PIN plans";
+            } catch (\Throwable $e) {
+                $probeErrors[] = "{$ep}: " . $e->getMessage();
+            }
+        }
+
+        $confirmedRow = $this->db->fetchOne('SELECT COUNT(*) AS cnt FROM data_pin_denominations WHERE provider_plan_id IS NOT NULL AND provider_plan_id > 0');
+        $confirmedCount = (int)($confirmedRow['cnt'] ?? 0);
+
+        if (empty($discoveredItems)) {
+            $errMsg = 'Ulamadata API does not currently expose a public GET Data PIN catalogue endpoint (' . implode(' | ', $probeErrors) . '). POST /api/data_card is active once confirmed data_plan IDs are added below.';
+            $syncMeta = $this->recordSyncMetadata('data_pins', [
+                'last_attempt_at' => date('c'),
+                'last_error' => $errMsg,
+                'catalogue_supported' => false,
+                'synced_count' => 0,
+                'confirmed_count' => $confirmedCount,
+            ]);
+            return [
+                'catalogue_supported' => false,
+                'synced_count' => 0,
+                'inserted_count' => 0,
+                'updated_count' => 0,
+                'confirmed_count' => $confirmedCount,
+                'error_detail' => $errMsg,
+                'sync_meta' => $syncMeta,
+                'timestamp' => date('c'),
+            ];
+        }
+
+        $defaultMarkup = 1.0;
+        try {
+            $mRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "pin_default_markup_percent"');
+            if ($mRow && is_numeric($mRow['setting_value'])) {
+                $defaultMarkup = max(0.0, (float)$mRow['setting_value']);
+            }
+        } catch (\Throwable) {
+        }
+
+        $synced = 0;
+        $inserted = 0;
+        $updated = 0;
+        $preservedOverrides = 0;
+        $inStockCount = 0;
+
+        foreach ($discoveredItems as $row) {
+            $ppid = (int)($row['id'] ?? ($row['data_plan'] ?? ($row['plan_id'] ?? 0)));
+            $rawNet = $row['network'] ?? 1;
+            if (is_numeric($rawNet)) {
+                $network = match ((int)$rawNet) {
+                    1 => 'MTN', 2 => 'AIRTEL', 3 => 'GLO', 4 => '9MOBILE', default => 'MTN'
+                };
+            } else {
+                $upperNet = strtoupper(trim((string)$rawNet));
+                $network = str_contains($upperNet, 'AIRTEL') ? 'AIRTEL'
+                    : (str_contains($upperNet, 'GLO') ? 'GLO'
+                    : (str_contains($upperNet, '9MOB') || str_contains($upperNet, 'ETISALAT') ? '9MOBILE' : 'MTN'));
+            }
+            $size = trim((string)($row['size'] ?? ($row['datasize'] ?? ($row['plan'] ?? ($row['name'] ?? '1GB')))));
+            $name = trim((string)($row['name'] ?? "{$network} {$size} Data PIN"));
+            $validity = trim((string)($row['validity'] ?? ($row['day'] ?? '30 Days')));
+            $wholesale = (float)($row['price'] ?? ($row['amount'] ?? 0));
+            $availStock = max(0, (int)($row['available'] ?? ($row['stock'] ?? 0)));
+            if ($availStock > 0) $inStockCount++;
+
+            $rowId = 'dpin_' . $ppid . '_' . strtolower($network);
+            $defaultSelling = round($wholesale * (1 + ($defaultMarkup / 100)), 2);
+            $existing = $this->db->fetchOne('SELECT id, price, pricing_mode, admin_price_locked, is_active, disabled_reason FROM data_pin_denominations WHERE id = :id', ['id' => $rowId]);
+            if (!$existing) {
+                $this->db->execute(
+                    'INSERT INTO data_pin_denominations
+                     (id, provider_plan_id, network, network_id, name, size, validity, wholesale_cost, available_stock, max_quantity, price, pricing_mode, admin_price_locked, provider_id, is_active, sync_disabled, disabled_reason, updated_at)
+                     VALUES (:id, :ppid, :net, :nid, :name, :size, :val, :wc, :avail, 50, :pr, "default_markup", 0, "ulamadata", 1, 0, NULL, NOW())',
+                    [
+                        'id' => $rowId, 'ppid' => $ppid, 'net' => $network, 'nid' => $this->getNetworkId($network),
+                        'name' => mb_substr($name, 0, 145), 'size' => mb_substr($size, 0, 48), 'val' => mb_substr($validity, 0, 48),
+                        'wc' => $wholesale, 'avail' => $availStock, 'pr' => $defaultSelling,
+                    ]
+                );
+                $inserted++;
+            } else {
+                $isLocked = (int)($existing['admin_price_locked'] ?? 0) === 1
+                    || in_array((string)($existing['pricing_mode'] ?? ''), ['fixed', 'markup_percent', 'discount_percent'], true);
+                $prevReason = (string)($existing['disabled_reason'] ?? '');
+                $nextActive = ((int)($existing['is_active'] ?? 1) === 1 || $prevReason !== 'admin_disabled') ? 1 : 0;
+                $nextReason = $prevReason === 'admin_disabled' ? 'admin_disabled' : null;
+                $sql = ($isLocked || !$recalculateUnlocked)
+                    ? 'UPDATE data_pin_denominations SET name = :name, size = :size, validity = :val, wholesale_cost = :wc, available_stock = :avail, is_active = :act, sync_disabled = 0, disabled_reason = :dres, updated_at = NOW() WHERE id = :id'
+                    : 'UPDATE data_pin_denominations SET name = :name, size = :size, validity = :val, wholesale_cost = :wc, available_stock = :avail, price = :pr, is_active = :act, sync_disabled = 0, disabled_reason = :dres, updated_at = NOW() WHERE id = :id';
+                $params = [
+                    'id' => $rowId, 'name' => mb_substr($name, 0, 145), 'size' => mb_substr($size, 0, 48),
+                    'val' => mb_substr($validity, 0, 48), 'wc' => $wholesale, 'avail' => $availStock,
+                    'act' => $nextActive, 'dres' => $nextReason,
+                ];
+                if (!($isLocked || !$recalculateUnlocked)) {
+                    $params['pr'] = $defaultSelling;
+                } elseif ($isLocked) {
+                    $preservedOverrides++;
+                }
+                $this->db->execute($sql, $params);
+                $updated++;
+            }
+            $synced++;
+        }
+
+        $nowIso = date('c');
+        $confirmedRow2 = $this->db->fetchOne('SELECT COUNT(*) AS cnt FROM data_pin_denominations WHERE provider_plan_id IS NOT NULL AND provider_plan_id > 0');
+        $syncMeta = $this->recordSyncMetadata('data_pins', [
+            'last_synced_at' => $nowIso,
+            'last_attempt_at' => $nowIso,
+            'last_error' => null,
+            'catalogue_supported' => true,
+            'matched_endpoint' => $matchedEndpoint,
+            'synced_count' => $synced,
+            'inserted_count' => $inserted,
+            'updated_count' => $updated,
+            'in_stock_count' => $inStockCount,
+            'confirmed_count' => (int)($confirmedRow2['cnt'] ?? $synced),
+        ]);
+
+        return [
+            'catalogue_supported' => true,
+            'matched_endpoint' => $matchedEndpoint,
+            'synced_count' => $synced,
+            'inserted_count' => $inserted,
+            'updated_count' => $updated,
+            'preserved_overrides' => $preservedOverrides,
+            'confirmed_count' => (int)($confirmedRow2['cnt'] ?? $synced),
+            'sync_meta' => $syncMeta,
+            'timestamp' => $nowIso,
         ];
     }
 
@@ -1795,6 +2087,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
     /**
      * 14. Dynamic Plan Synchronization (GET /api/data_plans + GET /api/get-networks?service=data)
      * Updates wholesale_cost & metadata without overwriting admin-configured selling prices.
+     * Auto-restores sync_disabled plans that reappear upstream while keeping admin_disabled & anomalous sentinel costs disabled.
      */
     public function syncLivePlans(bool $recalculateUnlocked = false): array
     {
@@ -1820,7 +2113,15 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         }
 
         // 2. Fetch live Ulamadata data plans
-        $res = $this->executeHttp('/api/data_plans', 'GET');
+        try {
+            $res = $this->executeHttp('/api/data_plans', 'GET');
+        } catch (\Throwable $e) {
+            $this->recordSyncMetadata('data_plans', [
+                'last_attempt_at' => date('c'),
+                'last_error' => $e->getMessage(),
+            ]);
+            throw $e;
+        }
         $livePlans = $res['data']['plans'] ?? ($res['data']['data'] ?? $res['data']);
         if (!is_array($livePlans)) {
             $livePlans = [];
@@ -1839,6 +2140,8 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         $synced = 0;
         $inserted = 0;
         $updated = 0;
+        $reactivated = 0;
+        $anomaliesDisabled = 0;
         $preservedOverrides = 0;
         $syncedIds = [];
 
@@ -1871,6 +2174,9 @@ class UlamaDataAdapter implements TelecomAdapterInterface
                 continue;
             }
 
+            // Detect upstream sentinel/disabled pricing (>= 100,000 NGN such as 100000.47, 100002, 100050)
+            $isPriceAnomaly = ($wholesale >= 100000.0);
+
             $size = trim((string)($p['datasize'] ?? ($p['size'] ?? ($p['plan'] ?? '1GB'))));
             $ptype = trim((string)($p['type'] ?? ($p['plan_type'] ?? 'SME')));
             if ($ptype === '') {
@@ -1892,14 +2198,23 @@ class UlamaDataAdapter implements TelecomAdapterInterface
             $networkId = (int)($networkMap[$networkName]['id'] ?? $this->getNetworkId($networkName));
             $defaultSelling = (float)round($wholesale * (1 + ($defaultMarkup / 100)), 2);
 
-            $existing = $this->db->fetchOne('SELECT id, price, pricing_mode, admin_price_locked FROM telecom_plans WHERE id = :id', ['id' => $rowId]);
+            $existing = $this->db->fetchOne(
+                'SELECT id, price, pricing_mode, admin_price_locked, is_active, sync_disabled, disabled_reason FROM telecom_plans WHERE id = :id',
+                ['id' => $rowId]
+            );
 
             if (!$existing) {
+                $activeFlag = $isPriceAnomaly ? 0 : 1;
+                $syncDisFlag = $isPriceAnomaly ? 1 : 0;
+                $disReason = $isPriceAnomaly ? 'price_anomaly' : null;
+                if ($isPriceAnomaly) {
+                    $anomaliesDisabled++;
+                }
                 $this->db->execute(
                     'INSERT INTO telecom_plans
-                     (id, provider_plan_id, network, network_id, name, size, plan_type, validity, wholesale_cost, price, pricing_mode, admin_price_locked, is_active, provider_id, updated_at)
+                     (id, provider_plan_id, network, network_id, name, size, plan_type, validity, wholesale_cost, price, pricing_mode, admin_price_locked, is_active, sync_disabled, disabled_reason, provider_id, updated_at)
                      VALUES
-                     (:id, :ppid, :net, :nid, :name, :size, :ptype, :val, :wcost, :price, "default_markup", 0, 1, "ulamadata", NOW())',
+                     (:id, :ppid, :net, :nid, :name, :size, :ptype, :val, :wcost, :price, "default_markup", 0, :act, :sdis, :dres, "ulamadata", NOW())',
                     [
                         'id' => $rowId,
                         'ppid' => $planId,
@@ -1911,14 +2226,33 @@ class UlamaDataAdapter implements TelecomAdapterInterface
                         'val' => mb_substr($validity, 0, 48),
                         'wcost' => $wholesale,
                         'price' => $defaultSelling,
+                        'act' => $activeFlag,
+                        'sdis' => $syncDisFlag,
+                        'dres' => $disReason,
                     ]
                 );
                 $inserted++;
             } else {
                 $isLocked = (int)($existing['admin_price_locked'] ?? 0) === 1
                     || in_array((string)($existing['pricing_mode'] ?? ''), ['fixed', 'markup_percent', 'discount_percent'], true);
+                $prevReason = (string)($existing['disabled_reason'] ?? '');
+                $wasActive = (int)($existing['is_active'] ?? 1) === 1;
 
-                if ($isLocked || !$recalculateUnlocked) {
+                if ($isPriceAnomaly && $prevReason !== 'admin_override') {
+                    $anomaliesDisabled++;
+                    $nextActive = 0;
+                    $nextSyncDis = 1;
+                    $nextReason = 'price_anomaly';
+                } else {
+                    $nextActive = $wasActive ? 1 : ($prevReason === 'admin_disabled' ? 0 : 1);
+                    $nextSyncDis = 0;
+                    $nextReason = $prevReason === 'admin_disabled' ? 'admin_disabled' : ($isPriceAnomaly ? $prevReason : null);
+                    if (!$wasActive && $nextActive === 1) {
+                        $reactivated++;
+                    }
+                }
+
+                if ($isLocked || !$recalculateUnlocked || $isPriceAnomaly) {
                     // Preserve admin-configured selling price; only update wholesale_cost and provider metadata
                     $this->db->execute(
                         'UPDATE telecom_plans
@@ -1930,6 +2264,9 @@ class UlamaDataAdapter implements TelecomAdapterInterface
                              plan_type = :ptype,
                              validity = :val,
                              wholesale_cost = :wcost,
+                             is_active = :act,
+                             sync_disabled = :sdis,
+                             disabled_reason = :dres,
                              updated_at = NOW()
                          WHERE id = :id',
                         [
@@ -1942,6 +2279,9 @@ class UlamaDataAdapter implements TelecomAdapterInterface
                             'ptype' => mb_substr($ptype, 0, 95),
                             'val' => mb_substr($validity, 0, 48),
                             'wcost' => $wholesale,
+                            'act' => $nextActive,
+                            'sdis' => $nextSyncDis,
+                            'dres' => $nextReason,
                         ]
                     );
                     if ($isLocked) {
@@ -1959,6 +2299,9 @@ class UlamaDataAdapter implements TelecomAdapterInterface
                              validity = :val,
                              wholesale_cost = :wcost,
                              price = :price,
+                             is_active = :act,
+                             sync_disabled = :sdis,
+                             disabled_reason = :dres,
                              updated_at = NOW()
                          WHERE id = :id',
                         [
@@ -1972,6 +2315,9 @@ class UlamaDataAdapter implements TelecomAdapterInterface
                             'val' => mb_substr($validity, 0, 48),
                             'wcost' => $wholesale,
                             'price' => $defaultSelling,
+                            'act' => $nextActive,
+                            'sdis' => $nextSyncDis,
+                            'dres' => $nextReason,
                         ]
                     );
                 }
@@ -1982,22 +2328,50 @@ class UlamaDataAdapter implements TelecomAdapterInterface
             $synced++;
         }
 
-        // 4. Deactivate legacy/removed plans that no longer exist on Ulamadata (e.g. fake seeded 101..402)
+        // 4. Deactivate legacy/removed plans that no longer exist on Ulamadata (e.g. fake seeded 101..402 or removed IDs)
+        $missingUpstreamCount = 0;
         if (!empty($syncedIds)) {
             $placeholders = implode(',', array_fill(0, count($syncedIds), '?'));
             $this->db->execute(
-                "UPDATE telecom_plans SET is_active = 0, updated_at = NOW() WHERE provider_id = 'ulamadata' AND id NOT IN ({$placeholders})",
+                "UPDATE telecom_plans
+                 SET is_active = 0,
+                     sync_disabled = 1,
+                     disabled_reason = CASE WHEN id NOT LIKE 'plan_ud_%' THEN 'legacy_placeholder' ELSE 'missing_upstream' END,
+                     updated_at = NOW()
+                 WHERE provider_id = 'ulamadata'
+                   AND (disabled_reason IS NULL OR disabled_reason NOT IN ('admin_disabled', 'admin_override'))
+                   AND id NOT IN ({$placeholders})",
                 $syncedIds
             );
+            $cntRow = $this->db->fetchOne('SELECT COUNT(*) AS cnt FROM telecom_plans WHERE disabled_reason = "missing_upstream"');
+            $missingUpstreamCount = (int)($cntRow['cnt'] ?? 0);
         }
+
+        $nowIso = date('c');
+        $syncMeta = $this->recordSyncMetadata('data_plans', [
+            'last_synced_at' => $nowIso,
+            'last_attempt_at' => $nowIso,
+            'last_error' => null,
+            'synced_count' => $synced,
+            'inserted_count' => $inserted,
+            'updated_count' => $updated,
+            'reactivated_count' => $reactivated,
+            'anomalies_disabled' => $anomaliesDisabled,
+            'missing_upstream_count' => $missingUpstreamCount,
+            'total_fetched' => count($livePlans),
+        ]);
 
         return [
             'synced_count' => $synced,
             'inserted_count' => $inserted,
             'updated_count' => $updated,
+            'reactivated_count' => $reactivated,
+            'anomalies_disabled' => $anomaliesDisabled,
+            'missing_upstream_count' => $missingUpstreamCount,
             'preserved_overrides' => $preservedOverrides,
             'networks_cached' => count($networkMap),
-            'timestamp' => date('c'),
+            'sync_meta' => $syncMeta,
+            'timestamp' => $nowIso,
         ];
     }
 

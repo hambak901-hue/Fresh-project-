@@ -107,6 +107,11 @@ class Request
             ?? '127.0.0.1';
     }
 
+    public function getUserAgent(): string
+    {
+        return (string)($this->getHeader('user-agent') ?? $_SERVER['HTTP_USER_AGENT'] ?? '');
+    }
+
     private function parseBody(): array
     {
         $contentType = strtolower((string)$this->getHeader('content-type', ''));

@@ -608,6 +608,23 @@ export interface TelecomOrder {
   updated_at?: string;
 }
 
+export interface TelecomSyncMeta {
+  last_synced_at?: string | null;
+  last_attempt_at?: string | null;
+  last_error?: string | null;
+  synced_count?: number;
+  inserted_count?: number;
+  updated_count?: number;
+  reactivated_count?: number;
+  in_stock_count?: number;
+  anomalies_disabled?: number;
+  missing_upstream_count?: number;
+  confirmed_count?: number;
+  total_fetched?: number;
+  catalogue_supported?: boolean;
+  matched_endpoint?: string | null;
+}
+
 export interface TelecomPlanItem {
   id: string;
   network: 'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE' | string;
@@ -632,6 +649,9 @@ export interface TelecomPlanItem {
   provider?: string;
   is_active?: boolean;
   enabled: boolean;
+  sync_disabled?: boolean;
+  disabled_reason?: string | null;
+  price_anomaly?: boolean;
   updated_at?: string;
 }
 
@@ -649,6 +669,8 @@ export interface AirtimePinDenomination {
   max_quantity: number;
   enabled: boolean;
   is_active?: boolean;
+  sync_disabled?: boolean;
+  disabled_reason?: string | null;
   // Admin-only fields
   provider_plan_id?: number;
   wholesale_cost?: number;
@@ -678,6 +700,8 @@ export interface DataPinDenomination {
   max_quantity: number;
   enabled: boolean;
   is_active?: boolean;
+  sync_disabled?: boolean;
+  disabled_reason?: string | null;
   // Admin-only fields
   provider_plan_id?: number;
   wholesale_cost?: number;
@@ -717,9 +741,11 @@ export interface ElectricityDiscoItem {
 export interface ExamPackageItem {
   id: string;
   name: string;
+  exam_name?: string;
   code: string;
   price: number;
   cost_price: number;
+  max_quantity?: number;
   description: string;
   enabled: boolean;
 }
@@ -727,6 +753,7 @@ export interface ExamPackageItem {
 export interface AirtimeSwapConfigItem {
   network: string;
   conversion_rate: number;
+  conversion_rate_percent?: number;
   merchant_phone: string;
   ussd_template: string;
   min_amount: number;

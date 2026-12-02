@@ -1138,6 +1138,22 @@ export const api = {
     });
   },
 
+  async getTelecomConfig(): Promise<{
+    success: boolean;
+    airtime_discount_percent: number;
+    airtime_swap_enabled: boolean;
+    bulksms: {
+      enabled: boolean;
+      unit_price: number;
+      max_recipients: number;
+      default_sender: string;
+    };
+    bulksms_unit_price: number;
+    bulksms_sender_id: string;
+  }> {
+    return request('/api/telecom/config');
+  },
+
   async getTelecomPlans(network?: string): Promise<{
     activeProvider: string;
     plans: import('../types').TelecomPlanItem[];
@@ -1203,6 +1219,7 @@ export const api = {
     data_default_markup_percent: number;
     airtime_discount_percent: number;
     active_provider: string;
+    sync_meta?: import('../types').TelecomSyncMeta;
   }> {
     const qs = new URLSearchParams();
     if (params?.network && params.network !== 'ALL') qs.set('network', params.network);
@@ -1216,8 +1233,12 @@ export const api = {
     message: string;
     synced_count: number;
     preserved_overrides: number;
-    total_fetched: number;
+    reactivated_count?: number;
+    anomalies_disabled?: number;
+    missing_upstream_count?: number;
+    total_fetched?: number;
     categories_by_network?: Record<string, string[]>;
+    sync_meta?: import('../types').TelecomSyncMeta;
   }> {
     return request('/api/admin/telecom/plans/sync', {
       method: 'POST',
@@ -1333,12 +1354,14 @@ export const api = {
     });
   },
 
-  async getAirtimePinDenominations(): Promise<{
+  async getAirtimePinDenominations(refresh = false): Promise<{
     denominations: import('../types').AirtimePinDenomination[];
     has_in_stock?: boolean;
+    in_stock_count?: number;
+    last_synced_at?: string | null;
     catalogue_status?: string;
   }> {
-    return request('/api/telecom/airtime-pins/denominations');
+    return request(`/api/telecom/airtime-pins/denominations${refresh ? '?refresh=1' : ''}`);
   },
 
   async purchaseAirtimePin(
@@ -1645,14 +1668,19 @@ export const api = {
     return request(`/api/telecom/vouchers/${encodeURIComponent(orderId)}`);
   },
 
-  async getAdminAirtimePins(network?: string): Promise<{
+  async getAdminAirtimePins(network?: string, refresh = false): Promise<{
     success: boolean;
     denominations: import('../types').AirtimePinDenomination[];
+    in_stock_count?: number;
     pin_default_markup_percent: number;
     active_provider: string;
+    sync_meta?: import('../types').TelecomSyncMeta;
   }> {
-    const qs = network && network !== 'ALL' ? `?network=${encodeURIComponent(network)}` : '';
-    return request(`/api/admin/telecom/airtime-pins${qs}`);
+    const qs = new URLSearchParams();
+    if (network && network !== 'ALL') qs.set('network', network);
+    if (refresh) qs.set('refresh', '1');
+    const query = qs.toString();
+    return request(`/api/admin/telecom/airtime-pins${query ? `?${query}` : ''}`);
   },
 
   async syncAdminAirtimePins(recalculateUnlocked = false): Promise<{
@@ -1661,7 +1689,11 @@ export const api = {
     synced_count: number;
     inserted_count: number;
     updated_count: number;
+    reactivated_count?: number;
+    anomalies_disabled?: number;
+    in_stock_count?: number;
     preserved_overrides: number;
+    sync_meta?: import('../types').TelecomSyncMeta;
   }> {
     return request('/api/admin/telecom/airtime-pins/sync', {
       method: 'POST',
@@ -1715,15 +1747,61 @@ export const api = {
     success: boolean;
     denominations: import('../types').DataPinDenomination[];
     pin_default_markup_percent: number;
+    active_provider?: string;
+    sync_meta?: import('../types').TelecomSyncMeta;
     catalogue_status?: string;
   }> {
     const qs = network && network !== 'ALL' ? `?network=${encodeURIComponent(network)}` : '';
     return request(`/api/admin/telecom/data-pins${qs}`);
   },
 
+  async syncAdminDataPins(recalculateUnlocked = false): Promise<{
+    success: boolean;
+    message: string;
+    catalogue_supported: boolean;
+    synced_count: number;
+    confirmed_count: number;
+    error_detail?: string;
+    sync_meta?: import('../types').TelecomSyncMeta;
+  }> {
+    return request('/api/admin/telecom/data-pins/sync', {
+      method: 'POST',
+      timeoutMs: 45000,
+      body: JSON.stringify({ recalculate_unlocked: recalculateUnlocked }),
+    });
+  },
+
+  async createAdminDataPin(data: {
+    network: string;
+    provider_plan_id: number;
+    name: string;
+    size: string;
+    validity?: string;
+    wholesale_cost: number;
+    price: number;
+    available_stock?: number;
+    max_quantity?: number;
+    is_active?: boolean;
+  }): Promise<{
+    success: boolean;
+    message: string;
+    id: string;
+    denomination?: import('../types').DataPinDenomination;
+  }> {
+    return request('/api/admin/telecom/data-pins', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
   async updateAdminDataPin(
     id: string,
     data: {
+      name?: string;
+      size?: string;
+      validity?: string;
+      wholesale_cost?: number;
+      available_stock?: number;
       pricing_mode?: string;
       fixed_price?: number | null;
       price?: number;
