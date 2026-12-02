@@ -483,7 +483,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         if (is_array($rawPins) && isset($rawPins[0]) && is_array($rawPins[0])) {
             foreach ($rawPins as $row) {
                 $p = trim((string)($row['pin'] ?? ($row['code'] ?? '')));
-                $s = trim((string)($row['serial'] ?? ($row['serial_number'] ?? '')));
+                $s = trim((string)($row['serial'] ?? ($row['serial_number'] ?? ($row['serial_no'] ?? ''))));
                 if ($p !== '') $pins[] = $p;
                 if ($s !== '') $serials[] = $s;
             }
@@ -492,9 +492,9 @@ class UlamaDataAdapter implements TelecomAdapterInterface
             $serials = $splitField($rawSerials);
         }
 
-        $loadPin = trim((string)($data['load_pin'] ?? ($data['load_code'] ?? '')));
-        $checkBal = trim((string)($data['check_balance'] ?? ''));
-        $cardName = trim((string)($data['card_name'] ?? ''));
+        $loadPin = trim((string)($data['load_pin'] ?? ($data['load_code'] ?? ($data['ussd'] ?? ''))));
+        $checkBal = trim((string)($data['check_balance'] ?? ($data['balance_code'] ?? '')));
+        $cardName = trim((string)($data['card_name'] ?? ($data['business_name'] ?? '')));
 
         $vouchers = [];
         $pairCount = min(count($pins), count($serials));
@@ -1058,6 +1058,8 @@ class UlamaDataAdapter implements TelecomAdapterInterface
     {
         $candidateEndpoints = [
             '/api/get-pin-networks?service=Datapin',
+            '/api/get-data-card-plans',
+            '/api/get-datapin-plans',
             '/api/get-data-pins',
             '/api/get-data-card',
         ];
@@ -1101,7 +1103,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         $confirmedCount = (int)($confirmedRow['cnt'] ?? 0);
 
         if (empty($discoveredItems)) {
-            $errMsg = 'Ulamadata API does not currently expose a public GET Data PIN catalogue endpoint (' . implode(' | ', $probeErrors) . '). POST /api/data_card is active once confirmed data_plan IDs are added below.';
+            $errMsg = 'Ulamadata GET Data PIN catalogue endpoints returned HTTP 401 Unauthenticated for reseller Token auth (' . implode(' | ', $probeErrors) . '). Authorization: Token is verified active on /api/user and POST /api/data_card (requires data_plan, quantity, card_name), but Ulamadata has not exposed a public GET Data PIN plan-list endpoint yet.';
             $syncMeta = $this->recordSyncMetadata('data_pins', [
                 'last_attempt_at' => date('c'),
                 'last_error' => $errMsg,

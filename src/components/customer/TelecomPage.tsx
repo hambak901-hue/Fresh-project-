@@ -327,11 +327,16 @@ export const TelecomPage: React.FC = () => {
       const list = res.denominations || [];
       setAirtimePinDenoms(list);
       setAirtimePinCatalogueStatus(res.catalogue_status || '');
-      const mtnList = list.filter(d => d.network === pinNetwork);
-      const firstMatch = mtnList.find(d => d.in_stock) || mtnList[0] || list[0];
-      if (firstMatch && !list.some(d => d.id === selectedAirtimePinId && d.network === pinNetwork)) {
-        setSelectedAirtimePinId(firstMatch.id);
-        setPinDenom(firstMatch.denomination);
+      const netList = list.filter(d => d.network === pinNetwork);
+      const inStockMatch = netList.find(d => d.in_stock && d.available_stock > 0);
+      const currentValid = netList.some(d => d.id === selectedAirtimePinId && d.in_stock && d.available_stock > 0);
+      if (!currentValid) {
+        if (inStockMatch) {
+          setSelectedAirtimePinId(inStockMatch.id);
+          setPinDenom(inStockMatch.denomination);
+        } else {
+          setSelectedAirtimePinId('');
+        }
       }
     } catch {}
   };
@@ -343,11 +348,13 @@ export const TelecomPage: React.FC = () => {
       setDataPinDenoms(list);
       setDataPinAvailable(Boolean(res.available_for_purchase));
       setDataPinCatalogueStatus(res.catalogue_status || '');
-      if (list.length) {
-        setSelectedDataPinId(prev => (list.some(d => d.id === prev) ? prev : list[0].id));
-      } else {
-        setSelectedDataPinId('');
-      }
+      const netList = list.filter(d => d.network === dataPinNetwork);
+      const firstInStock = netList.find(d => d.in_stock && d.available_stock > 0) || list.find(d => d.in_stock && d.available_stock > 0);
+      setSelectedDataPinId(prev =>
+        list.some(d => d.id === prev && d.in_stock && d.available_stock > 0)
+          ? prev
+          : firstInStock?.id || ''
+      );
     } catch {}
   };
 
@@ -669,13 +676,16 @@ export const TelecomPage: React.FC = () => {
 
     const netDenoms = airtimePinDenoms.filter(d => d.network === pinNetwork);
     const chosen =
-      netDenoms.find(d => d.id === selectedAirtimePinId) ||
-      netDenoms.find(d => d.denomination === pinDenom) ||
-      netDenoms[0] ||
+      netDenoms.find(d => d.id === selectedAirtimePinId && d.in_stock && d.available_stock > 0) ||
+      netDenoms.find(d => d.in_stock && d.available_stock > 0) ||
       null;
 
     if (!chosen) {
-      setError(`No active Airtime PIN denominations available for ${pinNetwork}.`);
+      setError(
+        netDenoms.length > 0
+          ? `${pinNetwork} Airtime PINs are currently out of stock (0 available from upstream provider).`
+          : `No active Airtime PIN denominations available for ${pinNetwork}.`
+      );
       return;
     }
     if (!chosen.in_stock || chosen.available_stock <= 0) {
@@ -1353,10 +1363,12 @@ export const TelecomPage: React.FC = () => {
 
   const networkAirtimePinDenoms = airtimePinDenoms.filter(d => d.network === pinNetwork);
   const selectedAirtimePinDenom =
-    networkAirtimePinDenoms.find(d => d.id === selectedAirtimePinId) ||
-    networkAirtimePinDenoms.find(d => d.denomination === pinDenom) ||
-    networkAirtimePinDenoms[0] ||
+    networkAirtimePinDenoms.find(d => d.id === selectedAirtimePinId && d.in_stock && d.available_stock > 0) ||
+    networkAirtimePinDenoms.find(d => d.in_stock && d.available_stock > 0) ||
     null;
+  const airtimePinHasStock = Boolean(
+    selectedAirtimePinDenom && selectedAirtimePinDenom.in_stock && selectedAirtimePinDenom.available_stock > 0
+  );
   const airtimePinMaxQty = selectedAirtimePinDenom
     ? Math.max(1, Math.min(selectedAirtimePinDenom.max_quantity || 50, selectedAirtimePinDenom.available_stock || 0))
     : 1;
@@ -1365,7 +1377,9 @@ export const TelecomPage: React.FC = () => {
 
   const networkDataPinDenoms = dataPinDenoms.filter(d => d.network === dataPinNetwork);
   const selectedDataPinPlan =
-    networkDataPinDenoms.find(d => d.id === selectedDataPinId) || networkDataPinDenoms[0] || null;
+    networkDataPinDenoms.find(d => d.id === selectedDataPinId && d.in_stock && d.available_stock > 0) ||
+    networkDataPinDenoms.find(d => d.in_stock && d.available_stock > 0) ||
+    null;
   const dataPinMaxQty = selectedDataPinPlan
     ? Math.max(1, Math.min(selectedDataPinPlan.max_quantity || 50, selectedDataPinPlan.available_stock || 0))
     : 1;
@@ -2082,10 +2096,12 @@ export const TelecomPage: React.FC = () => {
                         onClick={() => {
                           setPinNetwork(net);
                           const match = airtimePinDenoms.filter(d => d.network === net);
-                          const best = match.find(d => d.in_stock) || match[0];
+                          const best = match.find(d => d.in_stock && d.available_stock > 0) || null;
                           if (best) {
                             setSelectedAirtimePinId(best.id);
                             setPinDenom(best.denomination);
+                          } else {
+                            setSelectedAirtimePinId('');
                           }
                         }}
                         className={`py-3 text-center rounded-xl text-xs font-black transition-all border ${
@@ -2095,7 +2111,7 @@ export const TelecomPage: React.FC = () => {
                         }`}
                       >
                         <div>{net}</div>
-                        <div className={`text-[9px] font-semibold mt-0.5 ${netHasStock ? 'text-emerald-400' : 'text-slate-500'}`}>
+                        <div className={`text-[9px] font-semibold mt-0.5 ${netHasStock ? 'text-emerald-400' : 'text-rose-400/90'}`}>
                           {netHasStock ? 'In Stock' : 'Out of Stock'}
                         </div>
                       </button>
@@ -2115,41 +2131,53 @@ export const TelecomPage: React.FC = () => {
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     {networkAirtimePinDenoms.map(denom => {
-                      const isSelected = selectedAirtimePinDenom?.id === denom.id;
+                      const inStock = Boolean(denom.in_stock && denom.available_stock > 0);
+                      const isSelected = inStock && selectedAirtimePinDenom?.id === denom.id;
                       const unitPrice = denom.selling_price ?? denom.price;
                       return (
                         <button
                           key={denom.id}
                           type="button"
+                          disabled={!inStock}
+                          aria-disabled={!inStock}
                           onClick={() => {
+                            if (!inStock) return;
                             setSelectedAirtimePinId(denom.id);
                             setPinDenom(denom.denomination);
-                            if (denom.in_stock && denom.available_stock > 0) {
-                              setPinQuantity(q => Math.max(1, Math.min(q, Math.min(denom.max_quantity || 50, denom.available_stock))));
-                            }
+                            setPinQuantity(q => Math.max(1, Math.min(q, Math.min(denom.max_quantity || 50, denom.available_stock))));
                           }}
                           className={`p-3 text-left rounded-xl border transition-all ${
-                            isSelected
+                            !inStock
+                              ? 'opacity-50 cursor-not-allowed bg-slate-950/60 border-slate-800/70 text-slate-500'
+                              : isSelected
                               ? 'bg-slate-800 border-emerald-500 text-white'
-                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                          } ${!denom.in_stock ? 'opacity-70' : ''}`}
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+                          }`}
                         >
-                          <div className="flex items-center justify-between">
-                            <span className="font-black text-sm text-white">₦{denom.denomination.toLocaleString()}</span>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className={`font-black text-sm ${inStock ? 'text-white' : 'text-slate-400'}`}>
+                              ₦{denom.denomination.toLocaleString()}
+                            </span>
                             <span
                               className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                                denom.in_stock
+                                inStock
                                   ? 'bg-emerald-500/15 text-emerald-400'
                                   : 'bg-rose-500/15 text-rose-400'
                               }`}
                             >
-                              {denom.in_stock ? `${denom.available_stock} left` : 'Out'}
+                              {inStock ? `${denom.available_stock} left` : 'Out of Stock'}
                             </span>
                           </div>
-                          <div className="text-emerald-400 font-mono font-bold text-xs mt-1">
-                            Pay ₦{unitPrice.toLocaleString()}
-                          </div>
-                          {denom.discount_percent > 0 && (
+                          {inStock ? (
+                            <div className="text-emerald-400 font-mono font-bold text-xs mt-1">
+                              Pay ₦{unitPrice.toLocaleString()}
+                            </div>
+                          ) : (
+                            <div className="text-slate-500 text-[11px] font-medium mt-1">
+                              Unavailable upstream
+                            </div>
+                          )}
+                          {inStock && denom.discount_percent > 0 && (
                             <div className="text-[9px] text-amber-400 font-semibold mt-0.5">
                               Save {denom.discount_percent}%
                             </div>
@@ -2164,18 +2192,18 @@ export const TelecomPage: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Quantity (Max {selectedAirtimePinDenom ? `${airtimePinMaxQty} available` : '0'})
+                    Quantity (Max {airtimePinHasStock ? `${airtimePinMaxQty} available` : '0'})
                   </label>
                   <input
                     type="number"
                     min={1}
                     max={Math.max(1, airtimePinMaxQty)}
-                    disabled={!selectedAirtimePinDenom || !selectedAirtimePinDenom.in_stock}
+                    disabled={!airtimePinHasStock}
                     value={pinQuantity}
                     onChange={e =>
                       setPinQuantity(Math.max(1, Math.min(Math.max(1, airtimePinMaxQty), Number(e.target.value) || 1)))
                     }
-                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono disabled:opacity-50"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono disabled:opacity-50 disabled:cursor-not-allowed"
                     required
                   />
                 </div>
@@ -2184,37 +2212,41 @@ export const TelecomPage: React.FC = () => {
                   <input
                     type="text"
                     maxLength={50}
+                    disabled={!airtimePinHasStock}
                     value={pinBusinessName}
                     onChange={e => setPinBusinessName(e.target.value)}
                     placeholder="e.g. HambakTech Enterprise"
-                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white disabled:opacity-50 disabled:cursor-not-allowed"
                     required
                   />
                 </div>
               </div>
 
               <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5 text-xs">
-                <div className="flex justify-between text-slate-400">
-                  <span>Unit Price ({pinNetwork} ₦{(selectedAirtimePinDenom?.denomination ?? pinDenom).toLocaleString()}):</span>
-                  <span className="font-mono text-white">₦{airtimePinUnitPrice.toLocaleString()}</span>
-                </div>
-                <div className="flex justify-between items-center pt-1.5 border-t border-slate-800/80">
-                  <span className="text-slate-300 font-semibold">Total Wallet Charge:</span>
-                  <span className="font-mono text-emerald-400 font-black text-base">
-                    ₦{airtimePinTotalCost.toLocaleString()}
-                  </span>
-                </div>
+                {airtimePinHasStock && selectedAirtimePinDenom ? (
+                  <>
+                    <div className="flex justify-between text-slate-400">
+                      <span>Unit Price ({pinNetwork} ₦{selectedAirtimePinDenom.denomination.toLocaleString()}):</span>
+                      <span className="font-mono text-white">₦{airtimePinUnitPrice.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between items-center pt-1.5 border-t border-slate-800/80">
+                      <span className="text-slate-300 font-semibold">Total Wallet Charge:</span>
+                      <span className="font-mono text-emerald-400 font-black text-base">
+                        ₦{airtimePinTotalCost.toLocaleString()}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-between items-center text-slate-400">
+                    <span>Availability ({pinNetwork}):</span>
+                    <span className="font-semibold text-amber-300">Unavailable — 0 Upstream Stock</span>
+                  </div>
+                )}
               </div>
 
               <button
                 type="submit"
-                disabled={
-                  loading ||
-                  !selectedAirtimePinDenom ||
-                  !selectedAirtimePinDenom.in_stock ||
-                  selectedAirtimePinDenom.available_stock <= 0 ||
-                  airtimePinUnitPrice <= 0
-                }
+                disabled={loading || !airtimePinHasStock || airtimePinUnitPrice <= 0}
                 className="w-full py-3.5 rounded-xl font-black text-xs uppercase tracking-wider bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2"
               >
                 {loading ? (
@@ -2222,7 +2254,7 @@ export const TelecomPage: React.FC = () => {
                     <RefreshCw className="w-4 h-4 animate-spin" />
                     <span>Generating Airtime PINs...</span>
                   </>
-                ) : !selectedAirtimePinDenom || !selectedAirtimePinDenom.in_stock ? (
+                ) : !airtimePinHasStock || !selectedAirtimePinDenom ? (
                   <span>Currently Out of Stock — Purchase Disabled</span>
                 ) : (
                   <>
@@ -2359,7 +2391,7 @@ export const TelecomPage: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setDataPinNetwork(net);
-                        const match = dataPinDenoms.find(d => d.network === net);
+                        const match = dataPinDenoms.find(d => d.network === net && d.in_stock && d.available_stock > 0);
                         setSelectedDataPinId(match ? match.id : '');
                       }}
                       className={`py-3 text-center rounded-xl text-xs font-black transition-all border ${
@@ -2382,33 +2414,48 @@ export const TelecomPage: React.FC = () => {
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    {networkDataPinDenoms.map(denom => (
-                      <button
-                        key={denom.id}
-                        type="button"
-                        onClick={() => setSelectedDataPinId(denom.id)}
-                        className={`p-3 text-left rounded-xl border transition-all ${
-                          selectedDataPinPlan?.id === denom.id
-                            ? 'bg-slate-800 border-emerald-500 text-white'
-                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-black text-white text-sm">{denom.size}</span>
-                          <span
-                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                              denom.in_stock ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'
-                            }`}
-                          >
-                            {denom.in_stock ? `${denom.available_stock} left` : 'Out'}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-slate-400 mt-0.5">{denom.validity || '30 Days'}</div>
-                        <div className="text-emerald-400 font-mono font-bold text-xs mt-1">
-                          ₦{(denom.selling_price ?? denom.price).toLocaleString()}
-                        </div>
-                      </button>
-                    ))}
+                    {networkDataPinDenoms.map(denom => {
+                      const inStock = Boolean(denom.in_stock && denom.available_stock > 0);
+                      const isSelected = inStock && selectedDataPinPlan?.id === denom.id;
+                      return (
+                        <button
+                          key={denom.id}
+                          type="button"
+                          disabled={!inStock}
+                          aria-disabled={!inStock}
+                          onClick={() => {
+                            if (!inStock) return;
+                            setSelectedDataPinId(denom.id);
+                          }}
+                          className={`p-3 text-left rounded-xl border transition-all ${
+                            !inStock
+                              ? 'opacity-50 cursor-not-allowed bg-slate-950/60 border-slate-800/70 text-slate-500'
+                              : isSelected
+                              ? 'bg-slate-800 border-emerald-500 text-white'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className={`font-black text-sm ${inStock ? 'text-white' : 'text-slate-400'}`}>{denom.size}</span>
+                            <span
+                              className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                                inStock ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'
+                              }`}
+                            >
+                              {inStock ? `${denom.available_stock} left` : 'Out of Stock'}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-0.5">{denom.validity || '30 Days'}</div>
+                          {inStock ? (
+                            <div className="text-emerald-400 font-mono font-bold text-xs mt-1">
+                              ₦{(denom.selling_price ?? denom.price).toLocaleString()}
+                            </div>
+                          ) : (
+                            <div className="text-slate-500 text-[11px] font-medium mt-1">Unavailable upstream</div>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -2416,18 +2463,18 @@ export const TelecomPage: React.FC = () => {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Quantity (Max {selectedDataPinPlan ? dataPinMaxQty : 0})
+                    Quantity (Max {selectedDataPinPlan && selectedDataPinPlan.in_stock ? dataPinMaxQty : 0})
                   </label>
                   <input
                     type="number"
                     min={1}
                     max={Math.max(1, dataPinMaxQty)}
-                    disabled={!selectedDataPinPlan || !selectedDataPinPlan.in_stock}
+                    disabled={!selectedDataPinPlan || !selectedDataPinPlan.in_stock || selectedDataPinPlan.available_stock <= 0}
                     value={dataPinQuantity}
                     onChange={e =>
                       setDataPinQuantity(Math.max(1, Math.min(Math.max(1, dataPinMaxQty), Number(e.target.value) || 1)))
                     }
-                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono disabled:opacity-50"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono disabled:opacity-50 disabled:cursor-not-allowed"
                     required
                   />
                 </div>
@@ -2436,9 +2483,10 @@ export const TelecomPage: React.FC = () => {
                   <input
                     type="text"
                     maxLength={50}
+                    disabled={!selectedDataPinPlan || !selectedDataPinPlan.in_stock || selectedDataPinPlan.available_stock <= 0}
                     value={dataPinBusinessName}
                     onChange={e => setDataPinBusinessName(e.target.value)}
-                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white disabled:opacity-50 disabled:cursor-not-allowed"
                     required
                   />
                 </div>

@@ -72,9 +72,8 @@ export const AirtimePinServiceView: React.FC<AirtimePinServiceViewProps> = ({
 
   const chosen = useMemo(() => {
     return (
-      networkDenoms.find((d) => d.id === selectedId) ||
-      networkDenoms.find((d) => d.in_stock) ||
-      networkDenoms[0] ||
+      networkDenoms.find((d) => d.id === selectedId && d.in_stock && d.available_stock > 0) ||
+      networkDenoms.find((d) => d.in_stock && d.available_stock > 0) ||
       null
     );
   }, [networkDenoms, selectedId]);
@@ -377,9 +376,10 @@ export const AirtimePinServiceView: React.FC<AirtimePinServiceViewProps> = ({
                 type="number"
                 min={1}
                 max={maxAllowed}
+                disabled={!chosen || !chosen.in_stock || chosen.available_stock <= 0}
                 value={quantity}
                 onChange={(e) => setQuantity(Math.max(1, Math.min(maxAllowed, Number(e.target.value) || 1)))}
-                className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-mono font-bold text-slate-900 dark:text-white outline-none tabular-nums"
+                className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-mono font-bold text-slate-900 dark:text-white outline-none tabular-nums disabled:opacity-50"
                 required
               />
             </div>
@@ -391,10 +391,11 @@ export const AirtimePinServiceView: React.FC<AirtimePinServiceViewProps> = ({
               <input
                 type="text"
                 maxLength={40}
+                disabled={!chosen || !chosen.in_stock || chosen.available_stock <= 0}
                 value={businessName}
                 onChange={(e) => setBusinessName(e.target.value)}
                 placeholder="e.g. HAMBAKTECH"
-                className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white outline-none"
+                className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white outline-none disabled:opacity-50"
                 required
               />
             </div>
