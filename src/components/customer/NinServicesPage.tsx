@@ -240,7 +240,10 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       if (mode === 'download') {
         await api.downloadProtectedFile(fileUrl, filename);
       } else {
-        const blobUrl = await api.fetchProtectedDocumentBlob(fileUrl);
+        const previewTargetUrl = fileUrl.startsWith('/api/')
+          ? fileUrl.replace(/([?&])download=1(&|$)/, '$1').replace(/[?&]$/, '')
+          : fileUrl;
+        const blobUrl = await api.fetchProtectedDocumentBlob(previewTargetUrl);
         setOfficialDocPreview({ name: filename, mimeType, blobUrl });
       }
     } catch (err: any) {
@@ -758,7 +761,25 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       reference: rec.reference || recordObj.reference,
       slip_type: rec.slip_type || recordObj.slip_type || fallbackMeta?.slipType,
       slip_name: rec.slip_name || fallbackMeta?.slipName,
-      has_original_pdf: Boolean(rec.has_original_pdf || resultData?.pdf_base64 || resultData?.pdf_url),
+      has_original_pdf: Boolean(
+        rec.has_original_pdf ||
+          recordObj.has_original_pdf ||
+          rec.has_result_document ||
+          recordObj.has_result_document ||
+          rec.result_document?.file_url ||
+          recordObj.result_document?.file_url ||
+          resultData?.pdf_base64 ||
+          resultData?.pdf_url
+      ),
+      has_result_document: Boolean(
+        rec.has_result_document ||
+          recordObj.has_result_document ||
+          rec.result_document?.file_url ||
+          recordObj.result_document?.file_url
+      ),
+      result_document: rec.result_document ?? recordObj.result_document ?? null,
+      fulfilment_mode: rec.fulfilment_mode || recordObj.fulfilment_mode || 'provider_instant',
+      result_availability_state: rec.result_availability_state ?? recordObj.result_availability_state ?? null,
       status: 'completed',
       verified_at: recordObj.created_at || new Date().toISOString(),
       created_at: recordObj.created_at || new Date().toISOString(),
@@ -980,9 +1001,17 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
           slip_name: res.slip_name || resolvedFallbackSlip?.name,
           has_original_pdf: Boolean(
             (res as any).has_original_pdf ||
+              (res as any).has_result_document ||
+              (res as any).result_document?.file_url ||
               normalizedResult?.pdf_base64 ||
               normalizedResult?.pdf_url
           ),
+          has_result_document: Boolean(
+            (res as any).has_result_document || (res as any).result_document?.file_url
+          ),
+          result_document: (res as any).result_document ?? null,
+          fulfilment_mode: (res as any).fulfilment_mode || 'provider_instant',
+          result_availability_state: (res as any).result_availability_state ?? null,
           status: 'completed',
           verified_at: res.verified_at || new Date().toISOString(),
           created_at: res.verified_at || new Date().toISOString(),
@@ -1081,14 +1110,54 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       setError(null);
       const res = await api.pollVerificationRecord(idOrRef);
       if (res.status === 'completed' && (res.result || res.record)) {
-        const recObj: any = res.record || {
-          id: res.record_id || idOrRef,
-          reference: res.reference || idOrRef,
-          result: res.result,
-          data: res.result,
-          status: 'completed',
-          created_at: new Date().toISOString(),
-        };
+        const recObj: any = res.record
+          ? {
+              ...res.record,
+              has_original_pdf: Boolean(
+                (res.record as any).has_original_pdf ||
+                  (res as any).has_original_pdf ||
+                  res.record.has_result_document ||
+                  (res as any).has_result_document ||
+                  res.record.result_document?.file_url ||
+                  (res as any).result_document?.file_url ||
+                  res.result?.pdf_base64 ||
+                  res.result?.pdf_url
+              ),
+              has_result_document: Boolean(
+                res.record.has_result_document ||
+                  (res as any).has_result_document ||
+                  res.record.result_document?.file_url ||
+                  (res as any).result_document?.file_url
+              ),
+              result_document: res.record.result_document ?? (res as any).result_document ?? null,
+              result_availability_state:
+                res.record.result_availability_state ?? (res as any).result_availability_state ?? null,
+              fulfilment_mode: res.record.fulfilment_mode || (res as any).fulfilment_mode || 'provider_async',
+            }
+          : {
+              id: res.record_id || idOrRef,
+              reference: res.reference || idOrRef,
+              service_key: (res as any).service_key,
+              type: res.result?.type,
+              slip_type: (res as any).slip_type,
+              result: res.result,
+              data: res.result,
+              has_original_pdf: Boolean(
+                (res as any).has_original_pdf ||
+                  (res as any).has_result_document ||
+                  (res as any).result_document?.file_url ||
+                  res.result?.pdf_base64 ||
+                  res.result?.pdf_url
+              ),
+              has_result_document: Boolean(
+                (res as any).has_result_document || (res as any).result_document?.file_url
+              ),
+              result_document: (res as any).result_document ?? null,
+              result_availability_state: (res as any).result_availability_state ?? null,
+              fulfilment_mode: (res as any).fulfilment_mode || 'provider_async',
+              status: 'completed',
+              created_at: new Date().toISOString(),
+            };
         setPendingVerification(null);
         setVerifiedRecord(recObj);
         setActiveSlipRecord(recObj);
@@ -1116,8 +1185,12 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   const handleDirectDownloadPdf = async (recordObj: any) => {
     if (!recordObj) return;
     setDownloadingPdf(true);
+    setError(null);
     try {
-      await downloadVerificationReportPdf(recordObj, companyName);
+      const normalized = extractVerificationReport(recordObj);
+      await downloadVerificationReportPdf(recordObj, companyName, {
+        allowGeneratedSummaryFallback: normalized.isBvnReport && !normalized.hasOriginalPdf,
+      });
     } catch (err: any) {
       setError(err?.message || 'Failed to prepare verification PDF download.');
     } finally {
@@ -2558,31 +2631,52 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                           className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
                             report.hasOriginalPdf
                               ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                              : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20'
                           }`}
                         >
-                          {report.hasOriginalPdf ? 'Original Provider PDF' : 'Generated Report'}
+                          {report.hasOriginalPdf
+                            ? report.isProviderIssued
+                              ? 'Original Provider PDF'
+                              : 'Verified Official PDF'
+                            : report.isBvnReport
+                            ? 'Biodata Summary'
+                            : 'Biodata Only (No PDF)'}
                         </span>
                       </div>
                     </div>
                   </div>
 
                   <div className="no-print flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => handleDirectDownloadPdf(verifiedRecord)}
-                      disabled={downloadingPdf}
-                      className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-sm"
-                    >
-                      {downloadingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                      <span>
-                        {downloadingPdf
-                          ? 'Preparing PDF...'
-                          : report.hasOriginalPdf
-                          ? 'Download Original PDF'
-                          : 'Download Report PDF'}
-                      </span>
-                    </button>
+                    {report.hasOriginalPdf && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSlipRecord(verifiedRecord);
+                          setSlipModalOpen(true);
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-sm"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Preview Official PDF</span>
+                      </button>
+                    )}
+                    {(report.hasOriginalPdf || report.isBvnReport) && (
+                      <button
+                        type="button"
+                        onClick={() => handleDirectDownloadPdf(verifiedRecord)}
+                        disabled={downloadingPdf}
+                        className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-sm"
+                      >
+                        {downloadingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                        <span>
+                          {downloadingPdf
+                            ? 'Preparing PDF...'
+                            : report.hasOriginalPdf
+                            ? 'Download Original PDF'
+                            : 'Download Summary PDF'}
+                        </span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => window.print()}
@@ -2604,6 +2698,12 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {!report.hasOriginalPdf && !report.isBvnReport && (
+                  <div className="no-print rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
+                    The official provider PDF slip was not returned for this query. Verified identity fields remain visible below; no manual substitute slip will be generated.
+                  </div>
+                )}
 
                 {/* Readable Identity Report Card */}
                 <div className="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5">
@@ -2832,38 +2932,83 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                                 {pollingRef === (item.id || item.reference) ? 'Checking...' : 'Check Status'}
                               </button>
                             ))}
-                          {item.status === 'completed' && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => handleOpenHistoryRecord(item)}
-                                disabled={loadingRecordId === item.id}
-                                className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-800 dark:text-slate-200 text-[11px] font-sans font-semibold inline-flex items-center gap-1 transition"
-                              >
-                                {loadingRecordId === item.id && <Loader2 className="w-3 h-3 animate-spin" />}
-                                <span>{loadingRecordId === item.id ? 'Loading...' : 'View Report'}</span>
-                              </button>
-                              {item.has_result_document && item.result_document?.file_url && (
+                          {item.status === 'completed' && (() => {
+                            const hasStoredOrOriginalPdf = Boolean(
+                              (item as any).has_original_pdf ||
+                                item.has_result_document ||
+                                item.result_document?.file_url ||
+                                item.result?.pdf_url
+                            );
+                            const officialPdfUrl =
+                              item.result_document?.download_url ||
+                              item.result_document?.file_url ||
+                              (hasStoredOrOriginalPdf
+                                ? item.result?.pdf_url || `/api/verification/record/${encodeURIComponent(item.id)}/pdf?download=1`
+                                : null);
+                            const officialPdfName =
+                              item.result_document?.original_name ||
+                              `HAMBAK_VERIFY_${item.reference || item.id}.pdf`;
+                            const officialPdfMime = item.result_document?.mime_type || 'application/pdf';
+                            return (
+                              <>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    void handleOfficialResultFile(
-                                      `ver_res_${item.id}`,
-                                      item.result_document!.file_url,
-                                      item.result_document!.original_name || `HAMBAK_VERIFY_${item.reference || item.id}.pdf`,
-                                      item.result_document!.mime_type,
-                                      'download'
-                                    )
-                                  }
-                                  disabled={loadingOfficialDocId === `ver_res_${item.id}`}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-sans font-semibold inline-flex items-center gap-1 transition"
+                                  onClick={() => handleOpenHistoryRecord(item)}
+                                  disabled={loadingRecordId === item.id}
+                                  className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-800 dark:text-slate-200 text-[11px] font-sans font-semibold inline-flex items-center gap-1 transition"
                                 >
-                                  <Download className="w-3 h-3" />
-                                  <span>Official PDF</span>
+                                  {loadingRecordId === item.id && <Loader2 className="w-3 h-3 animate-spin" />}
+                                  <span>{loadingRecordId === item.id ? 'Loading...' : 'View Report'}</span>
                                 </button>
-                              )}
-                            </>
-                          )}
+                                {officialPdfUrl && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleOfficialResultFile(
+                                          `ver_preview_${item.id}`,
+                                          officialPdfUrl,
+                                          officialPdfName,
+                                          officialPdfMime,
+                                          'preview'
+                                        )
+                                      }
+                                      disabled={loadingOfficialDocId === `ver_preview_${item.id}`}
+                                      className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-[11px] font-sans font-semibold inline-flex items-center gap-1 transition"
+                                    >
+                                      {loadingOfficialDocId === `ver_preview_${item.id}` ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <Eye className="w-3 h-3" />
+                                      )}
+                                      <span>Preview PDF</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleOfficialResultFile(
+                                          `ver_res_${item.id}`,
+                                          officialPdfUrl,
+                                          officialPdfName,
+                                          officialPdfMime,
+                                          'download'
+                                        )
+                                      }
+                                      disabled={loadingOfficialDocId === `ver_res_${item.id}`}
+                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-sans font-semibold inline-flex items-center gap-1 transition"
+                                    >
+                                      {loadingOfficialDocId === `ver_res_${item.id}` ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <Download className="w-3 h-3" />
+                                      )}
+                                      <span>Official PDF</span>
+                                    </button>
+                                  </>
+                                )}
+                              </>
+                            );
+                          })()}
                         </td>
                       </tr>
                     ))

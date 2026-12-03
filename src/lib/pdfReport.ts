@@ -34,7 +34,11 @@ export interface NormalizedIdentityReport {
   photo: string | null;
   pdfBase64: string | null;
   pdfUrl: string | null;
+  previewUrl: string | null;
   hasOriginalPdf: boolean;
+  hasResultDocument: boolean;
+  isProviderIssued: boolean;
+  fulfilmentMode: string;
   reference: string;
   verifiedAt: string;
   status: string;
@@ -159,10 +163,36 @@ export function extractVerificationReport(record: any): NormalizedIdentityReport
   const pdfBase64 = cleanField(
     nested.pdf_base64 ?? record?.pdf_base64 ?? record?.result?.pdf_base64 ?? record?.data?.pdf_base64
   );
-  const pdfUrl = cleanField(
-    nested.pdf_url ?? record?.pdf_url ?? record?.result?.pdf_url ?? record?.data?.pdf_url
+  let pdfUrl = cleanField(
+    record?.result_document?.download_url ??
+      record?.result_document?.file_url ??
+      nested.pdf_url ??
+      record?.pdf_url ??
+      record?.result?.pdf_url ??
+      record?.data?.pdf_url
   );
-  const hasOriginalPdf = Boolean(pdfBase64 || pdfUrl || record?.has_original_pdf);
+  const recordIdClean = cleanField(record?.id ?? record?.recordId ?? record?.verification_id);
+  const hasResultDocument = Boolean(
+    record?.has_result_document ||
+      record?.result_document?.file_url ||
+      record?.result_document?.download_url
+  );
+  const hasOriginalPdf = Boolean(pdfBase64 || pdfUrl || record?.has_original_pdf || hasResultDocument);
+  if (!pdfUrl && hasOriginalPdf && recordIdClean) {
+    pdfUrl = `/api/verification/record/${encodeURIComponent(recordIdClean)}/pdf?download=1`;
+  }
+  const previewUrl =
+    cleanField(record?.result_document?.preview_url) ||
+    (pdfUrl
+      ? pdfUrl.startsWith('/api/')
+        ? pdfUrl.replace(/([?&])download=1(&|$)/, '$1').replace(/[?&]$/, '')
+        : pdfUrl
+      : null);
+  const fulfilmentMode = cleanField(record?.fulfilment_mode) || 'provider_instant';
+  const isProviderIssued =
+    record?.result_document?.is_provider_issued !== undefined
+      ? Boolean(record.result_document.is_provider_issued)
+      : fulfilmentMode !== 'internal_manual';
 
   const reference = cleanField(record?.reference ?? nested.reference) || 'N/A';
   const rawDate = cleanField(record?.verified_at ?? record?.created_at ?? nested.verified_at);
@@ -228,7 +258,11 @@ export function extractVerificationReport(record: any): NormalizedIdentityReport
     photo,
     pdfBase64,
     pdfUrl,
+    previewUrl,
     hasOriginalPdf,
+    hasResultDocument,
+    isProviderIssued,
+    fulfilmentMode,
     reference,
     verifiedAt,
     status: status.toUpperCase(),
@@ -263,35 +297,93 @@ async function resolvePhotoForPdf(src: string | null): Promise<{ dataUrl: string
   }
 }
 
+function decodeBase64PdfToBlob(rawBase64: string): Blob {
+  const cleanBase64 = rawBase64.replace(/^data:application\/pdf;base64,/i, '').replace(/\s+/g, '');
+  const byteCharacters = atob(cleanBase64);
+  const byteArray = new Uint8Array(byteCharacters.length);
+  for (let i = 0; i < byteCharacters.length; i++) {
+    byteArray[i] = byteCharacters.charCodeAt(i);
+  }
+  const head = String.fromCharCode(...Array.from(byteArray.slice(0, 12)));
+  if (!head.includes('%PDF-')) {
+    throw new Error('Provider returned an invalid or corrupted PDF slip payload.');
+  }
+  return new Blob([byteArray], { type: 'application/pdf' });
+}
+
+async function fetchAuthenticatedOfficialPdfBlob(url: string): Promise<Blob> {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('hambaktech_auth_token') : null;
+  const resp = await fetch(url, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!resp.ok) {
+    let errMsg = `Failed to retrieve official PDF (${resp.status}).`;
+    try {
+      const errJson = await resp.json();
+      if (errJson?.message) errMsg = String(errJson.message);
+    } catch {
+      // keep status message
+    }
+    throw new Error(errMsg);
+  }
+  const contentType = (resp.headers.get('Content-Type') || '').toLowerCase();
+  const buf = await resp.arrayBuffer();
+  const head = new TextDecoder('latin1').decode(new Uint8Array(buf.slice(0, 16)));
+  if ((!contentType.includes('pdf') && !head.includes('%PDF-')) || buf.byteLength < 64) {
+    throw new Error('Server did not return a valid PDF document.');
+  }
+  return new Blob([buf], { type: 'application/pdf' });
+}
+
+export async function fetchVerificationPdfBlobUrl(record: any): Promise<{
+  blobUrl: string;
+  isProviderIssued: boolean;
+}> {
+  const report = extractVerificationReport(record);
+  const targetUrl = report.previewUrl || report.pdfUrl;
+  if (targetUrl) {
+    if (targetUrl.startsWith('/api/')) {
+      const blob = await fetchAuthenticatedOfficialPdfBlob(targetUrl);
+      return {
+        blobUrl: URL.createObjectURL(blob),
+        isProviderIssued: report.isProviderIssued,
+      };
+    }
+    return {
+      blobUrl: targetUrl,
+      isProviderIssued: report.isProviderIssued,
+    };
+  }
+  if (report.pdfBase64) {
+    const blob = decodeBase64PdfToBlob(report.pdfBase64);
+    return {
+      blobUrl: URL.createObjectURL(blob),
+      isProviderIssued: report.isProviderIssued,
+    };
+  }
+  throw new Error('No official PDF document is available for this verification record yet.');
+}
+
 export async function downloadVerificationReportPdf(
   record: any,
-  companyName: string = 'HAMBAK TECH & SERVICES'
+  companyName: string = 'HAMBAK TECH & SERVICES',
+  options?: { allowGeneratedSummaryFallback?: boolean }
 ): Promise<'original_provider_pdf' | 'generated_report_pdf'> {
   const report = extractVerificationReport(record);
 
   if (report.pdfUrl) {
     const filename = `${report.isBvnReport ? 'HAMBAKTECH_ORIGINAL_BVN_SLIP_' : 'HAMBAKTECH_ORIGINAL_NIN_SLIP_'}${report.bvn || report.nin || report.reference}.pdf`;
     if (report.pdfUrl.startsWith('/api/')) {
-      try {
-        const token = localStorage.getItem('hambaktech_auth_token');
-        const resp = await fetch(report.pdfUrl, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
-        if (resp.ok) {
-          const blob = await resp.blob();
-          const blobUrl = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = blobUrl;
-          a.download = filename;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          window.setTimeout(() => URL.revokeObjectURL(blobUrl), 3000);
-          return 'original_provider_pdf';
-        }
-      } catch (err) {
-        console.warn('Protected PDF fetch failed, falling back:', err);
-      }
+      const blob = await fetchAuthenticatedOfficialPdfBlob(report.pdfUrl);
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 3000);
+      return 'original_provider_pdf';
     } else {
       const a = document.createElement('a');
       a.href = report.pdfUrl;
@@ -306,29 +398,27 @@ export async function downloadVerificationReportPdf(
   }
 
   if (report.pdfBase64) {
-    try {
-      const cleanBase64 = report.pdfBase64.replace(/^data:application\/pdf;base64,/i, '').replace(/\s+/g, '');
-      const byteCharacters = atob(cleanBase64);
-      const byteArray = new Uint8Array(byteCharacters.length);
-      for (let i = 0; i < byteCharacters.length; i++) {
-        byteArray[i] = byteCharacters.charCodeAt(i);
-      }
-      const blob = new Blob([byteArray], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${report.isBvnReport ? 'HAMBAKTECH_ORIGINAL_BVN_SLIP_' : 'HAMBAKTECH_ORIGINAL_NIN_SLIP_'}${report.bvn || report.nin || report.reference}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.setTimeout(() => URL.revokeObjectURL(url), 2500);
-      return 'original_provider_pdf';
-    } catch (err) {
-      console.warn('Original PDF decode failed, falling back to generated HAMBAKTECH report:', err);
-    }
+    const blob = decodeBase64PdfToBlob(report.pdfBase64);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${report.isBvnReport ? 'HAMBAKTECH_ORIGINAL_BVN_SLIP_' : 'HAMBAKTECH_ORIGINAL_NIN_SLIP_'}${report.bvn || report.nin || report.reference}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 2500);
+    return 'original_provider_pdf';
   }
 
-  // Generate clean HAMBAKTECH Verification Report PDF using jsPDF
+  // Strictly block silent fallback to unbranded/manual jsPDF on automated provider NIN orders
+  // or any record expected to carry an official PDF slip.
+  if (report.hasOriginalPdf || !report.isBvnReport || !options?.allowGeneratedSummaryFallback) {
+    throw new Error(
+      'Official provider PDF slip is not yet available for this verification record. Please refresh status or contact support if retrieval failed.'
+    );
+  }
+
+  // Generate clean HAMBAKTECH Verification Report PDF using jsPDF (only when explicitly allowed for non-NIN summary records)
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',

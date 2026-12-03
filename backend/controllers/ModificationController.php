@@ -1669,6 +1669,14 @@ class ModificationController
 
             if ($newStatus === 'completed') {
                 try {
+                    $freshForDoc = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $requestId]);
+                    if ($freshForDoc) {
+                        ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $providerRes, $adapter->getAuthHeaders());
+                    }
+                } catch (Throwable $docEx) {
+                    Security::logPrivateError('ModificationSubmitPdfSync', $docEx, ['request_id' => $requestId, 'service_key' => $serviceKey]);
+                }
+                try {
                     (new ReferralEngineService($this->db))->recordQualifyingTransaction([
                         'user_id' => (string)$user['id'],
                         'service_category' => $serviceDomain === 'BVN' ? 'bvn_modification' : 'nin_modification',
@@ -1686,7 +1694,7 @@ class ModificationController
 
             $submitPayload = [
                 'request' => $savedRow ? $this->formatRequestRow($savedRow, $isAdmin) : null,
-                'pending' => true,
+                'pending' => ($newStatus !== 'completed'),
                 'status' => $newStatus,
                 'fulfilment_mode' => $orderMeta['fulfilment_mode'],
                 'sla_due_at' => $orderMeta['sla_due_at'],
@@ -1698,7 +1706,10 @@ class ModificationController
                 $submitPayload['provider_reference'] = $provRef;
             }
 
-            Response::success($submitPayload, "{$serviceRow['name']} submitted for manual processing. You can track live status updates in your request tracker.");
+            $submitMsg = $newStatus === 'completed'
+                ? "{$serviceRow['name']} completed successfully."
+                : "{$serviceRow['name']} submitted for manual processing. You can track live status updates in your request tracker.";
+            Response::success($submitPayload, $submitMsg);
         }
 
         // 11. Confirmed immediate provider rejection/failure -> issue AT MOST ONE atomic refund

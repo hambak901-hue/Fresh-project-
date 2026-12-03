@@ -351,7 +351,7 @@ class VerificationController
         return '2sureverify';
     }
 
-    private function resolveProviderChain(string $categoryKey, ?string $serviceProvider = null): array
+    private function resolveProviderChain(string $categoryKey, ?string $serviceProvider = null, bool $requirePdfProvider = false): array
     {
         $settings = [];
         try {
@@ -402,10 +402,20 @@ class VerificationController
             $fallback = strtolower(trim((string)($settings['bvn_fallback_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
         } else {
             $primary = $this->resolveActiveProviderId($serviceProvider);
+            // NIN slip services that issue official provider PDFs must prefer PDF-capable 2SureVerify over biodata-only Veripine
+            // and never silently fail over to Veripine (which returns JSON biodata only and no official slip PDF).
+            if ($requirePdfProvider && !empty($usable['2sureverify'])) {
+                $svcProvClean = strtolower(trim((string)$serviceProvider));
+                if ($svcProvClean === '2sureverify' || $primary === 'veripine') {
+                    $primary = '2sureverify';
+                }
+            }
             $autoFallbackRaw = $settings['identity_auto_fallback'] ?? ($integ['auto_failover_enabled'] ?? '1');
             $autoFallback = filter_var($autoFallbackRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             $autoFallback = $autoFallback === null ? true : $autoFallback;
-            $fallback = strtolower(trim((string)($integ['fallback_identity_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
+            $fallback = $requirePdfProvider
+                ? 'none'
+                : strtolower(trim((string)($integ['fallback_identity_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
         }
 
         $chain = [];
@@ -416,8 +426,10 @@ class VerificationController
             $chain[] = $fallback;
         }
         // If configured primary is unconfigured/inactive, fall back to any active configured identity adapter
+        // (for PDF-required NIN slips, only fall back to non-PDF providers if no PDF-capable adapter is usable)
         if (empty($chain)) {
-            foreach (['2sureverify', 'veripine'] as $cand) {
+            $candidates = $requirePdfProvider ? ['2sureverify'] : ['2sureverify', 'veripine'];
+            foreach ($candidates as $cand) {
                 if (!empty($usable[$cand])) {
                     $chain[] = $cand;
                 }
@@ -1365,17 +1377,9 @@ class VerificationController
                     : null;
                 if ($existing) {
                     if ($existing['status'] === 'completed') {
-                        $decodedRes = json_decode((string)$existing['result_data'], true) ?: [];
-                        if (is_array($decodedRes)) {
-                            [$exBvn, $exNin] = $this->detectRecordDomain((string)($existing['service_key'] ?? ''), (string)($existing['type'] ?? ''));
-                            $decodedRes = $this->stripCrossTypeFields($decodedRes, $exBvn, $exNin);
-                            if (!$isAdmin) {
-                                $decodedRes = $this->sanitizeResultForCustomer($decodedRes, (string)($existing['service_key'] ?? ''), (string)($existing['type'] ?? ''));
-                            }
-                        }
+                        $enriched = $this->enrichAndSanitizeVerificationRecord($existing, $isAdmin, false, false);
                         $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
                         $bal = $wallet ? (float)$wallet['balance'] : (float)($user['wallet_balance'] ?? 0);
-                        $hasOriginalPdf = is_array($decodedRes) && (!empty($decodedRes['pdf_base64']) || !empty($decodedRes['pdf_url']));
                         Response::success([
                             'duplicate' => true,
                             'verification_id' => $existing['id'],
@@ -1386,8 +1390,11 @@ class VerificationController
                             'newBalance' => $bal,
                             'slip_type' => $existing['slip_type'],
                             'slip_name' => $resolvedSlipName,
-                            'has_original_pdf' => $hasOriginalPdf,
-                            'result' => $decodedRes,
+                            'has_original_pdf' => !empty($enriched['has_original_pdf']),
+                            'has_result_document' => !empty($enriched['has_result_document']),
+                            'result_document' => $enriched['result_document'] ?? null,
+                            'result_availability_state' => $enriched['result_availability_state'] ?? null,
+                            'result' => $enriched['result'] ?? null,
                             'verified_at' => $existing['created_at'],
                             'service' => [
                                 'key' => $serviceKey,
@@ -1464,7 +1471,8 @@ class VerificationController
                 $providerChain = ['2sureverify'];
                 $usedProvider = '2sureverify';
             } else {
-                $routing = $this->resolveProviderChain($categoryKey, $route['provider_id'] ?? ($service['provider_id'] ?? null));
+                $requirePdfProvider = $isNinVerification && ($resolvedSlipCode !== '');
+                $routing = $this->resolveProviderChain($categoryKey, $route['provider_id'] ?? ($service['provider_id'] ?? null), $requirePdfProvider);
                 $providerChain = $routing['chain'];
                 $adapters = $routing['adapters'];
 
@@ -1710,17 +1718,9 @@ class VerificationController
         if (!empty($txOutcome['existing_record'])) {
             $existing = $txOutcome['existing_record'];
             if (($existing['status'] ?? '') === 'completed') {
-                $decodedRes = json_decode((string)$existing['result_data'], true) ?: [];
-                if (is_array($decodedRes)) {
-                    [$exBvn, $exNin] = $this->detectRecordDomain((string)($existing['service_key'] ?? ''), (string)($existing['type'] ?? ''));
-                    $decodedRes = $this->stripCrossTypeFields($decodedRes, $exBvn, $exNin);
-                    if (!$isAdmin) {
-                        $decodedRes = $this->sanitizeResultForCustomer($decodedRes, (string)($existing['service_key'] ?? ''), (string)($existing['type'] ?? ''));
-                    }
-                }
+                $enriched = $this->enrichAndSanitizeVerificationRecord($existing, $isAdmin, false, false);
                 $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
                 $bal = $wallet ? (float)$wallet['balance'] : (float)($user['wallet_balance'] ?? 0);
-                $hasOriginalPdf = is_array($decodedRes) && (!empty($decodedRes['pdf_base64']) || !empty($decodedRes['pdf_url']));
                 Response::success([
                     'duplicate' => true,
                     'verification_id' => $existing['id'],
@@ -1731,8 +1731,11 @@ class VerificationController
                     'newBalance' => $bal,
                     'slip_type' => $existing['slip_type'],
                     'slip_name' => $resolvedSlipName,
-                    'has_original_pdf' => $hasOriginalPdf,
-                    'result' => $decodedRes,
+                    'has_original_pdf' => !empty($enriched['has_original_pdf']),
+                    'has_result_document' => !empty($enriched['has_result_document']),
+                    'result_document' => $enriched['result_document'] ?? null,
+                    'result_availability_state' => $enriched['result_availability_state'] ?? null,
+                    'result' => $enriched['result'] ?? null,
                     'verified_at' => $existing['created_at'],
                     'service' => [
                         'key' => $serviceKey,
@@ -2058,48 +2061,39 @@ class VerificationController
                 $provStatCompleted !== '' ? $provStatCompleted : 'completed'
             );
 
-            // Persist any valid provider-returned PDF into private storage before stripping raw base64/URL from customer response
+            // Persist any valid provider-returned PDF across all known payload keys/URLs and release atomically
             $storedVerifDoc = null;
-            $rawB64 = is_string($resultData['pdf_base64'] ?? null) ? trim((string)$resultData['pdf_base64']) : '';
-            $rawPdfUrl = is_string($resultData['pdf_url'] ?? null) ? trim((string)$resultData['pdf_url']) : '';
-            if ($rawB64 !== '' || $rawPdfUrl !== '') {
-                try {
-                    $pdfBytes = null;
-                    $docSourceType = 'provider_base64';
-                    if ($rawB64 !== '') {
-                        $dec = ResultDocumentService::decodeAndValidatePdfBase64($rawB64, 'application/pdf');
-                        if (!empty($dec['ok']) && is_string($dec['bytes'])) {
-                            $pdfBytes = $dec['bytes'];
-                        }
-                    }
-                    if ($pdfBytes === null && $rawPdfUrl !== '') {
-                        $hdrs = ($usedProvider === '2sureverify' && class_exists(TwoSureVerifyAdapter::class))
-                            ? (new TwoSureVerifyAdapter())->getAuthHeaders()
-                            : [];
-                        $fetched = ResultDocumentService::downloadRemotePdfSafely($rawPdfUrl, $hdrs);
-                        if (!empty($fetched['ok']) && is_string($fetched['bytes'])) {
-                            $pdfBytes = $fetched['bytes'];
-                            $docSourceType = 'provider_url';
-                        }
-                    }
-                    if (is_string($pdfBytes)) {
-                        $storedVerifDoc = ResultDocumentService::persistPdfBytes(
-                            $this->db,
-                            'verification',
-                            $recordId,
-                            (string)$user['id'],
-                            $pdfBytes,
-                            $docSourceType,
-                            true,
-                            ResultDocumentService::sanitizePdfFilename($reference . '_official_slip.pdf'),
-                            'verification_provider_pdf',
-                            $provRefCompleted !== '' ? $provRefCompleted : null,
-                            null,
-                            null
-                        );
-                    }
-                } catch (Throwable) {
-                }
+            $pdfRetrievalStatus = 'unavailable';
+            $pdfRetrievalError = null;
+            try {
+                $hdrs = ($usedProvider === '2sureverify' && class_exists(TwoSureVerifyAdapter::class))
+                    ? (new TwoSureVerifyAdapter())->getAuthHeaders()
+                    : [];
+                $syncInput = array_merge($resultData, $providerResult);
+                $pdfSync = ResultDocumentService::syncVerificationPdfFromProvider(
+                    $this->db,
+                    [
+                        'id' => $recordId,
+                        'user_id' => (string)$user['id'],
+                        'reference' => $reference,
+                        'provider_reference' => $provRefCompleted,
+                        'result_document_id' => null,
+                    ],
+                    $syncInput,
+                    $hdrs,
+                    true
+                );
+                $storedVerifDoc = $pdfSync['document'] ?? null;
+                $pdfRetrievalStatus = (string)($pdfSync['retrieval_status'] ?? 'unavailable');
+                $pdfRetrievalError = $pdfSync['retrieval_error'] ?? null;
+            } catch (Throwable $pdfEx) {
+                $pdfRetrievalStatus = 'failed';
+                $pdfRetrievalError = $pdfEx->getMessage();
+                Security::logPrivateError('VerificationPdfPersist', $pdfEx, [
+                    'record_id' => $recordId,
+                    'reference' => $reference,
+                    'provider' => $usedProvider,
+                ]);
             }
 
             $storedSafeResult = $resultData;
@@ -2110,26 +2104,30 @@ class VerificationController
                 $storedSafeResult,
                 JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
             ) ?: '{}';
+            $hasSlipFlag = ($storedVerifDoc !== null || !empty($resultData['pdf_base64']) || !empty($resultData['pdf_url'])) ? 1 : 0;
 
             try {
                 $this->db->execute(
                     'UPDATE verification_records
-                     SET provider = :prov, provider_cost = :pcost, status = "completed", normalized_status = "completed", has_slip = 1,
+                     SET provider = :prov, provider_cost = :pcost, status = "completed", normalized_status = "completed", has_slip = :hslip,
                          result_document_id = COALESCE(:rdid, result_document_id),
                          result_source = CASE WHEN :rdid2 IS NOT NULL THEN :rsrc ELSE result_source END,
-                         result_retrieval_status = CASE WHEN :rdid3 IS NOT NULL THEN "ready" ELSE result_retrieval_status END,
-                         result_retrieved_at = CASE WHEN :rdid4 IS NOT NULL THEN NOW() ELSE result_retrieved_at END,
+                         result_retrieval_status = :rstat,
+                         result_retrieval_error = :rerr,
+                         result_retrieved_at = CASE WHEN :rdid3 IS NOT NULL THEN NOW() ELSE result_retrieved_at END,
                          provider_reference = :pref, provider_transaction_id = :ptx, provider_status = :pstat,
                          provider_response = :pres, completed_at = NOW(), updated_at = NOW(), result_data = :result
                      WHERE id = :id',
                     [
                         'prov' => $usedProvider,
                         'pcost' => $actualProviderCost,
+                        'hslip' => $hasSlipFlag,
                         'rdid' => $storedVerifDoc['id'] ?? null,
                         'rdid2' => $storedVerifDoc['id'] ?? null,
                         'rsrc' => $storedVerifDoc['document_source'] ?? null,
+                        'rstat' => $storedVerifDoc !== null ? 'ready' : $pdfRetrievalStatus,
+                        'rerr' => $storedVerifDoc !== null ? null : ($pdfRetrievalError ? substr((string)$pdfRetrievalError, 0, 500) : null),
                         'rdid3' => $storedVerifDoc['id'] ?? null,
-                        'rdid4' => $storedVerifDoc['id'] ?? null,
                         'pref' => $provRefCompleted,
                         'ptx' => $provTxCompleted !== '' ? $provTxCompleted : null,
                         'pstat' => $provStatCompleted !== '' ? $provStatCompleted : 'completed',
@@ -2141,14 +2139,16 @@ class VerificationController
                 if ($storedVerifDoc !== null && !empty($storedVerifDoc['id'])) {
                     ResultDocumentService::setDocumentReleaseState($this->db, (string)$storedVerifDoc['id'], 'released');
                 }
-            } catch (Throwable) {
+            } catch (Throwable $updEx) {
+                Security::logPrivateError('VerificationCompletionUpdateFallback', $updEx, ['record_id' => $recordId]);
                 $this->db->execute(
                     'UPDATE verification_records
-                     SET provider = :prov, provider_cost = :pcost, status = "completed", has_slip = 1, result_data = :result
+                     SET provider = :prov, provider_cost = :pcost, status = "completed", has_slip = :hslip, result_data = :result
                      WHERE id = :id',
                     [
                         'prov' => $usedProvider,
                         'pcost' => $actualProviderCost,
+                        'hslip' => $hasSlipFlag,
                         'result' => $encodedRecordResult,
                         'id' => $recordId,
                     ]
@@ -2156,7 +2156,18 @@ class VerificationController
             }
             $routerService->releaseDispatchLock('verification_records', $recordId, null);
 
-            $hasOriginalPdf = ($storedVerifDoc !== null) || !empty($resultData['pdf_base64']) || !empty($resultData['pdf_url']);
+            $freshCompletedRow = $this->db->fetchOne('SELECT * FROM verification_records WHERE id = :id LIMIT 1', ['id' => $recordId]) ?: [
+                'id' => $recordId,
+                'user_id' => $user['id'],
+                'status' => 'completed',
+                'fulfilment_mode' => $orderMeta['fulfilment_mode'],
+                'result_document_id' => $storedVerifDoc['id'] ?? null,
+                'result_retrieval_status' => $storedVerifDoc !== null ? 'ready' : $pdfRetrievalStatus,
+            ];
+            $resultMeta = ResultDocumentService::formatResultMetadata($this->db, $freshCompletedRow, 'verification', $isAdmin);
+            $hasResultDoc = !empty($resultMeta['has_result_document']) || ($storedVerifDoc !== null);
+            $hasOriginalPdf = $hasResultDoc || !empty($resultData['pdf_base64']) || !empty($resultData['pdf_url']);
+
             $customerSafeResult = $resultData;
             if (is_array($customerSafeResult)) {
                 $customerSafeResult = $this->sanitizeResultForCustomer($customerSafeResult, $serviceKey, $recordTypeLabel);
@@ -2180,6 +2191,8 @@ class VerificationController
                     'slip_type' => $resolvedSlipCode,
                     'slip_name' => $resolvedSlipName,
                     'search_type' => $recordTypeLabel,
+                    'has_original_pdf' => $hasOriginalPdf,
+                    'result_retrieval_status' => $storedVerifDoc !== null ? 'ready' : $pdfRetrievalStatus,
                 ],
             ]);
 
@@ -2212,7 +2225,10 @@ class VerificationController
                 'slip_type' => $resolvedSlipCode,
                 'slip_name' => $resolvedSlipName,
                 'has_original_pdf' => $hasOriginalPdf,
-                'has_result_document' => $storedVerifDoc !== null,
+                'has_result_document' => $hasResultDoc,
+                'result_document' => $resultMeta['result_document'] ?? null,
+                'result_availability_state' => $resultMeta['result_availability_state'] ?? ($hasOriginalPdf ? 'document_available' : 'result_available'),
+                'result_retrieval_status' => $storedVerifDoc !== null ? 'ready' : $pdfRetrievalStatus,
                 'verified_at' => $verifiedAt,
                 'result' => $customerSafeResult,
                 'service' => [
@@ -2600,6 +2616,10 @@ class VerificationController
             Response::success([
                 'status' => $record['status'],
                 'pending' => false,
+                'has_original_pdf' => !empty($record['has_original_pdf']),
+                'has_result_document' => !empty($record['has_result_document']),
+                'result_document' => $record['result_document'] ?? null,
+                'result_availability_state' => $record['result_availability_state'] ?? null,
                 'record' => $record,
                 'result' => $record['result'] ?? null,
             ], 'Verification status is already finalized.');
@@ -2671,44 +2691,34 @@ class VerificationController
                 $normalized = $this->extractNormalizedIdentity($res, $isBvn, $isNin);
                 if ($this->hasSubstantiveIdentityData($normalized, $isBvn)) {
                     $storedAsyncDoc = null;
-                    $asyncB64 = is_string($normalized['pdf_base64'] ?? null) ? trim((string)$normalized['pdf_base64']) : '';
-                    $asyncUrl = is_string($normalized['pdf_url'] ?? null) ? trim((string)$normalized['pdf_url']) : '';
-                    if ($asyncB64 !== '' || $asyncUrl !== '') {
-                        try {
-                            $pdfBytes = null;
-                            $srcType = 'provider_base64';
-                            if ($asyncB64 !== '') {
-                                $dec = ResultDocumentService::decodeAndValidatePdfBase64($asyncB64, 'application/pdf');
-                                if (!empty($dec['ok']) && is_string($dec['bytes'])) {
-                                    $pdfBytes = $dec['bytes'];
-                                }
-                            }
-                            if ($pdfBytes === null && $asyncUrl !== '') {
-                                $hdrs = method_exists($adapter, 'getAuthHeaders') ? $adapter->getAuthHeaders() : [];
-                                $fetched = ResultDocumentService::downloadRemotePdfSafely($asyncUrl, $hdrs);
-                                if (!empty($fetched['ok']) && is_string($fetched['bytes'])) {
-                                    $pdfBytes = $fetched['bytes'];
-                                    $srcType = 'provider_url';
-                                }
-                            }
-                            if (is_string($pdfBytes)) {
-                                $storedAsyncDoc = ResultDocumentService::persistPdfBytes(
-                                    $this->db,
-                                    'verification',
-                                    (string)$record['id'],
-                                    (string)$record['user_id'],
-                                    $pdfBytes,
-                                    $srcType,
-                                    true,
-                                    ResultDocumentService::sanitizePdfFilename((string)$record['reference'] . '_official_slip.pdf'),
-                                    'verification_async_pdf',
-                                    $provRef !== '' ? $provRef : null,
-                                    null,
-                                    null
-                                );
-                            }
-                        } catch (Throwable) {
-                        }
+                    $asyncPdfStatus = 'unavailable';
+                    $asyncPdfError = null;
+                    try {
+                        $hdrs = method_exists($adapter, 'getAuthHeaders') ? $adapter->getAuthHeaders() : [];
+                        $syncInput = array_merge($normalized, $res);
+                        $asyncSync = ResultDocumentService::syncVerificationPdfFromProvider(
+                            $this->db,
+                            [
+                                'id' => (string)$record['id'],
+                                'user_id' => (string)$record['user_id'],
+                                'reference' => (string)$record['reference'],
+                                'provider_reference' => $provRef,
+                                'result_document_id' => $record['result_document_id'] ?? null,
+                            ],
+                            $syncInput,
+                            $hdrs,
+                            true
+                        );
+                        $storedAsyncDoc = $asyncSync['document'] ?? null;
+                        $asyncPdfStatus = (string)($asyncSync['retrieval_status'] ?? 'unavailable');
+                        $asyncPdfError = $asyncSync['retrieval_error'] ?? null;
+                    } catch (Throwable $asyncPdfEx) {
+                        $asyncPdfStatus = 'failed';
+                        $asyncPdfError = $asyncPdfEx->getMessage();
+                        Security::logPrivateError('VerificationAsyncPdfPersist', $asyncPdfEx, [
+                            'record_id' => $record['id'],
+                            'reference' => $record['reference'],
+                        ]);
                     }
 
                     $toStore = $normalized;
@@ -2716,6 +2726,7 @@ class VerificationController
                         unset($toStore['pdf_base64'], $toStore['pdf_url']);
                     }
                     $encoded = json_encode($toStore, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}';
+                    $hasAsyncSlip = ($storedAsyncDoc !== null || !empty($normalized['pdf_base64']) || !empty($normalized['pdf_url'])) ? 1 : 0;
                     $pollCostInfo = ProviderCostExtractor::extract(
                         (string)($record['provider'] ?? '2sureverify'),
                         $res,
@@ -2736,21 +2747,24 @@ class VerificationController
                     try {
                         $this->db->execute(
                             'UPDATE verification_records
-                             SET status = "completed", normalized_status = "completed", has_slip = 1, provider_cost = :pc,
+                             SET status = "completed", normalized_status = "completed", has_slip = :hslip, provider_cost = :pc,
                                  result_document_id = COALESCE(:rdid, result_document_id),
                                  result_source = CASE WHEN :rdid2 IS NOT NULL THEN :rsrc ELSE result_source END,
-                                 result_retrieval_status = CASE WHEN :rdid3 IS NOT NULL THEN "ready" ELSE result_retrieval_status END,
-                                 result_retrieved_at = CASE WHEN :rdid4 IS NOT NULL THEN NOW() ELSE result_retrieved_at END,
+                                 result_retrieval_status = :rstat,
+                                 result_retrieval_error = :rerr,
+                                 result_retrieved_at = CASE WHEN :rdid3 IS NOT NULL THEN NOW() ELSE result_retrieved_at END,
                                  provider_status = :pstat, provider_response = :pres, result_data = :rd,
                                  completed_at = NOW(), updated_at = NOW()
                              WHERE id = :id',
                             [
+                                'hslip' => $hasAsyncSlip,
                                 'pc' => $pCost,
                                 'rdid' => $storedAsyncDoc['id'] ?? null,
                                 'rdid2' => $storedAsyncDoc['id'] ?? null,
                                 'rsrc' => $storedAsyncDoc['document_source'] ?? null,
+                                'rstat' => $storedAsyncDoc !== null ? 'ready' : $asyncPdfStatus,
+                                'rerr' => $storedAsyncDoc !== null ? null : ($asyncPdfError ? substr((string)$asyncPdfError, 0, 500) : null),
                                 'rdid3' => $storedAsyncDoc['id'] ?? null,
-                                'rdid4' => $storedAsyncDoc['id'] ?? null,
                                 'pstat' => $pollDoneStat,
                                 'pres' => $sanitizedDoneResp,
                                 'rd' => $encoded,
@@ -2760,14 +2774,15 @@ class VerificationController
                         if ($storedAsyncDoc !== null && !empty($storedAsyncDoc['id'])) {
                             ResultDocumentService::setDocumentReleaseState($this->db, (string)$storedAsyncDoc['id'], 'released');
                         }
-                    } catch (Throwable) {
+                    } catch (Throwable $pollUpdEx) {
+                        Security::logPrivateError('VerificationPollUpdateFallback', $pollUpdEx, ['record_id' => $record['id']]);
                         $this->db->execute(
                             'UPDATE verification_records
-                             SET status = "completed", has_slip = 1, provider_cost = :pc,
+                             SET status = "completed", has_slip = :hslip, provider_cost = :pc,
                                  provider_status = "completed", result_data = :rd,
                                  completed_at = NOW(), updated_at = NOW()
                              WHERE id = :id',
-                            ['pc' => $pCost, 'rd' => $encoded, 'id' => $record['id']]
+                            ['hslip' => $hasAsyncSlip, 'pc' => $pCost, 'rd' => $encoded, 'id' => $record['id']]
                         );
                     }
                     $routerService->releaseDispatchLock('verification_records', (string)$record['id'], null);
@@ -2807,7 +2822,14 @@ class VerificationController
                         'send_email' => false,
                     ]);
 
-                    $hasOriginalPdf = ($storedAsyncDoc !== null) || !empty($normalized['pdf_base64']) || !empty($normalized['pdf_url']);
+                    $asyncMeta = ResultDocumentService::formatResultMetadata(
+                        $this->db,
+                        $freshVerRec ?: array_merge($record, ['status' => 'completed', 'result_document_id' => $storedAsyncDoc['id'] ?? null]),
+                        'verification',
+                        $isAdmin
+                    );
+                    $hasResultDoc = !empty($asyncMeta['has_result_document']) || ($storedAsyncDoc !== null);
+                    $hasOriginalPdf = $hasResultDoc || !empty($normalized['pdf_base64']) || !empty($normalized['pdf_url']);
                     $out = $this->sanitizeResultForCustomer($normalized, (string)$record['service_key'], (string)$record['type']);
                     if ($hasOriginalPdf) {
                         $out['pdf_url'] = '/api/verification/record/' . $record['id'] . '/pdf?download=1';
@@ -2818,10 +2840,16 @@ class VerificationController
                         'status_label' => StatusNormalizationService::getLabel(StatusNormalizationService::STATUS_COMPLETED),
                         'pending' => false,
                         'verification_id' => $record['id'],
+                        'record_id' => $record['id'],
                         'reference' => $record['reference'],
+                        'slip_type' => $record['slip_type'] ?? null,
+                        'fulfilment_mode' => $record['fulfilment_mode'] ?? 'provider_async',
                         'result' => $out,
                         'has_original_pdf' => $hasOriginalPdf,
-                        'has_result_document' => $storedAsyncDoc !== null,
+                        'has_result_document' => $hasResultDoc,
+                        'result_document' => $asyncMeta['result_document'] ?? null,
+                        'result_availability_state' => $asyncMeta['result_availability_state'] ?? ($hasOriginalPdf ? 'document_available' : 'result_available'),
+                        'result_retrieval_status' => $storedAsyncDoc !== null ? 'ready' : $asyncPdfStatus,
                     ], 'Verification completed successfully!');
                     return;
                 }
@@ -3479,7 +3507,7 @@ class VerificationController
 
         $record = $this->db->fetchOne(
             'SELECT id, user_id, type, service_key, reference, status, result_document_id, result_data,
-                    fulfilment_mode, provider, assigned_to, claimed_by, result_verification_status
+                    fulfilment_mode, provider, assigned_to, claimed_by, result_verification_status, awaiting_admin_review
              FROM verification_records WHERE id = :id OR reference = :ref LIMIT 1',
             ['id' => $id, 'ref' => $id]
         );
@@ -3495,28 +3523,48 @@ class VerificationController
             Response::forbidden('Official result document is not released until verification and final completion approval are complete.');
         }
 
+        $forceDownload = filter_var($request->query('download', false), FILTER_VALIDATE_BOOLEAN);
+        $existingDocRow = null;
         if (!empty($record['result_document_id'])) {
-            $forceDownload = filter_var($request->query('download', false), FILTER_VALIDATE_BOOLEAN);
+            $existingDocRow = $this->db->fetchOne(
+                'SELECT id FROM identity_result_documents WHERE id = :id AND domain = "verification" AND record_id = :rid AND retrieval_status = "ready" LIMIT 1',
+                ['id' => $record['result_document_id'], 'rid' => $record['id']]
+            );
+        }
+        if (!$existingDocRow) {
+            $existingDocRow = $this->db->fetchOne(
+                'SELECT id FROM identity_result_documents WHERE domain = "verification" AND record_id = :rid AND retrieval_status = "ready" ORDER BY created_at DESC LIMIT 1',
+                ['rid' => $record['id']]
+            );
+        }
+        if ($existingDocRow) {
             ResultDocumentService::streamResultDocument($this->db, $user, 'verification', (string)$record['id'], $forceDownload);
             return;
         }
 
         $decoded = !empty($record['result_data']) ? json_decode((string)$record['result_data'], true) : null;
-        $b64 = is_array($decoded) ? (string)($decoded['pdf_base64'] ?? '') : '';
+        $extracted = is_array($decoded) ? ResultDocumentService::extractProviderResult($decoded) : ['extracted_files' => [], 'result_urls' => []];
         $binary = null;
 
-        if ($b64 !== '') {
-            $validated = ResultDocumentService::decodeAndValidatePdfBase64($b64, 'application/pdf');
-            if ($validated['ok'] && is_string($validated['bytes'])) {
-                $binary = $validated['bytes'];
+        foreach ($extracted['extracted_files'] ?? [] as $ef) {
+            if (!empty($ef['base64']) && is_string($ef['base64'])) {
+                $validated = ResultDocumentService::decodeAndValidatePdfBase64($ef['base64'], (string)($ef['mime'] ?? 'application/pdf'));
+                if (!empty($validated['ok']) && is_string($validated['bytes'])) {
+                    $binary = $validated['bytes'];
+                    break;
+                }
             }
         }
 
-        if ($binary === null && is_array($decoded) && !empty($decoded['pdf_url']) && is_string($decoded['pdf_url'])) {
+        if ($binary === null && !empty($extracted['result_urls'])) {
             $adapter = new TwoSureVerifyAdapter();
-            $fetched = ResultDocumentService::downloadRemotePdfSafely($decoded['pdf_url'], $adapter->getAuthHeaders());
-            if ($fetched['ok'] && is_string($fetched['bytes'])) {
-                $binary = $fetched['bytes'];
+            $hdrs = $adapter->getAuthHeaders();
+            foreach ($extracted['result_urls'] as $rUrl) {
+                $fetched = ResultDocumentService::downloadRemotePdfSafely((string)$rUrl, $hdrs);
+                if (!empty($fetched['ok']) && is_string($fetched['bytes'])) {
+                    $binary = $fetched['bytes'];
+                    break;
+                }
             }
         }
 
@@ -3527,9 +3575,10 @@ class VerificationController
         [$isBvnDoc] = $this->detectRecordDomain((string)($record['service_key'] ?? ''), (string)($record['type'] ?? ''));
         $prefix = $isBvnDoc ? 'HAMBAKTECH_BVN_SLIP_' : 'HAMBAKTECH_NIN_SLIP_';
         $safeFilename = ResultDocumentService::sanitizePdfFilename($prefix . (string)($record['reference'] ?: $record['id']) . '.pdf');
+        $disposition = $forceDownload ? 'attachment' : 'inline';
 
         header('Content-Type: application/pdf');
-        header('Content-Disposition: attachment; filename="' . $safeFilename . '"');
+        header('Content-Disposition: ' . $disposition . '; filename="' . $safeFilename . '"');
         header('Content-Length: ' . strlen($binary));
         header('Cache-Control: private, no-store, no-cache, must-revalidate');
         header('Pragma: no-cache');

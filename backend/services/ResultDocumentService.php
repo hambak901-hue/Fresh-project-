@@ -515,8 +515,16 @@ class ResultDocumentService
             }
         };
 
+        $userDataA = isset($data['user_data']) && is_array($data['user_data']) ? $data['user_data'] : [];
+        $userDataB = isset($raw['user_data']) && is_array($raw['user_data']) ? $raw['user_data'] : [];
+        $userDataC = isset($providerRes['user_data']) && is_array($providerRes['user_data']) ? $providerRes['user_data'] : [];
+
         $inspectPool($data);
+        $inspectPool($userDataA);
         $inspectPool($raw);
+        $inspectPool($userDataB);
+        $inspectPool($providerRes);
+        $inspectPool($userDataC);
         if (isset($providerRes['extracted_files']) && is_array($providerRes['extracted_files'])) {
             foreach ($providerRes['extracted_files'] as $ef) {
                 if (is_array($ef) && !empty($ef['base64']) && is_string($ef['base64'])) {
@@ -537,7 +545,14 @@ class ResultDocumentService
         $urlKeys = ['report_url', 'pdf_url', 'document_url', 'certificate_url', 'publication_url', 'slip_url', 'file_url', 'result_url'];
         $resultUrls = [];
         foreach ($urlKeys as $uk) {
-            foreach ([$data[$uk] ?? null, $raw[$uk] ?? null, $providerRes[$uk] ?? null] as $uVal) {
+            foreach ([
+                $data[$uk] ?? null,
+                $userDataA[$uk] ?? null,
+                $raw[$uk] ?? null,
+                $userDataB[$uk] ?? null,
+                $providerRes[$uk] ?? null,
+                $userDataC[$uk] ?? null,
+            ] as $uVal) {
                 if (is_string($uVal) && filter_var(trim($uVal), FILTER_VALIDATE_URL)) {
                     $cleanU = trim($uVal);
                     if (!in_array($cleanU, $resultUrls, true)) {
@@ -636,21 +651,25 @@ class ResultDocumentService
     {
         self::assertFileInfoAvailable();
 
-        $len = strlen($bytes);
+        // Strip UTF-8 BOM and benign leading ASCII whitespace so file_get_contents(..., 0, 5) === '%PDF-' remains consistent
+        $cleanBytes = preg_replace('/^\xEF\xBB\xBF/', '', $bytes) ?? $bytes;
+        $cleanBytes = ltrim($cleanBytes, "\x00..\x20");
+
+        $len = strlen($cleanBytes);
         if ($len < self::MIN_PDF_BYTES) {
             return ['ok' => false, 'bytes' => null, 'mime' => 'application/pdf', 'error' => 'PDF document is empty or structurally incomplete.'];
         }
         if ($len > self::MAX_PDF_BYTES) {
             return ['ok' => false, 'bytes' => null, 'mime' => 'application/pdf', 'error' => 'Result document exceeds 15MB security limit.'];
         }
-        if (preg_match('/^%PDF-[12]\.[0-7]/', $bytes) !== 1) {
+        if (preg_match('/^%PDF-[12]\.[0-9]/', $cleanBytes) !== 1) {
             return ['ok' => false, 'bytes' => null, 'mime' => 'application/pdf', 'error' => 'File does not begin with a valid PDF header signature.'];
         }
-        if ((!str_contains($bytes, 'endobj') && !str_contains($bytes, ' obj')) || !str_contains($bytes, '%%EOF')) {
+        if ((!str_contains($cleanBytes, 'endobj') && !str_contains($cleanBytes, ' obj')) || !str_contains($cleanBytes, '%%EOF')) {
             return ['ok' => false, 'bytes' => null, 'mime' => 'application/pdf', 'error' => 'File lacks required PDF object or end-of-file markers.'];
         }
 
-        $detected = self::detectBufferMime($bytes);
+        $detected = self::detectBufferMime($cleanBytes);
         if (!in_array($detected, ['application/pdf', 'application/x-pdf'], true)) {
             return ['ok' => false, 'bytes' => null, 'mime' => $detected !== '' ? $detected : 'application/octet-stream', 'error' => 'Unexpected file content type detected for PDF document.'];
         }
@@ -660,7 +679,7 @@ class ResultDocumentService
             return ['ok' => false, 'bytes' => null, 'mime' => $declLower, 'error' => 'Declared MIME type is incompatible with a PDF document.'];
         }
 
-        return ['ok' => true, 'bytes' => $bytes, 'mime' => 'application/pdf', 'error' => null];
+        return ['ok' => true, 'bytes' => $cleanBytes, 'mime' => 'application/pdf', 'error' => null];
     }
 
     /**
@@ -1591,6 +1610,164 @@ class ResultDocumentService
     }
 
     /**
+     * Extracts, validates (%PDF-), persists privately, and optionally releases the official
+     * provider PDF slip for a verification_records entry across all provider response formats.
+     *
+     * @return array{document:?array,retrieval_status:string,retrieval_error:?string,has_pdf_candidate:bool}
+     */
+    public static function syncVerificationPdfFromProvider(
+        Database $db,
+        array $recordRow,
+        array $providerPayload,
+        array $downloadHeaders = [],
+        bool $releaseImmediately = true
+    ): array {
+        $recordId = trim((string)($recordRow['id'] ?? ''));
+        $userId = trim((string)($recordRow['user_id'] ?? ''));
+        $refNum = trim((string)($recordRow['reference'] ?? $recordId));
+        $provRef = trim((string)($providerPayload['reference'] ?? $recordRow['provider_reference'] ?? $refNum));
+
+        if ($recordId === '' || $userId === '') {
+            return [
+                'document' => null,
+                'retrieval_status' => 'failed',
+                'retrieval_error' => 'Missing verification record identifier for PDF persistence.',
+                'has_pdf_candidate' => false,
+            ];
+        }
+
+        $existingDocId = trim((string)($recordRow['result_document_id'] ?? ''));
+        if ($existingDocId !== '') {
+            $existingDoc = $db->fetchOne('SELECT * FROM identity_result_documents WHERE id = :id LIMIT 1', ['id' => $existingDocId]);
+            if ($existingDoc && ($existingDoc['retrieval_status'] ?? '') === 'ready' && self::resolveStoredFilePath($existingDoc) !== null) {
+                if ($releaseImmediately && self::hasResultDocsPhase6BColumns($db) && ($existingDoc['release_status'] ?? 'locked') !== 'released') {
+                    self::setDocumentReleaseState($db, $existingDocId, 'released');
+                    $existingDoc['release_status'] = 'released';
+                }
+                return [
+                    'document' => $existingDoc,
+                    'retrieval_status' => 'ready',
+                    'retrieval_error' => null,
+                    'has_pdf_candidate' => true,
+                ];
+            }
+        }
+
+        $extracted = self::extractProviderResult($providerPayload);
+        $files = $extracted['extracted_files'];
+        $urls = $extracted['result_urls'];
+
+        // Preserve direct pdf_base64 / pdf_url keys if extractProviderResult didn't capture them
+        $directB64 = is_string($providerPayload['pdf_base64'] ?? null) ? trim((string)$providerPayload['pdf_base64']) : '';
+        if ($directB64 !== '' && empty($files)) {
+            $files[] = ['key' => 'pdf_base64', 'mime' => 'application/pdf', 'base64' => $directB64];
+        }
+        $directUrl = is_string($providerPayload['pdf_url'] ?? null) ? trim((string)$providerPayload['pdf_url']) : '';
+        if ($directUrl !== '' && !in_array($directUrl, $urls, true) && !str_starts_with($directUrl, '/api/')) {
+            $urls[] = $directUrl;
+        }
+
+        $hasCandidate = !empty($files) || !empty($urls);
+        if (!$hasCandidate) {
+            return [
+                'document' => null,
+                'retrieval_status' => 'unavailable',
+                'retrieval_error' => null,
+                'has_pdf_candidate' => false,
+            ];
+        }
+
+        $storedDoc = null;
+        $lastError = null;
+        $trackingId = !empty($extracted['tracking_id']) ? (string)$extracted['tracking_id'] : null;
+
+        foreach ($files as $ef) {
+            $decoded = self::decodeAndValidatePdfBase64((string)$ef['base64'], (string)($ef['mime'] ?? 'application/pdf'));
+            if (!empty($decoded['ok']) && is_string($decoded['bytes'])) {
+                try {
+                    $storedDoc = self::persistPdfBytes(
+                        $db,
+                        'verification',
+                        $recordId,
+                        $userId,
+                        $decoded['bytes'],
+                        'provider_base64',
+                        true,
+                        self::sanitizePdfFilename($refNum . '_official_slip.pdf'),
+                        (string)($ef['key'] ?? 'verification_provider_pdf'),
+                        $provRef !== '' ? $provRef : null,
+                        $trackingId,
+                        null,
+                        $releaseImmediately
+                    );
+                    $lastError = null;
+                    break;
+                } catch (Throwable $e) {
+                    $lastError = $e->getMessage();
+                    Security::logPrivateError('VerificationPdfPersistBase64', $e, [
+                        'record_id' => $recordId,
+                        'reference' => $refNum,
+                        'key' => $ef['key'] ?? 'pdf_base64',
+                    ]);
+                }
+            } else {
+                $lastError = (string)($decoded['error'] ?? 'Provider returned invalid base64 PDF payload.');
+                Security::logPrivateError('VerificationPdfDecodeBase64', $lastError, [
+                    'record_id' => $recordId,
+                    'reference' => $refNum,
+                    'key' => $ef['key'] ?? 'pdf_base64',
+                ]);
+            }
+        }
+
+        if ($storedDoc === null && !empty($urls)) {
+            foreach ($urls as $rUrl) {
+                $remote = self::downloadRemotePdfSafely((string)$rUrl, $downloadHeaders);
+                if (!empty($remote['ok']) && is_string($remote['bytes'])) {
+                    try {
+                        $storedDoc = self::persistPdfBytes(
+                            $db,
+                            'verification',
+                            $recordId,
+                            $userId,
+                            $remote['bytes'],
+                            'provider_url',
+                            true,
+                            self::sanitizePdfFilename($refNum . '_official_slip.pdf'),
+                            'verification_provider_url',
+                            $provRef !== '' ? $provRef : null,
+                            $trackingId,
+                            null,
+                            $releaseImmediately
+                        );
+                        $lastError = null;
+                        break;
+                    } catch (Throwable $e) {
+                        $lastError = $e->getMessage();
+                        Security::logPrivateError('VerificationPdfPersistUrl', $e, [
+                            'record_id' => $recordId,
+                            'reference' => $refNum,
+                        ]);
+                    }
+                } else {
+                    $lastError = (string)($remote['error'] ?? 'Failed to download official provider PDF URL.');
+                    Security::logPrivateError('VerificationPdfDownloadUrl', $lastError, [
+                        'record_id' => $recordId,
+                        'reference' => $refNum,
+                    ]);
+                }
+            }
+        }
+
+        return [
+            'document' => $storedDoc,
+            'retrieval_status' => $storedDoc !== null ? 'ready' : 'failed',
+            'retrieval_error' => $storedDoc !== null ? null : $lastError,
+            'has_pdf_candidate' => true,
+        ];
+    }
+
+    /**
      * Stores an Admin-uploaded official result PDF using strict validation, recoverable staged
      * upload lifecycle, and concurrency-safe versioning. Strictly sets is_provider_issued = 0.
      */
@@ -1713,7 +1890,8 @@ class ResultDocumentService
         ?string $providerDocRef,
         ?string $providerRef,
         ?string $trackingId,
-        ?string $uploadedBy
+        ?string $uploadedBy,
+        bool $forceRelease = false
     ): array {
         $table = self::tableForDomain($domain);
 
@@ -1723,8 +1901,9 @@ class ResultDocumentService
             throw new \RuntimeException($validation['error'] ?? 'Invalid PDF binary payload.');
         }
 
-        $sha256 = hash('sha256', $bytes);
-        $byteSize = strlen($bytes);
+        $cleanBytes = $validation['bytes'];
+        $sha256 = hash('sha256', $cleanBytes);
+        $byteSize = strlen($cleanBytes);
         $safeOrigName = self::sanitizePdfFilename($originalName);
         $hasPhase6B = self::hasResultDocsPhase6BColumns($db);
 
@@ -1741,6 +1920,13 @@ class ResultDocumentService
                LIMIT 1';
         $existing = $db->fetchOne($preCheckSql, ['dom' => $domain, 'rid' => $recordId, 'sha' => $sha256]);
         if ($existing && self::resolveStoredFilePath($existing) !== null) {
+            if ($forceRelease && $isProviderIssued && $hasPhase6B && ($existing['release_status'] ?? 'locked') !== 'released') {
+                $parentCheck = $db->fetchOne("SELECT * FROM `{$table}` WHERE id = :id LIMIT 1", ['id' => $recordId]);
+                if (!$parentCheck || !FulfilmentRouterService::isInternalManualOrder($parentCheck)) {
+                    self::setDocumentReleaseState($db, (string)$existing['id'], 'released');
+                    $existing['release_status'] = 'released';
+                }
+            }
             return $existing;
         }
 
@@ -1758,7 +1944,7 @@ class ResultDocumentService
         $destPath = $resSub['root'] . '/' . $relPath;
         $tmpFile = $tmpSub['dir'] . '/ird_' . $docId . '_' . bin2hex(random_bytes(4)) . '.part';
 
-        self::writeStagedFile($tmpFile, $bytes);
+        self::writeStagedFile($tmpFile, $cleanBytes);
 
         // 4. Create DB metadata row initially in non-ready, non-released pending state
         $initVerifStatus = $isProviderIssued ? 'provider_ready' : 'pending_verification';
@@ -1842,7 +2028,7 @@ class ResultDocumentService
         // 7 & 8. Atomically compute version, demote superseded primary docs, and mark this doc ready inside InnoDB row locks
         try {
             return $db->withTransaction(function (Database $tx) use (
-                $table, $domain, $recordId, $docId, $sha256, $documentSource, $isProviderIssued, $providerDocRef, $hasPhase6B, $destPath
+                $table, $domain, $recordId, $docId, $sha256, $documentSource, $isProviderIssued, $providerDocRef, $hasPhase6B, $destPath, $forceRelease
             ): array {
                 $parentRow = $tx->fetchOne("SELECT * FROM `{$table}` WHERE id = :id FOR UPDATE", ['id' => $recordId]);
                 $lockedDocs = $tx->fetchAll(
@@ -1861,6 +2047,13 @@ class ResultDocumentService
                     if ($isActiveReady && hash_equals((string)($ld['sha256_hash'] ?? ''), $sha256) && self::resolveStoredFilePath($ld) !== null) {
                         @unlink($destPath);
                         $tx->execute('DELETE FROM identity_result_documents WHERE id = :id', ['id' => $docId]);
+                        if ($forceRelease && $isProviderIssued && $hasPhase6B && ($ld['release_status'] ?? 'locked') !== 'released' && (!$parentRow || !FulfilmentRouterService::isInternalManualOrder($parentRow))) {
+                            $tx->execute(
+                                'UPDATE identity_result_documents SET release_status = "released", released_at = COALESCE(released_at, NOW()), updated_at = NOW() WHERE id = :id',
+                                ['id' => $ld['id']]
+                            );
+                            $ld['release_status'] = 'released';
+                        }
                         return $ld;
                     }
                 }
@@ -1929,9 +2122,9 @@ class ResultDocumentService
                     }
 
                     $autoRelease = false;
-                    if ($isProviderIssued && $parentRow && !FulfilmentRouterService::isInternalManualOrder($parentRow)) {
-                        $pStatus = strtolower(trim((string)($parentRow['status'] ?? '')));
-                        if (in_array($pStatus, ['completed', 'verified', 'successful'], true)) {
+                    if ($isProviderIssued && (!$parentRow || !FulfilmentRouterService::isInternalManualOrder($parentRow))) {
+                        $pStatus = $parentRow ? strtolower(trim((string)($parentRow['status'] ?? ''))) : '';
+                        if ($forceRelease || in_array($pStatus, ['completed', 'verified', 'successful'], true)) {
                             $autoRelease = true;
                         }
                     }
