@@ -36,6 +36,7 @@ use HambakTech\Controllers\AccountingController;
 use HambakTech\Controllers\PrintingController;
 use HambakTech\Controllers\AdditionalServicesController;
 use HambakTech\Controllers\HambakManualController;
+use HambakTech\Controllers\NecoNceeController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -731,6 +732,33 @@ $router->post('/api/admin/printing/delivery-zones', [PrintingController::class, 
 $router->put('/api/admin/printing/delivery-zones/:id', [PrintingController::class, 'adminSaveDeliveryZone']);
 $router->get('/api/admin/printing/settings', [PrintingController::class, 'adminSettings']);
 $router->put('/api/admin/printing/settings', [PrintingController::class, 'adminSettings']);
+
+// -----------------------------------------------------------------------------
+// 10. NECO NCEE REGISTRATION MODULE (PHASE 1 — ARCHITECTURE & DATABASE API)
+// -----------------------------------------------------------------------------
+// Customer / School Configuration, Individual Applications & Bulk Batches
+$router->get('/api/neco/config', [NecoNceeController::class, 'config']);
+$router->get('/api/neco/sessions', [NecoNceeController::class, 'sessions']);
+$router->post('/api/neco/applications/individual', [NecoNceeController::class, 'createIndividualApplication']);
+$router->get('/api/neco/applications', [NecoNceeController::class, 'listIndividualApplications']);
+$router->get('/api/neco/applications/:id', [NecoNceeController::class, 'getApplication']);
+$router->get('/api/neco/school-profile', [NecoNceeController::class, 'getSchoolProfile']);
+$router->post('/api/neco/school-profile', [NecoNceeController::class, 'saveSchoolProfile']);
+$router->put('/api/neco/school-profile', [NecoNceeController::class, 'saveSchoolProfile']);
+$router->post('/api/neco/batches', [NecoNceeController::class, 'createBatch']);
+$router->get('/api/neco/batches', [NecoNceeController::class, 'listBatches']);
+$router->get('/api/neco/batches/:id', [NecoNceeController::class, 'getBatch']);
+$router->post('/api/neco/batches/:id/candidates', [NecoNceeController::class, 'addBatchCandidates']);
+$router->get('/api/neco/batches/:id/candidates', [NecoNceeController::class, 'listBatchCandidates']);
+
+// Admin NECO NCEE Session, Unity College & Exam Centre Configuration
+$router->get('/api/admin/neco/sessions', [NecoNceeController::class, 'adminListSessions']);
+$router->post('/api/admin/neco/sessions', [NecoNceeController::class, 'adminSaveSession']);
+$router->put('/api/admin/neco/sessions/:id', [NecoNceeController::class, 'adminSaveSession']);
+$router->get('/api/admin/neco/unity-colleges', [NecoNceeController::class, 'adminListUnityColleges']);
+$router->post('/api/admin/neco/unity-colleges', [NecoNceeController::class, 'adminSaveUnityCollege']);
+$router->get('/api/admin/neco/exam-centres', [NecoNceeController::class, 'adminListExamCentres']);
+$router->post('/api/admin/neco/exam-centres', [NecoNceeController::class, 'adminSaveExamCentre']);
 
 // Dispatch Request
 $router->dispatch($request);

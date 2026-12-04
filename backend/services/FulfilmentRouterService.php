@@ -34,6 +34,21 @@ class FulfilmentRouterService
         'bvn_v1', 'bvn_v2', 'bvn_v3',
     ];
 
+    public const NECO_MANUAL_ONLY_KEYS = [
+        'NECO_NCEE_REGISTRATION',
+        'neco_ncee_individual',
+        'neco_ncee_bulk',
+    ];
+
+    public static function isManualOnlyService(string $serviceKey, string $categoryCode = ''): bool
+    {
+        $sk = trim($serviceKey);
+        if (in_array($sk, self::NECO_MANUAL_ONLY_KEYS, true) || str_starts_with(strtolower($sk), 'neco_ncee')) {
+            return true;
+        }
+        return strtolower(trim($categoryCode)) === 'education_exams';
+    }
+
     private Database $db;
 
     public function __construct(?Database $db = null)
@@ -240,6 +255,16 @@ class FulfilmentRouterService
         $mode = (string)($route['fulfilment_mode'] ?? '');
         $pid = strtolower(trim((string)($route['provider_id'] ?? '')));
         $catCode = strtolower(trim((string)($route['category_code'] ?? '')));
+        $sk = (string)($route['service_key'] ?? '');
+
+        if (self::isManualOnlyService($sk, $catCode)) {
+            return [
+                'allowed' => false,
+                'code' => 422,
+                'reason' => 'NECO NCEE registration is strictly manual-only (HAMBAK MANUAL) and must never dispatch to an external provider.',
+                'customer_message' => 'This service uses internal manual fulfilment.',
+            ];
+        }
 
         if ($mode === 'internal_manual' || $pid === 'hambak_manual') {
             return [
@@ -606,6 +631,20 @@ class FulfilmentRouterService
         } catch (Throwable) {
         }
 
+        try {
+            $necoRows = $this->db->fetchAll(
+                'SELECT service_key,
+                        "internal_manual" AS eff_mode,
+                        LOWER(COALESCE(status, "pending")) AS status,
+                        COUNT(*) AS cnt
+                 FROM neco_registration_batches
+                 WHERE status <> "draft"
+                 GROUP BY service_key, status'
+            );
+            $accumulate($necoRows, 'internal_manual');
+        } catch (Throwable) {
+        }
+
         return [
             'by_service' => $byService,
             'summary' => $summary,
@@ -777,9 +816,18 @@ class FulfilmentRouterService
         }
 
         $isInstantLookup = in_array($sk, self::INSTANT_REGISTRY_KEYS, true);
+        $isManualOnly = self::isManualOnlyService($sk, (string)($current['category_code'] ?? ''));
         $targetEligible = array_key_exists('internal_manual_eligible', $payload)
             ? !empty($payload['internal_manual_eligible'])
             : (bool)$current['internal_manual_eligible'];
+
+        if ($isManualOnly && ($targetMode !== 'internal_manual' || !$targetEligible)) {
+            return [
+                'ok' => false,
+                'code' => 422,
+                'message' => "NECO NCEE service '{$sk}' is strictly manual-only (HAMBAK MANUAL) and cannot be routed to external providers.",
+            ];
+        }
 
         if ($isInstantLookup && $targetEligible) {
             return [
@@ -1304,6 +1352,13 @@ class FulfilmentRouterService
         );
         if (!$serviceRow) {
             return ['ok' => false, 'code' => 404, 'message' => "Service '{$serviceKey}' not found in service_catalogue."];
+        }
+        if (self::isManualOnlyService($serviceKey, (string)($serviceRow['category_code'] ?? ''))) {
+            return [
+                'ok' => false,
+                'code' => 422,
+                'message' => "NECO NCEE service '{$serviceKey}' is strictly manual-only and cannot be mapped to external providers.",
+            ];
         }
         if (strtolower($providerId) === 'veripine' && in_array(strtolower(trim((string)($serviceRow['category_code'] ?? ''))), ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'additional_services'], true)) {
             return [

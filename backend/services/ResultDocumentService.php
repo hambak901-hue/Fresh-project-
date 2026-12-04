@@ -3322,6 +3322,7 @@ class ResultDocumentService
         $endpointBase = match ($domain) {
             'enrolment' => '/api/enrolments/' . $row['id'] . '/result-document',
             'verification' => '/api/verification/record/' . $row['id'] . '/pdf',
+            'neco_ncee' => '/api/neco/batches/' . $row['id'] . '/photocards-zip',
             default => '/api/modifications/' . $row['id'] . '/result-document',
         };
 
@@ -3700,6 +3701,7 @@ class ResultDocumentService
             'enrolment' => 'enrolment_orders',
             'verification' => 'verification_records',
             'modification' => 'modification_requests',
+            'neco_ncee' => 'neco_registration_batches',
             default => throw new \InvalidArgumentException('Unsupported document domain: ' . $domain),
         };
     }

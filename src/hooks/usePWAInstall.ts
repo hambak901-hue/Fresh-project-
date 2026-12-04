@@ -139,9 +139,16 @@ export function usePWAInstall() {
     reg.update().catch(() => {});
   }, []);
 
-  // Register Service Worker cleanly with auto-healing update sync + resume/online checks
+  // Register Service Worker cleanly in production; in dev mode ensure stale SW caches are unregistered
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (!import.meta.env.PROD) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then(regs => Promise.all(regs.map(r => r.unregister().catch(() => {}))))
+        .catch(() => {});
+      return;
+    }
     let intervalId: number | undefined;
     const bootTimestamp = Date.now();
     const hadControllerAtBoot = Boolean(navigator.serviceWorker.controller);

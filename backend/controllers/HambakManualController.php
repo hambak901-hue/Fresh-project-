@@ -44,6 +44,7 @@ class HambakManualController
         'additional_service',
         'enrolment',
         'verification',
+        'neco_ncee',
     ];
 
     public const TERMINAL_STATUSES = [
@@ -2208,6 +2209,7 @@ class HambakManualController
                 'bvn_modification' => 'bvn_modification',
                 'additional_service' => 'additional_services',
                 'enrolment' => 'enrolment',
+                'neco_ncee' => 'education_exams',
                 'verification' => str_contains(strtolower((string)$row['service_key']), 'bvn') ? 'bvn_verification' : 'nin_verification',
             };
             $srcRef = (string)($row['payment_reference'] ?? $row['reference'] ?? $refNum);
@@ -2369,6 +2371,7 @@ class HambakManualController
         $numCol = match ($domain) {
             'enrolment' => 'order_number',
             'verification' => 'reference',
+            'neco_ncee' => 'batch_reference',
             default => 'request_number',
         };
         $reason = trim((string)($body['reason'] ?? 'Cancelled by customer before processing started'));
@@ -2413,7 +2416,7 @@ class HambakManualController
             $recordId = (string)$lockedRow['id'];
             $refNum = (string)($lockedRow[$numCol] ?? $recordId);
             $paymentRef = (string)($lockedRow['payment_reference'] ?? $lockedRow['reference'] ?? $refNum);
-            $amount = (float)($lockedRow['customer_price'] ?? $lockedRow['cost'] ?? 0);
+            $amount = (float)($lockedRow['customer_price'] ?? $lockedRow['total_amount'] ?? $lockedRow['cost'] ?? 0);
             $isRefundable = !array_key_exists('is_refundable', $lockedRow) || !empty($lockedRow['is_refundable']);
 
             $refundRef = trim((string)($lockedRow['refund_reference'] ?? ''));
@@ -2725,6 +2728,36 @@ class HambakManualController
         } catch (Throwable) {
         }
 
+        // 4. neco_registration_batches (submitted/non-draft NECO NCEE manual queue)
+        try {
+            $necoRows = $this->db->fetchAll(
+                'SELECT nrb.*, sc.name AS service_name,
+                        u.full_name AS customer_name, u.email AS customer_email, u.phone_number AS customer_phone,
+                        uc.full_name AS claimed_by_name, uap.full_name AS completion_approved_by_name,
+                        uab.full_name AS assigned_by_name, urv.full_name AS result_verified_by_name,
+                        sp.school_name AS school_name
+                 FROM neco_registration_batches nrb
+                 LEFT JOIN service_catalogue sc ON sc.service_key = nrb.service_key
+                 LEFT JOIN users u ON u.id = nrb.user_id
+                 LEFT JOIN users uc ON uc.id = nrb.claimed_by
+                 LEFT JOIN users uap ON uap.id = nrb.completion_approved_by
+                 LEFT JOIN users uab ON uab.id = nrb.assigned_by
+                 LEFT JOIN users urv ON urv.id = nrb.result_verified_by
+                 LEFT JOIN school_profiles sp ON sp.id = nrb.school_profile_id
+                 WHERE nrb.status <> "draft"
+                   AND (nrb.fulfilment_mode = "internal_manual" OR nrb.provider_id = "hambak_manual")
+                 ORDER BY nrb.created_at DESC
+                 LIMIT 250'
+            );
+            foreach ($necoRows as $r) {
+                if (!Auth::canAccessManualRecord($actor, $r)) {
+                    continue;
+                }
+                $items[] = $this->formatUnifiedOrder('neco_ncee', $r, false);
+            }
+        } catch (Throwable) {
+        }
+
         return $items;
     }
 
@@ -2766,6 +2799,25 @@ class HambakManualController
                  LIMIT 1',
                 ['id1' => $id, 'id2' => $id]
             );
+        } elseif ($domain === 'neco_ncee') {
+            $row = $this->db->fetchOne(
+                'SELECT nrb.*, sc.name AS service_name,
+                        u.full_name AS customer_name, u.email AS customer_email, u.phone_number AS customer_phone,
+                        uc.full_name AS claimed_by_name, uap.full_name AS completion_approved_by_name,
+                        uab.full_name AS assigned_by_name, urv.full_name AS result_verified_by_name,
+                        sp.school_name AS school_name
+                 FROM neco_registration_batches nrb
+                 LEFT JOIN service_catalogue sc ON sc.service_key = nrb.service_key
+                 LEFT JOIN users u ON u.id = nrb.user_id
+                 LEFT JOIN users uc ON uc.id = nrb.claimed_by
+                 LEFT JOIN users uap ON uap.id = nrb.completion_approved_by
+                 LEFT JOIN users uab ON uab.id = nrb.assigned_by
+                 LEFT JOIN users urv ON urv.id = nrb.result_verified_by
+                 LEFT JOIN school_profiles sp ON sp.id = nrb.school_profile_id
+                 WHERE nrb.id = :id1 OR nrb.batch_reference = :id2
+                 LIMIT 1',
+                ['id1' => $id, 'id2' => $id]
+            );
         } else {
             $row = $this->db->fetchOne(
                 'SELECT mr.*, u.full_name AS customer_name, u.email AS customer_email, u.phone_number AS customer_phone,
@@ -2801,10 +2853,11 @@ class HambakManualController
     {
         $isVerification = ($domain === 'verification');
         $isEnrolment = ($domain === 'enrolment');
+        $isNeco = ($domain === 'neco_ncee');
 
-        $reference = (string)($row['request_number'] ?? $row['order_number'] ?? $row['reference'] ?? $row['id']);
-        $customerPrice = (float)($row['customer_price'] ?? $row['cost'] ?? 0);
-        $internalCost = (float)($row['internal_fulfilment_cost'] ?? 0);
+        $reference = (string)($row['request_number'] ?? $row['order_number'] ?? $row['batch_reference'] ?? $row['reference'] ?? $row['id']);
+        $customerPrice = (float)($row['customer_price'] ?? $row['total_amount'] ?? $row['cost'] ?? 0);
+        $internalCost = (float)($row['internal_fulfilment_cost'] ?? $row['total_internal_cost'] ?? 0);
         if ($internalCost <= 0 && !empty($row['routing_snapshot'])) {
             $snap = FulfilmentRouterService::extractOrderRoutingSnapshot($row);
             $internalCost = (float)($snap['internal_fulfilment_cost'] ?? 0);
@@ -2826,18 +2879,27 @@ class HambakManualController
 
         $fields = $isVerification
             ? $this->decodeJson($row['result_data'] ?? null, [])
-            : $this->decodeJson($row['submitted_fields'] ?? null, []);
+            : ($isNeco
+                ? [
+                    'registration_type' => $row['registration_type'] ?? 'school_bulk',
+                    'school_profile_id' => $row['school_profile_id'] ?? null,
+                    'school_name' => $row['school_name'] ?? null,
+                    'session_id' => $row['session_id'] ?? null,
+                    'candidate_count' => (int)($row['candidate_count'] ?? 0),
+                    'paid_candidate_count' => (int)($row['paid_candidate_count'] ?? 0),
+                ]
+                : $this->decodeJson($row['submitted_fields'] ?? null, []));
         $docs = $this->decodeJson($row['supporting_documents'] ?? null, []);
         $checklist = $this->decodeJson($row['document_review_checklist'] ?? null, []);
         $infoHistory = $this->decodeJson($row['additional_info_history'] ?? null, []);
 
-        $maskedIdentifier = (string)($row['masked_identifier'] ?? $row['applicant_name'] ?? '');
+        $maskedIdentifier = (string)($row['masked_identifier'] ?? $row['applicant_name'] ?? $row['school_name'] ?? $row['batch_title'] ?? '');
         if ($maskedIdentifier === '' && !empty($row['search_value'])) {
             $sv = (string)$row['search_value'];
             $maskedIdentifier = strlen($sv) > 6 ? (substr($sv, 0, 3) . '****' . substr($sv, -3)) : $sv;
         }
 
-        $storageDomain = $isEnrolment ? 'enrolment' : ($isVerification ? 'verification' : 'modification');
+        $storageDomain = $isEnrolment ? 'enrolment' : ($isVerification ? 'verification' : ($isNeco ? 'neco_ncee' : 'modification'));
         $resultMeta = ResultDocumentService::formatResultMetadata($this->db, $row, $storageDomain, true);
         if ($domain === 'additional_service' && !empty($resultMeta['result_document'])) {
             $resultMeta['result_document']['preview_url'] = '/api/additional-services/' . $row['id'] . '/result-document';
@@ -3003,9 +3065,9 @@ class HambakManualController
                 return ['error' => 'Completed, rejected, or refunded orders cannot be cancelled.', 'code' => 422];
             }
 
-            $refNum = (string)($lockedRow['request_number'] ?? $lockedRow['order_number'] ?? $lockedRow['reference'] ?? $recordId);
+            $refNum = (string)($lockedRow['request_number'] ?? $lockedRow['order_number'] ?? $lockedRow['batch_reference'] ?? $lockedRow['reference'] ?? $recordId);
             $paymentRef = (string)($lockedRow['payment_reference'] ?? $lockedRow['reference'] ?? $refNum);
-            $amount = (float)($lockedRow['customer_price'] ?? $lockedRow['cost'] ?? 0);
+            $amount = (float)($lockedRow['customer_price'] ?? $lockedRow['total_amount'] ?? $lockedRow['cost'] ?? 0);
             $isRefundable = !array_key_exists('is_refundable', $lockedRow) || !empty($lockedRow['is_refundable']);
 
             $refundRef = trim((string)($lockedRow['refund_reference'] ?? ''));
@@ -3201,9 +3263,9 @@ class HambakManualController
                 return ['error' => 'Completed or cancelled orders cannot be rejected or refunded through manual queue.', 'code' => 422];
             }
 
-            $refNum = (string)($lockedRow['request_number'] ?? $lockedRow['order_number'] ?? $lockedRow['reference'] ?? $recordId);
+            $refNum = (string)($lockedRow['request_number'] ?? $lockedRow['order_number'] ?? $lockedRow['batch_reference'] ?? $lockedRow['reference'] ?? $recordId);
             $paymentRef = (string)($lockedRow['payment_reference'] ?? $lockedRow['reference'] ?? $refNum);
-            $amount = (float)($lockedRow['customer_price'] ?? $lockedRow['cost'] ?? 0);
+            $amount = (float)($lockedRow['customer_price'] ?? $lockedRow['total_amount'] ?? $lockedRow['cost'] ?? 0);
             $isRefundable = !array_key_exists('is_refundable', $lockedRow) || !empty($lockedRow['is_refundable']);
 
             $refundRef = trim((string)($lockedRow['refund_reference'] ?? ''));
@@ -3520,6 +3582,13 @@ class HambakManualController
                 $rd = $this->decodeJson($row['result_data'] ?? null, []);
                 return is_array($rd['manual_timeline'] ?? null) ? $rd['manual_timeline'] : [];
             }
+            if ($domain === 'neco_ncee') {
+                return $this->db->fetchAll(
+                    'SELECT id, previous_status, new_status, actor_type, actor_id, remarks, is_customer_visible, created_at
+                     FROM neco_status_history WHERE batch_id = :rid ORDER BY created_at ASC',
+                    ['rid' => $recordId]
+                );
+            }
             return $this->db->fetchAll(
                 'SELECT id, previous_status, new_status, actor_type, actor_id, remarks, is_customer_visible, created_at
                  FROM modification_status_history WHERE request_id = :rid ORDER BY created_at ASC',
@@ -3571,6 +3640,21 @@ class HambakManualController
                         'vis' => $isCustomerVisible ? 1 : 0,
                     ]
                 );
+            } elseif ($domain === 'neco_ncee') {
+                $this->db->execute(
+                    'INSERT INTO neco_status_history (id, batch_id, candidate_id, previous_status, new_status, actor_type, actor_id, remarks, is_customer_visible, created_at)
+                     VALUES (:id, :bid, NULL, :prev, :newst, :atype, :aid, :rem, :vis, NOW())',
+                    [
+                        'id' => Security::generateUuid(),
+                        'bid' => $recordId,
+                        'prev' => $prevStatus,
+                        'newst' => $newStatus,
+                        'atype' => $actorType,
+                        'aid' => $actorId,
+                        'rem' => $remarks,
+                        'vis' => $isCustomerVisible ? 1 : 0,
+                    ]
+                );
             } else {
                 $this->db->execute(
                     'INSERT INTO modification_status_history (id, request_id, previous_status, new_status, actor_type, actor_id, remarks, is_customer_visible, created_at)
@@ -3607,6 +3691,7 @@ class HambakManualController
         return match ($domain) {
             'enrolment' => 'enrolment_orders',
             'verification' => 'verification_records',
+            'neco_ncee' => 'neco_registration_batches',
             default => 'modification_requests',
         };
     }

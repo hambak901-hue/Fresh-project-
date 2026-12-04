@@ -150,6 +150,26 @@ async function startServer() {
     });
   });
 
+  app.get('/api/app/version', (_req, res) => {
+    res.json({
+      available: true,
+      android: {
+        available: true,
+        version_code: 2,
+        version_name: '1.0.1',
+        download_url: '/downloads/hambaktech-v1.0.1.apk',
+        size_label: 'Signed Release APK',
+        min_android: 'Android 7.0+',
+        force_update: false,
+        release_notes:
+          'Official HAMBAK TECH & SERVICES Android App with native printing support, instant wallet funding, NIN/BVN verification & PDF slip downloads, Telecom VTU, Printing Services, and KYC document uploads.',
+      },
+      pwa: {
+        version: '1.0.1',
+      },
+    });
+  });
+
   // Ensure unmatched /api/* endpoints return JSON 404 instead of SPA HTML
   app.all('/api/*', (req, res) => {
     res.status(404).json({
