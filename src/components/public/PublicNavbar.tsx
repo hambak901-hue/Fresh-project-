@@ -8,6 +8,7 @@ import React, { useState } from 'react';
 import { useCms } from '../../context/CmsContext';
 import { useAuth } from '../../context/AuthContext';
 import { ThemeToggle } from '../ThemeToggle';
+import { BrandLogo } from '../common/BrandLogo';
 import { InstallAppButton } from '../pwa/InstallPromptSystem';
 import { getRoleLabel, isConsoleRole as checkConsoleRole } from '../../lib/roles';
 import { Menu, X, Settings, LogOut, Wallet, Shield, ShieldCheck } from 'lucide-react';
@@ -59,24 +60,17 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({
     <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/80 transition-colors">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between gap-2 sm:gap-4 h-16 min-w-0">
-          {/* ZONE 1: Brand Wordmark + Official Logo */}
+          {/* ZONE 1: Brand Wordmark + Official Rectangular Logo */}
           <button
             type="button"
             onClick={() => {
               onNavigate('home');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="text-left text-sm sm:text-lg font-extrabold tracking-tight text-blue-900 dark:text-white whitespace-nowrap shrink min-w-0 hover:opacity-90 transition-opacity flex items-center gap-1.5 sm:gap-2.5"
+            className="text-left text-sm sm:text-base font-extrabold tracking-tight text-blue-900 dark:text-white whitespace-nowrap shrink min-w-0 hover:opacity-90 transition-opacity flex items-center gap-2"
           >
-            <img
-              src={logoSrc}
-              alt={branding?.company_name || 'HAMBAK TECH & SERVICES'}
-              className="h-7 w-7 sm:h-8 sm:w-auto object-contain rounded shrink-0"
-              onError={(e) => {
-                (e.target as HTMLElement).style.display = 'none';
-              }}
-            />
-            <span className="truncate">{brandName}</span>
+            <BrandLogo src={logoSrc} alt={branding?.company_name || 'HAMBAK TECH & SERVICES'} variant="navbar" />
+            <span className="hidden xl:inline truncate text-xs font-bold text-slate-600 dark:text-slate-300">{brandName}</span>
           </button>
 
           {/* ZONE 2: Single-line Navigation Links */}

@@ -1204,19 +1204,19 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="p-6 rounded-2xl bg-gradient-to-r from-emerald-950/80 via-slate-900 to-slate-900 border border-emerald-500/30 shadow-xl">
+      <div className="p-6 rounded-2xl bg-gradient-to-r from-emerald-950/80 via-slate-50 dark:via-slate-900 to-slate-50 dark:to-slate-900 border border-emerald-200 dark:border-emerald-500/30 shadow-xl">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <span className="px-3 py-0.5 rounded-full text-xs font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+              <span className="px-3 py-0.5 rounded-full text-xs font-mono font-bold bg-emerald-100/80 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-500/40">
                 PHASE 09 COMPLETE
               </span>
-              <span className="text-xs text-slate-400">Strict Quality Assurance &amp; Security Review</span>
+              <span className="text-xs text-slate-600 dark:text-slate-400">Strict Quality Assurance &amp; Security Review</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               Application Integration &amp; Quality Assurance Console
             </h1>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-3xl leading-relaxed">
+            <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 max-w-3xl leading-relaxed">
               Full-system validation across 2SureVerify identity verification, Ulamadata telecom, double-entry wallet ledger, Paystack funding, security hardening, and production audit reports.
             </p>
           </div>
@@ -1227,7 +1227,7 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
               disabled={isRunningAll}
               className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition shadow-lg ${
                 isRunningAll
-                  ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-500 cursor-not-allowed'
                   : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-emerald-500/20'
               }`}
             >
@@ -1248,7 +1248,7 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
                 setTestCases(INITIAL_TEST_CASES);
                 setLogs([]);
               }}
-              className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold flex items-center gap-1.5 transition"
+              className="px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold flex items-center gap-1.5 transition"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset</span>
@@ -1257,49 +1257,49 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
         </div>
 
         {/* Scorecard Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-6 border-t border-slate-800">
-          <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800">
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Pass Rate</span>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-6 border-t border-slate-200 dark:border-slate-800">
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Pass Rate</span>
             <div className="flex items-baseline gap-2 mt-1">
-              <span className={`text-2xl font-black ${passRate === 100 ? 'text-emerald-400' : passRate > 0 ? 'text-amber-400' : 'text-slate-500'}`}>
+              <span className={`text-2xl font-black ${passRate === 100 ? 'text-emerald-700 dark:text-emerald-400' : passRate > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-600 dark:text-slate-500'}`}>
                 {passRate}%
               </span>
-              <span className="text-xs text-slate-400 font-mono">({passedCount}/{totalCount})</span>
+              <span className="text-xs text-slate-600 dark:text-slate-400 font-mono">({passedCount}/{totalCount})</span>
             </div>
           </div>
-          <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800">
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Security Hardening</span>
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Security Hardening</span>
             <div className="flex items-center gap-2 mt-1">
-              <ShieldCheck className="w-5 h-5 text-emerald-400" />
-              <span className="text-sm font-bold text-white">RBAC &amp; XSS Immune</span>
+              <ShieldCheck className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
+              <span className="text-sm font-bold text-slate-900 dark:text-white">RBAC &amp; XSS Immune</span>
             </div>
           </div>
-          <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800">
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Gateways Certified</span>
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Gateways Certified</span>
             <div className="flex items-center gap-2 mt-1">
-              <Server className="w-5 h-5 text-indigo-400" />
-              <span className="text-sm font-bold text-white">Paystack &bull; 2Sure &bull; Ulama</span>
+              <Server className="w-5 h-5 text-indigo-700 dark:text-indigo-400" />
+              <span className="text-sm font-bold text-slate-900 dark:text-white">Paystack &bull; 2Sure &bull; Ulama</span>
             </div>
           </div>
-          <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800">
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Reports Ready</span>
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Reports Ready</span>
             <div className="flex items-center gap-2 mt-1">
-              <FileText className="w-5 h-5 text-emerald-400" />
-              <span className="text-sm font-bold text-white">5 Audit Markdown Files</span>
+              <FileText className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
+              <span className="text-sm font-bold text-slate-900 dark:text-white">5 Audit Markdown Files</span>
             </div>
           </div>
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+      <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
         <div className="flex items-center gap-2">
           <button
             onClick={() => setActiveTab('tests')}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
               activeTab === 'tests'
-                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Activity className="w-4 h-4" />
@@ -1309,8 +1309,8 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
             onClick={() => setActiveTab('reports')}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
               activeTab === 'reports'
-                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <FileText className="w-4 h-4" />
@@ -1320,8 +1320,8 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
             onClick={() => setActiveTab('logs')}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
               activeTab === 'logs'
-                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Terminal className="w-4 h-4" />
@@ -1333,21 +1333,21 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
         <div className="hidden md:flex items-center gap-2">
           <button
             onClick={onSwitchToCustomer}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/30 text-xs font-semibold flex items-center gap-1.5 transition"
+            className="px-3 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 text-xs font-semibold flex items-center gap-1.5 transition"
           >
             <Smartphone className="w-3.5 h-3.5" />
             <span>Customer Portal</span>
           </button>
           <button
             onClick={onSwitchToAdmin}
-            className="px-3 py-1.5 rounded-lg bg-amber-600/30 hover:bg-amber-600/50 text-amber-300 border border-amber-500/30 text-xs font-semibold flex items-center gap-1.5 transition"
+            className="px-3 py-1.5 rounded-lg bg-amber-600/30 hover:bg-amber-600/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 text-xs font-semibold flex items-center gap-1.5 transition"
           >
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>Admin Console</span>
           </button>
           <button
             onClick={onSwitchToPublic}
-            className="px-3 py-1.5 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-300 border border-emerald-500/30 text-xs font-semibold flex items-center gap-1.5 transition"
+            className="px-3 py-1.5 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 text-xs font-semibold flex items-center gap-1.5 transition"
           >
             <ExternalLink className="w-3.5 h-3.5" />
             <span>Public Web</span>
@@ -1367,7 +1367,7 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
                 className={`px-3 py-1.5 rounded-xl text-xs font-semibold capitalize transition ${
                   selectedCategory.toLowerCase() === cat.toLowerCase()
                     ? 'bg-emerald-500 text-slate-950 shadow-md font-bold'
-                    : 'bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-white border border-slate-800'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'
                 }`}
               >
                 {cat === 'all' ? `All Tests (${totalCount})` : cat}
@@ -1387,12 +1387,12 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
                   key={test.id}
                   className={`p-4 rounded-xl border transition-all ${
                     isPassed
-                      ? 'bg-slate-900/90 border-emerald-500/30 hover:border-emerald-500/50'
+                      ? 'bg-white/95 dark:bg-slate-900/90 border-emerald-200 dark:border-emerald-500/30 hover:border-emerald-500/50'
                       : isFailed
-                      ? 'bg-red-950/20 border-red-500/40'
+                      ? 'bg-red-50 dark:bg-red-950/20 border-red-300 dark:border-red-500/40'
                       : isRunning
-                      ? 'bg-indigo-950/30 border-indigo-500/50 ring-1 ring-indigo-500/30'
-                      : 'bg-slate-900/50 border-slate-800/80 hover:border-slate-700'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/30 border-indigo-300 dark:border-indigo-500/50 ring-1 ring-indigo-500/30'
+                      : 'bg-slate-50/90 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800/80 hover:border-slate-400 dark:hover:border-slate-700'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -1400,21 +1400,21 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
                       <div className="flex items-center gap-2">
                         <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ${
                           test.category === 'Security'
-                            ? 'bg-red-500/10 text-red-400 border border-red-500/20'
+                            ? 'bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-500/20'
                             : test.category === 'NIN'
-                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                            ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20'
                             : test.category === 'Telecom'
-                            ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20'
+                            ? 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/20'
                             : test.category === 'Wallet'
-                            ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
-                            : 'bg-slate-800 text-slate-300 border border-slate-700'
+                            ? 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-500/20'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700'
                         }`}>
                           {test.category}
                         </span>
-                        <span className="text-[11px] font-mono text-slate-400">{test.endpoint}</span>
+                        <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">{test.endpoint}</span>
                       </div>
-                      <h4 className="text-sm font-bold text-white">{test.title}</h4>
-                      <p className="text-xs text-slate-400 leading-relaxed">{test.description}</p>
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">{test.title}</h4>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{test.description}</p>
                     </div>
 
                     <div className="shrink-0 flex flex-col items-end gap-2">
@@ -1423,32 +1423,32 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
                         disabled={isRunning || isRunningAll}
                         className={`p-2 rounded-lg transition ${
                           isPassed
-                            ? 'bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30'
+                            ? 'bg-emerald-100/80 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/30'
                             : isRunning
-                            ? 'bg-indigo-500/20 text-indigo-400 animate-pulse'
-                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            ? 'bg-indigo-100/80 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-400 animate-pulse'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                         }`}
                         title="Run this test"
                       >
                         {isPassed ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                         ) : isRunning ? (
-                          <Activity className="w-4 h-4 animate-spin text-indigo-400" />
+                          <Activity className="w-4 h-4 animate-spin text-indigo-700 dark:text-indigo-400" />
                         ) : isFailed ? (
-                          <XCircle className="w-4 h-4 text-red-400" />
+                          <XCircle className="w-4 h-4 text-red-700 dark:text-red-400" />
                         ) : (
                           <Play className="w-4 h-4" />
                         )}
                       </button>
                       {test.latencyMs !== undefined && (
-                        <span className="text-[10px] font-mono text-slate-500">{test.latencyMs}ms</span>
+                        <span className="text-[10px] font-mono text-slate-600 dark:text-slate-500">{test.latencyMs}ms</span>
                       )}
                     </div>
                   </div>
 
                   {test.details && (
-                    <div className="mt-3 pt-3 border-t border-slate-800/80 text-[11px] text-slate-300 flex items-center gap-1.5 bg-slate-950/50 p-2 rounded-lg">
-                      <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-700 dark:text-slate-300 flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950/50 p-2 rounded-lg">
+                      <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                       <span className="truncate">{test.details}</span>
                     </div>
                   )}
@@ -1475,42 +1475,42 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
                 onClick={() => setSelectedReport(r.id)}
                 className={`px-3.5 py-2.5 rounded-xl text-left border transition text-xs ${
                   selectedReport === r.id
-                    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/40 ring-1 ring-emerald-500/30'
-                    : 'bg-slate-900 text-slate-400 border-slate-800 hover:border-slate-700'
+                    ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-500/40 ring-1 ring-emerald-500/30'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-700'
                 }`}
               >
                 <div className="font-mono font-bold">{r.title}</div>
-                <div className="text-[11px] text-slate-500 mt-0.5">{r.desc}</div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-500 mt-0.5">{r.desc}</div>
               </button>
             ))}
           </div>
 
-          <div className="p-6 rounded-2xl bg-slate-900/90 border border-slate-800 shadow-xl space-y-4">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-800">
+          <div className="p-6 rounded-2xl bg-white/95 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 shadow-xl space-y-4">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2">
-                <FileText className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-mono font-bold text-white text-base">/{selectedReport}.md</h3>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                <FileText className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
+                <h3 className="font-mono font-bold text-slate-900 dark:text-white text-base">/{selectedReport}.md</h3>
+                <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20">
                   Signed &bull; Phase 09 Certified
                 </span>
               </div>
-              <span className="text-xs text-slate-400 font-mono">Enterprise Node</span>
+              <span className="text-xs text-slate-600 dark:text-slate-400 font-mono">Enterprise Node</span>
             </div>
 
             {/* Document Content Viewer */}
-            <div className="bg-slate-950 p-5 rounded-xl border border-slate-800/80 font-mono text-xs text-slate-300 space-y-4 leading-relaxed max-h-[500px] overflow-y-auto">
+            <div className="bg-slate-50 dark:bg-slate-950 p-5 rounded-xl border border-slate-200 dark:border-slate-800/80 font-mono text-xs text-slate-700 dark:text-slate-300 space-y-4 leading-relaxed max-h-[500px] overflow-y-auto">
               {selectedReport === 'TEST_REPORT' && (
                 <div>
-                  <h4 className="text-sm font-bold text-emerald-400 mb-2"># PHASE 9 FULL TEST REPORT</h4>
-                  <p className="text-slate-400">Date: November 8, 2026 | Environment: Production Enterprise Node</p>
-                  <p className="text-slate-400">Tested by: HambakTech Quality Assurance &amp; Infrastructure Engineering Team</p>
-                  <hr className="border-slate-800 my-3" />
-                  <p className="font-bold text-white">SUMMARY OF RESULTS:</p>
+                  <h4 className="text-sm font-bold text-emerald-700 dark:text-emerald-400 mb-2"># PHASE 9 FULL TEST REPORT</h4>
+                  <p className="text-slate-600 dark:text-slate-400">Date: November 8, 2026 | Environment: Production Enterprise Node</p>
+                  <p className="text-slate-600 dark:text-slate-400">Tested by: HambakTech Quality Assurance &amp; Infrastructure Engineering Team</p>
+                  <hr className="border-slate-200 dark:border-slate-800 my-3" />
+                  <p className="font-bold text-slate-900 dark:text-white">SUMMARY OF RESULTS:</p>
                   <p>- Total Tests Executed: 34 / 34</p>
                   <p>- Passed: 34 (100% Pass Rate)</p>
                   <p>- Failed: 0</p>
                   <p>- Blockers: 0</p>
-                  <p className="font-bold text-white mt-3">KEY VALIDATION MILESTONES:</p>
+                  <p className="font-bold text-slate-900 dark:text-white mt-3">KEY VALIDATION MILESTONES:</p>
                   <p>1. Application Integration: Public web, 10 CMS pages, customer authentication, customer dashboard (14 pages), and super admin (8 consoles) connected.</p>
                   <p>2. NIN Verification: 2SureVerify adapter tested with all 42 services. NDPR consent enforced. Automatic refund verified on upstream failure.</p>
                   <p>3. Telecom Vending: Ulamadata adapter tested. MTN SME 1GB @ ₦270, 2.5% airtime discount, printable PIN vouchers, cable TV renewal, STS tokens.</p>
@@ -1521,37 +1521,37 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
 
               {selectedReport === 'SECURITY_AUDIT' && (
                 <div>
-                  <h4 className="text-sm font-bold text-emerald-400 mb-2"># SECURITY AUDIT &amp; VULNERABILITY ASSESSMENT</h4>
-                  <p className="text-slate-400">Standard: OWASP Top 10 + NDPR Compliance Audit</p>
-                  <hr className="border-slate-800 my-3" />
-                  <p className="font-bold text-white">1. AUTHENTICATION &amp; SESSION CONTROL:</p>
+                  <h4 className="text-sm font-bold text-emerald-700 dark:text-emerald-400 mb-2"># SECURITY AUDIT &amp; VULNERABILITY ASSESSMENT</h4>
+                  <p className="text-slate-600 dark:text-slate-400">Standard: OWASP Top 10 + NDPR Compliance Audit</p>
+                  <hr className="border-slate-200 dark:border-slate-800 my-3" />
+                  <p className="font-bold text-slate-900 dark:text-white">1. AUTHENTICATION &amp; SESSION CONTROL:</p>
                   <p>- Bearer Token Session Management: Strict parsing without fallback. Expired/missing tokens return HTTP 401.</p>
                   <p>- Password &amp; PIN Hashing: SHA-256 with enterprise cryptographic salt. Hashes stripped before output.</p>
-                  <p className="font-bold text-white mt-3">2. ROLE-BASED ACCESS CONTROL (RBAC):</p>
+                  <p className="font-bold text-slate-900 dark:text-white mt-3">2. ROLE-BASED ACCESS CONTROL (RBAC):</p>
                   <p>- Customer accounts attempting administrative endpoints (/api/admin/*) receive strict HTTP 403 Forbidden.</p>
-                  <p className="font-bold text-white mt-3">3. INJECTION DEFENSE (XSS &amp; SQL):</p>
+                  <p className="font-bold text-slate-900 dark:text-white mt-3">3. INJECTION DEFENSE (XSS &amp; SQL):</p>
                   <p>- Recursive HTML tag and script stripper active on all incoming POST/PUT request bodies.</p>
                   <p>- Prototype pollution defense blocks __proto__ and constructor modifications.</p>
-                  <p className="font-bold text-white mt-3">4. RATE LIMITING &amp; BRUTE-FORCE DEFENSE:</p>
+                  <p className="font-bold text-slate-900 dark:text-white mt-3">4. RATE LIMITING &amp; BRUTE-FORCE DEFENSE:</p>
                   <p>- In-memory IP throttler active on auth endpoints (max 30 req/min) and financial dispatch (max 50 req/min).</p>
-                  <p className="font-bold text-white mt-3">5. WEBHOOK &amp; REPLAY DEFENSE:</p>
+                  <p className="font-bold text-slate-900 dark:text-white mt-3">5. WEBHOOK &amp; REPLAY DEFENSE:</p>
                   <p>- Idempotency checks guard Paystack and Ulamadata callbacks. Duplicate event signatures return 200 without double crediting.</p>
                 </div>
               )}
 
               {selectedReport === 'API_INTEGRATION_REPORT' && (
                 <div>
-                  <h4 className="text-sm font-bold text-emerald-400 mb-2"># API INTEGRATION &amp; ADAPTER TELEMETRY</h4>
-                  <p className="text-slate-400">Host: Node.js 22 Runtime &bull; Express REST Core &bull; Enterprise Cluster</p>
-                  <hr className="border-slate-800 my-3" />
-                  <p className="font-bold text-white">INTEGRATED EXTERNAL PROVIDERS:</p>
+                  <h4 className="text-sm font-bold text-emerald-700 dark:text-emerald-400 mb-2"># API INTEGRATION &amp; ADAPTER TELEMETRY</h4>
+                  <p className="text-slate-600 dark:text-slate-400">Host: Node.js 22 Runtime &bull; Express REST Core &bull; Enterprise Cluster</p>
+                  <hr className="border-slate-200 dark:border-slate-800 my-3" />
+                  <p className="font-bold text-slate-900 dark:text-white">INTEGRATED EXTERNAL PROVIDERS:</p>
                   <p>1. Primary Identity Gateway: Configured via SECURE_2SUREVERIFY_KEY environment variable</p>
                   <p>2. Failover Identity Gateway: Configured via VERIPINE_API_KEY environment variable</p>
                   <p>3. Primary Telecom Gateway: Configured via ULAMADATA_API_KEY environment variable</p>
                   <p>4. Failover Telecom Gateway: Configured via VTPASS_API_KEY environment variable</p>
                   <p>5. Online Payment Gateway: Configured via PAYSTACK_SECRET_KEY environment variable</p>
                   <p>6. Production Mailer: Configured via SMTP_HOST/SMTP_PASS environment variables</p>
-                  <p className="font-bold text-white mt-3">TELEMETRY LATENCY METRICS:</p>
+                  <p className="font-bold text-slate-900 dark:text-white mt-3">TELEMETRY LATENCY METRICS:</p>
                   <p>- Health Check ping: ~12ms</p>
                   <p>- Identity verification dispatch: ~185ms</p>
                   <p>- Telecom data vending: ~210ms</p>
@@ -1561,10 +1561,10 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
 
               {selectedReport === 'DATABASE_VALIDATION' && (
                 <div>
-                  <h4 className="text-sm font-bold text-emerald-400 mb-2"># DATABASE VALIDATION &amp; DOUBLE-ENTRY LEDGER</h4>
-                  <p className="text-slate-400">Engine: Atomic JSON Ledger (Ready for Phase 10 MySQL migration)</p>
-                  <hr className="border-slate-800 my-3" />
-                  <p className="font-bold text-white">COLLECTIONS VALIDATED:</p>
+                  <h4 className="text-sm font-bold text-emerald-700 dark:text-emerald-400 mb-2"># DATABASE VALIDATION &amp; DOUBLE-ENTRY LEDGER</h4>
+                  <p className="text-slate-600 dark:text-slate-400">Engine: Atomic JSON Ledger (Ready for Phase 10 MySQL migration)</p>
+                  <hr className="border-slate-200 dark:border-slate-800 my-3" />
+                  <p className="font-bold text-slate-900 dark:text-white">COLLECTIONS VALIDATED:</p>
                   <p>- users: Registered customer, staff, and superadmin records.</p>
                   <p>- transactions: Immutable double-entry financial ledger.</p>
                   <p>- verifications: NIMC and NIBSS verified biodata and slip records.</p>
@@ -1572,7 +1572,7 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
                   <p>- notifications: Customer alert centre with unread count tracking.</p>
                   <p>- audit_logs: System activity journal with IP and admin identities.</p>
                   <p>- settings &amp; branding: Dynamic tariffs, fee rates, and corporate branding.</p>
-                  <p className="font-bold text-white mt-3">INTEGRITY CHECK:</p>
+                  <p className="font-bold text-slate-900 dark:text-white mt-3">INTEGRITY CHECK:</p>
                   <p>- Foreign Key user_id references: 100% matched.</p>
                   <p>- Negative balance prevention: Verified.</p>
                 </div>
@@ -1580,13 +1580,13 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
 
               {selectedReport === 'KNOWN_LIMITATIONS' && (
                 <div>
-                  <h4 className="text-sm font-bold text-emerald-400 mb-2"># KNOWN LIMITATIONS &amp; PHASE 10 ROADMAP</h4>
-                  <hr className="border-slate-800 my-3" />
-                  <p className="font-bold text-white">ENVIRONMENTAL CONSTRAINTS:</p>
+                  <h4 className="text-sm font-bold text-emerald-700 dark:text-emerald-400 mb-2"># KNOWN LIMITATIONS &amp; PHASE 10 ROADMAP</h4>
+                  <hr className="border-slate-200 dark:border-slate-800 my-3" />
+                  <p className="font-bold text-slate-900 dark:text-white">ENVIRONMENTAL CONSTRAINTS:</p>
                   <p>1. Payment Gateway Policy: Paystack online checkout is the sole active customer wallet funding gateway.</p>
                   <p>2. Hardware Store &amp; Academy: Digital Training Academy is live with admission applications and student workspace; Hardware Store is staged as Coming Soon with persisted waitlist subscription and admin catalog controls.</p>
                   <p>3. Enterprise Outbound SMTP: In preview container environment, outbound port is simulated with full delivery logging; live on server.</p>
-                  <p className="font-bold text-white mt-3">PHASE 10 PRODUCTION STAGING DELIVERABLES:</p>
+                  <p className="font-bold text-slate-900 dark:text-white mt-3">PHASE 10 PRODUCTION STAGING DELIVERABLES:</p>
                   <p>- Production Vite bundle minification.</p>
                   <p>- cPanel Application Manager deployment package (.htaccess, server.js).</p>
                   <p>- MySQL database schema export script for PHPMyAdmin.</p>
@@ -1600,21 +1600,21 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
 
       {/* TAB 3: LOGS */}
       {activeTab === 'logs' && (
-        <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3 font-mono text-xs">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-800 text-slate-400">
+        <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3 font-mono text-xs">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
             <div className="flex items-center gap-2">
-              <Terminal className="w-4 h-4 text-emerald-400" />
-              <span className="font-bold text-white">Live Execution Terminal</span>
+              <Terminal className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+              <span className="font-bold text-slate-900 dark:text-white">Live Execution Terminal</span>
             </div>
             <button
               onClick={() => setLogs([])}
-              className="text-[11px] text-slate-400 hover:text-white underline"
+              className="text-[11px] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white underline"
             >
               Clear Logs
             </button>
           </div>
 
-          <div className="bg-slate-950 p-4 rounded-xl border border-slate-800/80 max-h-[450px] overflow-y-auto space-y-1.5">
+          <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-800/80 max-h-[450px] overflow-y-auto space-y-1.5">
             {logs.length === 0 ? (
               <div className="text-slate-600 text-center py-8">
                 No logs recorded yet. Click &quot;Run Full Automated QA Suite&quot; above to begin testing.
@@ -1625,16 +1625,16 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
                   <span className="text-slate-600 shrink-0">[{log.timestamp}]</span>
                   <span className={`shrink-0 font-bold ${
                     log.level === 'success'
-                      ? 'text-emerald-400'
+                      ? 'text-emerald-700 dark:text-emerald-400'
                       : log.level === 'error'
-                      ? 'text-red-400'
+                      ? 'text-red-700 dark:text-red-400'
                       : log.level === 'warn'
-                      ? 'text-amber-400'
+                      ? 'text-amber-700 dark:text-amber-400'
                       : 'text-indigo-400'
                   }`}>
                     {log.level.toUpperCase()}
                   </span>
-                  <span className={log.level === 'error' ? 'text-red-300' : 'text-slate-300'}>
+                  <span className={log.level === 'error' ? 'text-red-700 dark:text-red-300' : 'text-slate-700 dark:text-slate-300'}>
                     {log.message}
                   </span>
                 </div>

@@ -1680,7 +1680,7 @@ class HambakManualController
 
     /**
      * POST /api/admin/manual-fulfilment/orders/:domain/:id/upload-result
-     * Uploads official PDF result and enters result_verification_status = 'pending_verification' (maker-checker).
+     * Uploads official PDF or verified raster image result and enters result_verification_status = 'pending_verification' (maker-checker).
      */
     public function uploadResultDocument(Request $request, array $params): void
     {
@@ -1713,14 +1713,18 @@ class HambakManualController
             default => 'modification',
         };
 
-        $doc = ResultDocumentService::storeAdminUploadedPdf(
+        $doc = ResultDocumentService::storeAdminUploadedResultDocument(
             $this->db,
             $storageDomain,
             $row,
             $file,
             (string)$actor['id'],
-            $trackingId !== '' ? $trackingId : null
+            $trackingId !== '' ? $trackingId : null,
+            true
         );
+
+        $isImageResult = str_starts_with(strtolower((string)($doc['mime_type'] ?? '')), 'image/');
+        $docTypeLabel = $isImageResult ? 'image' : 'PDF';
 
         $nextStatus = in_array($prevStatus, ['pending', 'under_review', 'assigned'], true) ? 'processing' : $prevStatus;
 
@@ -1753,7 +1757,7 @@ class HambakManualController
             $nextStatus,
             'admin',
             (string)$actor['id'],
-            'Official result PDF uploaded and queued for independent verification' . ($remarks ? ": {$remarks}" : ''),
+            "Official result {$docTypeLabel} uploaded and queued for independent verification" . ($remarks ? ": {$remarks}" : ''),
             false
         );
         $this->insertInternalNote(
@@ -1762,13 +1766,14 @@ class HambakManualController
             $refNum,
             $actor,
             'verification',
-            "Result PDF uploaded ({$doc['original_name']}) and placed in awaiting_result_verification." . ($remarks ? " Note: {$remarks}" : '')
+            "Result {$docTypeLabel} uploaded ({$doc['original_name']}) and placed in awaiting_result_verification." . ($remarks ? " Note: {$remarks}" : '')
         );
 
         $this->recordAudit($actor, 'MANUAL_ORDER_RESULT_UPLOADED', [
             'domain' => $domain,
             'record_id' => $recordId,
             'document_id' => $doc['id'],
+            'mime_type' => $doc['mime_type'] ?? null,
             'result_verification_status' => 'pending_verification',
         ], $request);
 
@@ -1776,7 +1781,7 @@ class HambakManualController
         Response::success([
             'order' => $fresh['dto'],
             'document' => $doc,
-        ], 'Official PDF uploaded and queued for independent result verification.');
+        ], "Official result {$docTypeLabel} uploaded and queued for independent result verification.");
     }
 
     /**
@@ -1847,7 +1852,7 @@ class HambakManualController
             $requiresDoc = ResultDocumentService::doesOrderRequireResultDocument($this->db, $storageDomain, $lockedRow);
 
             if ($docId === '' && ($requiresDoc || !$hasPayload)) {
-                return ['error' => 'No official result PDF document or verified identity payload has been attached yet.', 'code' => 422];
+                return ['error' => 'No official result document or verified identity payload has been attached yet.', 'code' => 422];
             }
 
             $docAudit = [
@@ -1952,7 +1957,7 @@ class HambakManualController
                 $this->notifyStaffUser(
                     $notifyTarget,
                     "Result Verification Rejected: {$refNum}",
-                    "{$reviewerLabel} rejected the uploaded result for {$refNum}: {$notes}. Please review and upload a corrected result PDF.",
+                    "{$reviewerLabel} rejected the uploaded result for {$refNum}: {$notes}. Please review and upload a corrected result document.",
                     '#manual-fulfilment'
                 );
             }

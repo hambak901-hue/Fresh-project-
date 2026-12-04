@@ -10,6 +10,12 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import {
+  ADMIN_RESULT_ACCEPT,
+  fallbackResultFilename,
+  isPdfDocument,
+  validateAdminResultFile,
+} from '../../lib/resultFormat';
+import {
   AdditionalServiceCatalogItem,
   AdditionalServicesAdminStats,
   ModificationAdminStats,
@@ -541,8 +547,13 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
 
   const handleAdminUploadResultPdf = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedRequest || !adminResultFile) {
-      setErrorMsg('Please select a valid PDF document before uploading.');
+    if (!selectedRequest) {
+      setErrorMsg('No request selected.');
+      return;
+    }
+    const fileErr = validateAdminResultFile(adminResultFile);
+    if (fileErr || !adminResultFile) {
+      setErrorMsg(fileErr || 'Please select a valid official result document (PDF or JPG/PNG/WEBP) before uploading.');
       return;
     }
     try {
@@ -560,13 +571,13 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
         ? await api.uploadAdminAdditionalServiceResultDocument(selectedRequest.id, fd)
         : await api.uploadAdminModificationResultDocument(selectedRequest.id, fd);
       if (res?.success && res.request) {
-        setFeedbackMsg(res.message || 'Official result PDF uploaded cleanly.');
+        setFeedbackMsg(res.message || 'Official result document uploaded cleanly.');
         syncSelectedRequestFields(res.request);
         setAdminResultFile(null);
         await loadRequests();
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to upload official result PDF.');
+      setErrorMsg(err?.message || 'Unable to upload official result document.');
     } finally {
       setUploadingResultPdf(false);
     }
@@ -577,15 +588,17 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
     try {
       const key = `res_${mode}_${req.id}`;
       setLoadingDocId(key);
+      const fallbackName = fallbackResultFilename(
+        `HAMBAK_RESULT_${req.request_number}`,
+        req.result_document.mime_type,
+        req.result_document.original_name
+      );
       if (mode === 'download') {
-        await api.downloadProtectedFile(
-          req.result_document.file_url,
-          req.result_document.original_name || `HAMBAK_RESULT_${req.request_number}.pdf`
-        );
+        await api.downloadProtectedFile(req.result_document.file_url, fallbackName);
       } else {
         const blobUrl = await api.fetchProtectedDocumentBlob(req.result_document.file_url);
         setDocPreview({
-          name: req.result_document.original_name || `${req.request_number}_result.pdf`,
+          name: fallbackName,
           mimeType: req.result_document.mime_type || 'application/pdf',
           blobUrl,
         });
@@ -2058,7 +2071,7 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                   </div>
                 ) : (
                   <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                    No official PDF document is stored yet for this request.
+                    No official result document is stored yet for this request.
                   </p>
                 )}
 
@@ -2067,16 +2080,16 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                   className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5"
                 >
                   <div className="font-bold text-slate-900 dark:text-white">
-                    Upload Official Result PDF (Strictly Labeled: Admin-Uploaded Official Document)
+                    Upload Official Result Document (PDF, JPG, PNG, or WEBP — Admin-Uploaded)
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                        Official PDF File (Max 15MB)
+                        Official Result File (PDF/JPG/PNG/WEBP, Max 15MB)
                       </label>
                       <input
                         type="file"
-                        accept=".pdf,application/pdf"
+                        accept={ADMIN_RESULT_ACCEPT}
                         onChange={e => setAdminResultFile(e.target.files?.[0] || null)}
                         className="w-full text-[11px] text-slate-700 dark:text-slate-300 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-blue-600 file:text-white file:font-semibold"
                       />
@@ -2997,7 +3010,7 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
               </div>
             </div>
             <div className="p-4 bg-slate-100 dark:bg-slate-950 flex items-center justify-center max-h-[75vh] overflow-auto">
-              {docPreview.mimeType === 'application/pdf' ? (
+              {isPdfDocument(docPreview.mimeType, docPreview.name) ? (
                 <iframe src={docPreview.blobUrl} title={docPreview.name} className="w-full h-[65vh] rounded-lg bg-white" />
               ) : (
                 <img

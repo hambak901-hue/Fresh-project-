@@ -9,6 +9,7 @@ import QRCode from 'qrcode';
 import { Printer, Download, X, ShieldCheck, GraduationCap, MapPin, Mail, ExternalLink } from 'lucide-react';
 import { AcademyStudent } from '../../types';
 import { getInitialsAvatar } from '../../lib/avatar';
+import { BrandLogo } from '../common/BrandLogo';
 
 interface StudentIdCardModalProps {
   isOpen: boolean;
@@ -139,14 +140,7 @@ export const StudentIdCardModal: React.FC<StudentIdCardModalProps> = ({
             <div className="rounded-2xl overflow-hidden bg-white border-2 border-blue-700 shadow-lg flex flex-col justify-between text-slate-900">
               {/* Top Official Header */}
               <div className="bg-gradient-to-r from-blue-800 via-blue-700 to-blue-900 text-white px-5 py-4 flex items-center gap-3 border-b-4 border-amber-500">
-                <img
-                  src="/logo.png"
-                  alt="HAMBAKTECH Logo"
-                  className="w-11 h-11 rounded-xl bg-white p-1 object-contain shrink-0"
-                  onError={(e) => {
-                    (e.target as HTMLElement).style.display = 'none';
-                  }}
-                />
+                <BrandLogo variant="idcard" />
                 <div className="min-w-0">
                   <div className="text-[11px] font-extrabold tracking-wide leading-tight uppercase">
                     {academyName}

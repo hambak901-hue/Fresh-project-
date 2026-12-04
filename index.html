@@ -104,7 +104,7 @@
           root.innerHTML =
             '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:' + bg + ';color:' + text + ';font-family:system-ui,-apple-system,sans-serif;">' +
               '<div style="width:100%;max-width:420px;background:' + card + ';border:1px solid ' + border + ';border-radius:20px;padding:28px 24px;text-align:center;box-shadow:0 20px 45px rgba(0,0,0,0.18);">' +
-                '<img src="/logo.png" alt="HAMBAKTECH" style="width:52px;height:52px;object-fit:contain;margin:0 auto 14px;border-radius:12px;" onerror="this.style.display=\'none\'" />' +
+                '<img src="/logo.png" alt="HAMBAKTECH" style="height:52px;width:auto;max-width:200px;object-fit:contain;margin:0 auto 14px;border-radius:12px;background:#ffffff;padding:6px 10px;border:1px solid #e2e8f0;display:block;" onerror="this.style.display=\'none\'" />' +
                 '<h2 style="margin:0 0 8px;font-size:18px;font-weight:800;">HAMBAKTECH App Refresh Needed</h2>' +
                 '<p style="margin:0 0 18px;font-size:13px;line-height:1.55;color:' + muted + ';">' +
                   (reasonText || 'A recent app update or cached file prevented the portal from finishing startup. Tap Repair Cache & Reload below — your account and wallet remain untouched.') +
@@ -175,7 +175,7 @@
   <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased selection:bg-blue-600 selection:text-white transition-colors duration-200">
     <div id="root" data-boot-shell="true">
       <div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;text-align:center;">
-        <img src="/logo.png" alt="HAMBAKTECH" style="width:48px;height:48px;object-fit:contain;margin-bottom:12px;border-radius:12px;" onerror="this.style.display='none'" />
+        <img src="/logo.png" alt="HAMBAKTECH" style="height:52px;width:auto;max-width:200px;object-fit:contain;margin-bottom:12px;border-radius:12px;background:#ffffff;padding:6px 10px;border:1px solid #e2e8f0;" onerror="this.style.display='none'" />
         <div style="font-size:14px;font-weight:800;letter-spacing:-0.01em;">HAMBAK TECH &amp; SERVICES</div>
         <div style="font-size:12px;opacity:0.65;margin-top:4px;">Loading portal...</div>
       </div>

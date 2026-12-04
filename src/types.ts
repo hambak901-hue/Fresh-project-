@@ -1808,6 +1808,7 @@ export interface ResultDocumentMeta {
   source_label: string;
   original_name: string;
   mime_type: string;
+  document_format?: 'pdf' | 'image';
   file_size: number;
   sha256_hash?: string | null;
   provider_tracking_id?: string | null;

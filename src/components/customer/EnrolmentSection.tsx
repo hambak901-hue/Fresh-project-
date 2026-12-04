@@ -14,6 +14,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/api';
 import {
+  fallbackResultFilename,
+  getResultTypeLabel,
+  isPdfDocument,
+} from '../../lib/resultFormat';
+import {
   buildOperationSignature,
   isTerminalRejectionError,
   isUncertainNetworkOutcome,
@@ -1549,7 +1554,11 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
                               openProtectedFile(
                                 `res_dl_${order.id}`,
                                 order.result_document!.file_url,
-                                order.result_document!.original_name || `HAMBAK_ENROLMENT_${order.order_number}.pdf`,
+                                fallbackResultFilename(
+                                  `HAMBAK_ENROLMENT_${order.order_number}`,
+                                  order.result_document!.mime_type,
+                                  order.result_document!.original_name
+                                ),
                                 order.result_document!.mime_type,
                                 'download'
                               )
@@ -1562,7 +1571,13 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
                             ) : (
                               <Download className="w-3 h-3" />
                             )}
-                            <span>Official PDF</span>
+                            <span>
+                              Official{' '}
+                              {getResultTypeLabel(
+                                order.result_document.mime_type,
+                                order.result_document.original_name
+                              )}
+                            </span>
                           </button>
                         )}
                         {canPoll && (
@@ -1808,54 +1823,63 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
                       )}
                     </div>
 
-                    {detailOrder.has_result_document && detailOrder.result_document?.file_url && (
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openProtectedFile(
-                              `res_prev_${detailOrder.id}`,
-                              detailOrder.result_document!.file_url,
-                              detailOrder.result_document!.original_name ||
-                                `HAMBAK_ENROLMENT_${detailOrder.order_number}.pdf`,
-                              detailOrder.result_document!.mime_type || 'application/pdf',
-                              'preview'
-                            )
-                          }
-                          disabled={loadingPreviewId === `res_prev_${detailOrder.id}`}
-                          className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 transition"
-                        >
-                          {loadingPreviewId === `res_prev_${detailOrder.id}` ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Eye className="w-3.5 h-3.5" />
-                          )}
-                          <span>Preview Official PDF</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openProtectedFile(
-                              `res_dl_modal_${detailOrder.id}`,
-                              detailOrder.result_document!.file_url,
-                              detailOrder.result_document!.original_name ||
-                                `HAMBAK_ENROLMENT_${detailOrder.order_number}.pdf`,
-                              detailOrder.result_document!.mime_type || 'application/pdf',
-                              'download'
-                            )
-                          }
-                          disabled={loadingPreviewId === `res_dl_modal_${detailOrder.id}`}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
-                        >
-                          {loadingPreviewId === `res_dl_modal_${detailOrder.id}` ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Download className="w-3.5 h-3.5" />
-                          )}
-                          <span>Download Official PDF</span>
-                        </button>
-                      </div>
-                    )}
+                    {detailOrder.has_result_document && detailOrder.result_document?.file_url && (() => {
+                      const docLabel = getResultTypeLabel(
+                        detailOrder.result_document!.mime_type,
+                        detailOrder.result_document!.original_name
+                      );
+                      const fileName = fallbackResultFilename(
+                        `HAMBAK_ENROLMENT_${detailOrder.order_number}`,
+                        detailOrder.result_document!.mime_type,
+                        detailOrder.result_document!.original_name
+                      );
+                      return (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openProtectedFile(
+                                `res_prev_${detailOrder.id}`,
+                                detailOrder.result_document!.file_url,
+                                fileName,
+                                detailOrder.result_document!.mime_type || 'application/pdf',
+                                'preview'
+                              )
+                            }
+                            disabled={loadingPreviewId === `res_prev_${detailOrder.id}`}
+                            className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                          >
+                            {loadingPreviewId === `res_prev_${detailOrder.id}` ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                            <span>Preview Official {docLabel}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openProtectedFile(
+                                `res_dl_modal_${detailOrder.id}`,
+                                detailOrder.result_document!.file_url,
+                                fileName,
+                                detailOrder.result_document!.mime_type || 'application/pdf',
+                                'download'
+                              )
+                            }
+                            disabled={loadingPreviewId === `res_dl_modal_${detailOrder.id}`}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+                          >
+                            {loadingPreviewId === `res_dl_modal_${detailOrder.id}` ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5" />
+                            )}
+                            <span>Download Official {docLabel}</span>
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {detailOrder.result_details &&
@@ -2246,7 +2270,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
               </div>
             </div>
             <div className="p-4 bg-slate-100 dark:bg-slate-950 flex items-center justify-center max-h-[75vh] overflow-auto">
-              {previewDoc.mimeType?.includes('pdf') ? (
+              {isPdfDocument(previewDoc.mimeType, previewDoc.name) ? (
                 <iframe
                   src={previewDoc.blobUrl}
                   title={previewDoc.name}

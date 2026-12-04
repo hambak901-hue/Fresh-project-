@@ -15,6 +15,7 @@ use HambakTech\Core\Response;
 use HambakTech\Core\Security;
 use HambakTech\Core\Auth;
 use HambakTech\Services\AnnouncementEmailService;
+use HambakTech\Services\AdminAuditService;
 
 class CmsController
 {
@@ -591,39 +592,82 @@ class CmsController
         ]);
     }
 
+    private function validateAssetUrl(string $rawUrl, string $fallback = '/logo.png'): ?string
+    {
+        $url = trim($rawUrl);
+        if ($url === '') {
+            return $fallback;
+        }
+        if (strlen($url) > 1000 || preg_match('/[\x00-\x1F\x7F"\'<>`\\\\]/', $url) || str_contains($url, '..')) {
+            return null;
+        }
+        $lower = strtolower($url);
+        if (str_starts_with($lower, 'javascript:') || str_starts_with($lower, 'data:') || str_starts_with($lower, 'vbscript:') || str_starts_with($lower, 'file:')) {
+            return null;
+        }
+        if (str_starts_with($url, '/') && !str_starts_with($url, '//')) {
+            return !preg_match('/\s/', $url) ? $url : null;
+        }
+        $scheme = strtolower((string)(parse_url($url, PHP_URL_SCHEME) ?? ''));
+        if (filter_var($url, FILTER_VALIDATE_URL) !== false && in_array($scheme, ['http', 'https'], true)) {
+            return $url;
+        }
+        return null;
+    }
+
     /**
      * POST|PUT /api/cms/branding
      */
     public function updateBranding(Request $request): void
     {
-        Auth::requirePermission($request, 'cms');
+        $admin = Auth::requirePermission($request, 'cms');
         $b = $request->getBody();
         $defaults = $this->getOfficialBrandingDefaults();
 
-        $existing = $this->db->fetchOne('SELECT id FROM website_branding LIMIT 1');
+        $rawLogo = array_key_exists('logo_url', $b) ? (string)$b['logo_url'] : '';
+        $rawFav = array_key_exists('favicon_url', $b) ? (string)$b['favicon_url'] : '';
+
+        $validatedLogo = array_key_exists('logo_url', $b)
+            ? $this->validateAssetUrl($rawLogo, '/logo.png')
+            : null;
+        if (array_key_exists('logo_url', $b) && $validatedLogo === null) {
+            Response::error('Invalid logo URL provided. Use a valid http/https URL or root-relative path.', 422);
+        }
+
+        $validatedFav = array_key_exists('favicon_url', $b)
+            ? $this->validateAssetUrl($rawFav, '/logo.png')
+            : null;
+        if (array_key_exists('favicon_url', $b) && $validatedFav === null) {
+            Response::error('Invalid favicon URL provided. Use a valid http/https URL or root-relative path.', 422);
+        }
+
+        $existing = $this->db->fetchOne('SELECT * FROM website_branding LIMIT 1');
+        $logoUrl = $validatedLogo ?? (!empty($existing['logo_url']) ? (string)$existing['logo_url'] : '/logo.png');
+        $faviconUrl = $validatedFav ?? (!empty($existing['favicon_url']) ? (string)$existing['favicon_url'] : '/logo.png');
+
         $params = [
-            'name' => $b['company_name'] ?? $defaults['company_name'],
-            'sbn' => $b['short_brand_name'] ?? $defaults['short_brand_name'],
-            'tag' => $b['tagline'] ?? $defaults['tagline'],
-            'logo' => !empty($b['logo_url']) ? $b['logo_url'] : '/logo.png',
-            'fav' => !empty($b['favicon_url']) ? $b['favicon_url'] : '/logo.png',
-            'pcol' => $b['primary_color'] ?? $defaults['primary_color'],
-            'scol' => $b['secondary_color'] ?? $defaults['secondary_color'],
-            'font' => $b['font_family'] ?? $defaults['font_family'],
-            'phone' => $b['support_phone'] ?? $defaults['support_phone'],
-            'bphone' => $b['business_phone'] ?? $defaults['business_phone'],
-            'email' => $b['support_email'] ?? $defaults['support_email'],
-            'iemail' => $b['info_email'] ?? $defaults['info_email'],
-            'addr' => $b['office_address'] ?? $defaults['office_address'],
-            'wa' => $b['whatsapp_number'] ?? $defaults['whatsapp_number'],
-            'reg' => $b['business_reg_number'] ?? $defaults['business_reg_number'],
-            'fy' => $b['founded_year'] ?? $defaults['founded_year'],
-            'soc' => isset($b['social_links']) ? json_encode($b['social_links']) : json_encode($defaults['social_links']),
-            'foot' => $b['footer_text'] ?? $defaults['footer_text'],
-            'copy' => $b['copyright_text'] ?? $defaults['copyright_text'],
-            'stitle' => $b['seo_title'] ?? $defaults['seo_title'],
-            'sdesc' => $b['seo_description'] ?? $defaults['seo_description'],
-            'skey' => $b['seo_keywords'] ?? $defaults['seo_keywords'],
+            'name' => $b['company_name'] ?? ($existing['company_name'] ?? $defaults['company_name']),
+            'sbn' => $b['short_brand_name'] ?? ($existing['short_brand_name'] ?? $defaults['short_brand_name']),
+            'tag' => $b['tagline'] ?? ($existing['tagline'] ?? $defaults['tagline']),
+            'logo' => $logoUrl,
+            'fav' => $faviconUrl,
+            'pcol' => $b['primary_color'] ?? ($existing['primary_color'] ?? $defaults['primary_color']),
+            'scol' => $b['secondary_color'] ?? ($existing['secondary_color'] ?? $defaults['secondary_color']),
+            'font' => $b['font_family'] ?? ($existing['font_family'] ?? $defaults['font_family']),
+            'phone' => $b['support_phone'] ?? ($existing['support_phone'] ?? $defaults['support_phone']),
+            'bphone' => $b['business_phone'] ?? ($existing['business_phone'] ?? $defaults['business_phone']),
+            'email' => $b['support_email'] ?? ($existing['support_email'] ?? $defaults['support_email']),
+            'iemail' => $b['info_email'] ?? ($existing['info_email'] ?? $defaults['info_email']),
+            'addr' => $b['office_address'] ?? ($existing['office_address'] ?? $defaults['office_address']),
+            'wa' => $b['whatsapp_number'] ?? ($existing['whatsapp_number'] ?? $defaults['whatsapp_number']),
+            'reg' => $b['business_reg_number'] ?? ($existing['business_reg_number'] ?? $defaults['business_reg_number']),
+            'fy' => $b['founded_year'] ?? ($existing['founded_year'] ?? $defaults['founded_year']),
+            'soc' => isset($b['social_links']) ? json_encode($b['social_links']) : ($existing['social_links'] ?? json_encode($defaults['social_links'])),
+            'foot' => $b['footer_text'] ?? ($existing['footer_text'] ?? $defaults['footer_text']),
+            'copy' => $b['copyright_text'] ?? ($existing['copyright_text'] ?? $defaults['copyright_text']),
+            'stitle' => $b['seo_title'] ?? ($existing['seo_title'] ?? $defaults['seo_title']),
+            'sdesc' => $b['seo_description'] ?? ($existing['seo_description'] ?? $defaults['seo_description']),
+            'skey' => $b['seo_keywords'] ?? ($existing['seo_keywords'] ?? $defaults['seo_keywords']),
         ];
 
         if ($existing) {
@@ -652,6 +696,45 @@ class CmsController
                 $params
             );
         }
+
+        // Mirror key branding fields into system_settings.branding_settings
+        $brandingSetting = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "branding_settings"');
+        $bVals = $brandingSetting ? json_decode((string)$brandingSetting['setting_value'], true) : [];
+        if (!is_array($bVals)) {
+            $bVals = [];
+        }
+        $bVals['logo_url'] = $logoUrl;
+        $bVals['favicon_url'] = $faviconUrl;
+        $bVals['primary_color'] = $params['pcol'];
+        $bVals['secondary_color'] = $params['scol'];
+        $bVals['typography'] = $params['font'];
+        $bJson = json_encode($bVals, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $this->db->execute(
+            'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
+             VALUES ("set_brand_cfg", "branding_settings", :val, "branding", "Branding assets", NOW())
+             ON DUPLICATE KEY UPDATE setting_value = :val2, updated_at = NOW()',
+            ['val' => $bJson, 'val2' => $bJson]
+        );
+
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'CMS_BRANDING_UPDATED',
+            'branding',
+            (string)($params['id'] ?? 'website_branding'),
+            [
+                'previous_value' => [
+                    'logo_url' => $existing['logo_url'] ?? null,
+                    'favicon_url' => $existing['favicon_url'] ?? null,
+                ],
+                'new_value' => [
+                    'logo_url' => $logoUrl,
+                    'favicon_url' => $faviconUrl,
+                ],
+            ],
+            'success',
+            $request
+        );
 
         $updated = $this->loadNormalizedBranding();
 

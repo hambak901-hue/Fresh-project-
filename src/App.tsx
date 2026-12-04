@@ -788,11 +788,11 @@ function MainAppContent() {
                 value={previewSession.targetDashboard}
                 disabled={previewLoading}
                 onChange={e => handleLaunchPreview(e.target.value, previewSession.mode)}
-                className="bg-slate-900 border border-amber-500/40 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none"
+                className="bg-slate-900 border border-amber-500/40 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none [color-scheme:dark]"
                 aria-label="Switch Preview Dashboard"
               >
                 {DASHBOARD_CATALOG_FALLBACK.map(d => (
-                  <option key={d.key} value={d.key}>
+                  <option key={d.key} value={d.key} className="bg-slate-900 text-white">
                     Preview: {d.name}
                   </option>
                 ))}

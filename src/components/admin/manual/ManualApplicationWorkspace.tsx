@@ -32,6 +32,11 @@ import {
 } from 'lucide-react';
 import { api } from '../../../lib/api';
 import {
+  ADMIN_RESULT_ACCEPT,
+  getResultTypeLabel,
+  validateAdminResultFile,
+} from '../../../lib/resultFormat';
+import {
   canApproveManualCompletion,
   canViewManualFinancialCosts,
   hasAnyManualPermission,
@@ -483,8 +488,9 @@ export function ManualApplicationWorkspace({
   // J. Result Upload
   const handleUploadResult = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!resultFile) {
-      setFeedback({ type: 'error', text: 'Please select an official PDF result file to upload.' });
+    const fileErr = validateAdminResultFile(resultFile);
+    if (fileErr || !resultFile) {
+      setFeedback({ type: 'error', text: fileErr || 'Please select an official PDF or JPG/PNG/WEBP result file to upload.' });
       return;
     }
     runAction('upload_result', async () => {
@@ -1845,7 +1851,9 @@ export function ManualApplicationWorkspace({
                     className="px-2.5 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
                   >
                     <Eye className="w-3 h-3" />
-                    <span>Preview PDF</span>
+                    <span>
+                      Preview {getResultTypeLabel(order.result_document!.mime_type, order.result_document!.original_name)}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -1865,18 +1873,18 @@ export function ManualApplicationWorkspace({
               </div>
             </div>
           ) : (
-            <p className="text-xs text-slate-500 italic">No official result PDF has been uploaded yet.</p>
+            <p className="text-xs text-slate-500 italic">No official result document has been uploaded yet.</p>
           )}
 
           {canUploadResult && !terminal && (
             <form onSubmit={handleUploadResult} className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  Official Result PDF Document
+                  Official Result Document (PDF, JPG, PNG, or WEBP — Max 15MB)
                 </label>
                 <input
                   type="file"
-                  accept="application/pdf,.pdf"
+                  accept={ADMIN_RESULT_ACCEPT}
                   onChange={e => setResultFile(e.target.files?.[0] || null)}
                   className="w-full text-xs text-slate-600 dark:text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:bg-blue-700 file:text-white file:text-xs file:font-semibold hover:file:bg-blue-600"
                 />

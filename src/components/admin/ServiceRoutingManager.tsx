@@ -595,14 +595,14 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
   return (
     <div className="space-y-6 text-xs">
       {/* Header, Workbench Sub-Tabs & Dual KPI Strip */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <ArrowUpDown className="w-5 h-5 text-indigo-400" />
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <ArrowUpDown className="w-5 h-5 text-indigo-700 dark:text-indigo-400" />
               <span>Unified Service Routing &amp; Fulfilment Engine</span>
             </h2>
-            <p className="text-slate-400 mt-1">
+            <p className="text-slate-600 dark:text-slate-400 mt-1">
               Manage NIN &amp; BVN service fulfilment routes, external provider service mappings, wholesale vs internal costs, and immutable audit history.
             </p>
           </div>
@@ -610,7 +610,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
             <span
               className={`px-3 py-1.5 rounded-xl border text-[11px] font-semibold inline-flex items-center gap-1.5 ${
                 hambakManualActive
-                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
                   : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
               }`}
             >
@@ -623,7 +623,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
               type="button"
               onClick={() => void fetchRoutingData()}
               disabled={loading}
-              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+              className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -632,14 +632,14 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
         </div>
 
         {/* Sub-tab Navigation (Zero-pill rectangular tabs) */}
-        <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+        <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
           <button
             type="button"
             onClick={() => setSubTab('matrix')}
             className={`px-3.5 py-2 rounded-xl font-semibold inline-flex items-center gap-1.5 transition ${
               subTab === 'matrix'
                 ? 'bg-indigo-600 text-white'
-                : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
@@ -651,7 +651,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
             className={`px-3.5 py-2 rounded-xl font-semibold inline-flex items-center gap-1.5 transition ${
               subTab === 'mappings'
                 ? 'bg-indigo-600 text-white'
-                : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'
             }`}
           >
             <Link2 className="w-3.5 h-3.5" />
@@ -663,7 +663,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
             className={`px-3.5 py-2 rounded-xl font-semibold inline-flex items-center gap-1.5 transition ${
               subTab === 'audit'
                 ? 'bg-indigo-600 text-white'
-                : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'
             }`}
           >
             <History className="w-3.5 h-3.5" />
@@ -673,47 +673,47 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
 
         {/* Summary KPI Strip — Row 1: SKU Distribution | Row 2: Live Application Counts by Mode & Status */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800">
-            <span className="text-[10px] uppercase tracking-wider font-semibold text-slate-400 block">
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] uppercase tracking-wider font-semibold text-slate-600 dark:text-slate-400 block">
               Total Catalog SKUs
             </span>
-            <span className="text-xl font-extrabold text-white font-mono tabular-nums mt-1 block">
+            <span className="text-xl font-extrabold text-slate-900 dark:text-white font-mono tabular-nums mt-1 block">
               {stats.total}
             </span>
-            <span className="text-[11px] text-slate-400 font-mono tabular-nums mt-1 block">
+            <span className="text-[11px] text-slate-600 dark:text-slate-400 font-mono tabular-nums mt-1 block">
               Apps: {computedAppSummary.total.toLocaleString()} ({computedAppSummary.pending.toLocaleString()} Pending &middot; {computedAppSummary.completed.toLocaleString()} Completed)
             </span>
           </div>
-          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800">
-            <span className="text-[10px] uppercase tracking-wider font-semibold text-emerald-400 block">
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] uppercase tracking-wider font-semibold text-emerald-700 dark:text-emerald-400 block">
               Provider Instant SKUs
             </span>
-            <span className="text-xl font-extrabold text-white font-mono tabular-nums mt-1 block">
+            <span className="text-xl font-extrabold text-slate-900 dark:text-white font-mono tabular-nums mt-1 block">
               {stats.instant}
             </span>
-            <span className="text-[11px] text-slate-400 font-mono tabular-nums mt-1 block">
+            <span className="text-[11px] text-slate-600 dark:text-slate-400 font-mono tabular-nums mt-1 block">
               Apps: {computedAppSummary.by_mode.provider_instant.total.toLocaleString()} ({computedAppSummary.by_mode.provider_instant.pending.toLocaleString()} P &middot; {computedAppSummary.by_mode.provider_instant.completed.toLocaleString()} C)
             </span>
           </div>
-          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800">
-            <span className="text-[10px] uppercase tracking-wider font-semibold text-blue-400 block">
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] uppercase tracking-wider font-semibold text-blue-700 dark:text-blue-400 block">
               Provider Async SKUs
             </span>
-            <span className="text-xl font-extrabold text-white font-mono tabular-nums mt-1 block">
+            <span className="text-xl font-extrabold text-slate-900 dark:text-white font-mono tabular-nums mt-1 block">
               {stats.async}
             </span>
-            <span className="text-[11px] text-slate-400 font-mono tabular-nums mt-1 block">
+            <span className="text-[11px] text-slate-600 dark:text-slate-400 font-mono tabular-nums mt-1 block">
               Apps: {computedAppSummary.by_mode.provider_async.total.toLocaleString()} ({computedAppSummary.by_mode.provider_async.pending.toLocaleString()} P &middot; {computedAppSummary.by_mode.provider_async.completed.toLocaleString()} C)
             </span>
           </div>
-          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800">
-            <span className="text-[10px] uppercase tracking-wider font-semibold text-amber-400 block">
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] uppercase tracking-wider font-semibold text-amber-700 dark:text-amber-400 block">
               HAMBAK MANUAL SKUs
             </span>
-            <span className="text-xl font-extrabold text-white font-mono tabular-nums mt-1 block">
+            <span className="text-xl font-extrabold text-slate-900 dark:text-white font-mono tabular-nums mt-1 block">
               {stats.manual}
             </span>
-            <span className="text-[11px] text-slate-400 font-mono tabular-nums mt-1 block">
+            <span className="text-[11px] text-slate-600 dark:text-slate-400 font-mono tabular-nums mt-1 block">
               Apps: {computedAppSummary.by_mode.internal_manual.total.toLocaleString()} ({computedAppSummary.by_mode.internal_manual.pending.toLocaleString()} P &middot; {computedAppSummary.by_mode.internal_manual.completed.toLocaleString()} C)
             </span>
           </div>
@@ -721,15 +721,15 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
       </div>
 
       {successMsg && (
-        <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3.5 text-emerald-300 flex items-center justify-between gap-2">
+        <div className="bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 rounded-xl p-3.5 text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
             <span>{successMsg}</span>
           </div>
           <button
             type="button"
             onClick={() => setSuccessMsg(null)}
-            className="text-emerald-300 hover:text-white font-semibold"
+            className="text-emerald-700 dark:text-emerald-300 hover:text-slate-900 dark:hover:text-white font-semibold"
           >
             Dismiss
           </button>
@@ -737,15 +737,15 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
       )}
 
       {errorMsg && (
-        <div className="bg-rose-500/10 border border-rose-500/30 rounded-xl p-3.5 text-rose-300 flex items-center justify-between gap-2">
+        <div className="bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 rounded-xl p-3.5 text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            <AlertCircle className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0" />
             <span>{errorMsg}</span>
           </div>
           <button
             type="button"
             onClick={() => setErrorMsg(null)}
-            className="text-rose-300 hover:text-white font-semibold"
+            className="text-rose-700 dark:text-rose-300 hover:text-slate-900 dark:hover:text-white font-semibold"
           >
             Dismiss
           </button>
@@ -755,21 +755,21 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
       {/* SUB-TAB 1: SERVICE ROUTING MATRIX */}
       {subTab === 'matrix' && (
         <div className="space-y-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col lg:flex-row gap-3">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col lg:flex-row gap-3">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-600 dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 placeholder="Search by service name, code (service_key), category, provider, or endpoint..."
-                className="w-full pl-9 pr-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-xs"
+                className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-xs"
               />
             </div>
             <select
               value={scopeFilter}
               onChange={e => setScopeFilter(e.target.value as DomainScopeFilter)}
-              className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 text-xs focus:outline-none focus:border-indigo-500"
+              className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:border-indigo-500"
             >
               <option value="all">All Identity Scopes</option>
               <option value="nin">NIN Services</option>
@@ -779,7 +779,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
             <select
               value={categoryFilter}
               onChange={e => setCategoryFilter(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 text-xs focus:outline-none focus:border-indigo-500"
+              className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:border-indigo-500"
             >
               <option value="all">All Categories ({services.length})</option>
               {categories.map(c => (
@@ -791,7 +791,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
             <select
               value={modeFilter}
               onChange={e => setModeFilter(e.target.value as any)}
-              className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 text-xs focus:outline-none focus:border-indigo-500"
+              className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:border-indigo-500"
             >
               <option value="all">All Fulfilment Modes</option>
               <option value="provider_instant">Provider Instant</option>
@@ -800,11 +800,11 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
             </select>
           </div>
 
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="bg-slate-950/80 border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                  <tr className="bg-slate-50/90 dark:bg-slate-950/80 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
                     <th className="py-3 px-4">Service SKU</th>
                     <th className="py-3 px-3">Mode</th>
                     <th className="py-3 px-3">Provider &amp; Readiness</th>
@@ -817,17 +817,17 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60">
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60">
                   {loading && services.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="py-12 text-center text-slate-400">
-                        <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-indigo-400" />
+                      <td colSpan={10} className="py-12 text-center text-slate-600 dark:text-slate-400">
+                        <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-indigo-700 dark:text-indigo-400" />
                         <span>Loading routing matrix...</span>
                       </td>
                     </tr>
                   ) : filteredServices.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="py-10 text-center text-slate-400">
+                      <td colSpan={10} className="py-10 text-center text-slate-600 dark:text-slate-400">
                         No catalog services match your filter.
                       </td>
                     </tr>
@@ -842,21 +842,21 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                           srv.provider_is_configured !== false;
                       const counts = srv.application_counts;
                       return (
-                        <tr key={srv.service_key} className="hover:bg-slate-800/30 transition">
+                        <tr key={srv.service_key} className="hover:bg-slate-100/80 dark:hover:bg-slate-800/30 transition">
                           <td className="py-3.5 px-4">
-                            <div className="font-semibold text-white flex items-center gap-2 flex-wrap">
+                            <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
                               <span>{srv.name}</span>
                               <span
                                 className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                                   srv.is_active
-                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                     : 'bg-rose-500/15 text-rose-300'
                                 }`}
                               >
                                 {srv.is_active ? 'Active' : 'Disabled'}
                               </span>
                             </div>
-                            <div className="text-[11px] font-mono text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                            <div className="text-[11px] font-mono text-slate-600 dark:text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
                               <span>{srv.service_key}</span>
                               <span>&middot;</span>
                               <span className="uppercase">
@@ -865,7 +865,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                               {srv.endpoint && (
                                 <>
                                   <span>&middot;</span>
-                                  <span className="text-indigo-400">{srv.endpoint}</span>
+                                  <span className="text-indigo-700 dark:text-indigo-400">{srv.endpoint}</span>
                                 </>
                               )}
                             </div>
@@ -877,11 +877,11 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                               {meta.label}
                             </span>
                           </td>
-                          <td className="py-3.5 px-3 font-mono text-slate-200">
+                          <td className="py-3.5 px-3 font-mono text-slate-800 dark:text-slate-200">
                             <div>{srv.provider_id}</div>
                             <span
                               className={`text-[10px] ${
-                                provReady ? 'text-emerald-400' : 'text-rose-400'
+                                provReady ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'
                               }`}
                             >
                               {isManual
@@ -898,7 +898,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                           <td className="py-3.5 px-3">
                             <div className="flex flex-wrap gap-1">
                               {srv.is_instant_registry_sku ? (
-                                <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] inline-flex items-center gap-1">
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] inline-flex items-center gap-1">
                                   <Lock className="w-2.5 h-2.5" />
                                   <span>Instant Lock</span>
                                 </span>
@@ -906,8 +906,8 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                                 <span
                                   className={`px-1.5 py-0.5 rounded text-[10px] ${
                                     srv.internal_manual_eligible
-                                      ? 'bg-amber-500/10 text-amber-300'
-                                      : 'bg-slate-800 text-slate-400'
+                                      ? 'bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                                   }`}
                                 >
                                   {srv.internal_manual_eligible ? 'Manual Eligible' : 'API Only'}
@@ -916,45 +916,45 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                               <span
                                 className={`px-1.5 py-0.5 rounded text-[10px] ${
                                   srv.provider_schema_verified
-                                    ? 'bg-emerald-500/10 text-emerald-300'
-                                    : 'bg-slate-800 text-slate-400'
+                                    ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                                 }`}
                               >
                                 {srv.provider_schema_verified ? 'Schema OK' : 'Unverified'}
                               </span>
                             </div>
                           </td>
-                          <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-300">
-                            <div className="font-semibold text-white">
+                          <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                            <div className="font-semibold text-slate-900 dark:text-white">
                               ₦{Number(srv.active_cost || 0).toLocaleString()}{' '}
-                              <span className="text-[10px] font-normal text-slate-400">
+                              <span className="text-[10px] font-normal text-slate-600 dark:text-slate-400">
                                 {isManual ? '(Int)' : '(Whl)'}
                               </span>
                             </div>
-                            <div className="text-[10px] text-slate-500">
+                            <div className="text-[10px] text-slate-600 dark:text-slate-500">
                               {isManual
                                 ? `Whl: ₦${Number(srv.wholesale_cost || 0).toLocaleString()}`
                                 : `Int: ₦${Number(srv.internal_fulfilment_cost || 0).toLocaleString()}`}
                             </div>
                           </td>
-                          <td className="py-3.5 px-3 text-right font-mono tabular-nums font-bold text-white">
+                          <td className="py-3.5 px-3 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-white">
                             ₦{Number(srv.selling_price || 0).toLocaleString()}
                           </td>
                           <td className="py-3.5 px-3 text-right font-mono tabular-nums">
                             <div
                               className={`font-semibold ${
                                 srv.profit_per_transaction >= 0
-                                  ? 'text-emerald-400'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
                                   : 'text-rose-400'
                               }`}
                             >
                               ₦{Number(srv.profit_per_transaction || 0).toLocaleString()}
                             </div>
-                            <div className="text-[10px] text-slate-400">
+                            <div className="text-[10px] text-slate-600 dark:text-slate-400">
                               {srv.margin_percent}%
                             </div>
                           </td>
-                          <td className="py-3.5 px-3 text-center font-mono tabular-nums text-slate-300 whitespace-nowrap">
+                          <td className="py-3.5 px-3 text-center font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
                             {srv.fulfilment_mode === 'provider_instant' || srv.sla_hours == null
                               ? 'Instant'
                               : `${srv.sla_hours}h`}
@@ -962,13 +962,13 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                           <td className="py-3.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
                             {counts && counts.total > 0 ? (
                               <div>
-                                <div className="text-white font-semibold">
+                                <div className="text-slate-900 dark:text-white font-semibold">
                                   {counts.total}{' '}
-                                  <span className="text-[10px] font-normal text-slate-400">
+                                  <span className="text-[10px] font-normal text-slate-600 dark:text-slate-400">
                                     ({counts.pending}P / {counts.completed}C)
                                   </span>
                                 </div>
-                                <div className="text-[10px] text-slate-500">
+                                <div className="text-[10px] text-slate-600 dark:text-slate-500">
                                   I:{counts.by_mode.provider_instant.total} &middot; A:{counts.by_mode.provider_async.total} &middot; M:{counts.by_mode.internal_manual.total}
                                 </div>
                               </div>
@@ -988,8 +988,8 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                                 title={srv.is_active ? 'Deactivate route' : 'Activate route'}
                                 className={`p-1.5 rounded-lg border transition ${
                                   srv.is_active
-                                    ? 'bg-slate-800 hover:bg-rose-500/20 border-slate-700 text-emerald-400 hover:text-rose-300'
-                                    : 'bg-slate-800 hover:bg-emerald-500/20 border-slate-700 text-rose-400 hover:text-emerald-300'
+                                    ? 'bg-slate-100 dark:bg-slate-800 hover:bg-rose-500/20 border-slate-300 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 hover:text-rose-800 dark:hover:text-rose-300'
+                                    : 'bg-slate-100 dark:bg-slate-800 hover:bg-emerald-500/20 border-slate-300 dark:border-slate-700 text-rose-400 hover:text-emerald-300'
                                 }`}
                               >
                                 <Power className="w-3.5 h-3.5" />
@@ -1017,14 +1017,14 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
 
       {/* SUB-TAB 2: EXTERNAL PROVIDER SERVICE MAPPINGS */}
       {subTab === 'mappings' && (
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
             <div>
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Link2 className="w-4 h-4 text-indigo-400" />
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Link2 className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
                 <span>External Provider Service Mappings</span>
               </h3>
-              <p className="text-slate-400 mt-0.5">
+              <p className="text-slate-600 dark:text-slate-400 mt-0.5">
                 Configure external provider service codes, API endpoints, and wholesale costs. HAMBAK MANUAL cannot be added here, and saving mappings never alters active routes or provider credentials.
               </p>
             </div>
@@ -1040,19 +1040,19 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
 
           <div className="flex flex-col sm:flex-row gap-3">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-600 dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={mappingSearch}
                 onChange={e => setMappingSearch(e.target.value)}
                 placeholder="Search service_key, provider, service code, or endpoint..."
-                className="w-full pl-9 pr-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-xs"
+                className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-xs"
               />
             </div>
             <select
               value={mappingProviderFilter}
               onChange={e => setMappingProviderFilter(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 text-xs focus:outline-none focus:border-indigo-500"
+              className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:border-indigo-500"
             >
               <option value="all">All External Providers</option>
               {externalIdentityProviders.map(p => (
@@ -1066,7 +1066,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="bg-slate-950/70 border-b border-slate-800 text-slate-400 uppercase text-[10px]">
+                <tr className="bg-slate-50 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 uppercase text-[10px]">
                   <th className="py-2.5 px-3">Service</th>
                   <th className="py-2.5 px-3">External Provider</th>
                   <th className="py-2.5 px-3">Provider Service Code</th>
@@ -1077,28 +1077,28 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                   <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60">
                 {filteredMappings.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-slate-500">
+                    <td colSpan={8} className="py-10 text-center text-slate-600 dark:text-slate-500">
                       No external provider mappings match your filter.
                     </td>
                   </tr>
                 ) : (
                   filteredMappings.map(m => (
-                    <tr key={m.id} className="hover:bg-slate-800/30">
+                    <tr key={m.id} className="hover:bg-slate-100/80 dark:hover:bg-slate-800/30">
                       <td className="py-3 px-3">
-                        <div className="font-semibold text-white">{m.service_name}</div>
-                        <div className="font-mono text-[11px] text-slate-400">
+                        <div className="font-semibold text-slate-900 dark:text-white">{m.service_name}</div>
+                        <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
                           {m.service_key}
                         </div>
                       </td>
                       <td className="py-3 px-3 font-mono">
-                        <div className="text-slate-200">{m.provider_id}</div>
+                        <div className="text-slate-800 dark:text-slate-200">{m.provider_id}</div>
                         <div
                           className={`text-[10px] ${
                             m.provider_is_active && m.provider_is_configured
-                              ? 'text-emerald-400'
+                              ? 'text-emerald-700 dark:text-emerald-400'
                               : 'text-rose-400'
                           }`}
                         >
@@ -1109,21 +1109,21 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                             : 'Active & Ready'}
                         </div>
                       </td>
-                      <td className="py-3 px-3 font-mono text-indigo-300">
-                        {m.provider_plan_code || <span className="text-slate-500">—</span>}
+                      <td className="py-3 px-3 font-mono text-indigo-700 dark:text-indigo-300">
+                        {m.provider_plan_code || <span className="text-slate-600 dark:text-slate-500">—</span>}
                       </td>
-                      <td className="py-3 px-3 font-mono text-slate-300 max-w-xs truncate">
+                      <td className="py-3 px-3 font-mono text-slate-700 dark:text-slate-300 max-w-xs truncate">
                         {m.provider_endpoint || '—'}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-white">
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-white">
                         ₦{Number(m.wholesale_cost || 0).toLocaleString()}
                       </td>
                       <td className="py-3 px-3">
                         <span
                           className={`px-1.5 py-0.5 rounded text-[10px] inline-flex items-center gap-1 ${
                             m.schema_verified
-                              ? 'bg-emerald-500/10 text-emerald-300'
-                              : 'bg-slate-800 text-slate-400'
+                              ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                           }`}
                         >
                           <ShieldCheck className="w-3 h-3" />
@@ -1135,14 +1135,14 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                               m.is_active
-                                ? 'bg-emerald-500/15 text-emerald-300'
-                                : 'bg-slate-800 text-slate-400'
+                                ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                             }`}
                           >
                             {m.is_active ? 'Enabled' : 'Disabled'}
                           </span>
                           {m.is_current_route && (
-                            <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-semibold">
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
                               Current Active Route
                             </span>
                           )}
@@ -1153,7 +1153,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                           <button
                             type="button"
                             onClick={() => openEditMappingModal(m)}
-                            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold inline-flex items-center gap-1"
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-semibold inline-flex items-center gap-1"
                           >
                             <Edit3 className="w-3 h-3" />
                             <span>Edit</span>
@@ -1167,7 +1167,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                                 : 'Delete external mapping'
                             }
                             onClick={() => setDeletingMapping(m)}
-                            className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-40 disabled:cursor-not-allowed text-rose-400"
+                            className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-40 disabled:cursor-not-allowed text-rose-700 dark:text-rose-400"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1184,14 +1184,14 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
 
       {/* SUB-TAB 3: IMMUTABLE ROUTING AUDIT LOG */}
       {subTab === 'audit' && (
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
             <div>
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <History className="w-4 h-4 text-indigo-400" />
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <History className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
                 <span>Routing Audit Trail</span>
               </h3>
-              <p className="text-slate-400 mt-0.5">
+              <p className="text-slate-600 dark:text-slate-400 mt-0.5">
                 Immutable ledger of all fulfilment mode transitions, provider switches, cost updates, and SLA overrides.
               </p>
             </div>
@@ -1201,13 +1201,13 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                 value={logServiceFilter}
                 onChange={e => setLogServiceFilter(e.target.value)}
                 placeholder="Filter by service_key..."
-                className="px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-white text-xs font-mono focus:outline-none focus:border-indigo-500"
+                className="px-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white text-xs font-mono focus:outline-none focus:border-indigo-500"
               />
               <button
                 type="button"
                 onClick={() => void fetchLogsOnly()}
                 disabled={loadingLogs}
-                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
               >
                 {loadingLogs ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1222,7 +1222,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
           <div className="overflow-x-auto max-h-96">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="bg-slate-950/70 border-b border-slate-800 text-slate-400 uppercase text-[10px]">
+                <tr className="bg-slate-50 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 uppercase text-[10px]">
                   <th className="py-2.5 px-3">Timestamp</th>
                   <th className="py-2.5 px-3">Service Key</th>
                   <th className="py-2.5 px-3">Mode Transition</th>
@@ -1233,50 +1233,50 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                   <th className="py-2.5 px-3">Actor</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60">
                 {auditLogs.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-500">
+                    <td colSpan={8} className="py-8 text-center text-slate-600 dark:text-slate-500">
                       No routing changes recorded yet.
                     </td>
                   </tr>
                 ) : (
                   auditLogs.map(log => (
-                    <tr key={log.id} className="hover:bg-slate-800/30">
-                      <td className="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                    <tr key={log.id} className="hover:bg-slate-100/80 dark:hover:bg-slate-800/30">
+                      <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         {new Date(log.created_at).toLocaleString('en-NG')}
                       </td>
-                      <td className="py-2.5 px-3 font-mono font-semibold text-indigo-300">
+                      <td className="py-2.5 px-3 font-mono font-semibold text-indigo-700 dark:text-indigo-300">
                         {log.service_key}
                       </td>
                       <td className="py-2.5 px-3 font-mono text-[11px] whitespace-nowrap">
-                        <span className="text-slate-400">{log.previous_mode || '—'}</span>
-                        <span className="mx-1.5 text-slate-500">&rarr;</span>
-                        <span className="text-white font-semibold">{log.new_mode}</span>
+                        <span className="text-slate-600 dark:text-slate-400">{log.previous_mode || '—'}</span>
+                        <span className="mx-1.5 text-slate-600 dark:text-slate-500">&rarr;</span>
+                        <span className="text-slate-900 dark:text-white font-semibold">{log.new_mode}</span>
                       </td>
                       <td className="py-2.5 px-3 font-mono text-[11px] whitespace-nowrap">
-                        <span className="text-slate-400">{log.previous_provider_id || '—'}</span>
-                        <span className="mx-1.5 text-slate-500">&rarr;</span>
-                        <span className="text-emerald-300">{log.new_provider_id || '—'}</span>
+                        <span className="text-slate-600 dark:text-slate-400">{log.previous_provider_id || '—'}</span>
+                        <span className="mx-1.5 text-slate-600 dark:text-slate-500">&rarr;</span>
+                        <span className="text-emerald-700 dark:text-emerald-300">{log.new_provider_id || '—'}</span>
                       </td>
-                      <td className="py-2.5 px-3 font-mono tabular-nums text-[11px] text-slate-300 whitespace-nowrap">
+                      <td className="py-2.5 px-3 font-mono tabular-nums text-[11px] text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         <div>
                           Whl: ₦{Number(log.previous_wholesale_cost ?? 0).toLocaleString()} &rarr; ₦
                           {Number(log.new_wholesale_cost ?? 0).toLocaleString()}
                         </div>
-                        <div className="text-[10px] text-slate-500">
+                        <div className="text-[10px] text-slate-600 dark:text-slate-500">
                           Int: ₦{Number(log.previous_internal_cost ?? 0).toLocaleString()} &rarr; ₦
                           {Number(log.new_internal_cost ?? 0).toLocaleString()}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 font-mono tabular-nums text-[11px] text-slate-300 whitespace-nowrap">
+                      <td className="py-2.5 px-3 font-mono tabular-nums text-[11px] text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         {log.previous_sla_hours ?? '—'}h &rarr; {log.new_sla_hours ?? '—'}h
                       </td>
-                      <td className="py-2.5 px-3 text-slate-200 max-w-xs">{log.reason}</td>
-                      <td className="py-2.5 px-3 text-[11px] text-slate-300 whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-slate-800 dark:text-slate-200 max-w-xs">{log.reason}</td>
+                      <td className="py-2.5 px-3 text-[11px] text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         <div>{log.actor_name || log.actor_email || 'System'}</div>
                         {log.actor_role && (
-                          <div className="text-[10px] font-mono text-slate-500 uppercase">
+                          <div className="text-[10px] font-mono text-slate-600 dark:text-slate-500 uppercase">
                             {log.actor_role}
                           </div>
                         )}
@@ -1293,13 +1293,13 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
       {/* Configure Routing Modal */}
       {editingService && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto shadow-2xl">
-            <div className="px-6 py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between sticky top-0 z-10">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto shadow-2xl">
+            <div className="px-6 py-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between sticky top-0 z-10">
               <div>
-                <h3 className="text-sm font-bold text-white">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   Configure Service Routing — {editingService.name}
                 </h3>
-                <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+                <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400 mt-0.5">
                   {editingService.service_key}
                   {editingService.endpoint ? ` · ${editingService.endpoint}` : ''}
                 </p>
@@ -1307,7 +1307,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
               <button
                 type="button"
                 onClick={() => setEditingService(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1315,8 +1315,8 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
 
             <form onSubmit={handleSaveRouting} className="p-6 space-y-5">
               {editingService.is_instant_registry_sku && (
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 flex items-start gap-2">
-                  <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                  <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
                   <span>
                     This SKU is an instant verification registry lookup and is permanently locked against HAMBAK MANUAL routing.
                   </span>
@@ -1324,21 +1324,21 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
               )}
 
               {modalError && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-700 dark:text-rose-400" />
                   <span>{modalError}</span>
                 </div>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Fulfilment Mode
                   </label>
                   <select
                     value={formMode}
                     onChange={e => handleModeChange(e.target.value as FulfilmentMode)}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white text-xs"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white text-xs"
                   >
                     <option value="provider_instant">Provider Instant (Automated API)</option>
                     <option value="provider_async">Provider Async (Queued / Polled API)</option>
@@ -1352,18 +1352,18 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Assigned Provider
                   </label>
                   {formMode === 'internal_manual' ? (
-                    <div className="w-full px-3 py-2 bg-slate-950 border border-amber-500/30 rounded-xl text-amber-300 font-mono text-xs flex items-center justify-between gap-2">
+                    <div className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-amber-200 dark:border-amber-500/30 rounded-xl text-amber-800 dark:text-amber-300 font-mono text-xs flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-2">
                         <Server className="w-3.5 h-3.5" />
                         <span>hambak_manual (Internal Desk)</span>
                       </span>
                       <span
                         className={`text-[10px] ${
-                          hambakManualActive ? 'text-emerald-400' : 'text-rose-400'
+                          hambakManualActive ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'
                         }`}
                       >
                         {hambakManualActive ? 'Active' : 'Inactive'}
@@ -1374,7 +1374,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                       <select
                         value={formProviderId}
                         onChange={e => setFormProviderId(e.target.value)}
-                        className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white text-xs"
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white text-xs"
                       >
                         {externalIdentityProviders.map(p => {
                           const unavailable = p.is_active === false || p.is_configured === false;
@@ -1391,13 +1391,13 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                         })}
                       </select>
                       {selectedExternalProviderMeta && (
-                        <div className="text-[10px] font-mono text-slate-400">
+                        <div className="text-[10px] font-mono text-slate-600 dark:text-slate-400">
                           Status:{' '}
                           <span
                             className={
                               selectedExternalProviderMeta.is_active &&
                               selectedExternalProviderMeta.is_configured !== false
-                                ? 'text-emerald-400'
+                                ? 'text-emerald-700 dark:text-emerald-400'
                                 : 'text-rose-400'
                             }
                           >
@@ -1414,7 +1414,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Customer Selling Price (₦)
                   </label>
                   <input
@@ -1423,16 +1423,16 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                     step={10}
                     value={formSellingPrice}
                     onChange={e => setFormSellingPrice(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono tabular-nums"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono tabular-nums"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     SLA Window (Hours)
                   </label>
                   <div className="relative">
-                    <Clock className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Clock className="w-3.5 h-3.5 text-slate-600 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="number"
                       min={1}
@@ -1441,16 +1441,16 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                       value={formMode === 'provider_instant' ? '' : formSlaHours}
                       placeholder={formMode === 'provider_instant' ? 'Instant (No SLA)' : '48'}
                       onChange={e => setFormSlaHours(Number(e.target.value))}
-                      className="w-full pl-8 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono tabular-nums disabled:opacity-50"
+                      className="w-full pl-8 pr-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono tabular-nums disabled:opacity-50"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     External Provider Wholesale Cost (₦)
                     {formMode !== 'internal_manual' && (
-                      <span className="ml-1.5 text-emerald-400">(Active Cost)</span>
+                      <span className="ml-1.5 text-emerald-700 dark:text-emerald-400">(Active Cost)</span>
                     )}
                   </label>
                   <input
@@ -1460,15 +1460,15 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                     disabled={formMode === 'internal_manual'}
                     value={formWholesaleCost}
                     onChange={e => setFormWholesaleCost(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono tabular-nums disabled:opacity-50"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono tabular-nums disabled:opacity-50"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Internal HAMBAK MANUAL Fulfilment Cost (₦)
                     {formMode === 'internal_manual' && (
-                      <span className="ml-1.5 text-amber-400">(Active Cost)</span>
+                      <span className="ml-1.5 text-amber-700 dark:text-amber-400">(Active Cost)</span>
                     )}
                   </label>
                   <input
@@ -1478,12 +1478,12 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                     disabled={editingService.is_instant_registry_sku}
                     value={formInternalCost}
                     onChange={e => setFormInternalCost(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono tabular-nums disabled:opacity-50"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono tabular-nums disabled:opacity-50"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Customer Turnaround / Label
                   </label>
                   <input
@@ -1491,20 +1491,20 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                     value={formManualLabel}
                     onChange={e => setFormManualLabel(e.target.value)}
                     placeholder="e.g. Manual Processing (24-72h)"
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                   />
                 </div>
 
-                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
                   <div>
-                    <span className="text-slate-400 block">HAMBAK Net Margin</span>
-                    <span className="text-[10px] text-slate-500">
+                    <span className="text-slate-600 dark:text-slate-400 block">HAMBAK Net Margin</span>
+                    <span className="text-[10px] text-slate-600 dark:text-slate-500">
                       Based on {formMode === 'internal_manual' ? 'internal cost' : 'wholesale cost'}
                     </span>
                   </div>
                   <span
                     className={`font-mono font-bold tabular-nums ${
-                      modalProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      modalProfit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'
                     }`}
                   >
                     ₦{modalProfit.toLocaleString()} ({modalMarginPct}%)
@@ -1513,13 +1513,13 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
               </div>
 
               {/* Safety Flags */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-                <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <label className="flex items-center gap-2 cursor-pointer text-slate-800 dark:text-slate-200">
                   <input
                     type="checkbox"
                     checked={formIsActive}
                     onChange={e => setFormIsActive(e.target.checked)}
-                    className="rounded border-slate-700 text-indigo-600 focus:ring-indigo-500"
+                    className="rounded border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-indigo-500"
                   />
                   <span>Route Active</span>
                 </label>
@@ -1536,24 +1536,24 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                     disabled={editingService.is_instant_registry_sku}
                     checked={formInternalEligible}
                     onChange={e => setFormInternalEligible(e.target.checked)}
-                    className="rounded border-slate-700 text-amber-500 focus:ring-amber-500"
+                    className="rounded border-slate-300 dark:border-slate-700 text-amber-500 focus:ring-amber-500"
                   />
                   <span>Internal Manual Eligible</span>
                 </label>
 
-                <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+                <label className="flex items-center gap-2 cursor-pointer text-slate-800 dark:text-slate-200">
                   <input
                     type="checkbox"
                     checked={formSchemaVerified}
                     onChange={e => setFormSchemaVerified(e.target.checked)}
-                    className="rounded border-slate-700 text-emerald-500 focus:ring-emerald-500"
+                    className="rounded border-slate-300 dark:border-slate-700 text-emerald-500 focus:ring-emerald-500"
                   />
                   <span>Provider Schema Verified</span>
                 </label>
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Eligibility &amp; Routing Notes (Optional)
                 </label>
                 <input
@@ -1561,12 +1561,12 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                   value={formEligibilityNotes}
                   onChange={e => setFormEligibilityNotes(e.target.value)}
                   placeholder="Optional compliance or provider schema notes..."
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Mandatory Change Reason (Min 5 characters) *
                 </label>
                 <textarea
@@ -1575,15 +1575,15 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                   value={formReason}
                   onChange={e => setFormReason(e.target.value)}
                   placeholder="Explain why this routing mode, provider, cost, activation, or SLA is being updated..."
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-800">
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setEditingService(null)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold"
+                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl font-semibold"
                 >
                   Cancel
                 </button>
@@ -1608,39 +1608,39 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
       {/* Quick Route Activation / Deactivation Confirmation Modal (Requires Reason) */}
       {toggleTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {toggleTarget.is_active ? 'Deactivate' : 'Activate'} Service Route
               </h3>
               <button
                 type="button"
                 onClick={() => setToggleTarget(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
+                className="p-1 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <form onSubmit={handleConfirmToggleRoute} className="p-5 space-y-4">
-              <p className="text-slate-300 leading-relaxed">
+              <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
                 You are about to{' '}
-                <strong className={toggleTarget.is_active ? 'text-rose-400' : 'text-emerald-400'}>
+                <strong className={toggleTarget.is_active ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}>
                   {toggleTarget.is_active ? 'DEACTIVATE' : 'ACTIVATE'}
                 </strong>{' '}
-                routing for <span className="font-semibold text-white">{toggleTarget.name}</span> (
-                <span className="font-mono text-indigo-300">{toggleTarget.service_key}</span>).
+                routing for <span className="font-semibold text-slate-900 dark:text-white">{toggleTarget.name}</span> (
+                <span className="font-mono text-indigo-700 dark:text-indigo-300">{toggleTarget.service_key}</span>).
                 Only this service will be affected; existing submitted orders retain their immutable routing snapshots.
               </p>
 
               {toggleError && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-700 dark:text-rose-400" />
                   <span>{toggleError}</span>
                 </div>
               )}
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Mandatory Reason (Min 5 characters) *
                 </label>
                 <textarea
@@ -1649,15 +1649,15 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                   value={toggleReason}
                   onChange={e => setToggleReason(e.target.value)}
                   placeholder="Provide reason for activating or deactivating this service route..."
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setToggleTarget(null)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold"
+                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl font-semibold"
                 >
                   Cancel
                 </button>
@@ -1682,20 +1682,20 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
       {/* Add / Edit External Provider Mapping Modal */}
       {mappingModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl">
-            <div className="px-6 py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between sticky top-0 z-10">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl">
+            <div className="px-6 py-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between sticky top-0 z-10">
               <div>
-                <h3 className="text-sm font-bold text-white">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   {editingMapping ? 'Edit External Provider Mapping' : 'Add External Provider Mapping'}
                 </h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                   External providers only. Does not alter active service route or provider credentials.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setMappingModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1703,21 +1703,21 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
 
             <form onSubmit={handleSaveMapping} className="p-6 space-y-4">
               {mappingModalError && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-700 dark:text-rose-400" />
                   <span>{mappingModalError}</span>
                 </div>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     External Provider *
                   </label>
                   <select
                     value={mapProviderId}
                     onChange={e => setMapProviderId(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white text-xs"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white text-xs"
                   >
                     {externalIdentityProviders.map(p => (
                       <option key={p.id} value={p.id}>
@@ -1728,13 +1728,13 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Service SKU *
                   </label>
                   <select
                     value={mapServiceKey}
                     onChange={e => setMapServiceKey(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white text-xs"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white text-xs"
                   >
                     {services.map(s => (
                       <option key={s.service_key} value={s.service_key}>
@@ -1745,7 +1745,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Provider Service Code *
                   </label>
                   <input
@@ -1754,12 +1754,12 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                     value={mapPlanCode}
                     onChange={e => setMapPlanCode(e.target.value)}
                     placeholder="e.g. NIN_MOD_BASIC or BVN_V2"
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Provider Wholesale Cost (₦)
                   </label>
                   <input
@@ -1768,13 +1768,13 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                     step={10}
                     value={mapWholesaleCost}
                     onChange={e => setMapWholesaleCost(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono tabular-nums"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono tabular-nums"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Provider API Endpoint Path *
                 </label>
                 <input
@@ -1783,12 +1783,12 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                   value={mapEndpoint}
                   onChange={e => setMapEndpoint(e.target.value)}
                   placeholder="/api/v1/nin/verify"
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Schema Verification Notes (Optional)
                 </label>
                 <input
@@ -1796,36 +1796,36 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                   value={mapNotes}
                   onChange={e => setMapNotes(e.target.value)}
                   placeholder="Optional payload/response schema verification note..."
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                 />
               </div>
 
-              <div className="flex flex-wrap gap-6 p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+              <div className="flex flex-wrap gap-6 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <label className="flex items-center gap-2 cursor-pointer text-slate-800 dark:text-slate-200">
                   <input
                     type="checkbox"
                     checked={mapIsActive}
                     onChange={e => setMapIsActive(e.target.checked)}
-                    className="rounded border-slate-700 text-indigo-600 focus:ring-indigo-500"
+                    className="rounded border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-indigo-500"
                   />
                   <span>Mapping Active</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+                <label className="flex items-center gap-2 cursor-pointer text-slate-800 dark:text-slate-200">
                   <input
                     type="checkbox"
                     checked={mapSchemaVerified}
                     onChange={e => setMapSchemaVerified(e.target.checked)}
-                    className="rounded border-slate-700 text-emerald-500 focus:ring-emerald-500"
+                    className="rounded border-slate-300 dark:border-slate-700 text-emerald-500 focus:ring-emerald-500"
                   />
                   <span>Provider Schema Verified</span>
                 </label>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setMappingModalOpen(false)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold"
+                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl font-semibold"
                 >
                   Cancel
                 </button>
@@ -1850,34 +1850,34 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
       {/* Delete Provider Mapping Confirmation Modal */}
       {deletingMapping && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">Delete External Mapping</h3>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Delete External Mapping</h3>
               <button
                 type="button"
                 onClick={() => setDeletingMapping(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
+                className="p-1 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-5 space-y-4">
-              <p className="text-slate-300">
+              <p className="text-slate-700 dark:text-slate-300">
                 Delete the mapping between{' '}
-                <span className="font-mono font-semibold text-white">
+                <span className="font-mono font-semibold text-slate-900 dark:text-white">
                   {deletingMapping.provider_id}
                 </span>{' '}
                 and{' '}
-                <span className="font-mono font-semibold text-indigo-300">
+                <span className="font-mono font-semibold text-indigo-700 dark:text-indigo-300">
                   {deletingMapping.service_key}
                 </span>
                 ? Historical orders remain unaffected.
               </p>
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setDeletingMapping(null)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold"
+                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl font-semibold"
                 >
                   Cancel
                 </button>

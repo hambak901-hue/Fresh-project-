@@ -298,36 +298,36 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/60 border border-slate-800 rounded-2xl p-6 sm:p-8">
+      <div className="bg-gradient-to-r from-white dark:from-slate-900 via-slate-50 dark:via-slate-900 to-indigo-50/70 dark:to-indigo-950/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-semibold rounded-full mb-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/20 text-indigo-700 dark:text-indigo-400 text-xs font-semibold rounded-full mb-3">
               <Zap className="w-3.5 h-3.5" />
               <span>Digital Utilities Engine</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               Digital Services & Utilities
             </h1>
-            <p className="text-sm text-slate-400 mt-1 max-w-xl">
+            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-xl">
               Instant Cable TV renewal and 20-digit prepaid electricity meter tokens powered by automated multi-utility infrastructure.
             </p>
           </div>
-          <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 text-right sm:min-w-[180px]">
-            <p className="text-xs text-slate-400">Available Balance</p>
-            <p className="text-xl font-bold font-mono text-emerald-400 tabular-nums">
+          <div className="bg-slate-50/90 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 rounded-xl p-4 text-right sm:min-w-[180px]">
+            <p className="text-xs text-slate-600 dark:text-slate-400">Available Balance</p>
+            <p className="text-xl font-bold font-mono text-emerald-700 dark:text-emerald-400 tabular-nums">
               ₦{Number(user?.wallet_balance ?? 0).toLocaleString()}
             </p>
           </div>
         </div>
 
         {/* Tab Buttons */}
-        <div className="flex gap-2 mt-6 pt-6 border-t border-slate-800">
+        <div className="flex gap-2 mt-6 pt-6 border-t border-slate-200 dark:border-slate-800">
           <button
             onClick={() => setActiveTab('cable')}
             className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-medium text-sm transition-all ${
               activeTab === 'cable'
                 ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20'
-                : 'bg-slate-800/60 text-slate-400 hover:text-white hover:bg-slate-800'
+                : 'bg-slate-100/70 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800'
             }`}
           >
             <Tv className="w-4 h-4" />
@@ -338,7 +338,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
             className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-medium text-sm transition-all ${
               activeTab === 'electricity'
                 ? 'bg-amber-600 text-white shadow-lg shadow-amber-600/20'
-                : 'bg-slate-800/60 text-slate-400 hover:text-white hover:bg-slate-800'
+                : 'bg-slate-100/70 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800'
             }`}
           >
             <Zap className="w-4 h-4" />
@@ -351,9 +351,9 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
       {activeTab === 'cable' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Main Form */}
-          <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-6">
-            <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <Tv className="w-5 h-5 text-indigo-400" />
+          <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Tv className="w-5 h-5 text-indigo-700 dark:text-indigo-400" />
               <span>Select TV Provider</span>
             </h2>
 
@@ -366,12 +366,12 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
                   onClick={() => handleProviderChange(p)}
                   className={`p-4 rounded-xl border text-center font-bold text-sm transition-all ${
                     selectedProvider === p
-                      ? 'border-indigo-500 bg-indigo-500/10 text-white ring-2 ring-indigo-500/30'
-                      : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-white hover:border-slate-700'
+                      ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-500/10 text-slate-900 dark:text-white ring-2 ring-indigo-500/30'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-400 dark:hover:border-slate-700'
                   }`}
                 >
                   <p className="text-base">{p}</p>
-                  <p className="text-[11px] font-normal text-slate-500 mt-0.5">
+                  <p className="text-[11px] font-normal text-slate-600 dark:text-slate-500 mt-0.5">
                     {p === 'DSTV' ? 'MultiChoice DStv' : p === 'GOTV' ? 'MultiChoice GOtv' : 'StarTimes Digital'}
                   </p>
                 </button>
@@ -380,7 +380,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
             {/* Smartcard Input */}
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                 Smartcard / IUC Number
               </label>
               <div className="flex gap-2">
@@ -392,42 +392,42 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
                     setSmartcardNumber(e.target.value.replace(/\D/g, ''));
                     setSmartcardVerified(null);
                   }}
-                  className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono"
+                  className="flex-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono"
                 />
                 <button
                   type="button"
                   onClick={handleVerifySmartcard}
                   disabled={verifyingSmartcard || !smartcardNumber}
-                  className="px-4 py-3 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white rounded-xl text-sm font-medium flex items-center gap-2 transition"
+                  className="px-4 py-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-900 dark:text-white rounded-xl text-sm font-medium flex items-center gap-2 transition"
                 >
                   {verifyingSmartcard ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                    <Loader2 className="w-4 h-4 animate-spin text-indigo-700 dark:text-indigo-400" />
                   ) : (
                     <RefreshCw className="w-4 h-4" />
                   )}
                   <span>Verify</span>
                 </button>
               </div>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-600 dark:text-slate-500">
                 Turn on your decoder before subscription renewal to receive signal transmission instantly.
               </p>
             </div>
 
             {/* Verified Card Info */}
             {smartcardVerified && (
-              <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-4 flex items-start gap-3">
-                <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+              <div className="bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 rounded-xl p-4 flex items-start gap-3">
+                <CheckCircle2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
                 <div className="space-y-0.5 text-xs">
-                  <p className="font-semibold text-emerald-400">Smartcard Verified</p>
-                  <p className="text-white font-medium">{smartcardVerified.customerName}</p>
-                  <p className="text-slate-400 font-mono">Status: {smartcardVerified.status} • Renewal Due: {smartcardVerified.dueDate}</p>
+                  <p className="font-semibold text-emerald-700 dark:text-emerald-400">Smartcard Verified</p>
+                  <p className="text-slate-900 dark:text-white font-medium">{smartcardVerified.customerName}</p>
+                  <p className="text-slate-600 dark:text-slate-400 font-mono">Status: {smartcardVerified.status} • Renewal Due: {smartcardVerified.dueDate}</p>
                 </div>
               </div>
             )}
 
             {/* Bouquet Packages */}
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                 Select Bouquet Package
               </label>
               <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
@@ -437,16 +437,16 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
                     onClick={() => setSelectedPackageId(pkg.id)}
                     className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition ${
                       selectedPackageId === pkg.id
-                        ? 'border-indigo-500 bg-indigo-500/10 text-white'
-                        : 'border-slate-800 bg-slate-950/40 text-slate-300 hover:border-slate-700'
+                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-500/10 text-slate-900 dark:text-white'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/40 text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-700'
                     }`}
                   >
                     <div>
-                      <p className="text-sm font-semibold text-white">{pkg.name}</p>
-                      <p className="text-xs text-slate-400">{pkg.channels} Channels • 30 Days Validity</p>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white">{pkg.name}</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">{pkg.channels} Channels • 30 Days Validity</p>
                     </div>
                     <div className="text-right">
-                      <p className="text-sm font-bold font-mono text-indigo-400 tabular-nums">
+                      <p className="text-sm font-bold font-mono text-indigo-700 dark:text-indigo-400 tabular-nums">
                         ₦{pkg.price.toLocaleString()}
                       </p>
                     </div>
@@ -457,15 +457,15 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
             {/* Feedback messages */}
             {cableError && (
-              <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3 text-xs text-red-400 flex items-center gap-2">
+              <div className="bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 rounded-xl p-3 text-xs text-red-700 dark:text-red-400 flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{cableError}</span>
               </div>
             )}
 
             {cableSuccess && (
-              <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-4 text-xs text-emerald-300 flex items-center gap-2">
-                <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-400" />
+              <div className="bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 rounded-xl p-4 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-700 dark:text-emerald-400" />
                 <span>{cableSuccess}</span>
               </div>
             )}
@@ -493,12 +493,12 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
           {/* Quick Helper Sidebar */}
           <div className="space-y-4">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                 <span>Auto-Reconnection Guarantee</span>
               </h3>
-              <ul className="text-xs text-slate-400 space-y-2.5">
+              <ul className="text-xs text-slate-600 dark:text-slate-400 space-y-2.5">
                 <li className="flex items-start gap-2">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 mt-1 shrink-0" />
                   <span>Decoder is credited within 60 seconds of successful transaction.</span>
@@ -521,15 +521,15 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
       {activeTab === 'electricity' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Main Form */}
-          <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-6">
-            <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <Zap className="w-5 h-5 text-amber-400" />
+          <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Zap className="w-5 h-5 text-amber-700 dark:text-amber-400" />
               <span>Electricity Bill Payment</span>
             </h2>
 
             {/* Select Disco */}
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                 Distribution Company (DISCO)
               </label>
               <select
@@ -538,7 +538,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
                   setSelectedDisco(e.target.value);
                   setMeterVerified(null);
                 }}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-amber-500"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
               >
                 {discos.map(d => (
                   <option key={d.id} value={d.id}>
@@ -550,7 +550,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
             {/* Meter Type */}
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                 Meter Type
               </label>
               <div className="grid grid-cols-2 gap-3">
@@ -561,8 +561,8 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
                     onClick={() => setMeterType(type)}
                     className={`p-3 rounded-xl border text-center font-semibold text-sm capitalize transition ${
                       meterType === type
-                        ? 'border-amber-500 bg-amber-500/10 text-white'
-                        : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-white'
+                        ? 'border-amber-500 bg-amber-50 dark:bg-amber-500/10 text-slate-900 dark:text-white'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     {type} Meter
@@ -573,7 +573,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
             {/* Meter Number */}
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                 Meter Number
               </label>
               <div className="flex gap-2">
@@ -585,16 +585,16 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
                     setMeterNumber(e.target.value.replace(/\D/g, ''));
                     setMeterVerified(null);
                   }}
-                  className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500 font-mono"
+                  className="flex-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-amber-500 font-mono"
                 />
                 <button
                   type="button"
                   onClick={handleVerifyMeter}
                   disabled={verifyingMeter || !meterNumber}
-                  className="px-4 py-3 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white rounded-xl text-sm font-medium flex items-center gap-2 transition"
+                  className="px-4 py-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-900 dark:text-white rounded-xl text-sm font-medium flex items-center gap-2 transition"
                 >
                   {verifyingMeter ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+                    <Loader2 className="w-4 h-4 animate-spin text-amber-700 dark:text-amber-400" />
                   ) : (
                     <RefreshCw className="w-4 h-4" />
                   )}
@@ -605,20 +605,20 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
             {/* Verified Meter Details */}
             {meterVerified && (
-              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 space-y-1 text-xs">
-                <div className="flex items-center gap-2 text-amber-400 font-semibold">
+              <div className="bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-xl p-4 space-y-1 text-xs">
+                <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400 font-semibold">
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Meter Verified • {meterVerified.discoName}</span>
                 </div>
-                <p className="text-white font-medium">{meterVerified.customerName}</p>
-                <p className="text-slate-400">{meterVerified.address}</p>
-                <p className="text-slate-500 font-mono">Tariff: {meterVerified.tariffClass}</p>
+                <p className="text-slate-900 dark:text-white font-medium">{meterVerified.customerName}</p>
+                <p className="text-slate-600 dark:text-slate-400">{meterVerified.address}</p>
+                <p className="text-slate-600 dark:text-slate-500 font-mono">Tariff: {meterVerified.tariffClass}</p>
               </div>
             )}
 
             {/* Amount */}
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                 Recharge Amount (₦)
               </label>
               <input
@@ -627,7 +627,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
                 step={500}
                 value={electricityAmount}
                 onChange={e => setElectricityAmount(Number(e.target.value))}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white font-mono focus:outline-none focus:border-amber-500"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 text-sm text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
               />
               <div className="flex flex-wrap gap-2 pt-1">
                 {[1000, 2000, 3000, 5000, 10000, 20000].map(amt => (
@@ -635,7 +635,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
                     key={amt}
                     type="button"
                     onClick={() => setElectricityAmount(amt)}
-                    className="px-3 py-1 bg-slate-800/80 hover:bg-slate-800 text-xs text-slate-300 rounded-lg transition font-mono"
+                    className="px-3 py-1 bg-slate-100/80 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-800 text-xs text-slate-700 dark:text-slate-300 rounded-lg transition font-mono"
                   >
                     ₦{amt.toLocaleString()}
                   </button>
@@ -645,7 +645,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
             {/* Feedback */}
             {electricityError && (
-              <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3 text-xs text-red-400 flex items-center gap-2">
+              <div className="bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 rounded-xl p-3 text-xs text-red-700 dark:text-red-400 flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{electricityError}</span>
               </div>
@@ -653,29 +653,29 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
             {/* Token Result Box */}
             {electricitySuccess && (
-              <div className="bg-emerald-950/40 border border-emerald-500/40 rounded-2xl p-5 space-y-3">
+              <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-500/40 rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-emerald-400 uppercase tracking-wider">
+                  <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
                     Prepaid Electricity Token Generated
                   </span>
-                  <span className="text-xs font-mono text-emerald-300">
+                  <span className="text-xs font-mono text-emerald-700 dark:text-emerald-300">
                     Units: {electricitySuccess.units}
                   </span>
                 </div>
-                <div className="bg-slate-950 border border-emerald-500/30 rounded-xl p-4 flex items-center justify-between">
-                  <p className="text-xl sm:text-2xl font-bold font-mono tracking-widest text-emerald-300">
+                <div className="bg-slate-50 dark:bg-slate-950 border border-emerald-200 dark:border-emerald-500/30 rounded-xl p-4 flex items-center justify-between">
+                  <p className="text-xl sm:text-2xl font-bold font-mono tracking-widest text-emerald-700 dark:text-emerald-300">
                     {electricitySuccess.token}
                   </p>
                   <button
                     type="button"
                     onClick={() => handleCopyToken(electricitySuccess.token)}
-                    className="p-2 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-lg transition"
+                    className="p-2 bg-emerald-100/80 dark:bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 rounded-lg transition"
                     title="Copy Token"
                   >
-                    {copiedToken ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                    {copiedToken ? <Check className="w-4 h-4 text-emerald-700 dark:text-emerald-400" /> : <Copy className="w-4 h-4" />}
                   </button>
                 </div>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   Punch this 20-digit token into your Customer Interface Unit (CIU) keypad and press enter.
                 </p>
               </div>
@@ -704,12 +704,12 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
           {/* Helper Sidebar */}
           <div className="space-y-4">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Receipt className="w-4 h-4 text-amber-400" />
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Receipt className="w-4 h-4 text-amber-700 dark:text-amber-400" />
                 <span>Prepaid Token Instructions</span>
               </h3>
-              <ol className="text-xs text-slate-400 space-y-2 list-decimal list-inside">
+              <ol className="text-xs text-slate-600 dark:text-slate-400 space-y-2 list-decimal list-inside">
                 <li>Input your 11-digit meter number and verify recipient address.</li>
                 <li>Ensure wallet has sufficient balance for purchase amount.</li>
                 <li>Copy 20-digit generated token directly to your meter UI box.</li>

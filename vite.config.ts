@@ -52,14 +52,14 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/downloads/**', '**/*.apk', '**/backups*/**'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/downloads\//, /^\/assets\//, /\.apk$/i],
+          navigateFallbackDenylist: [/^\/api\//, /^\/downloads\//, /^\/uploads\//, /^\/assets\//, /\.apk$/i],
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
           runtimeCaching: [
             {
               // SECURITY: Never cache private API calls, auth, wallet, KYC, verification, or documents
-              urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
+              urlPattern: ({ url }) => url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/'),
               handler: 'NetworkOnly',
             },
             {

@@ -72,15 +72,30 @@ class SettingsController
                 'headquarters_address' => 'Origanrigan, Cele Area, Lekki LCDA, Lagos State, Nigeria',
             ],
 
-            // 3. Branding
-            'branding' => $settingsMap['branding_settings'] ?? [
-                'primary_color' => '#1d4ed8',
-                'secondary_color' => '#0f172a',
-                'accent_color' => '#d97706',
-                'logo_url' => '/logo.png',
-                'favicon_url' => '/logo.png',
-                'typography' => 'Plus Jakarta Sans, sans-serif',
-            ],
+            // 3. Branding (keep synchronized with website_branding table)
+            'branding' => (function () use ($settingsMap) {
+                $base = [
+                    'primary_color' => '#1d4ed8',
+                    'secondary_color' => '#0f172a',
+                    'accent_color' => '#d97706',
+                    'logo_url' => '/logo.png',
+                    'favicon_url' => '/logo.png',
+                    'typography' => 'Plus Jakarta Sans, sans-serif',
+                ];
+                $stored = is_array($settingsMap['branding_settings'] ?? null) ? $settingsMap['branding_settings'] : [];
+                $merged = array_merge($base, $stored);
+                try {
+                    $wb = $this->db->fetchOne('SELECT logo_url, favicon_url, primary_color, secondary_color, font_family FROM website_branding LIMIT 1');
+                    if (is_array($wb)) {
+                        if (!empty($wb['logo_url'])) $merged['logo_url'] = (string)$wb['logo_url'];
+                        if (!empty($wb['favicon_url'])) $merged['favicon_url'] = (string)$wb['favicon_url'];
+                        if (!empty($wb['primary_color']) && empty($stored['primary_color'])) $merged['primary_color'] = (string)$wb['primary_color'];
+                        if (!empty($wb['secondary_color']) && empty($stored['secondary_color'])) $merged['secondary_color'] = (string)$wb['secondary_color'];
+                    }
+                } catch (\Throwable) {
+                }
+                return $merged;
+            })(),
 
             // 4. Website settings
             'website' => $settingsMap['website_settings'] ?? [
@@ -373,6 +388,43 @@ class SettingsController
             $settingsData['max_rewards_per_referee'] = max(1, min(100, (int)($settingsData['max_rewards_per_referee'] ?? 1)));
         } elseif ($category === 'wallet') {
             unset($settingsData['manual_funding_enabled'], $settingsData['bank_name'], $settingsData['bank_account_number'], $settingsData['bank_account_name']);
+        } elseif ($category === 'branding') {
+            $validateAssetUrl = static function (string $raw, string $fallback = '/logo.png'): ?string {
+                $url = trim($raw);
+                if ($url === '') {
+                    return $fallback;
+                }
+                if (strlen($url) > 1000 || preg_match('/[\x00-\x1F\x7F"\'<>`\\\\]/', $url) || str_contains($url, '..')) {
+                    return null;
+                }
+                $lower = strtolower($url);
+                if (str_starts_with($lower, 'javascript:') || str_starts_with($lower, 'data:') || str_starts_with($lower, 'vbscript:') || str_starts_with($lower, 'file:')) {
+                    return null;
+                }
+                if (str_starts_with($url, '/') && !str_starts_with($url, '//')) {
+                    return !preg_match('/\s/', $url) ? $url : null;
+                }
+                $scheme = strtolower((string)(parse_url($url, PHP_URL_SCHEME) ?? ''));
+                if (filter_var($url, FILTER_VALIDATE_URL) !== false && in_array($scheme, ['http', 'https'], true)) {
+                    return $url;
+                }
+                return null;
+            };
+
+            if (array_key_exists('logo_url', $settingsData)) {
+                $cleanLogo = $validateAssetUrl((string)$settingsData['logo_url'], '/logo.png');
+                if ($cleanLogo === null) {
+                    Response::error('Invalid logo URL provided. Use a valid http/https URL or root-relative path.', 422);
+                }
+                $settingsData['logo_url'] = $cleanLogo;
+            }
+            if (array_key_exists('favicon_url', $settingsData)) {
+                $cleanFav = $validateAssetUrl((string)$settingsData['favicon_url'], '/logo.png');
+                if ($cleanFav === null) {
+                    Response::error('Invalid favicon URL provided. Use a valid http/https URL or root-relative path.', 422);
+                }
+                $settingsData['favicon_url'] = $cleanFav;
+            }
         } elseif ($category === 'payment_gateways') {
             unset($settingsData['enable_flutterwave'], $settingsData['flutterwave_charge_percent'], $settingsData['enable_bank_transfer']);
             $settingsData['active_gateway'] = 'paystack';
@@ -437,6 +489,26 @@ class SettingsController
         if ($category === 'providers') {
             $category = 'provider_integration';
         }
+        if ($category === 'branding') {
+            $existingBrand = $this->db->fetchOne('SELECT id, logo_url, favicon_url, primary_color, secondary_color FROM website_branding LIMIT 1');
+            $nextLogo = !empty($settingsData['logo_url']) ? (string)$settingsData['logo_url'] : (string)($existingBrand['logo_url'] ?? '/logo.png');
+            $nextFav = !empty($settingsData['favicon_url']) ? (string)$settingsData['favicon_url'] : (string)($existingBrand['favicon_url'] ?? '/logo.png');
+            $nextPrim = !empty($settingsData['primary_color']) ? (string)$settingsData['primary_color'] : (string)($existingBrand['primary_color'] ?? '#1d4ed8');
+            $nextSec = !empty($settingsData['secondary_color']) ? (string)$settingsData['secondary_color'] : (string)($existingBrand['secondary_color'] ?? '#0f172a');
+            if ($existingBrand) {
+                $this->db->execute(
+                    'UPDATE website_branding SET logo_url = :logo, favicon_url = :fav, primary_color = :pcol, secondary_color = :scol, updated_at = NOW() WHERE id = :id',
+                    ['logo' => $nextLogo, 'fav' => $nextFav, 'pcol' => $nextPrim, 'scol' => $nextSec, 'id' => $existingBrand['id']]
+                );
+            } else {
+                $this->db->execute(
+                    'INSERT INTO website_branding (id, company_name, logo_url, favicon_url, primary_color, secondary_color, updated_at)
+                     VALUES ("brd_default", "HAMBAK TECH & SERVICES", :logo, :fav, :pcol, :scol, NOW())',
+                    ['logo' => $nextLogo, 'fav' => $nextFav, 'pcol' => $nextPrim, 'scol' => $nextSec]
+                );
+            }
+        }
+
         if ($category === 'provider_integration') {
             $primaryId = strtolower(trim((string)($settingsData['primary_identity_provider'] ?? $settingsData['active_verification_provider'] ?? '')));
             if (in_array($primaryId, ['2sureverify', 'veripine'], true)) {

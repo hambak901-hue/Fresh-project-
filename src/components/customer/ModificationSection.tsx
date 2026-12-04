@@ -9,6 +9,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/api';
 import {
+  fallbackResultFilename,
+  getResultTypeLabel,
+  isPdfDocument,
+} from '../../lib/resultFormat';
+import {
   buildOperationSignature,
   isTerminalRejectionError,
   isUncertainNetworkOutcome,
@@ -805,7 +810,11 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
       setFormError(null);
       const blobUrl = await api.fetchProtectedDocumentBlob(req.result_document.file_url);
       setPreviewDoc({
-        name: req.result_document.original_name || `${req.request_number}_result.pdf`,
+        name: fallbackResultFilename(
+          `HAMBAK_RESULT_${req.request_number}`,
+          req.result_document.mime_type,
+          req.result_document.original_name
+        ),
         mimeType: req.result_document.mime_type || 'application/pdf',
         blobUrl,
         isTemporaryObjectUrl: true,
@@ -823,8 +832,11 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
       const dlKey = `res_dl_${req.id}`;
       setLoadingPreviewId(dlKey);
       setFormError(null);
-      const filename =
-        req.result_document.original_name || `HAMBAK_RESULT_${req.request_number}.pdf`;
+      const filename = fallbackResultFilename(
+        `HAMBAK_RESULT_${req.request_number}`,
+        req.result_document.mime_type,
+        req.result_document.original_name
+      );
       await api.downloadProtectedFile(req.result_document.file_url, filename);
     } catch (err: any) {
       setFormError(err?.message || 'Unable to download official result document.');
@@ -1010,7 +1022,13 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                   ) : (
                     <Eye className="w-3.5 h-3.5" />
                   )}
-                  <span>Preview Official PDF</span>
+                  <span>
+                    Preview Official{' '}
+                    {getResultTypeLabel(
+                      submittedRequest.result_document.mime_type,
+                      submittedRequest.result_document.original_name
+                    )}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1023,13 +1041,19 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                   ) : (
                     <Download className="w-3.5 h-3.5" />
                   )}
-                  <span>Download Official PDF</span>
+                  <span>
+                    Download Official{' '}
+                    {getResultTypeLabel(
+                      submittedRequest.result_document.mime_type,
+                      submittedRequest.result_document.original_name
+                    )}
+                  </span>
                 </button>
               </div>
             </div>
           ) : String(submittedRequest.status).toLowerCase() === 'completed' ? (
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300">
-              Modification status is completed. No downloadable provider PDF document is available for this request.
+              Modification status is completed. No downloadable official result document is available for this request.
             </div>
           ) : null}
         </div>
@@ -2096,36 +2120,42 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                           )}
                         </div>
 
-                        {hasResultPdf && req.result_document && (
-                          <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() => handlePreviewResultDocument(req)}
-                              disabled={loadingPreviewId === `res_${req.id}`}
-                              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 transition"
-                            >
-                              {loadingPreviewId === `res_${req.id}` ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Eye className="w-3.5 h-3.5" />
-                              )}
-                              <span>Preview Official PDF</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDownloadResultDocument(req)}
-                              disabled={loadingPreviewId === `res_dl_${req.id}`}
-                              className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
-                            >
-                              {loadingPreviewId === `res_dl_${req.id}` ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Download className="w-3.5 h-3.5" />
-                              )}
-                              <span>Download Official PDF</span>
-                            </button>
-                          </div>
-                        )}
+                        {hasResultPdf && req.result_document && (() => {
+                          const docLabel = getResultTypeLabel(
+                            req.result_document.mime_type,
+                            req.result_document.original_name
+                          );
+                          return (
+                            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => handlePreviewResultDocument(req)}
+                                disabled={loadingPreviewId === `res_${req.id}`}
+                                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                              >
+                                {loadingPreviewId === `res_${req.id}` ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Eye className="w-3.5 h-3.5" />
+                                )}
+                                <span>Preview Official {docLabel}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadResultDocument(req)}
+                                disabled={loadingPreviewId === `res_dl_${req.id}`}
+                                className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+                              >
+                                {loadingPreviewId === `res_dl_${req.id}` ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Download className="w-3.5 h-3.5" />
+                                )}
+                                <span>Download Official {docLabel}</span>
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {resultEntries.length > 0 && (
@@ -2159,7 +2189,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                       ) : isCompleted ? (
                         <p className="text-[11px] text-slate-600 dark:text-slate-400">
                           {req.result_availability_message ||
-                            'Your modification is marked Completed. No downloadable provider PDF document is available for this request.'}
+                            'Your modification is marked Completed. No downloadable result document is available for this request.'}
                         </p>
                       ) : null}
                     </div>
@@ -2404,7 +2434,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
               </div>
             </div>
             <div className="p-4 bg-slate-100 dark:bg-slate-950 flex items-center justify-center max-h-[75vh] overflow-auto">
-              {previewDoc.mimeType === 'application/pdf' ? (
+              {isPdfDocument(previewDoc.mimeType, previewDoc.name) ? (
                 <iframe
                   src={previewDoc.blobUrl}
                   title={previewDoc.name}

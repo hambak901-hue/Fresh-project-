@@ -11,6 +11,7 @@
 
 import React, { useState } from 'react';
 import { useCms } from '../../../context/CmsContext';
+import { BrandLogo } from '../../common/BrandLogo';
 import {
   CustomerAccountSnapshot,
   formatNaira,
@@ -739,14 +740,7 @@ export const TelecomReceiptPage: React.FC<ReceiptPageProps> = ({
         {/* Letterhead */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
           <div className="flex items-center gap-3">
-            <img
-              src={branding?.logo_url || '/logo.png'}
-              alt={companyName}
-              className="w-12 h-12 rounded-xl object-contain bg-slate-50 p-1.5 border border-slate-200"
-              onError={(e) => {
-                (e.target as HTMLElement).style.display = 'none';
-              }}
-            />
+            <BrandLogo src={branding?.logo_url} alt={companyName} variant="receipt" />
             <div>
               <h2 className="text-lg font-black tracking-tight text-blue-900 dark:text-white">
                 {companyName}
@@ -934,15 +928,8 @@ export const CustomerPortalFooter: React.FC = () => {
     <footer className="no-print mt-10 pt-8 pb-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="space-y-2">
-          <div className="flex items-center gap-2.5">
-            <img
-              src={branding?.logo_url || '/logo.png'}
-              alt={companyName}
-              className="h-8 w-auto object-contain rounded"
-              onError={(e) => {
-                (e.target as HTMLElement).style.display = 'none';
-              }}
-            />
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <BrandLogo src={branding?.logo_url} alt={companyName} variant="footer" />
             <div>
               <div className="text-sm font-extrabold text-blue-900 dark:text-white">{companyName}</div>
               <div className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">

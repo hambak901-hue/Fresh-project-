@@ -171,7 +171,10 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({ onNavigate, onOpenAu
             alt="HAMBAK TECH & SERVICES Digital Catalog"
             className="w-full h-full object-cover object-center"
             onError={(e) => {
-              (e.target as HTMLImageElement).src = '/logo.png';
+              const img = e.currentTarget;
+              img.src = '/logo.png';
+              img.classList.remove('object-cover');
+              img.classList.add('object-contain', 'bg-white', 'p-8');
             }}
           />
         </div>

@@ -7,6 +7,7 @@
 
 import React from 'react';
 import { useCms } from '../../context/CmsContext';
+import { BrandLogo } from '../common/BrandLogo';
 import { InstallAppButton } from '../pwa/InstallPromptSystem';
 import { Mail, Phone, MapPin, MessageCircle, Globe, Building2 } from 'lucide-react';
 
@@ -45,15 +46,8 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 lg:gap-10">
           {/* Column 1: Registered Identity */}
           <div className="space-y-3">
-            <div className="flex items-center gap-2.5">
-              <img
-                src={branding?.logo_url || '/logo.png'}
-                alt={companyName}
-                className="h-7 w-auto object-contain rounded"
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = 'none';
-                }}
-              />
+            <div className="flex flex-col items-start gap-2">
+              <BrandLogo src={branding?.logo_url} alt={companyName} variant="footer" />
               <div>
                 <div className="text-sm font-extrabold tracking-tight text-blue-900 dark:text-white">
                   {companyName}

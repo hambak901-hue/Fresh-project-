@@ -225,14 +225,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
   const renderDisabledReasonBadge = (reason?: string | null) => {
     if (!reason) return null;
     const labels: Record<string, { label: string; cls: string }> = {
-      price_anomaly: { label: 'Price Anomaly', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
-      missing_upstream: { label: 'Removed Upstream', cls: 'bg-slate-700/60 text-slate-300 border-slate-600' },
-      admin_disabled: { label: 'Admin Disabled', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30' },
-      legacy_placeholder: { label: 'Legacy Placeholder', cls: 'bg-slate-800 text-slate-400 border-slate-700' },
-      sync_disabled: { label: 'Sync Disabled', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
-      admin_override: { label: 'Admin Override', cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' },
+      price_anomaly: { label: 'Price Anomaly', cls: 'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/30' },
+      missing_upstream: { label: 'Removed Upstream', cls: 'bg-slate-700/60 text-slate-700 dark:text-slate-300 border-slate-600' },
+      admin_disabled: { label: 'Admin Disabled', cls: 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30' },
+      legacy_placeholder: { label: 'Legacy Placeholder', cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700' },
+      sync_disabled: { label: 'Sync Disabled', cls: 'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/30' },
+      admin_override: { label: 'Admin Override', cls: 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30' },
     };
-    const meta = labels[reason] || { label: reason.replace(/_/g, ' '), cls: 'bg-slate-800 text-slate-300 border-slate-700' };
+    const meta = labels[reason] || { label: reason.replace(/_/g, ' '), cls: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700' };
     return (
       <span className={`inline-block mt-1 px-1.5 py-0.5 rounded border text-[9px] font-semibold ${meta.cls}`}>
         {meta.label}
@@ -1295,23 +1295,23 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/60 border border-slate-800 rounded-2xl p-6 sm:p-8">
+      <div className="bg-gradient-to-r from-white dark:from-slate-900 via-slate-50 dark:via-slate-900 to-indigo-50/70 dark:to-indigo-950/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-semibold rounded-full mb-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/20 text-indigo-700 dark:text-indigo-400 text-xs font-semibold rounded-full mb-3">
               <Cpu className="w-3.5 h-3.5" />
               <span>Multi-Service Operations Center</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               Service Management &amp; Catalogs
             </h1>
-            <p className="text-sm text-slate-400 mt-1 max-w-xl">
+            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-xl">
               Dedicated administration controls for NIN verification, telecommunications, digital utilities, Store inventory, and Academy tracks.
             </p>
           </div>
           <button
             onClick={fetchServices}
-            className="p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl transition flex items-center gap-2 text-xs font-semibold self-start sm:self-auto"
+            className="p-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl transition flex items-center gap-2 text-xs font-semibold self-start sm:self-auto"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh Services</span>
@@ -1319,7 +1319,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
         </div>
 
         {/* Sub-tab Navigation */}
-        <div className="flex gap-2 mt-6 pt-6 border-t border-slate-800 text-xs overflow-x-auto">
+        <div className="flex gap-2 mt-6 pt-6 border-t border-slate-200 dark:border-slate-800 text-xs overflow-x-auto">
           {[
             { id: 'nin', label: 'NIN & BVN Services Matrix', icon: ShieldCheck },
             ...(hasRoutingConfig
@@ -1343,7 +1343,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-medium transition whitespace-nowrap ${
                   isActive
                     ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20'
-                    : 'bg-slate-800/60 text-slate-400 hover:text-white'
+                    : 'bg-slate-100/70 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <Icon className="w-4 h-4" />
@@ -1355,22 +1355,22 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       </div>
 
       {successMsg && (
-        <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3.5 text-xs text-emerald-300 flex items-center justify-between gap-2 animate-in fade-in">
+        <div className="bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 rounded-xl p-3.5 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2 animate-in fade-in">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
             <span>{successMsg}</span>
           </div>
-          <button onClick={() => setSuccessMsg(null)} className="text-emerald-400 hover:text-emerald-200 text-xs">Dismiss</button>
+          <button onClick={() => setSuccessMsg(null)} className="text-emerald-700 dark:text-emerald-400 hover:text-emerald-200 text-xs">Dismiss</button>
         </div>
       )}
 
       {errorMsg && (
-        <div className="bg-rose-500/10 border border-rose-500/30 rounded-xl p-3.5 text-xs text-rose-300 flex items-center justify-between gap-2 animate-in fade-in">
+        <div className="bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 rounded-xl p-3.5 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2 animate-in fade-in">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-rose-400 shrink-0"></span>
             <span>{errorMsg}</span>
           </div>
-          <button onClick={() => setErrorMsg(null)} className="text-rose-400 hover:text-rose-200 text-xs">Dismiss</button>
+          <button onClick={() => setErrorMsg(null)} className="text-rose-700 dark:text-rose-400 hover:text-rose-200 text-xs">Dismiss</button>
         </div>
       )}
 
@@ -1378,14 +1378,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       {activeTab === 'nin' && (
         <div className="space-y-6 text-xs">
           {/* Controls Bar */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
                   <span>42 Official Identity Services Pricing &amp; Margin Matrix</span>
                 </h2>
-                <p className="text-slate-400 mt-1">
+                <p className="text-slate-600 dark:text-slate-400 mt-1">
                   Manage customer selling prices, wholesale tariffs, and profit spreads across all 42 identity &amp; verification services.
                 </p>
               </div>
@@ -1393,7 +1393,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 <button
                   type="button"
                   onClick={() => setCreatingCategory(true)}
-                  className="px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-xl font-semibold flex items-center gap-1.5 transition"
+                  className="px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 rounded-xl font-semibold flex items-center gap-1.5 transition"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>New Category</span>
@@ -1410,7 +1410,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   type="button"
                   onClick={handleSyncWholesale}
                   disabled={syncingWholesale}
-                  className="px-3.5 py-2 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 rounded-xl font-semibold flex items-center gap-2 transition"
+                  className="px-3.5 py-2 bg-emerald-100/80 dark:bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 rounded-xl font-semibold flex items-center gap-2 transition"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${syncingWholesale ? 'animate-spin' : ''}`} />
                   <span>Sync Wholesale Tariffs</span>
@@ -1421,13 +1421,13 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
             {/* Filter and Search Bar */}
             <div className="flex flex-col sm:flex-row gap-3 pt-2">
               <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-slate-600 dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   placeholder="Filter services by name, key, or endpoint (e.g. nin_mod_name)..."
                   value={serviceSearch}
                   onChange={e => setServiceSearch(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-xs"
+                  className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-xs"
                 />
               </div>
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
@@ -1454,7 +1454,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition ${
                       serviceCategoryFilter === cat.id
                         ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                        : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'
                     }`}
                   >
                     {cat.label}
@@ -1465,11 +1465,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
           </div>
 
           {/* 42-Service Matrix Table */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="bg-slate-950/80 border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                  <tr className="bg-slate-50/90 dark:bg-slate-950/80 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
                     <th className="py-3 px-4">Service &amp; Endpoint</th>
                     <th className="py-3 px-3">Category</th>
                     <th className="py-3 px-3">Assigned Provider</th>
@@ -1480,7 +1480,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     <th className="py-3 px-4 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60 font-sans">
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60 font-sans">
                   {identityServices
                     .filter(s => {
                       if (serviceCategoryFilter !== 'all' && s.category !== serviceCategoryFilter) return false;
@@ -1501,15 +1501,15 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       const isSaving = savingPriceKey === srv.key;
 
                       return (
-                        <tr key={srv.key} className="hover:bg-slate-800/30 transition">
+                        <tr key={srv.key} className="hover:bg-slate-100/80 dark:hover:bg-slate-800/30 transition">
                           <td className="py-3.5 px-4">
-                            <div className="font-semibold text-white">{srv.name}</div>
-                            <div className="text-[11px] font-mono text-slate-500 mt-0.5 flex items-center gap-1.5">
+                            <div className="font-semibold text-slate-900 dark:text-white">{srv.name}</div>
+                            <div className="text-[11px] font-mono text-slate-600 dark:text-slate-500 mt-0.5 flex items-center gap-1.5">
                               <span>key: {srv.key}</span>
                               {!isManualRow && srv.endpoint && (
                                 <>
                                   <span>&bull;</span>
-                                  <span className="text-indigo-400">
+                                  <span className="text-indigo-700 dark:text-indigo-400">
                                     {String(srv.endpoint).replace(/^\/+/, '').startsWith('api/v1/')
                                       ? String(srv.endpoint).replace(/^\/+/, '')
                                       : `api/v1/${String(srv.endpoint).replace(/^\/+/, '')}`}
@@ -1519,13 +1519,13 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                             </div>
                           </td>
                           <td className="py-3.5 px-3">
-                            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] uppercase font-mono tracking-wider">
+                            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] uppercase font-mono tracking-wider">
                               {String(srv.category || 'general').replace(/_/g, ' ')}
                             </span>
                           </td>
                           <td className="py-3.5 px-3">
                             {isManualRow ? (
-                              <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[11px] font-semibold inline-block whitespace-nowrap">
+                              <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-[11px] font-semibold inline-block whitespace-nowrap">
                                 HAMBAK MANUAL
                               </span>
                             ) : (
@@ -1533,7 +1533,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                 <select
                                   value={srv.provider === 'veripine' ? 'veripine' : '2sureverify'}
                                   onChange={e => handleChangeServiceProvider(srv.key, e.target.value)}
-                                  className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-slate-300 text-xs focus:outline-none focus:border-indigo-500"
+                                  className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1 text-slate-700 dark:text-slate-300 text-xs focus:outline-none focus:border-indigo-500"
                                 >
                                   {(() => {
                                     const twoSureDef = providerConfigs.find(p => p.id === '2sureverify')?.is_default;
@@ -1547,14 +1547,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                   })()}
                                 </select>
                                 {srv.fulfilment_mode && (
-                                  <div className="text-[10px] font-mono text-slate-400">
+                                  <div className="text-[10px] font-mono text-slate-600 dark:text-slate-400">
                                     {srv.fulfilment_mode === 'provider_instant' ? 'Provider Instant' : 'Provider Async'}
                                   </div>
                                 )}
                               </div>
                             )}
                           </td>
-                          <td className="py-3.5 px-3 text-right font-mono text-slate-400">
+                          <td className="py-3.5 px-3 text-right font-mono text-slate-600 dark:text-slate-400">
                             <div>₦{effectiveCost.toLocaleString()}</div>
                             {isManualRow && (
                               <div className="text-[10px] text-amber-400/80">Internal Cost</div>
@@ -1562,7 +1562,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                           </td>
                           <td className="py-3.5 px-3 text-right">
                             <div className="flex items-center justify-end gap-1.5">
-                              <span className="text-slate-500 font-mono">₦</span>
+                              <span className="text-slate-600 dark:text-slate-500 font-mono">₦</span>
                               <input
                                 type="number"
                                 min={0}
@@ -1572,15 +1572,15 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                   const val = Number(e.target.value);
                                   setEditingPriceMap(prev => ({ ...prev, [srv.key]: val }));
                                 }}
-                                className="w-24 bg-slate-950 border border-slate-700 focus:border-indigo-500 rounded-lg px-2 py-1 text-right text-white font-mono text-xs"
+                                className="w-24 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:border-indigo-500 rounded-lg px-2 py-1 text-right text-slate-900 dark:text-white font-mono text-xs"
                               />
                             </div>
                           </td>
                           <td className="py-3.5 px-3 text-right">
-                            <div className={`font-mono font-semibold ${profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            <div className={`font-mono font-semibold ${profit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
                               +₦{profit.toLocaleString()}
                             </div>
-                            <div className="text-[10px] text-slate-400 font-mono">
+                            <div className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">
                               ({margin}% margin)
                             </div>
                           </td>
@@ -1590,7 +1590,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                               onClick={() => handleToggleService(srv)}
                               className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${
                                 srv.enabled !== false
-                                  ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                                  ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
                                   : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
                               }`}
                             >
@@ -1612,7 +1612,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                 type="button"
                                 onClick={() => handleOpenEditService(srv)}
                                 title="Edit service metadata"
-                                className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg transition"
+                                className="p-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-lg transition"
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>
@@ -1620,7 +1620,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                 type="button"
                                 onClick={() => setConfirmDeleteService(srv)}
                                 title="Delete service"
-                                className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg transition"
+                                className="p-1.5 bg-rose-50 dark:bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-400 rounded-lg transition"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1645,14 +1645,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       {activeTab === 'slip_templates' && (
         <div className="space-y-6 text-xs">
           {/* Controls Bar */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <FileSpreadsheet className="w-5 h-5 text-indigo-400" />
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-indigo-700 dark:text-indigo-400" />
                   <span>NIN &amp; BVN Slip Management &amp; Pricing</span>
                 </h2>
-                <p className="text-slate-400 mt-1 max-w-2xl leading-relaxed">
+                <p className="text-slate-600 dark:text-slate-400 mt-1 max-w-2xl leading-relaxed">
                   Configure customer-facing NIN slips (Basic, Regular, Standard, Premium, VNIN) and BVN slips (BVN Basic, Advanced Stamp, Plastic BVN, Bank BVN), selling prices, specimen image previews, descriptions, display order, and active availability.
                 </p>
               </div>
@@ -1684,32 +1684,32 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
             {/* Quick Metrics & Filter */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
-              <div className="bg-slate-950 border border-slate-800/80 rounded-xl p-3">
-                <span className="text-[10px] text-slate-500 uppercase font-mono">Total Slips</span>
-                <p className="text-lg font-bold text-white mt-0.5">{slipTemplates.length}</p>
+              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3">
+                <span className="text-[10px] text-slate-600 dark:text-slate-500 uppercase font-mono">Total Slips</span>
+                <p className="text-lg font-bold text-slate-900 dark:text-white mt-0.5">{slipTemplates.length}</p>
               </div>
-              <div className="bg-slate-950 border border-slate-800/80 rounded-xl p-3">
-                <span className="text-[10px] text-slate-500 uppercase font-mono">Active in Customer UI</span>
-                <p className="text-lg font-bold text-emerald-400 mt-0.5">
+              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3">
+                <span className="text-[10px] text-slate-600 dark:text-slate-500 uppercase font-mono">Active in Customer UI</span>
+                <p className="text-lg font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
                   {slipTemplates.filter(t => t.is_active).length}
                 </p>
               </div>
-              <div className="bg-slate-950 border border-slate-800/80 rounded-xl p-3">
-                <span className="text-[10px] text-slate-500 uppercase font-mono">NIN Slips</span>
-                <p className="text-lg font-bold text-indigo-400 mt-0.5">
+              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3">
+                <span className="text-[10px] text-slate-600 dark:text-slate-500 uppercase font-mono">NIN Slips</span>
+                <p className="text-lg font-bold text-indigo-700 dark:text-indigo-400 mt-0.5">
                   {slipTemplates.filter(t => t.category === 'NIN').length}
                 </p>
               </div>
-              <div className="bg-slate-950 border border-slate-800/80 rounded-xl p-3">
-                <span className="text-[10px] text-slate-500 uppercase font-mono">BVN Slips</span>
-                <p className="text-lg font-bold text-cyan-400 mt-0.5">
+              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3">
+                <span className="text-[10px] text-slate-600 dark:text-slate-500 uppercase font-mono">BVN Slips</span>
+                <p className="text-lg font-bold text-cyan-700 dark:text-cyan-400 mt-0.5">
                   {slipTemplates.filter(t => t.category === 'BVN').length}
                 </p>
               </div>
             </div>
 
             {/* Category Filter Tabs */}
-            <div className="flex items-center gap-2 pt-2 border-t border-slate-800/80">
+            <div className="flex items-center gap-2 pt-2 border-t border-slate-200 dark:border-slate-800/80">
               {(['NIN', 'BVN', 'ALL'] as const).map(cat => (
                 <button
                   key={cat}
@@ -1718,7 +1718,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                     slipCategoryFilter === cat
                       ? 'bg-indigo-600 text-white'
-                      : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                      : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'
                   }`}
                 >
                   {cat === 'ALL' ? 'All Slips' : `${cat} Slips`}
@@ -1735,12 +1735,12 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               .map(template => (
                 <div
                   key={template.id}
-                  className={`bg-slate-900 border rounded-2xl overflow-hidden flex flex-col transition shadow-xl ${
-                    template.is_active ? 'border-slate-800' : 'border-slate-800/40 opacity-70'
+                  className={`bg-white dark:bg-slate-900 border rounded-2xl overflow-hidden flex flex-col transition shadow-xl ${
+                    template.is_active ? 'border-slate-200 dark:border-slate-800' : 'border-slate-200/70 dark:border-slate-800/40 opacity-70'
                   }`}
                 >
                   {/* Demo Image Specimen Banner */}
-                  <div className="relative h-48 bg-slate-950 overflow-hidden flex items-center justify-center border-b border-slate-800">
+                  <div className="relative h-48 bg-slate-50 dark:bg-slate-950 overflow-hidden flex items-center justify-center border-b border-slate-200 dark:border-slate-800">
                     <img
                       src={template.demo_image_url}
                       alt={template.name}
@@ -1751,7 +1751,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     />
                     {/* Watermark Overlay banner */}
                     <div className="absolute inset-0 bg-slate-950/35 flex items-center justify-center p-4 pointer-events-none">
-                      <div className="border border-dashed border-amber-400/70 bg-amber-950/80 text-amber-300 px-3 py-1 rounded-lg text-[10px] font-mono font-bold tracking-wider text-center rotate-[-4deg] shadow-lg">
+                      <div className="border border-dashed border-amber-400/70 bg-amber-50 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 px-3 py-1 rounded-lg text-[10px] font-mono font-bold tracking-wider text-center rotate-[-4deg] shadow-lg">
                         {template.watermark_text || 'SAMPLE SPECIMEN'}
                       </div>
                     </div>
@@ -1770,7 +1770,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     </div>
 
                     {/* Order Tag */}
-                    <div className="absolute top-3 right-3 px-2 py-0.5 rounded bg-slate-900/90 text-slate-300 font-mono text-[10px] border border-slate-700">
+                    <div className="absolute top-3 right-3 px-2 py-0.5 rounded bg-white/95 dark:bg-slate-900/90 text-slate-700 dark:text-slate-300 font-mono text-[10px] border border-slate-300 dark:border-slate-700">
                       #{template.display_order}
                     </div>
                   </div>
@@ -1780,8 +1780,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     <div className="space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <h3 className="font-bold text-white text-sm leading-snug">{template.name}</h3>
-                          <p className="text-emerald-400 font-mono font-bold text-sm mt-0.5">
+                          <h3 className="font-bold text-slate-900 dark:text-white text-sm leading-snug">{template.name}</h3>
+                          <p className="text-emerald-700 dark:text-emerald-400 font-mono font-bold text-sm mt-0.5">
                             {template.price !== null && template.price !== undefined
                               ? `₦${Number(template.price).toLocaleString('en-NG')}`
                               : 'Service Default Price'}
@@ -1790,26 +1790,26 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-semibold font-mono shrink-0 ${
                             template.is_active
-                              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                              : 'bg-slate-800 text-slate-400'
+                              ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                           }`}
                         >
                           {template.is_active ? 'ACTIVE' : 'INACTIVE'}
                         </span>
                       </div>
-                      <p className="text-slate-400 text-[11px] leading-relaxed line-clamp-2">
+                      <p className="text-slate-600 dark:text-slate-400 text-[11px] leading-relaxed line-clamp-2">
                         {template.description || 'Specimen preview and format description for customer selection.'}
                       </p>
                     </div>
 
                     {/* Footer Actions */}
-                    <div className="pt-4 border-t border-slate-800 flex items-center justify-between">
+                    <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
                       <button
                         type="button"
                         onClick={() => handleToggleSlipActive(template)}
                         className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg transition ${
                           template.is_active
-                            ? 'bg-slate-800 text-slate-300 hover:text-white'
+                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                             : 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
                         }`}
                       >
@@ -1820,7 +1820,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         <button
                           type="button"
                           onClick={() => setEditingSlipTemplate(template)}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition inline-flex items-center gap-1 text-[11px] font-semibold"
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 transition inline-flex items-center gap-1 text-[11px] font-semibold"
                           title="Edit slip configuration"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
@@ -1829,7 +1829,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         <button
                           type="button"
                           onClick={() => handleDeleteSlipTemplate(template.id)}
-                          className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition"
+                          className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-400 transition"
                           title="Delete slip template"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1844,9 +1844,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
           {/* Edit / Create Slip Template Modal */}
           {editingSlipTemplate && (
             <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl my-8">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                  <h3 className="font-bold text-white text-sm">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl my-8">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-sm">
                     {editingSlipTemplate.id
                       ? `Edit ${editingSlipTemplate.category || 'NIN'} Slip Configuration`
                       : `Add ${editingSlipTemplate.category || 'NIN'} Slip Format`}
@@ -1854,7 +1854,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   <button
                     type="button"
                     onClick={() => setEditingSlipTemplate(null)}
-                    className="text-slate-400 hover:text-white text-lg leading-none"
+                    className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white text-lg leading-none"
                   >
                     &times;
                   </button>
@@ -1863,19 +1863,19 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 <form onSubmit={handleSaveSlipTemplate} className="space-y-3.5 text-xs">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Slip Name</label>
+                      <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Slip Name</label>
                       <input
                         type="text"
                         value={editingSlipTemplate.name || ''}
                         onChange={e => setEditingSlipTemplate({ ...editingSlipTemplate, name: e.target.value })}
                         placeholder={editingSlipTemplate.category === 'BVN' ? 'e.g. Advanced Stamp' : 'e.g. Standard Slip'}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-indigo-500"
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white text-xs focus:outline-none focus:border-indigo-500"
                         required
                       />
                     </div>
 
                     <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Customer Selling Price (₦)</label>
+                      <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Customer Selling Price (₦)</label>
                       <input
                         type="number"
                         min={0}
@@ -1888,7 +1888,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                           })
                         }
                         placeholder="e.g. 250"
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-indigo-500"
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white text-xs font-mono focus:outline-none focus:border-indigo-500"
                         required
                       />
                     </div>
@@ -1896,7 +1896,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Category</label>
+                      <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Category</label>
                       <select
                         value={editingSlipTemplate.category || 'NIN'}
                         onChange={e => {
@@ -1908,7 +1908,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                             supported_service: nextCat === 'BVN' ? 'all_bvn' : 'all_nin',
                           });
                         }}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-indigo-500"
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white text-xs focus:outline-none focus:border-indigo-500"
                       >
                         <option value="NIN">NIN</option>
                         <option value="BVN">BVN</option>
@@ -1917,11 +1917,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     </div>
 
                     <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Slip Code / Format</label>
+                      <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Slip Code / Format</label>
                       <select
                         value={editingSlipTemplate.slip_code || (editingSlipTemplate.category === 'BVN' ? 'bvnBasic' : 'ninStandard')}
                         onChange={e => setEditingSlipTemplate({ ...editingSlipTemplate, slip_code: e.target.value })}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-indigo-500"
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white text-xs font-mono focus:outline-none focus:border-indigo-500"
                       >
                         {editingSlipTemplate.category === 'BVN' ? (
                           <>
@@ -1946,9 +1946,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
                   {/* Specimen Image Upload + Preview */}
                   <div className="space-y-2">
-                    <label className="block text-slate-300 font-semibold">Specimen Image</label>
+                    <label className="block text-slate-700 dark:text-slate-300 font-semibold">Specimen Image</label>
                     <div className="flex items-center gap-3">
-                      <div className="relative w-24 h-16 rounded-xl bg-slate-950 border border-slate-800 overflow-hidden shrink-0 flex items-center justify-center">
+                      <div className="relative w-24 h-16 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 overflow-hidden shrink-0 flex items-center justify-center">
                         {editingSlipTemplate.demo_image_url ? (
                           <img
                             src={editingSlipTemplate.demo_image_url}
@@ -1956,11 +1956,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                             className="w-full h-full object-cover"
                           />
                         ) : (
-                          <span className="text-[10px] text-slate-500">No Image</span>
+                          <span className="text-[10px] text-slate-600 dark:text-slate-500">No Image</span>
                         )}
                       </div>
                       <div className="flex-1 space-y-2">
-                        <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 font-semibold cursor-pointer transition">
+                        <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-100/80 dark:bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-300 dark:border-indigo-500/40 text-indigo-700 dark:text-indigo-300 font-semibold cursor-pointer transition">
                           {uploadingSpecimen ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
@@ -1980,7 +1980,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                           value={editingSlipTemplate.demo_image_url || ''}
                           onChange={e => setEditingSlipTemplate({ ...editingSlipTemplate, demo_image_url: e.target.value })}
                           placeholder="/uploads/slips/... or preset path"
-                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-white text-[11px] font-mono focus:outline-none focus:border-indigo-500"
+                          className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-1.5 text-slate-900 dark:text-white text-[11px] font-mono focus:outline-none focus:border-indigo-500"
                           required
                         />
                       </div>
@@ -1988,36 +1988,36 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   </div>
 
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Description</label>
+                    <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Description</label>
                     <textarea
                       rows={2}
                       value={editingSlipTemplate.description || ''}
                       onChange={e => setEditingSlipTemplate({ ...editingSlipTemplate, description: e.target.value })}
                       placeholder="Clear description shown to customers when they choose this slip..."
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-indigo-500"
+                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white text-xs focus:outline-none focus:border-indigo-500"
                     />
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Optional Label / Badge</label>
+                      <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Optional Label / Badge</label>
                       <input
                         type="text"
                         value={editingSlipTemplate.badge || ''}
                         onChange={e => setEditingSlipTemplate({ ...editingSlipTemplate, badge: e.target.value })}
                         placeholder="e.g. Recommended, Card Format"
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-indigo-500"
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white text-xs focus:outline-none focus:border-indigo-500"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Display Order</label>
+                      <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Display Order</label>
                       <input
                         type="number"
                         min={1}
                         value={editingSlipTemplate.display_order ?? 1}
                         onChange={e => setEditingSlipTemplate({ ...editingSlipTemplate, display_order: Number(e.target.value) })}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-indigo-500"
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white text-xs font-mono focus:outline-none focus:border-indigo-500"
                       />
                     </div>
                   </div>
@@ -2028,9 +2028,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         type="checkbox"
                         checked={editingSlipTemplate.is_active ?? true}
                         onChange={e => setEditingSlipTemplate({ ...editingSlipTemplate, is_active: e.target.checked })}
-                        className="rounded border-slate-700 text-indigo-600 focus:ring-indigo-500"
+                        className="rounded border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-indigo-500"
                       />
-                      <span className="text-slate-300 font-medium">Active (Available to customers)</span>
+                      <span className="text-slate-700 dark:text-slate-300 font-medium">Active (Available to customers)</span>
                     </label>
 
                     <label className="flex items-center gap-2 cursor-pointer">
@@ -2044,17 +2044,17 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                             badge: e.target.checked && !editingSlipTemplate.badge ? 'Recommended' : editingSlipTemplate.badge,
                           })
                         }
-                        className="rounded border-slate-700 text-emerald-500 focus:ring-emerald-500"
+                        className="rounded border-slate-300 dark:border-slate-700 text-emerald-500 focus:ring-emerald-500"
                       />
-                      <span className="text-slate-300 font-medium">Mark as Recommended</span>
+                      <span className="text-slate-700 dark:text-slate-300 font-medium">Mark as Recommended</span>
                     </label>
                   </div>
 
-                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                     <button
                       type="button"
                       onClick={() => setEditingSlipTemplate(null)}
-                      className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold transition"
+                      className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl font-semibold transition"
                     >
                       Cancel
                     </button>
@@ -2078,14 +2078,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       {activeTab === 'providers' && (
         <div className="space-y-6 text-xs">
           {/* BVN & Identity Priority / Failover Routing */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
               <div>
-                <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Sliders className="w-4 h-4 text-indigo-400" />
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Sliders className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
                   <span>BVN &amp; Identity Verification Provider Priority &amp; Failover</span>
                 </h2>
-                <p className="text-slate-400 mt-0.5">
+                <p className="text-slate-600 dark:text-slate-400 mt-0.5">
                   Configure primary and automatic fallback verification providers for BVN and NIN workflows.
                 </p>
               </div>
@@ -2102,7 +2102,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
-                <label className="block text-slate-300 font-semibold mb-1.5">Primary BVN Provider</label>
+                <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1.5">Primary BVN Provider</label>
                 <select
                   value={providerRouting.bvn_primary_provider}
                   onChange={e =>
@@ -2111,7 +2111,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       bvn_primary_provider: e.target.value,
                     }))
                   }
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-white text-xs focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2.5 text-slate-900 dark:text-white text-xs focus:outline-none focus:border-indigo-500"
                 >
                   <option value="2sureverify">2SureVerify (Primary Recommended)</option>
                   <option value="veripine">Veripine</option>
@@ -2119,7 +2119,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               </div>
 
               <div>
-                <label className="block text-slate-300 font-semibold mb-1.5">Fallback BVN Provider</label>
+                <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1.5">Fallback BVN Provider</label>
                 <select
                   value={providerRouting.bvn_fallback_provider}
                   onChange={e =>
@@ -2128,7 +2128,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       bvn_fallback_provider: e.target.value,
                     }))
                   }
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-white text-xs focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2.5 text-slate-900 dark:text-white text-xs focus:outline-none focus:border-indigo-500"
                 >
                   <option value="veripine">Veripine</option>
                   <option value="2sureverify">2SureVerify</option>
@@ -2136,26 +2136,26 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 </select>
               </div>
 
-              <div className="flex flex-col justify-center gap-2.5 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5">
-                <label className="flex items-center gap-2 cursor-pointer text-slate-200 font-medium">
+              <div className="flex flex-col justify-center gap-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5">
+                <label className="flex items-center gap-2 cursor-pointer text-slate-800 dark:text-slate-200 font-medium">
                   <input
                     type="checkbox"
                     checked={providerRouting.bvn_auto_fallback}
                     onChange={e =>
                       setProviderRouting(prev => ({ ...prev, bvn_auto_fallback: e.target.checked }))
                     }
-                    className="rounded border-slate-700 text-indigo-600 focus:ring-indigo-500"
+                    className="rounded border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-indigo-500"
                   />
                   <span>Enable Automatic BVN Failover</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer text-slate-300 font-medium">
+                <label className="flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300 font-medium">
                   <input
                     type="checkbox"
                     checked={providerRouting.identity_auto_fallback}
                     onChange={e =>
                       setProviderRouting(prev => ({ ...prev, identity_auto_fallback: e.target.checked }))
                     }
-                    className="rounded border-slate-700 text-indigo-600 focus:ring-indigo-500"
+                    className="rounded border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-indigo-500"
                   />
                   <span>Enable Automatic NIN Failover</span>
                 </label>
@@ -2174,22 +2174,22 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               const isKeyVisible = showApiKey[provider.id];
 
               return (
-                <div key={provider.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
-                  <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+                <div key={provider.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5">
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+                      <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/20 flex items-center justify-center text-indigo-700 dark:text-indigo-400">
                         <Server className="w-5 h-5" />
                       </div>
                       <div>
                         <div className="flex items-center gap-2">
-                          <h3 className="font-bold text-white text-sm">{provider.name}</h3>
+                          <h3 className="font-bold text-slate-900 dark:text-white text-sm">{provider.name}</h3>
                           {provider.is_default && (
-                            <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 text-[10px] font-semibold border border-emerald-500/20">
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-[10px] font-semibold border border-emerald-200 dark:border-emerald-500/20">
                               Primary Engine
                             </span>
                           )}
                         </div>
-                        <p className="text-slate-400 text-[11px]">ID: {provider.id}</p>
+                        <p className="text-slate-600 dark:text-slate-400 text-[11px]">ID: {provider.id}</p>
                       </div>
                     </div>
                     <button
@@ -2197,8 +2197,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       onClick={() => handleToggleProviderActive(provider)}
                       className={`px-3 py-1 rounded-full text-xs font-semibold transition ${
                         provider.is_active
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                          : 'bg-slate-800 text-slate-400'
+                          ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                       }`}
                     >
                       {provider.is_active ? 'Operational' : 'Disabled'}
@@ -2207,22 +2207,22 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
                   <div className="space-y-3">
                     <div>
-                      <label className="text-slate-400 font-medium">Provider Base URL</label>
+                      <label className="text-slate-600 dark:text-slate-400 font-medium">Provider Base URL</label>
                       <input
                         type="text"
                         readOnly
                         value={provider.base_url}
-                        className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-300 font-mono text-xs"
+                        className="w-full mt-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-700 dark:text-slate-300 font-mono text-xs"
                       />
                     </div>
 
                     <div>
                       <div className="flex items-center justify-between">
-                        <label className="text-slate-400 font-medium">API Credential / Secret Key</label>
+                        <label className="text-slate-600 dark:text-slate-400 font-medium">API Credential / Secret Key</label>
                         <button
                           type="button"
                           onClick={() => setShowApiKey(prev => ({ ...prev, [provider.id]: !isKeyVisible }))}
-                          className="text-[11px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
+                          className="text-[11px] text-indigo-700 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 flex items-center gap-1"
                         >
                           {isKeyVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                           <span>{isKeyVisible ? 'Hide' : 'Reveal'}</span>
@@ -2236,18 +2236,18 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                             ? (provider.api_key || provider.api_key_masked)
                             : (provider.api_key_masked || '••••••••••••••••••••••••••••••••')
                         }
-                        className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-300 font-mono text-xs"
+                        className="w-full mt-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-700 dark:text-slate-300 font-mono text-xs"
                       />
                     </div>
 
                     <div className="grid grid-cols-2 gap-3 pt-1">
-                      <div className="bg-slate-950 border border-slate-800/80 rounded-xl p-3">
-                        <span className="text-slate-500 text-[10px] uppercase font-mono">Gateway Timeout</span>
-                        <p className="text-white font-mono font-semibold mt-0.5">{provider.timeout_seconds || 30} seconds</p>
+                      <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3">
+                        <span className="text-slate-600 dark:text-slate-500 text-[10px] uppercase font-mono">Gateway Timeout</span>
+                        <p className="text-slate-900 dark:text-white font-mono font-semibold mt-0.5">{provider.timeout_seconds || 30} seconds</p>
                       </div>
-                      <div className="bg-slate-950 border border-slate-800/80 rounded-xl p-3">
-                        <span className="text-slate-500 text-[10px] uppercase font-mono">Auth Header</span>
-                        <p className="text-white font-mono font-semibold mt-0.5">
+                      <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3">
+                        <span className="text-slate-600 dark:text-slate-500 text-[10px] uppercase font-mono">Auth Header</span>
+                        <p className="text-slate-900 dark:text-white font-mono font-semibold mt-0.5">
                           {is2Sure ? 'X-Api-Key' : provider.id === 'veripine' ? 'x-api-key' : 'Bearer Token'}
                         </p>
                       </div>
@@ -2255,7 +2255,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   </div>
 
                   {/* Test Connection, Edit & Set Primary Actions */}
-                  <div className="pt-2 border-t border-slate-800 space-y-3">
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         {!provider.is_default && (provider.provider_type === 'identity' || provider.provider_type === 'verification' || provider.provider_type === 'telecom') && (
@@ -2263,7 +2263,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                             type="button"
                             onClick={() => handleSetPrimaryProvider(provider)}
                             disabled={savingProvider}
-                            className="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 rounded-xl font-semibold transition flex items-center gap-1.5"
+                            className="px-3 py-1.5 bg-emerald-100/80 dark:bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 rounded-xl font-semibold transition flex items-center gap-1.5"
                           >
                             <Check className="w-3.5 h-3.5" />
                             <span>Set as Primary</span>
@@ -2272,7 +2272,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         <button
                           type="button"
                           onClick={() => setEditingProvider({ ...provider, api_key: '' })}
-                          className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl font-semibold transition flex items-center gap-1.5"
+                          className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl font-semibold transition flex items-center gap-1.5"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                           <span>Configure</span>
@@ -2302,20 +2302,20 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       <div
                         className={`p-3 rounded-xl border flex items-start gap-2.5 ${
                           result.success
-                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                            ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
                             : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
                         }`}
                       >
                         {result.success ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
                         ) : (
-                          <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                          <AlertCircle className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0 mt-0.5" />
                         )}
                         <div className="space-y-0.5 flex-1">
                           <div className="font-semibold flex items-center justify-between">
                             <span>{result.message}</span>
                             {result.latency_ms > 0 && (
-                              <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-black/40">
+                              <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-200/80 dark:bg-black/40">
                                 {result.latency_ms} ms
                               </span>
                             )}
@@ -2331,77 +2331,77 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
           {editingProvider && (
             <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                  <h3 className="font-bold text-white text-sm">Configure {editingProvider.name || editingProvider.id}</h3>
-                  <button type="button" onClick={() => setEditingProvider(null)} className="text-slate-400 hover:text-white text-lg leading-none">&times;</button>
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-sm">Configure {editingProvider.name || editingProvider.id}</h3>
+                  <button type="button" onClick={() => setEditingProvider(null)} className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white text-lg leading-none">&times;</button>
                 </div>
                 <form onSubmit={handleSaveProviderConfig} className="space-y-3.5 text-xs">
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Display Name</label>
+                    <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Display Name</label>
                     <input
                       type="text"
                       value={editingProvider.name || ''}
                       onChange={e => setEditingProvider({ ...editingProvider, name: e.target.value })}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                       required
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Gateway Base URL</label>
+                    <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Gateway Base URL</label>
                     <input
                       type="url"
                       value={editingProvider.base_url || ''}
                       onChange={e => setEditingProvider({ ...editingProvider, base_url: e.target.value })}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                       required
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Update API Key (Leave blank to keep existing)</label>
+                    <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Update API Key (Leave blank to keep existing)</label>
                     <input
                       type="password"
                       value={editingProvider.api_key || ''}
                       onChange={e => setEditingProvider({ ...editingProvider, api_key: e.target.value })}
                       placeholder={editingProvider.api_key_masked || 'Enter new API key only to rotate'}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Timeout (seconds)</label>
+                      <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Timeout (seconds)</label>
                       <input
                         type="number"
                         min={5}
                         max={120}
                         value={editingProvider.timeout_seconds ?? 30}
                         onChange={e => setEditingProvider({ ...editingProvider, timeout_seconds: Number(e.target.value) })}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                       />
                     </div>
                     <div className="flex flex-col justify-end gap-2 pb-1">
-                      <label className="flex items-center gap-2 cursor-pointer text-slate-300">
+                      <label className="flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
                         <input
                           type="checkbox"
                           checked={Boolean(editingProvider.is_active)}
                           onChange={e => setEditingProvider({ ...editingProvider, is_active: e.target.checked })}
-                          className="rounded border-slate-700"
+                          className="rounded border-slate-300 dark:border-slate-700"
                         />
                         <span>Active</span>
                       </label>
-                      <label className="flex items-center gap-2 cursor-pointer text-slate-300">
+                      <label className="flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
                         <input
                           type="checkbox"
                           checked={Boolean(editingProvider.is_default)}
                           onChange={e => setEditingProvider({ ...editingProvider, is_default: e.target.checked })}
-                          className="rounded border-slate-700"
+                          className="rounded border-slate-300 dark:border-slate-700"
                         />
                         <span>Primary Engine</span>
                       </label>
                     </div>
                   </div>
-                  <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
-                    <button type="button" onClick={() => setEditingProvider(null)} className="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold">Cancel</button>
+                  <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                    <button type="button" onClick={() => setEditingProvider(null)} className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-semibold">Cancel</button>
                     <button type="submit" disabled={savingProvider} className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold flex items-center gap-1.5">
                       {savingProvider && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                       <span>Save Config</span>
@@ -2413,28 +2413,28 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
           )}
 
           {/* Provider-to-Service Endpoint & Cost Mappings */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
               <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                   <span>Provider-to-Service Endpoint &amp; Cost Mappings</span>
                 </h3>
-                <p className="text-slate-400 mt-0.5">
+                <p className="text-slate-600 dark:text-slate-400 mt-0.5">
                   Normalized provider endpoint bindings, wholesale tariffs, and active routing status across providers.
                 </p>
               </div>
-              <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-mono text-[11px]">
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-[11px]">
                 {providerMappings.length} Mappings
               </span>
             </div>
             {providerMappings.length === 0 ? (
-              <p className="text-slate-500 text-center py-6">No provider service mappings registered yet.</p>
+              <p className="text-slate-600 dark:text-slate-500 text-center py-6">No provider service mappings registered yet.</p>
             ) : (
               <div className="overflow-x-auto max-h-72">
                 <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="bg-slate-950/60 border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                    <tr className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
                       <th className="py-2 px-3">Service</th>
                       <th className="py-2 px-3">Provider</th>
                       <th className="py-2 px-3">Upstream Endpoint</th>
@@ -2443,25 +2443,25 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       <th className="py-2 px-3 text-center">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/60 font-mono text-[11px]">
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60 font-mono text-[11px]">
                     {providerMappings.map(m => (
-                      <tr key={m.id} className="hover:bg-slate-800/30">
+                      <tr key={m.id} className="hover:bg-slate-100/80 dark:hover:bg-slate-800/30">
                         <td className="py-2 px-3 font-sans">
-                          <div className="font-semibold text-white">{m.service_name || m.service_key}</div>
-                          <div className="text-[10px] font-mono text-slate-500">{m.service_key}</div>
+                          <div className="font-semibold text-slate-900 dark:text-white">{m.service_name || m.service_key}</div>
+                          <div className="text-[10px] font-mono text-slate-600 dark:text-slate-500">{m.service_key}</div>
                         </td>
-                        <td className="py-2 px-3 text-indigo-300">{m.provider_id}</td>
-                        <td className="py-2 px-3 text-slate-300">{m.provider_endpoint}</td>
-                        <td className="py-2 px-3 text-right text-slate-400">
+                        <td className="py-2 px-3 text-indigo-700 dark:text-indigo-300">{m.provider_id}</td>
+                        <td className="py-2 px-3 text-slate-700 dark:text-slate-300">{m.provider_endpoint}</td>
+                        <td className="py-2 px-3 text-right text-slate-600 dark:text-slate-400">
                           ₦{Number(m.wholesale_cost || 0).toLocaleString()}
                         </td>
-                        <td className="py-2 px-3 text-right text-emerald-400">
+                        <td className="py-2 px-3 text-right text-emerald-700 dark:text-emerald-400">
                           {m.selling_price != null ? `₦${Number(m.selling_price).toLocaleString()}` : '—'}
                         </td>
                         <td className="py-2 px-3 text-center">
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              m.is_active ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'
+                              m.is_active ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400'
                             }`}
                           >
                             {m.is_active ? 'Active' : 'Disabled'}
@@ -2476,14 +2476,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
           </div>
 
           {/* Provider Transaction & Request Logs */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
               <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-indigo-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
                   <span>Real-Time Provider Transaction &amp; Audit Logs</span>
                 </h3>
-                <p className="text-slate-400 mt-0.5">
+                <p className="text-slate-600 dark:text-slate-400 mt-0.5">
                   Server-paginated upstream request logs with request/response payload inspection.
                 </p>
               </div>
@@ -2491,7 +2491,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 type="button"
                 onClick={() => void fetchProviderLogs(logPage)}
                 disabled={loadingProviderLogs}
-                className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg flex items-center gap-1.5 transition text-xs shrink-0"
+                className="p-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg flex items-center gap-1.5 transition text-xs shrink-0"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingProviderLogs ? 'animate-spin' : ''}`} />
                 <span>Refresh Logs</span>
@@ -2502,7 +2502,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               <select
                 value={logProviderFilter}
                 onChange={e => setLogProviderFilter(e.target.value)}
-                className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-300"
+                className="px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-700 dark:text-slate-300"
               >
                 <option value="all">All Providers</option>
                 <option value="2sureverify">2SureVerify</option>
@@ -2513,7 +2513,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               <select
                 value={logStatusGroupFilter}
                 onChange={e => setLogStatusGroupFilter(e.target.value)}
-                className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-300"
+                className="px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-700 dark:text-slate-300"
               >
                 <option value="all">All Status Codes</option>
                 <option value="2xx">2xx Success</option>
@@ -2526,21 +2526,21 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 value={logSearch}
                 onChange={e => setLogSearch(e.target.value)}
                 placeholder="Search endpoint or reference..."
-                className="flex-1 min-w-[180px] px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-500"
+                className="flex-1 min-w-[180px] px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
               />
               <input
                 type="date"
                 value={logDateFrom}
                 onChange={e => setLogDateFrom(e.target.value)}
                 title="From date"
-                className="px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-300"
+                className="px-2.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-700 dark:text-slate-300"
               />
               <input
                 type="date"
                 value={logDateTo}
                 onChange={e => setLogDateTo(e.target.value)}
                 title="To date"
-                className="px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-300"
+                className="px-2.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-700 dark:text-slate-300"
               />
               <button
                 type="button"
@@ -2552,7 +2552,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
             </div>
 
             {providerLogs.length === 0 ? (
-              <div className="text-center py-8 text-slate-500">
+              <div className="text-center py-8 text-slate-600 dark:text-slate-500">
                 <Server className="w-8 h-8 mx-auto mb-2 opacity-40" />
                 <p>No upstream provider calls match your filters.</p>
               </div>
@@ -2561,7 +2561,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
-                      <tr className="bg-slate-950/60 border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                      <tr className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
                         <th className="py-2.5 px-3">Timestamp</th>
                         <th className="py-2.5 px-3">Provider</th>
                         <th className="py-2.5 px-3">Method</th>
@@ -2572,43 +2572,43 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         <th className="py-2.5 px-3 text-right">Inspect</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/60 font-mono text-[11px]">
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60 font-mono text-[11px]">
                       {providerLogs.map(log => (
-                        <tr key={log.id} className="hover:bg-slate-800/30">
-                          <td className="py-2.5 px-3 text-slate-400 whitespace-nowrap">
+                        <tr key={log.id} className="hover:bg-slate-100/80 dark:hover:bg-slate-800/30">
+                          <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">
                             {new Date(log.created_at).toLocaleString('en-NG')}
                           </td>
-                          <td className="py-2.5 px-3 text-white font-semibold">
+                          <td className="py-2.5 px-3 text-slate-900 dark:text-white font-semibold">
                             {log.provider || log.provider_id || 'unknown'}
                           </td>
-                          <td className="py-2.5 px-3 text-slate-300">
+                          <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
                             {log.method || 'POST'}
                           </td>
-                          <td className="py-2.5 px-3 text-indigo-300">
+                          <td className="py-2.5 px-3 text-indigo-700 dark:text-indigo-300">
                             {log.endpoint}
                           </td>
                           <td className="py-2.5 px-3 text-center">
                             <span
                               className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                                 log.status_code >= 200 && log.status_code < 300
-                                  ? 'bg-emerald-500/10 text-emerald-400'
+                                  ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
                                   : 'bg-rose-500/10 text-rose-400'
                               }`}
                             >
                               {log.status_code}
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 text-right text-slate-300">
+                          <td className="py-2.5 px-3 text-right text-slate-700 dark:text-slate-300">
                             {log.latency_ms}ms
                           </td>
-                          <td className="py-2.5 px-3 text-slate-400 truncate max-w-[150px]">
+                          <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 truncate max-w-[150px]">
                             {log.reference || '—'}
                           </td>
                           <td className="py-2.5 px-3 text-right">
                             <button
                               type="button"
                               onClick={() => setInspectedLog(log)}
-                              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[10px] font-sans font-semibold inline-flex items-center gap-1"
+                              className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-lg text-[10px] font-sans font-semibold inline-flex items-center gap-1"
                             >
                               <Eye className="w-3 h-3" />
                               <span>Inspect</span>
@@ -2621,7 +2621,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 </div>
 
                 {logPagination && logPagination.total_pages > 1 && (
-                  <div className="flex items-center justify-between pt-3 border-t border-slate-800 text-xs text-slate-400">
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
                     <span>
                       Page {logPagination.page} of {logPagination.total_pages} &middot; Total {logPagination.total}
                     </span>
@@ -2630,7 +2630,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         type="button"
                         disabled={logPage <= 1 || loadingProviderLogs}
                         onClick={() => void fetchProviderLogs(Math.max(1, logPage - 1))}
-                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white"
+                        className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-900 dark:text-white"
                       >
                         Previous
                       </button>
@@ -2638,7 +2638,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         type="button"
                         disabled={logPage >= logPagination.total_pages || loadingProviderLogs}
                         onClick={() => void fetchProviderLogs(logPage + 1)}
-                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white"
+                        className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-900 dark:text-white"
                       >
                         Next
                       </button>
@@ -2695,14 +2695,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
         return (
           <div className="space-y-6 text-xs">
             {/* Airtime Discount & Headline Reference Tariffs */}
-            <form onSubmit={handleSavePricing} className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+            <form onSubmit={handleSavePricing} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
                 <div>
-                  <h2 className="text-base font-bold text-white flex items-center gap-2">
-                    <Smartphone className="w-4 h-4 text-sky-400" />
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <Smartphone className="w-4 h-4 text-sky-700 dark:text-sky-400" />
                     <span>Airtime Discount &amp; Platform Telecom Tariffs</span>
                   </h2>
-                  <p className="text-slate-400 mt-0.5">
+                  <p className="text-slate-600 dark:text-slate-400 mt-0.5">
                     Configure dynamic VTU airtime customer discount and default data bundle markup percentage.
                   </p>
                 </div>
@@ -2718,7 +2718,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div className="space-y-1.5">
-                  <label className="text-slate-300 font-semibold">VTU Airtime Customer Discount (%)</label>
+                  <label className="text-slate-700 dark:text-slate-300 font-semibold">VTU Airtime Customer Discount (%)</label>
                   <div className="flex items-center gap-3">
                     <input
                       type="number"
@@ -2727,16 +2727,16 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       max={50}
                       value={settings.airtime_discount_percent ?? 2.5}
                       onChange={e => setSettings({ ...settings, airtime_discount_percent: Number(e.target.value) })}
-                      className="w-32 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                      className="w-32 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                     />
-                    <span className="text-slate-400">
+                    <span className="text-slate-600 dark:text-slate-400">
                       Applied live on Customer Airtime UI, public calculator, and wallet deductions (0–50%).
                     </span>
                   </div>
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-slate-300 font-semibold">Default Data Bundle Platform Markup (%)</label>
+                  <label className="text-slate-700 dark:text-slate-300 font-semibold">Default Data Bundle Platform Markup (%)</label>
                   <div className="flex items-center gap-3">
                     <input
                       type="number"
@@ -2745,84 +2745,84 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       max={500}
                       value={defaultMarkupPercent}
                       onChange={e => setDefaultMarkupPercent(Number(e.target.value))}
-                      className="w-32 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                      className="w-32 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                     />
-                    <span className="text-slate-400">
+                    <span className="text-slate-600 dark:text-slate-400">
                       Fallback markup for newly synced Ulamadata plans without fixed/rule overrides.
                     </span>
                   </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2 border-t border-slate-800/80">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2 border-t border-slate-200 dark:border-slate-800/80">
                 <div className="space-y-1">
-                  <label className="text-slate-400">Public Calc MTN 1GB (₦)</label>
+                  <label className="text-slate-600 dark:text-slate-400">Public Calc MTN 1GB (₦)</label>
                   <input
                     type="number"
                     value={settings.mtn_sme_1gb ?? 270}
                     onChange={e => setSettings({ ...settings, mtn_sme_1gb: Number(e.target.value) })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-slate-400">Public Calc Airtel 1GB (₦)</label>
+                  <label className="text-slate-600 dark:text-slate-400">Public Calc Airtel 1GB (₦)</label>
                   <input
                     type="number"
                     value={settings.airtel_1gb ?? 290}
                     onChange={e => setSettings({ ...settings, airtel_1gb: Number(e.target.value) })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-slate-400">Public Calc Glo 1GB (₦)</label>
+                  <label className="text-slate-600 dark:text-slate-400">Public Calc Glo 1GB (₦)</label>
                   <input
                     type="number"
                     value={settings.glo_1gb ?? 260}
                     onChange={e => setSettings({ ...settings, glo_1gb: Number(e.target.value) })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-slate-400">Public Calc 9mobile 1GB (₦)</label>
+                  <label className="text-slate-600 dark:text-slate-400">Public Calc 9mobile 1GB (₦)</label>
                   <input
                     type="number"
                     value={settings.nine_mobile_1gb ?? 250}
                     onChange={e => setSettings({ ...settings, nine_mobile_1gb: Number(e.target.value) })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                   />
                 </div>
               </div>
             </form>
 
             {/* Live Ulamadata Data Bundles Catalog & Pricing Manager */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
                 <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <Sliders className="w-4 h-4 text-emerald-400" />
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                     <span>Live Data Bundles Catalog &amp; Pricing Rules ({telecomPlans.length} plans)</span>
                   </h3>
-                  <p className="text-slate-400 mt-1">
-                    Precedence: <strong className="text-white">1. Fixed Price Override (Locked)</strong> &rarr;{' '}
-                    <strong className="text-white">2. Plan % Markup / % Discount</strong> &rarr;{' '}
-                    <strong className="text-white">3. Default Platform % Markup</strong>. Syncing updates wholesale cost without overwriting admin selling prices.
+                  <p className="text-slate-600 dark:text-slate-400 mt-1">
+                    Precedence: <strong className="text-slate-900 dark:text-white">1. Fixed Price Override (Locked)</strong> &rarr;{' '}
+                    <strong className="text-slate-900 dark:text-white">2. Plan % Markup / % Discount</strong> &rarr;{' '}
+                    <strong className="text-slate-900 dark:text-white">3. Default Platform % Markup</strong>. Syncing updates wholesale cost without overwriting admin selling prices.
                   </p>
                   <div className="flex flex-wrap items-center gap-3 mt-2 text-[11px]">
-                    <span className="inline-flex items-center gap-1 text-slate-400">
-                      <Clock className="w-3 h-3 text-slate-500" />
-                      Last Synced: <strong className="text-slate-200">{formatSyncTimestamp(dataPlansSyncMeta?.last_synced_at)}</strong>
+                    <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-400">
+                      <Clock className="w-3 h-3 text-slate-600 dark:text-slate-500" />
+                      Last Synced: <strong className="text-slate-800 dark:text-slate-200">{formatSyncTimestamp(dataPlansSyncMeta?.last_synced_at)}</strong>
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 font-semibold">
+                    <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/20 font-semibold">
                       {activePlansCount} Active
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-semibold">
+                    <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 font-semibold">
                       {disabledPlansCount} Disabled
                     </span>
                     {belowCostPlansCount > 0 && (
                       <button
                         type="button"
                         onClick={() => setTelecomStatusFilter(prev => (prev === 'below_cost' ? 'ALL' : 'below_cost'))}
-                        className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 font-semibold hover:bg-rose-500/25"
+                        className="px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 font-semibold hover:bg-rose-500/25"
                       >
                         {belowCostPlansCount} Below Cost
                       </button>
@@ -2831,7 +2831,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       <button
                         type="button"
                         onClick={() => setTelecomStatusFilter(prev => (prev === 'anomaly' ? 'ALL' : 'anomaly'))}
-                        className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold hover:bg-amber-500/25"
+                        className="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 font-semibold hover:bg-amber-500/25"
                       >
                         {anomalyPlansCount} Price Anomaly
                       </button>
@@ -2842,7 +2842,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   type="button"
                   onClick={handleSyncDataPlans}
                   disabled={syncingDataPlans}
-                  className="px-4 py-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 rounded-xl font-bold flex items-center gap-2 self-start sm:self-auto"
+                  className="px-4 py-2.5 bg-emerald-100/80 dark:bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 rounded-xl font-bold flex items-center gap-2 self-start sm:self-auto"
                 >
                   <RefreshCw className={`w-4 h-4 ${syncingDataPlans ? 'animate-spin' : ''}`} />
                   <span>{syncingDataPlans ? 'Syncing Ulamadata...' : 'Sync Live Plans from Ulamadata'}</span>
@@ -2850,8 +2850,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               </div>
 
               {dataPlansSyncMeta?.last_error && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-xs flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-200 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0 mt-0.5" />
                   <div>
                     <strong>Last Provider Sync Diagnostic ({formatSyncTimestamp(dataPlansSyncMeta.last_attempt_at)}):</strong>{' '}
                     {dataPlansSyncMeta.last_error}
@@ -2860,17 +2860,17 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               )}
 
               {/* Filter & Bulk Pricing Controls */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 bg-slate-950 border border-slate-800 rounded-xl p-4">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
                 <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                   <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Network</label>
+                    <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Network</label>
                     <select
                       value={telecomNetworkFilter}
                       onChange={e => {
                         setTelecomNetworkFilter(e.target.value as any);
                         setTelecomCategoryFilter('ALL');
                       }}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-semibold"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-semibold"
                     >
                       <option value="ALL">All Networks</option>
                       <option value="MTN">MTN</option>
@@ -2880,11 +2880,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Category</label>
+                    <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Category</label>
                     <select
                       value={telecomCategoryFilter}
                       onChange={e => setTelecomCategoryFilter(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-semibold"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-semibold"
                     >
                       <option value="ALL">All Categories</option>
                       {availableAdminCategories.map(cat => (
@@ -2893,11 +2893,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Status</label>
+                    <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Status</label>
                     <select
                       value={telecomStatusFilter}
                       onChange={e => setTelecomStatusFilter(e.target.value as any)}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-semibold"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-semibold"
                     >
                       <option value="ALL">All Statuses</option>
                       <option value="active">Active Only</option>
@@ -2907,24 +2907,24 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Search Plan</label>
+                    <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Search Plan</label>
                     <input
                       type="text"
                       value={telecomPlanSearch}
                       onChange={e => setTelecomPlanSearch(e.target.value)}
                       placeholder="1GB, 30 days, ID..."
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white"
                     />
                   </div>
                 </div>
 
                 <div className="lg:col-span-6 flex flex-wrap items-end gap-2.5">
                   <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Bulk Rule</label>
+                    <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Bulk Rule</label>
                     <select
                       value={bulkPricingMode}
                       onChange={e => setBulkPricingMode(e.target.value as any)}
-                      className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white"
                     >
                       <option value="markup_percent">% Markup over Wholesale</option>
                       <option value="discount_percent">% Discount off Base Price</option>
@@ -2933,22 +2933,22 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   </div>
                   {bulkPricingMode !== 'default_markup' && (
                     <div>
-                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Percent (%)</label>
+                      <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Percent (%)</label>
                       <input
                         type="number"
                         step={0.5}
                         value={bulkPricingValue}
                         onChange={e => setBulkPricingValue(Number(e.target.value))}
-                        className="w-24 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                        className="w-24 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-mono"
                       />
                     </div>
                   )}
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 pb-2">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-300 pb-2">
                     <input
                       type="checkbox"
                       checked={bulkSkipFixed}
                       onChange={e => setBulkSkipFixed(e.target.checked)}
-                      className="rounded border-slate-700"
+                      className="rounded border-slate-300 dark:border-slate-700"
                     />
                     <span>Preserve Fixed Overrides</span>
                   </label>
@@ -2966,14 +2966,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       <button
                         type="button"
                         onClick={() => handleToggleDataCategory(true)}
-                        className="px-2.5 py-2 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 font-semibold"
+                        className="px-2.5 py-2 rounded-lg bg-emerald-100/80 dark:bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 font-semibold"
                       >
                         Enable Category
                       </button>
                       <button
                         type="button"
                         onClick={() => handleToggleDataCategory(false)}
-                        className="px-2.5 py-2 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 font-semibold"
+                        className="px-2.5 py-2 rounded-lg bg-rose-100/80 dark:bg-rose-600/20 hover:bg-rose-600/30 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 font-semibold"
                       >
                         Disable Category
                       </button>
@@ -2983,9 +2983,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               </div>
 
               {/* Plans Pricing Table */}
-              <div className="overflow-x-auto border border-slate-800 rounded-xl max-h-[540px] overflow-y-auto">
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl max-h-[540px] overflow-y-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-950 text-slate-400 uppercase text-[10px] sticky top-0 z-10 border-b border-slate-800">
+                  <thead className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 uppercase text-[10px] sticky top-0 z-10 border-b border-slate-200 dark:border-slate-800">
                     <tr>
                       <th className="py-3 px-3">Plan &amp; ID</th>
                       <th className="py-3 px-3">Network / Category</th>
@@ -2997,10 +2997,10 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       <th className="py-3 px-3 text-right">Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/70">
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
                     {filteredAdminPlans.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="py-10 text-center text-slate-500">
+                        <td colSpan={8} className="py-10 text-center text-slate-600 dark:text-slate-500">
                           No data plans matched your filter. Click &ldquo;Sync Live Plans from Ulamadata&rdquo; to load the catalog.
                         </td>
                       </tr>
@@ -3031,21 +3031,21 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         const isBelowCost = !isAnomaly && profit < 0;
 
                         return (
-                          <tr key={plan.id} className="hover:bg-slate-800/30">
+                          <tr key={plan.id} className="hover:bg-slate-100/80 dark:hover:bg-slate-800/30">
                             <td className="py-2.5 px-3">
-                              <div className="font-bold text-white">{plan.size} — {plan.validity}</div>
-                              <div className="text-[10px] text-slate-500 font-mono">
+                              <div className="font-bold text-slate-900 dark:text-white">{plan.size} — {plan.validity}</div>
+                              <div className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">
                                 {plan.name} (API #{plan.provider_plan_id})
                               </div>
                             </td>
                             <td className="py-2.5 px-3">
-                              <span className="font-bold text-emerald-400">{plan.network}</span>
-                              <div className="text-[10px] text-slate-400">{plan.type || plan.plan_type}</div>
+                              <span className="font-bold text-emerald-700 dark:text-emerald-400">{plan.network}</span>
+                              <div className="text-[10px] text-slate-600 dark:text-slate-400">{plan.type || plan.plan_type}</div>
                             </td>
-                            <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                            <td className="py-2.5 px-3 text-right font-mono text-slate-700 dark:text-slate-300">
                               <div>₦{wholesale.toLocaleString()}</div>
                               {isAnomaly && (
-                                <div className="text-[9px] text-amber-400 font-semibold">Upstream Sentinel</div>
+                                <div className="text-[9px] text-amber-700 dark:text-amber-400 font-semibold">Upstream Sentinel</div>
                               )}
                             </td>
                             <td className="py-2.5 px-3">
@@ -3063,7 +3063,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                       [plan.id]: { pricing_mode: nextMode, value: Number(nextVal) },
                                     }));
                                   }}
-                                  className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 text-[11px]"
+                                  className="bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-slate-800 dark:text-slate-200 text-[11px]"
                                 >
                                   <option value="default_markup">Default ({defaultMarkupPercent}%)</option>
                                   <option value="fixed">Fixed Price (₦)</option>
@@ -3081,23 +3081,23 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                         [plan.id]: { ...edit, value: Number(e.target.value) },
                                       }))
                                     }
-                                    className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-right text-white font-mono text-[11px]"
+                                    className="w-20 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-right text-slate-900 dark:text-white font-mono text-[11px]"
                                   />
                                 )}
                               </div>
                             </td>
-                            <td className="py-2.5 px-3 text-right font-mono font-bold text-white">
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 dark:text-white">
                               ₦{previewPrice.toLocaleString()}
                               {plan.admin_price_locked && (
-                                <span className="ml-1 inline-flex items-center text-[9px] text-amber-400" title="Admin-locked price">
+                                <span className="ml-1 inline-flex items-center text-[9px] text-amber-700 dark:text-amber-400" title="Admin-locked price">
                                   <Lock className="w-2.5 h-2.5" />
                                 </span>
                               )}
                             </td>
-                            <td className={`py-2.5 px-3 text-right font-mono font-semibold ${profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            <td className={`py-2.5 px-3 text-right font-mono font-semibold ${profit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
                               <div>{profit >= 0 ? `+₦${profit.toLocaleString()}` : `-₦${Math.abs(profit).toLocaleString()}`}</div>
                               {isBelowCost && (
-                                <div className="text-[9px] font-bold text-rose-300">Below Cost</div>
+                                <div className="text-[9px] font-bold text-rose-700 dark:text-rose-300">Below Cost</div>
                               )}
                             </td>
                             <td className="py-2.5 px-3 text-center">
@@ -3107,7 +3107,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                   onClick={() => handleToggleDataPlanActive(plan)}
                                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                     active
-                                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                                      ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
                                       : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
                                   }`}
                                 >
@@ -3137,25 +3137,25 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
             </div>
 
             {/* Stage 5 Phase 2: Airtime PIN Catalogue, Stock & Pricing Manager */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
                 <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <Sliders className="w-4 h-4 text-emerald-400" />
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                     <span>Airtime PIN Catalogue &amp; Pricing Rules ({airtimePinDenoms.length} denominations)</span>
                   </h3>
-                  <p className="text-slate-400 mt-1">
-                    Synced from Ulamadata <span className="font-mono text-slate-300">/api/get-recharge-pins</span>. Fixed overrides stay locked across syncs &amp; bulk updates.
+                  <p className="text-slate-600 dark:text-slate-400 mt-1">
+                    Synced from Ulamadata <span className="font-mono text-slate-700 dark:text-slate-300">/api/get-recharge-pins</span>. Fixed overrides stay locked across syncs &amp; bulk updates.
                   </p>
                   <div className="flex flex-wrap items-center gap-3 mt-2 text-[11px]">
-                    <span className="inline-flex items-center gap-1 text-slate-400">
-                      <Clock className="w-3 h-3 text-slate-500" />
-                      Last Synced: <strong className="text-slate-200">{formatSyncTimestamp(airtimePinsSyncMeta?.last_synced_at)}</strong>
+                    <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-400">
+                      <Clock className="w-3 h-3 text-slate-600 dark:text-slate-500" />
+                      Last Synced: <strong className="text-slate-800 dark:text-slate-200">{formatSyncTimestamp(airtimePinsSyncMeta?.last_synced_at)}</strong>
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded border font-semibold ${
                         airtimePinInStockCount > 0
-                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
+                          ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/20'
                           : 'bg-amber-500/10 text-amber-300 border-amber-500/20'
                       }`}
                     >
@@ -3167,7 +3167,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   type="button"
                   onClick={handleSyncAirtimePins}
                   disabled={syncingAirtimePins}
-                  className="px-4 py-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 rounded-xl font-bold flex items-center gap-2 self-start sm:self-auto"
+                  className="px-4 py-2.5 bg-emerald-100/80 dark:bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 rounded-xl font-bold flex items-center gap-2 self-start sm:self-auto"
                 >
                   <RefreshCw className={`w-4 h-4 ${syncingAirtimePins ? 'animate-spin' : ''}`} />
                   <span>{syncingAirtimePins ? 'Syncing PINs...' : 'Sync Airtime PINs from Ulamadata'}</span>
@@ -3175,8 +3175,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               </div>
 
               {airtimePinsSyncMeta?.last_error && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-xs flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-200 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0 mt-0.5" />
                   <div>
                     <strong>Last Airtime PIN Sync Error ({formatSyncTimestamp(airtimePinsSyncMeta.last_attempt_at)}):</strong>{' '}
                     {airtimePinsSyncMeta.last_error}
@@ -3184,14 +3184,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 </div>
               )}
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 bg-slate-950 border border-slate-800 rounded-xl p-4">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
                 <div className="lg:col-span-4 grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Network Filter</label>
+                    <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Network Filter</label>
                     <select
                       value={airtimePinNetFilter}
                       onChange={e => setAirtimePinNetFilter(e.target.value as any)}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-semibold"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-semibold"
                     >
                       <option value="ALL">All Networks</option>
                       <option value="MTN">MTN</option>
@@ -3201,7 +3201,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Default PIN Markup %</label>
+                    <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Default PIN Markup %</label>
                     <input
                       type="number"
                       step={0.5}
@@ -3209,18 +3209,18 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       max={500}
                       value={pinDefaultMarkupPercent}
                       onChange={e => setPinDefaultMarkupPercent(Number(e.target.value))}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-mono"
                     />
                   </div>
                 </div>
 
                 <div className="lg:col-span-8 flex flex-wrap items-end gap-2.5">
                   <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Bulk PIN Rule</label>
+                    <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Bulk PIN Rule</label>
                     <select
                       value={pinBulkMode}
                       onChange={e => setPinBulkMode(e.target.value as any)}
-                      className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white"
                     >
                       <option value="markup_percent">% Markup over Cost</option>
                       <option value="discount_percent">% Discount off Base</option>
@@ -3229,22 +3229,22 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   </div>
                   {pinBulkMode !== 'default_markup' && (
                     <div>
-                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Percent (%)</label>
+                      <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Percent (%)</label>
                       <input
                         type="number"
                         step={0.5}
                         value={pinBulkValue}
                         onChange={e => setPinBulkValue(Number(e.target.value))}
-                        className="w-24 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                        className="w-24 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-mono"
                       />
                     </div>
                   )}
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 pb-2">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-300 pb-2">
                     <input
                       type="checkbox"
                       checked={pinBulkSkipFixed}
                       onChange={e => setPinBulkSkipFixed(e.target.checked)}
-                      className="rounded border-slate-700"
+                      className="rounded border-slate-300 dark:border-slate-700"
                     />
                     <span>Preserve Fixed Overrides</span>
                   </label>
@@ -3260,9 +3260,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 </div>
               </div>
 
-              <div className="overflow-x-auto border border-slate-800 rounded-xl max-h-[460px] overflow-y-auto">
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl max-h-[460px] overflow-y-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-950 text-slate-400 uppercase text-[10px] sticky top-0 z-10 border-b border-slate-800">
+                  <thead className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 uppercase text-[10px] sticky top-0 z-10 border-b border-slate-200 dark:border-slate-800">
                     <tr>
                       <th className="py-3 px-3">Network &amp; Face Value</th>
                       <th className="py-3 px-3 text-right">Ulamadata Cost</th>
@@ -3275,10 +3275,10 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       <th className="py-3 px-3 text-right">Save</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/70">
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
                     {airtimePinDenoms.filter(d => airtimePinNetFilter === 'ALL' || d.network === airtimePinNetFilter).length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="py-8 text-center text-slate-500">
+                        <td colSpan={9} className="py-8 text-center text-slate-600 dark:text-slate-500">
                           No Airtime PIN denominations synced yet. Click &ldquo;Sync Airtime PINs from Ulamadata&rdquo;.
                         </td>
                       </tr>
@@ -3310,22 +3310,22 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                           const active = denom.is_active ?? denom.enabled;
 
                           return (
-                            <tr key={denom.id} className="hover:bg-slate-800/30">
+                            <tr key={denom.id} className="hover:bg-slate-100/80 dark:hover:bg-slate-800/30">
                               <td className="py-2.5 px-3">
-                                <div className="font-bold text-white">
+                                <div className="font-bold text-slate-900 dark:text-white">
                                   {denom.network} ₦{denom.denomination.toLocaleString()}
                                 </div>
-                                <div className="text-[10px] text-slate-500 font-mono">
+                                <div className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">
                                   plan_type #{denom.provider_plan_id}
                                 </div>
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                              <td className="py-2.5 px-3 text-right font-mono text-slate-700 dark:text-slate-300">
                                 <div>₦{wholesale.toLocaleString()}</div>
                                 {(denom.api_discount ?? 0) > 0 && (
-                                  <div className="text-[10px] text-slate-500">Disc: {denom.api_discount}%</div>
+                                  <div className="text-[10px] text-slate-600 dark:text-slate-500">Disc: {denom.api_discount}%</div>
                                 )}
                                 {denom.price_anomaly && (
-                                  <div className="text-[9px] text-amber-400 font-semibold" title="Provider price unusually low vs face value">
+                                  <div className="text-[9px] text-amber-700 dark:text-amber-400 font-semibold" title="Provider price unusually low vs face value">
                                     Verify Upstream Cost
                                   </div>
                                 )}
@@ -3334,7 +3334,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                 <span
                                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                     denom.available_stock > 0
-                                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                                      ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
                                       : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
                                   }`}
                                 >
@@ -3353,7 +3353,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                       [denom.id]: { ...edit, max_quantity: Math.max(1, Number(e.target.value) || 1) },
                                     }))
                                   }
-                                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-center text-white font-mono text-[11px]"
+                                  className="w-16 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-center text-slate-900 dark:text-white font-mono text-[11px]"
                                 />
                               </td>
                               <td className="py-2.5 px-3">
@@ -3371,7 +3371,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                         [denom.id]: { ...edit, pricing_mode: nextMode, value: Number(nextVal) },
                                       }));
                                     }}
-                                    className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 text-[11px]"
+                                    className="bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-slate-800 dark:text-slate-200 text-[11px]"
                                   >
                                     <option value="default_markup">Default ({pinDefaultMarkupPercent}%)</option>
                                     <option value="fixed">Fixed Price (₦)</option>
@@ -3389,20 +3389,20 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                           [denom.id]: { ...edit, value: Number(e.target.value) },
                                         }))
                                       }
-                                      className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-right text-white font-mono text-[11px]"
+                                      className="w-20 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-right text-slate-900 dark:text-white font-mono text-[11px]"
                                     />
                                   )}
                                 </div>
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono font-bold text-white">
+                              <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 dark:text-white">
                                 ₦{previewPrice.toLocaleString()}
                                 {denom.admin_price_locked && (
-                                  <span className="ml-1 inline-flex items-center text-[9px] text-amber-400" title="Admin-locked price">
+                                  <span className="ml-1 inline-flex items-center text-[9px] text-amber-700 dark:text-amber-400" title="Admin-locked price">
                                     <Lock className="w-2.5 h-2.5" />
                                   </span>
                                 )}
                               </td>
-                              <td className={`py-2.5 px-3 text-right font-mono font-semibold ${profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              <td className={`py-2.5 px-3 text-right font-mono font-semibold ${profit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
                                 {profit >= 0 ? `+₦${profit.toLocaleString()}` : `-₦${Math.abs(profit).toLocaleString()}`}
                               </td>
                               <td className="py-2.5 px-3 text-center">
@@ -3412,7 +3412,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                     onClick={() => handleToggleAirtimePinActive(denom)}
                                     className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                       active
-                                        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                                        ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
                                         : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
                                     }`}
                                   >
@@ -3442,25 +3442,25 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
             </div>
 
             {/* Stage 5 Phase 2: Data PIN Catalogue & Safety Gate Manager */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
                 <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <Sliders className="w-4 h-4 text-amber-400" />
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-amber-700 dark:text-amber-400" />
                     <span>Data PIN Catalogue &amp; Safety Gate ({dataPinDenoms.length} confirmed plans)</span>
                   </h3>
-                  <p className="text-slate-400 mt-1">
-                    Targets <span className="font-mono text-slate-300">/api/data_card</span> using confirmed <span className="font-mono text-slate-300">data_plan</span> IDs (separate from ordinary <span className="font-mono text-slate-300">/api/data_plans</span>).
+                  <p className="text-slate-600 dark:text-slate-400 mt-1">
+                    Targets <span className="font-mono text-slate-700 dark:text-slate-300">/api/data_card</span> using confirmed <span className="font-mono text-slate-700 dark:text-slate-300">data_plan</span> IDs (separate from ordinary <span className="font-mono text-slate-700 dark:text-slate-300">/api/data_plans</span>).
                   </p>
                   <div className="flex flex-wrap items-center gap-3 mt-2 text-[11px]">
-                    <span className="inline-flex items-center gap-1 text-slate-400">
-                      <Clock className="w-3 h-3 text-slate-500" />
-                      Last Probe / Sync: <strong className="text-slate-200">{formatSyncTimestamp(dataPinsSyncMeta?.last_attempt_at || dataPinsSyncMeta?.last_synced_at)}</strong>
+                    <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-400">
+                      <Clock className="w-3 h-3 text-slate-600 dark:text-slate-500" />
+                      Last Probe / Sync: <strong className="text-slate-800 dark:text-slate-200">{formatSyncTimestamp(dataPinsSyncMeta?.last_attempt_at || dataPinsSyncMeta?.last_synced_at)}</strong>
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded border font-semibold ${
                         dataPinDenoms.filter(d => Boolean(d.is_active ?? d.enabled)).length > 0
-                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
+                          ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/20'
                           : 'bg-amber-500/10 text-amber-300 border-amber-500/20'
                       }`}
                     >
@@ -3473,7 +3473,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     type="button"
                     onClick={handleSyncDataPins}
                     disabled={syncingDataPins}
-                    className="px-3.5 py-2 bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 rounded-xl font-bold flex items-center gap-1.5"
+                    className="px-3.5 py-2 bg-amber-100/80 dark:bg-amber-600/20 hover:bg-amber-600/30 border border-amber-300 dark:border-amber-500/40 text-amber-900 dark:text-amber-200 rounded-xl font-bold flex items-center gap-1.5"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${syncingDataPins ? 'animate-spin' : ''}`} />
                     <span>{syncingDataPins ? 'Probing Ulamadata...' : 'Sync / Probe Data PINs'}</span>
@@ -3490,8 +3490,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               </div>
 
               {dataPinsSyncMeta?.last_error && (
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
                   <div>
                     <strong>Provider Catalogue Diagnostic:</strong> {dataPinsSyncMeta.last_error}
                   </div>
@@ -3499,15 +3499,15 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               )}
 
               {showAddDataPinForm && (
-                <form onSubmit={handleCreateDataPin} className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
-                  <div className="text-xs font-bold text-white">Add Confirmed Ulamadata Data PIN Plan (`data_plan` ID)</div>
+                <form onSubmit={handleCreateDataPin} className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">Add Confirmed Ulamadata Data PIN Plan (`data_plan` ID)</div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                     <div>
-                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Network</label>
+                      <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Network</label>
                       <select
                         value={newDataPinForm.network}
                         onChange={e => setNewDataPinForm(prev => ({ ...prev, network: e.target.value }))}
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-semibold"
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-semibold"
                       >
                         <option value="MTN">MTN</option>
                         <option value="AIRTEL">AIRTEL</option>
@@ -3516,7 +3516,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       </select>
                     </div>
                     <div>
-                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Confirmed `data_plan` ID</label>
+                      <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Confirmed `data_plan` ID</label>
                       <input
                         type="number"
                         min={1}
@@ -3524,43 +3524,43 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         value={newDataPinForm.provider_plan_id}
                         onChange={e => setNewDataPinForm(prev => ({ ...prev, provider_plan_id: e.target.value }))}
                         placeholder="e.g. 12"
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-mono"
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Data Size</label>
+                      <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Data Size</label>
                       <input
                         type="text"
                         required
                         value={newDataPinForm.size}
                         onChange={e => setNewDataPinForm(prev => ({ ...prev, size: e.target.value }))}
                         placeholder="e.g. 1.5GB"
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Plan Name</label>
+                      <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Plan Name</label>
                       <input
                         type="text"
                         required
                         value={newDataPinForm.name}
                         onChange={e => setNewDataPinForm(prev => ({ ...prev, name: e.target.value }))}
                         placeholder="e.g. MTN 1.5GB Data Card"
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Validity</label>
+                      <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Validity</label>
                       <input
                         type="text"
                         value={newDataPinForm.validity}
                         onChange={e => setNewDataPinForm(prev => ({ ...prev, validity: e.target.value }))}
                         placeholder="30 Days"
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Wholesale Cost (₦)</label>
+                      <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Wholesale Cost (₦)</label>
                       <input
                         type="number"
                         step="0.01"
@@ -3568,11 +3568,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         value={newDataPinForm.wholesale_cost}
                         onChange={e => setNewDataPinForm(prev => ({ ...prev, wholesale_cost: e.target.value }))}
                         placeholder="e.g. 420"
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-mono"
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Selling Price (₦)</label>
+                      <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Selling Price (₦)</label>
                       <input
                         type="number"
                         step="0.01"
@@ -3581,40 +3581,40 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         value={newDataPinForm.price}
                         onChange={e => setNewDataPinForm(prev => ({ ...prev, price: e.target.value }))}
                         placeholder="e.g. 480"
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-mono"
                       />
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Stock</label>
+                        <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Stock</label>
                         <input
                           type="number"
                           min={0}
                           value={newDataPinForm.available_stock}
                           onChange={e => setNewDataPinForm(prev => ({ ...prev, available_stock: e.target.value }))}
-                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                          className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-mono"
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Max Qty</label>
+                        <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Max Qty</label>
                         <input
                           type="number"
                           min={1}
                           max={500}
                           value={newDataPinForm.max_quantity}
                           onChange={e => setNewDataPinForm(prev => ({ ...prev, max_quantity: e.target.value }))}
-                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                          className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-mono"
                         />
                       </div>
                     </div>
                   </div>
                   <div className="flex items-center justify-between pt-1">
-                    <label className="inline-flex items-center gap-2 text-xs text-slate-300">
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
                       <input
                         type="checkbox"
                         checked={newDataPinForm.is_active}
                         onChange={e => setNewDataPinForm(prev => ({ ...prev, is_active: e.target.checked }))}
-                        className="rounded border-slate-700"
+                        className="rounded border-slate-300 dark:border-slate-700"
                       />
                       <span>Enable immediately on Customer Portal</span>
                     </label>
@@ -3631,18 +3631,18 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               )}
 
               {dataPinDenoms.length === 0 ? (
-                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+                <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs">
                   {dataPinCatalogueStatus || '0 confirmed Ulamadata Data PIN plans in catalogue — customer Data PIN purchases are safely disabled.'}
                 </div>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-end gap-2.5 bg-slate-950 border border-slate-800 rounded-xl p-3">
+                  <div className="flex flex-wrap items-end gap-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
                     <div>
-                      <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Bulk Data PIN Rule</label>
+                      <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Bulk Data PIN Rule</label>
                       <select
                         value={dataPinBulkMode}
                         onChange={e => setDataPinBulkMode(e.target.value as any)}
-                        className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white"
                       >
                         <option value="markup_percent">% Markup over Cost</option>
                         <option value="discount_percent">% Discount off Base</option>
@@ -3651,22 +3651,22 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     </div>
                     {dataPinBulkMode !== 'default_markup' && (
                       <div>
-                        <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Percent (%)</label>
+                        <label className="block text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 mb-1">Percent (%)</label>
                         <input
                           type="number"
                           step={0.5}
                           value={dataPinBulkValue}
                           onChange={e => setDataPinBulkValue(Number(e.target.value))}
-                          className="w-24 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white font-mono"
+                          className="w-24 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white font-mono"
                         />
                       </div>
                     )}
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 pb-2">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-300 pb-2">
                       <input
                         type="checkbox"
                         checked={dataPinBulkSkipFixed}
                         onChange={e => setDataPinBulkSkipFixed(e.target.checked)}
-                        className="rounded border-slate-700"
+                        className="rounded border-slate-300 dark:border-slate-700"
                       />
                       <span>Preserve Fixed Overrides</span>
                     </label>
@@ -3681,9 +3681,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     </button>
                   </div>
 
-                  <div className="overflow-x-auto border border-slate-800 rounded-xl">
+                  <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-950 text-slate-400 uppercase text-[10px] border-b border-slate-800">
+                      <thead className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 uppercase text-[10px] border-b border-slate-200 dark:border-slate-800">
                         <tr>
                           <th className="py-2.5 px-3">Plan &amp; ID</th>
                           <th className="py-2.5 px-3 text-right">Wholesale Cost</th>
@@ -3696,7 +3696,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                           <th className="py-2.5 px-3 text-right">Save</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-800/70">
+                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
                         {dataPinDenoms.map(dp => {
                           const edit = dataPinEdits[dp.id] || {
                             pricing_mode: dp.pricing_mode || 'fixed',
@@ -3724,12 +3724,12 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                           const active = dp.is_active ?? dp.enabled;
 
                           return (
-                            <tr key={dp.id} className="hover:bg-slate-800/30">
+                            <tr key={dp.id} className="hover:bg-slate-100/80 dark:hover:bg-slate-800/30">
                               <td className="py-2.5 px-3">
-                                <div className="font-bold text-white">
+                                <div className="font-bold text-slate-900 dark:text-white">
                                   {dp.network} {dp.size} ({dp.validity || '30 Days'})
                                 </div>
-                                <div className="text-[10px] text-slate-500 font-mono">
+                                <div className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">
                                   {dp.name || dp.plan_name} (data_plan #{dp.provider_plan_id})
                                 </div>
                               </td>
@@ -3745,7 +3745,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                       [dp.id]: { ...edit, wholesale_cost: Math.max(0, Number(e.target.value) || 0) },
                                     }))
                                   }
-                                  className="w-24 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-right text-slate-200 font-mono text-[11px]"
+                                  className="w-24 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-right text-slate-800 dark:text-slate-200 font-mono text-[11px]"
                                 />
                               </td>
                               <td className="py-2.5 px-3 text-center">
@@ -3759,7 +3759,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                       [dp.id]: { ...edit, available_stock: Math.max(0, Number(e.target.value) || 0) },
                                     }))
                                   }
-                                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-center text-white font-mono text-[11px]"
+                                  className="w-16 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-center text-slate-900 dark:text-white font-mono text-[11px]"
                                 />
                               </td>
                               <td className="py-2.5 px-3 text-center">
@@ -3774,7 +3774,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                       [dp.id]: { ...edit, max_quantity: Math.max(1, Number(e.target.value) || 1) },
                                     }))
                                   }
-                                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-center text-white font-mono text-[11px]"
+                                  className="w-16 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-center text-slate-900 dark:text-white font-mono text-[11px]"
                                 />
                               </td>
                               <td className="py-2.5 px-3">
@@ -3792,7 +3792,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                         [dp.id]: { ...edit, pricing_mode: nextMode, value: Number(nextVal) },
                                       }));
                                     }}
-                                    className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 text-[11px]"
+                                    className="bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-slate-800 dark:text-slate-200 text-[11px]"
                                   >
                                     <option value="default_markup">Default ({pinDefaultMarkupPercent}%)</option>
                                     <option value="fixed">Fixed Price (₦)</option>
@@ -3810,15 +3810,15 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                           [dp.id]: { ...edit, value: Number(e.target.value) },
                                         }))
                                       }
-                                      className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-right text-white font-mono text-[11px]"
+                                      className="w-20 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-right text-slate-900 dark:text-white font-mono text-[11px]"
                                     />
                                   )}
                                 </div>
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono font-bold text-white">
+                              <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 dark:text-white">
                                 ₦{previewPrice.toLocaleString()}
                               </td>
-                              <td className={`py-2.5 px-3 text-right font-mono font-semibold ${profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              <td className={`py-2.5 px-3 text-right font-mono font-semibold ${profit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
                                 {profit >= 0 ? `+₦${profit.toLocaleString()}` : `-₦${Math.abs(profit).toLocaleString()}`}
                               </td>
                               <td className="py-2.5 px-3 text-center">
@@ -3828,7 +3828,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                     onClick={() => handleToggleDataPinActive(dp)}
                                     className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                       active
-                                        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                                        ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
                                         : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
                                     }`}
                                   >
@@ -3859,14 +3859,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
             </div>
 
             {/* Admin Data, Airtime & PIN Orders & Provider Response Monitor */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
                 <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <Activity className="w-4 h-4 text-emerald-400" />
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                     <span>Telecom &amp; PIN Orders &amp; Ulamadata Response Monitor</span>
                   </h3>
-                  <p className="text-slate-400 mt-0.5">
+                  <p className="text-slate-600 dark:text-slate-400 mt-0.5">
                     Inspect wholesale cost, profit margin, voucher counts, provider references, and raw Ulamadata execution responses.
                   </p>
                 </div>
@@ -3878,7 +3878,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       setOrdersServiceFilter(val);
                       fetchAdminTelecomData(val, ordersStatusFilter);
                     }}
-                    className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white"
+                    className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-slate-900 dark:text-white"
                   >
                     <option value="all">All Telecom &amp; PINs</option>
                     <option value="data">Data Only</option>
@@ -3893,7 +3893,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       setOrdersStatusFilter(val);
                       fetchAdminTelecomData(ordersServiceFilter, val);
                     }}
-                    className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white"
+                    className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-slate-900 dark:text-white"
                   >
                     <option value="all">All Statuses</option>
                     <option value="successful">Successful</option>
@@ -3903,7 +3903,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   <button
                     type="button"
                     onClick={() => fetchAdminTelecomData()}
-                    className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg font-semibold flex items-center gap-1.5"
+                    className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white rounded-lg font-semibold flex items-center gap-1.5"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${loadingTelecomOrders ? 'animate-spin' : ''}`} />
                     <span>Refresh</span>
@@ -3911,9 +3911,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 </div>
               </div>
 
-              <div className="overflow-x-auto border border-slate-800 rounded-xl">
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-950 text-slate-400 uppercase text-[10px] border-b border-slate-800">
+                  <thead className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 uppercase text-[10px] border-b border-slate-200 dark:border-slate-800">
                     <tr>
                       <th className="py-2.5 px-3">Customer</th>
                       <th className="py-2.5 px-3">Plan / Service</th>
@@ -3926,50 +3926,50 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       <th className="py-2.5 px-3 text-right">Inspect / Requery</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/70">
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
                     {telecomOrders.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="py-8 text-center text-slate-500">
+                        <td colSpan={9} className="py-8 text-center text-slate-600 dark:text-slate-500">
                           No data, airtime, or PIN orders recorded yet.
                         </td>
                       </tr>
                     ) : (
                       telecomOrders.map(ord => (
                         <React.Fragment key={ord.id}>
-                          <tr className="hover:bg-slate-800/30">
+                          <tr className="hover:bg-slate-100/80 dark:hover:bg-slate-800/30">
                             <td className="py-2.5 px-3">
-                              <div className="font-semibold text-white">{ord.customer_name || 'Customer'}</div>
-                              <div className="text-[10px] text-slate-500">{ord.customer_email || ord.user_id}</div>
+                              <div className="font-semibold text-slate-900 dark:text-white">{ord.customer_name || 'Customer'}</div>
+                              <div className="text-[10px] text-slate-600 dark:text-slate-500">{ord.customer_email || ord.user_id}</div>
                             </td>
                             <td className="py-2.5 px-3">
-                              <span className="font-bold text-emerald-400 uppercase">{(ord.service_type || ord.service || '').replace('_', ' ')}</span>
-                              <div className="text-slate-200">{ord.plan}</div>
+                              <span className="font-bold text-emerald-700 dark:text-emerald-400 uppercase">{(ord.service_type || ord.service || '').replace('_', ' ')}</span>
+                              <div className="text-slate-800 dark:text-slate-200">{ord.plan}</div>
                               {(ord.voucher_count ?? 0) > 0 && (
-                                <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold">
+                                <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
                                   {ord.voucher_count} PINs Stored
                                 </span>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 font-mono text-slate-300">{ord.phone}</td>
-                            <td className="py-2.5 px-3 text-right font-mono font-bold text-white">
+                            <td className="py-2.5 px-3 font-mono text-slate-700 dark:text-slate-300">{ord.phone}</td>
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 dark:text-white">
                               ₦{(ord.amount ?? 0).toLocaleString()}
                             </td>
-                            <td className="py-2.5 px-3 text-right font-mono text-slate-400">
+                            <td className="py-2.5 px-3 text-right font-mono text-slate-600 dark:text-slate-400">
                               ₦{(ord.cost_price ?? 0).toLocaleString()}
                             </td>
-                            <td className={`py-2.5 px-3 text-right font-mono font-semibold ${(ord.profit ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            <td className={`py-2.5 px-3 text-right font-mono font-semibold ${(ord.profit ?? 0) >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
                               ₦{(ord.profit ?? 0).toLocaleString()}
                             </td>
-                            <td className="py-2.5 px-3 font-mono text-[10px] text-slate-400 max-w-[140px] truncate">
+                            <td className="py-2.5 px-3 font-mono text-[10px] text-slate-600 dark:text-slate-400 max-w-[140px] truncate">
                               {ord.provider_ref}
                             </td>
                             <td className="py-2.5 px-3">
                               <span
                                 className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                                   ord.status === 'successful'
-                                    ? 'bg-emerald-500/10 text-emerald-400'
+                                    ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
                                     : ord.status === 'pending'
-                                    ? 'bg-amber-500/10 text-amber-400'
+                                    ? 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400'
                                     : 'bg-rose-500/10 text-rose-400'
                                 }`}
                               >
@@ -3983,7 +3983,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                   onClick={() =>
                                     setExpandedOrderMetaId(expandedOrderMetaId === ord.id ? null : ord.id)
                                   }
-                                  className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-semibold"
+                                  className="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-[10px] font-semibold"
                                 >
                                   {expandedOrderMetaId === ord.id ? 'Hide JSON' : 'Response'}
                                 </button>
@@ -3991,7 +3991,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                   type="button"
                                   onClick={() => handleRequeryTelecomOrder(ord)}
                                   disabled={requeryingOrderId === ord.id}
-                                  className="px-2 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[10px] font-semibold"
+                                  className="px-2 py-1 rounded bg-indigo-100/80 dark:bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 text-[10px] font-semibold"
                                 >
                                   {requeryingOrderId === ord.id ? '...' : 'Requery'}
                                 </button>
@@ -3999,9 +3999,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                             </td>
                           </tr>
                           {expandedOrderMetaId === ord.id && (
-                            <tr className="bg-slate-950">
+                            <tr className="bg-slate-50 dark:bg-slate-950">
                               <td colSpan={9} className="p-3">
-                                <pre className="text-[10px] font-mono text-emerald-300 overflow-x-auto max-h-48">
+                                <pre className="text-[10px] font-mono text-emerald-700 dark:text-emerald-300 overflow-x-auto max-h-48">
                                   {JSON.stringify(ord.metadata || {}, null, 2)}
                                 </pre>
                               </td>
@@ -4020,25 +4020,25 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
       {/* 3. DIGITAL UTILITIES */}
       {activeTab === 'digital' && (
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
-          <h2 className="text-base font-bold text-white flex items-center gap-2">
-            <Zap className="w-4 h-4 text-amber-400" />
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
+          <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Zap className="w-4 h-4 text-amber-700 dark:text-amber-400" />
             <span>Digital Services &amp; Utility Settings</span>
           </h2>
-          <p className="text-slate-400">
+          <p className="text-slate-600 dark:text-slate-400">
             Cable TV renewals and Electricity prepaid meter vending are piped directly to VTpass API gateway with sub-3s token dispatch.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
-              <p className="font-semibold text-white">Cable TV Decoders (DStv, GOtv, StarTimes)</p>
-              <p className="text-slate-400">Commission margin retained: <strong>2.0%</strong> per bouquet subscription.</p>
-              <p className="text-emerald-400 font-mono">Status: Connected to MultiChoice Gateway</p>
+            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2">
+              <p className="font-semibold text-slate-900 dark:text-white">Cable TV Decoders (DStv, GOtv, StarTimes)</p>
+              <p className="text-slate-600 dark:text-slate-400">Commission margin retained: <strong>2.0%</strong> per bouquet subscription.</p>
+              <p className="text-emerald-700 dark:text-emerald-400 font-mono">Status: Connected to MultiChoice Gateway</p>
             </div>
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
-              <p className="font-semibold text-white">Prepaid Electricity DISCOs (8 National Grids)</p>
-              <p className="text-slate-400">Commission margin retained: <strong>1.0%</strong> per meter token generation.</p>
-              <p className="text-emerald-400 font-mono">Status: Connected to NERC DISCO Grid</p>
+            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2">
+              <p className="font-semibold text-slate-900 dark:text-white">Prepaid Electricity DISCOs (8 National Grids)</p>
+              <p className="text-slate-600 dark:text-slate-400">Commission margin retained: <strong>1.0%</strong> per meter token generation.</p>
+              <p className="text-emerald-700 dark:text-emerald-400 font-mono">Status: Connected to NERC DISCO Grid</p>
             </div>
           </div>
         </div>
@@ -4047,13 +4047,13 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       {/* 4. STORE INVENTORY */}
       {activeTab === 'store' && (
         <div className="space-y-4 text-xs">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 flex items-center justify-between">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 flex items-center justify-between">
             <div>
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <ShoppingBag className="w-4 h-4 text-indigo-400" />
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <ShoppingBag className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
                 <span>Hardware &amp; Developer Store Inventory</span>
               </h2>
-              <p className="text-slate-400 mt-0.5">Manage biometric scanners, agency POS terminals, and developer licenses.</p>
+              <p className="text-slate-600 dark:text-slate-400 mt-0.5">Manage biometric scanners, agency POS terminals, and developer licenses.</p>
             </div>
             <button
               type="button"
@@ -4066,59 +4066,59 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
           </div>
 
           {editingStoreItem && (
-            <form onSubmit={handleSaveStoreItem} className="bg-slate-900 border border-indigo-500/30 rounded-2xl p-6 space-y-3">
-              <h3 className="font-bold text-white text-sm">
+            <form onSubmit={handleSaveStoreItem} className="bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-500/30 rounded-2xl p-6 space-y-3">
+              <h3 className="font-bold text-slate-900 dark:text-white text-sm">
                 {editingStoreItem.id ? 'Edit Product' : 'Add Store Product'}
               </h3>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-slate-400">Product Name</label>
+                  <label className="text-slate-600 dark:text-slate-400">Product Name</label>
                   <input
                     type="text"
                     required
                     value={editingStoreItem.name || ''}
                     onChange={e => setEditingStoreItem({ ...editingStoreItem, name: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-400">Category</label>
+                  <label className="text-slate-600 dark:text-slate-400">Category</label>
                   <input
                     type="text"
                     value={editingStoreItem.category || 'Hardware'}
                     onChange={e => setEditingStoreItem({ ...editingStoreItem, category: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                   />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-slate-400">Retail Price (₦)</label>
+                  <label className="text-slate-600 dark:text-slate-400">Retail Price (₦)</label>
                   <input
                     type="number"
                     required
                     value={editingStoreItem.price || 0}
                     onChange={e => setEditingStoreItem({ ...editingStoreItem, price: Number(e.target.value) })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-400">Current Stock Quantity</label>
+                  <label className="text-slate-600 dark:text-slate-400">Current Stock Quantity</label>
                   <input
                     type="number"
                     value={editingStoreItem.stock || 0}
                     onChange={e => setEditingStoreItem({ ...editingStoreItem, stock: Number(e.target.value) })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                   />
                 </div>
               </div>
               <div>
-                <label className="text-slate-400">Description</label>
+                <label className="text-slate-600 dark:text-slate-400">Description</label>
                 <textarea
                   rows={2}
                   value={editingStoreItem.description || ''}
                   onChange={e => setEditingStoreItem({ ...editingStoreItem, description: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-slate-900 dark:text-white"
                 />
               </div>
               <div className="flex items-center gap-3 pt-1">
@@ -4131,7 +4131,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 <button
                   type="button"
                   onClick={() => setEditingStoreItem(null)}
-                  className="px-4 py-2 bg-slate-800 text-slate-300 hover:text-white rounded-xl font-semibold"
+                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl font-semibold"
                 >
                   Cancel
                 </button>
@@ -4141,31 +4141,31 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {storeItems.map(item => (
-              <div key={item.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3 flex flex-col justify-between">
+              <div key={item.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3 flex flex-col justify-between">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 font-mono text-[10px]">
+                    <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-mono text-[10px]">
                       {item.category}
                     </span>
-                    <span className="text-emerald-400 font-mono font-bold">₦{item.price.toLocaleString()}</span>
+                    <span className="text-emerald-700 dark:text-emerald-400 font-mono font-bold">₦{item.price.toLocaleString()}</span>
                   </div>
-                  <h3 className="font-bold text-white text-sm">{item.name}</h3>
-                  <p className="text-slate-400 text-xs line-clamp-2">{item.description}</p>
+                  <h3 className="font-bold text-slate-900 dark:text-white text-sm">{item.name}</h3>
+                  <p className="text-slate-600 dark:text-slate-400 text-xs line-clamp-2">{item.description}</p>
                 </div>
-                <div className="pt-3 border-t border-slate-800 flex items-center justify-between">
-                  <span className="text-slate-400 font-mono">Stock: {item.stock}</span>
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                  <span className="text-slate-600 dark:text-slate-400 font-mono">Stock: {item.stock}</span>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => setEditingStoreItem(item)}
-                      className="p-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg"
+                      className="p-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white rounded-lg"
                     >
                       <Edit2 className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDeleteStoreItem(item.id)}
-                      className="p-1.5 bg-slate-800 hover:bg-red-500/20 text-red-400 rounded-lg"
+                      className="p-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-red-500/20 text-red-700 dark:text-red-400 rounded-lg"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -4180,13 +4180,13 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       {/* 5. ACADEMY COURSES (Authoritative Summary + Redirect to Academy Console) */}
       {activeTab === 'academy' && (
         <div className="space-y-4 text-xs">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <GraduationCap className="w-4 h-4 text-emerald-400" />
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <GraduationCap className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                 <span>Digital Training Academy Curriculum ({academyCourses.length} Tracks)</span>
               </h2>
-              <p className="text-slate-400 mt-0.5">
+              <p className="text-slate-600 dark:text-slate-400 mt-0.5">
                 Courses, admissions reviews, student accounts, and QR ID cards are centrally managed in the dedicated Academy Console.
               </p>
             </div>
@@ -4204,26 +4204,26 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {academyCourses.map(course => (
-              <div key={course.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3 flex flex-col justify-between">
+              <div key={course.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3 flex flex-col justify-between">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-mono text-[10px]">
+                    <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-mono text-[10px]">
                       {course.category || course.level}
                     </span>
-                    <span className="text-slate-400 font-mono">{course.duration}</span>
+                    <span className="text-slate-600 dark:text-slate-400 font-mono">{course.duration}</span>
                   </div>
-                  <h3 className="font-bold text-white text-sm">{course.title}</h3>
-                  <p className="text-slate-400 text-xs line-clamp-2">{course.description}</p>
+                  <h3 className="font-bold text-slate-900 dark:text-white text-sm">{course.title}</h3>
+                  <p className="text-slate-600 dark:text-slate-400 text-xs line-clamp-2">{course.description}</p>
                 </div>
-                <div className="pt-3 border-t border-slate-800 flex items-center justify-between">
-                  <span className="text-white font-mono font-bold">
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                  <span className="text-slate-900 dark:text-white font-mono font-bold">
                     {course.price === null || course.price === undefined
                       ? 'Contact Academy'
                       : Number(course.price) === 0
                       ? 'Free / Scholarship'
                       : `₦${Number(course.price).toLocaleString('en-NG')}`}
                   </span>
-                  <span className="text-[10px] uppercase font-mono text-slate-400">
+                  <span className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">
                     {course.is_available === false ? 'Closed' : 'Available'}
                   </span>
                 </div>
@@ -4235,14 +4235,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
       {/* 6. FINANCIAL REPORTS */}
       {activeTab === 'reports' && (
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
+          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
             <div>
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <BarChart3 className="w-4 h-4 text-indigo-400" />
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
                 <span>Executive Ledger &amp; Reseller Spread Summary</span>
               </h2>
-              <p className="text-slate-400 mt-0.5">Audited wholesale spread, provider costs, and daily transaction volume.</p>
+              <p className="text-slate-600 dark:text-slate-400 mt-0.5">Audited wholesale spread, provider costs, and daily transaction volume.</p>
             </div>
             <button
               type="button"
@@ -4250,28 +4250,28 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 setSuccessMsg('Generating full audit statement CSV package... Ready in Footprints Journal.');
                 setTimeout(() => setSuccessMsg(null), 3500);
               }}
-              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl font-semibold flex items-center gap-1.5 transition"
+              className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white rounded-xl font-semibold flex items-center gap-1.5 transition"
             >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+              <FileSpreadsheet className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               <span>Export CSV Journal</span>
             </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-              <p className="text-slate-400">Total Telecom Vending Cost</p>
-              <p className="text-lg font-bold font-mono text-white mt-1">UlamaData Sub-accounts</p>
-              <p className="text-[11px] text-emerald-400 mt-1">Average reseller margin: 15.2%</p>
+            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+              <p className="text-slate-600 dark:text-slate-400">Total Telecom Vending Cost</p>
+              <p className="text-lg font-bold font-mono text-slate-900 dark:text-white mt-1">UlamaData Sub-accounts</p>
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-1">Average reseller margin: 15.2%</p>
             </div>
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-              <p className="text-slate-400">Verification Gateway Outflow</p>
-              <p className="text-lg font-bold font-mono text-white mt-1">2SureVerify &amp; Veripine</p>
-              <p className="text-[11px] text-emerald-400 mt-1">NIMC margin: 30.0%</p>
+            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+              <p className="text-slate-600 dark:text-slate-400">Verification Gateway Outflow</p>
+              <p className="text-lg font-bold font-mono text-slate-900 dark:text-white mt-1">2SureVerify &amp; Veripine</p>
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-1">NIMC margin: 30.0%</p>
             </div>
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-              <p className="text-slate-400">Production API Ingress</p>
-              <p className="text-lg font-bold font-mono text-white mt-1">hambaktech.com.ng</p>
-              <p className="text-[11px] text-indigo-400 mt-1">TLS Gateway Active</p>
+            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+              <p className="text-slate-600 dark:text-slate-400">Production API Ingress</p>
+              <p className="text-lg font-bold font-mono text-slate-900 dark:text-white mt-1">hambaktech.com.ng</p>
+              <p className="text-[11px] text-indigo-700 dark:text-indigo-400 mt-1">TLS Gateway Active</p>
             </div>
           </div>
         </div>
@@ -4280,9 +4280,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       {/* CREATE / EDIT CATALOG SERVICE MODAL */}
       {catalogModalMode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl my-8 text-xs">
-            <div className="px-6 py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl my-8 text-xs">
+            <div className="px-6 py-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {catalogModalMode === 'create'
                   ? 'Create Catalog Service'
                   : `Edit Service · ${editingCatalogKey}`}
@@ -4290,7 +4290,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               <button
                 type="button"
                 onClick={() => setCatalogModalMode(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -4298,7 +4298,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
             <form onSubmit={handleSaveCatalogService} className="p-6 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Service Key *
                   </label>
                   <input
@@ -4308,11 +4308,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     value={catalogForm.service_key}
                     onChange={e => setCatalogForm(prev => ({ ...prev, service_key: e.target.value }))}
                     placeholder="e.g. nin_premium_lookup"
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono disabled:opacity-60"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono disabled:opacity-60"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Service Display Name *
                   </label>
                   <input
@@ -4320,17 +4320,17 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     required
                     value={catalogForm.name}
                     onChange={e => setCatalogForm(prev => ({ ...prev, name: e.target.value }))}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Category
                   </label>
                   <select
                     value={catalogForm.category_code}
                     onChange={e => setCatalogForm(prev => ({ ...prev, category_code: e.target.value }))}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                   >
                     <option value="nin_verification">NIN Verification</option>
                     <option value="bvn_verification">BVN Verification</option>
@@ -4360,15 +4360,15 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 {catalogModalMode === 'edit' && (catalogForm.fulfilment_mode === 'internal_manual' || catalogForm.provider_id === 'hambak_manual') ? (
                   <>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                         Assigned Fulfilment Mode
                       </label>
-                      <div className="w-full px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-300 font-semibold">
+                      <div className="w-full px-3 py-2 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-xl text-amber-800 dark:text-amber-300 font-semibold">
                         HAMBAK MANUAL (Internal · Managed via Unified Routing)
                       </div>
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                         Internal Fulfilment Cost (₦)
                       </label>
                       <input
@@ -4377,27 +4377,27 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         step={10}
                         value={catalogForm.internal_fulfilment_cost}
                         onChange={e => setCatalogForm(prev => ({ ...prev, internal_fulfilment_cost: Number(e.target.value) }))}
-                        className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono"
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono"
                       />
                     </div>
                   </>
                 ) : (
                   <>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                         Assigned Provider
                       </label>
                       <select
                         value={catalogForm.provider_id}
                         onChange={e => setCatalogForm(prev => ({ ...prev, provider_id: e.target.value }))}
-                        className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white"
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                       >
                         <option value="2sureverify">2SureVerify</option>
                         <option value="veripine">Veripine</option>
                       </select>
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                         Provider API Endpoint *
                       </label>
                       <input
@@ -4406,11 +4406,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         value={catalogForm.endpoint}
                         onChange={e => setCatalogForm(prev => ({ ...prev, endpoint: e.target.value }))}
                         placeholder="e.g. api/v1/nin_verify.php"
-                        className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-indigo-300 font-mono"
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-indigo-700 dark:text-indigo-300 font-mono"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                         Wholesale Cost (₦)
                       </label>
                       <input
@@ -4419,13 +4419,13 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         step={10}
                         value={catalogForm.wholesale_cost}
                         onChange={e => setCatalogForm(prev => ({ ...prev, wholesale_cost: Number(e.target.value) }))}
-                        className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono"
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono"
                       />
                     </div>
                   </>
                 )}
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Selling Price (₦) *
                   </label>
                   <input
@@ -4435,11 +4435,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     required
                     value={catalogForm.selling_price}
                     onChange={e => setCatalogForm(prev => ({ ...prev, selling_price: Number(e.target.value) }))}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono font-bold"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono font-bold"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Processing Type
                   </label>
                   <select
@@ -4450,14 +4450,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         processing_type: e.target.value === 'manual' ? 'manual' : 'instant',
                       }))
                     }
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                   >
                     <option value="instant">Instant Automated</option>
                     <option value="manual">Manual Processing</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Required Fields (comma separated)
                   </label>
                   <input
@@ -4465,13 +4465,13 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     value={catalogForm.required_fields_text}
                     onChange={e => setCatalogForm(prev => ({ ...prev, required_fields_text: e.target.value }))}
                     placeholder="nin, phone"
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono"
                   />
                 </div>
                 {catalogForm.processing_type === 'manual' && (
                   <>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                         Manual Badge Label
                       </label>
                       <input
@@ -4479,11 +4479,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         value={catalogForm.manual_label}
                         onChange={e => setCatalogForm(prev => ({ ...prev, manual_label: e.target.value }))}
                         placeholder="e.g. Manual Processing"
-                        className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white"
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                         Estimated Turnaround
                       </label>
                       <input
@@ -4491,24 +4491,24 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         value={catalogForm.estimated_turnaround}
                         onChange={e => setCatalogForm(prev => ({ ...prev, estimated_turnaround: e.target.value }))}
                         placeholder="e.g. 3–7 business days"
-                        className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white"
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                       />
                     </div>
                   </>
                 )}
                 <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Description
                   </label>
                   <textarea
                     rows={2}
                     value={catalogForm.description}
                     onChange={e => setCatalogForm(prev => ({ ...prev, description: e.target.value }))}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                   />
                 </div>
                 <div className="sm:col-span-2 flex flex-wrap items-center gap-4 pt-1">
-                  <label className="flex items-center gap-2 cursor-pointer text-slate-300">
+                  <label className="flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
                     <input
                       type="checkbox"
                       checked={catalogForm.slip_type_supported}
@@ -4516,7 +4516,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     />
                     <span>Supports NIN/BVN Slip Generation</span>
                   </label>
-                  <label className="flex items-center gap-2 cursor-pointer text-slate-300">
+                  <label className="flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
                     <input
                       type="checkbox"
                       checked={catalogForm.is_active}
@@ -4526,11 +4526,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   </label>
                 </div>
               </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setCatalogModalMode(null)}
-                  className="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold"
+                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-semibold"
                 >
                   Cancel
                 </button>
@@ -4551,54 +4551,54 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       {/* NEW SERVICE CATEGORY MODAL */}
       {creatingCategory && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl text-xs">
-            <div className="px-6 py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">Create / Update Service Category</h3>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl text-xs">
+            <div className="px-6 py-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Create / Update Service Category</h3>
               <button
                 type="button"
                 onClick={() => setCreatingCategory(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <form onSubmit={handleSaveCategory} className="p-6 space-y-3">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1">Category Code *</label>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Category Code *</label>
                 <input
                   type="text"
                   required
                   value={categoryForm.code}
                   onChange={e => setCategoryForm(prev => ({ ...prev, code: e.target.value }))}
                   placeholder="e.g. corporate_kyc"
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1">Category Name *</label>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Category Name *</label>
                 <input
                   type="text"
                   required
                   value={categoryForm.name}
                   onChange={e => setCategoryForm(prev => ({ ...prev, name: e.target.value }))}
                   placeholder="e.g. Corporate KYC"
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1">Description</label>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Description</label>
                 <input
                   type="text"
                   value={categoryForm.description}
                   onChange={e => setCategoryForm(prev => ({ ...prev, description: e.target.value }))}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                 />
               </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setCreatingCategory(false)}
-                  className="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold"
+                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-semibold"
                 >
                   Cancel
                 </button>
@@ -4619,17 +4619,17 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       {/* DELETE CATALOG SERVICE CONFIRMATION MODAL */}
       {confirmDeleteService && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl text-xs">
-            <h3 className="text-sm font-bold text-white">Delete Service from Catalog?</h3>
-            <p className="text-slate-300">
-              You are about to remove <strong className="text-white">{confirmDeleteService.name}</strong> (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl text-xs">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Delete Service from Catalog?</h3>
+            <p className="text-slate-700 dark:text-slate-300">
+              You are about to remove <strong className="text-slate-900 dark:text-white">{confirmDeleteService.name}</strong> (
               <span className="font-mono">{confirmDeleteService.key}</span>). Services with historical orders cannot be deleted and must be disabled instead.
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setConfirmDeleteService(null)}
-                className="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold"
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-semibold"
               >
                 Cancel
               </button>
@@ -4650,56 +4650,56 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       {/* PROVIDER LOG REQUEST / RESPONSE INSPECTOR MODAL */}
       {inspectedLog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl my-8 text-xs">
-            <div className="px-6 py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl my-8 text-xs">
+            <div className="px-6 py-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-bold text-white">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   Provider Request / Response Inspector
                 </h3>
-                <p className="text-[11px] font-mono text-slate-400">
+                <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
                   {inspectedLog.provider || inspectedLog.provider_id} &middot; {inspectedLog.method || 'POST'} {inspectedLog.endpoint}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setInspectedLog(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono">
-                <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl">
-                  <span className="text-[10px] text-slate-500 block">Status</span>
-                  <span className={inspectedLog.status_code >= 200 && inspectedLog.status_code < 300 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                <div className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl">
+                  <span className="text-[10px] text-slate-600 dark:text-slate-500 block">Status</span>
+                  <span className={inspectedLog.status_code >= 200 && inspectedLog.status_code < 300 ? 'text-emerald-700 dark:text-emerald-400 font-bold' : 'text-rose-700 dark:text-rose-400 font-bold'}>
                     {inspectedLog.status_code}
                   </span>
                 </div>
-                <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl">
-                  <span className="text-[10px] text-slate-500 block">Latency</span>
-                  <span className="text-white font-bold">{inspectedLog.latency_ms}ms</span>
+                <div className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl">
+                  <span className="text-[10px] text-slate-600 dark:text-slate-500 block">Latency</span>
+                  <span className="text-slate-900 dark:text-white font-bold">{inspectedLog.latency_ms}ms</span>
                 </div>
-                <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl col-span-2">
-                  <span className="text-[10px] text-slate-500 block">Reference &amp; Time</span>
-                  <span className="text-slate-200 break-all">
+                <div className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl col-span-2">
+                  <span className="text-[10px] text-slate-600 dark:text-slate-500 block">Reference &amp; Time</span>
+                  <span className="text-slate-800 dark:text-slate-200 break-all">
                     {inspectedLog.reference || '—'} &middot; {new Date(inspectedLog.created_at).toLocaleString('en-NG')}
                   </span>
                 </div>
               </div>
               <div>
-                <span className="text-[11px] font-bold text-slate-400 uppercase block mb-1">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase block mb-1">
                   Request Payload (Masked)
                 </span>
-                <pre className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-200 overflow-x-auto whitespace-pre-wrap break-words max-h-56">
+                <pre className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-800 dark:text-slate-200 overflow-x-auto whitespace-pre-wrap break-words max-h-56">
                   {inspectedLog.request_body || 'Empty'}
                 </pre>
               </div>
               <div>
-                <span className="text-[11px] font-bold text-slate-400 uppercase block mb-1">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase block mb-1">
                   Response Payload
                 </span>
-                <pre className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-emerald-300 overflow-x-auto whitespace-pre-wrap break-words max-h-64">
+                <pre className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] font-mono text-emerald-700 dark:text-emerald-300 overflow-x-auto whitespace-pre-wrap break-words max-h-64">
                   {inspectedLog.response_body || 'Empty'}
                 </pre>
               </div>

@@ -93,7 +93,10 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onNavigate, onOpenAuth }) 
           alt={`${companyName} Operations`}
           className="w-full h-72 sm:h-96 object-cover object-center"
           onError={(e) => {
-            (e.target as HTMLImageElement).src = '/logo.png';
+            const img = e.currentTarget;
+            img.src = '/logo.png';
+            img.classList.remove('object-cover');
+            img.classList.add('object-contain', 'bg-white', 'p-8');
           }}
         />
         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-transparent" />

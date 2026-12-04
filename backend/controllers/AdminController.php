@@ -7819,119 +7819,195 @@ class AdminController
         ], "Customer account created successfully at KYC Level {$tier}.", 201);
     }
 
+    private function validateSafeLogoUrl(string $rawUrl): ?string
+    {
+        $url = trim($rawUrl);
+        if ($url === '' || strlen($url) > 1000) {
+            return null;
+        }
+        if (preg_match('/[\x00-\x1F\x7F"\'<>`\\\\]/', $url) || str_contains($url, '..')) {
+            return null;
+        }
+        $lower = strtolower($url);
+        if (str_starts_with($lower, 'javascript:') || str_starts_with($lower, 'data:') || str_starts_with($lower, 'vbscript:') || str_starts_with($lower, 'file:')) {
+            return null;
+        }
+        if (str_starts_with($url, '/') && !str_starts_with($url, '//')) {
+            return !preg_match('/\s/', $url) ? $url : null;
+        }
+        $scheme = strtolower((string)(parse_url($url, PHP_URL_SCHEME) ?? ''));
+        if (filter_var($url, FILTER_VALIDATE_URL) !== false && in_array($scheme, ['http', 'https'], true)) {
+            return $url;
+        }
+        return null;
+    }
+
     /**
      * POST /api/admin/settings/upload-logo
-     * High-fidelity logo upload supporting Local/Mobile device storage and Direct URLs
+     * Secure rectangular logo upload supporting multipart/form-data, base64 raster payloads, and validated image URLs
      */
     public function uploadLogo(Request $request): void
     {
         $admin = Auth::requirePermission($request, 'cms');
 
+        $existing = $this->db->fetchOne('SELECT id, logo_url FROM website_branding LIMIT 1');
+        $previousUrl = (string)($existing['logo_url'] ?? '/logo.png');
+
         $imageUrl = trim((string)$request->input('image_url', ''));
-        $fileData = $request->input('file_data') ?? $request->input('file_base64'); // base64 data URI
+        $fileData = $request->input('file_data') ?? $request->input('file_base64');
+        $uploadedFile = $_FILES['file'] ?? $_FILES['logo'] ?? null;
         $finalUrl = '';
+        $uploadMeta = [];
 
-        if (!empty($imageUrl)) {
-            // Direct URL: enforce http/https URL or safe relative path (reject javascript:, data:, protocol-relative //)
-            $isSafeRelative = str_starts_with($imageUrl, '/')
-                && !str_starts_with($imageUrl, '//')
-                && !preg_match('/[\x00-\x1F\x7F"\'<>]/', $imageUrl);
-            $scheme = strtolower((string)(parse_url($imageUrl, PHP_URL_SCHEME) ?? ''));
-            $isSafeRemote = filter_var($imageUrl, FILTER_VALIDATE_URL) !== false && in_array($scheme, ['http', 'https'], true);
-            if (!$isSafeRelative && !$isSafeRemote) {
-                Response::error('Invalid logo URL provided. Only http/https URLs or root-relative paths are allowed.', 422);
+        if ($imageUrl !== '') {
+            $safeUrl = $this->validateSafeLogoUrl($imageUrl);
+            if ($safeUrl === null) {
+                Response::error('Invalid logo URL provided. Only valid http/https URLs or root-relative paths are allowed.', 422);
             }
-            $finalUrl = $imageUrl;
-        } elseif (!empty($fileData)) {
-            // Base64 file upload (supports desktop file explorer & mobile phone picker/camera)
-            if (!preg_match('/^data:([a-zA-Z0-9\/\+.-]+);base64,(.+)$/s', $fileData, $matches)) {
-                Response::error('Invalid image data format. Please select a valid PNG, JPG, JPEG, SVG, WebP, or PDF file.', 422);
+            $finalUrl = $safeUrl;
+            $uploadMeta = ['mode' => 'url'];
+        } elseif ((is_array($uploadedFile) && isset($uploadedFile['tmp_name']) && (string)$uploadedFile['tmp_name'] !== '') || !empty($fileData)) {
+            $decoded = '';
+            $declaredMime = strtolower(trim((string)$request->input('mime_type', '')));
+
+            if (is_array($uploadedFile) && isset($uploadedFile['tmp_name']) && (string)$uploadedFile['tmp_name'] !== '') {
+                $errCode = (int)($uploadedFile['error'] ?? UPLOAD_ERR_NO_FILE);
+                if ($errCode !== UPLOAD_ERR_OK) {
+                    Response::error('File upload failed during transfer. Please try again.', 422);
+                }
+                if ((int)($uploadedFile['size'] ?? 0) > 5 * 1024 * 1024) {
+                    Response::error('Logo file size exceeds the 5MB maximum limit.', 422);
+                }
+                $tmpPath = (string)$uploadedFile['tmp_name'];
+                $rawBytes = @file_get_contents($tmpPath);
+                if (!is_string($rawBytes) || $rawBytes === '') {
+                    Response::error('Could not read uploaded logo file.', 422);
+                }
+                $decoded = $rawBytes;
+                if (!empty($uploadedFile['type'])) {
+                    $declaredMime = strtolower(trim((string)$uploadedFile['type']));
+                }
+            } else {
+                $rawInput = (string)$fileData;
+                if (preg_match('/^data:([a-zA-Z0-9\/\+.-]+);base64,(.+)$/s', $rawInput, $matches)) {
+                    $declaredMime = strtolower($matches[1]);
+                    $rawB64 = $matches[2];
+                } else {
+                    $rawB64 = $rawInput;
+                }
+                $decoded = base64_decode($rawB64, true);
+                if (!is_string($decoded) || $decoded === '') {
+                    Response::error('Could not decode uploaded logo file data.', 422);
+                }
             }
 
-            $mime = strtolower($matches[1]);
-            $decoded = base64_decode($matches[2], true);
-
-            if ($decoded === false || $decoded === '') {
-                Response::error('Could not decode file data.', 422);
-            }
-
-            // 5MB file size limit
             if (strlen($decoded) > 5 * 1024 * 1024) {
                 Response::error('Logo file size exceeds the 5MB maximum limit.', 422);
             }
 
-            $allowedMimes = [
-                'image/png'     => 'png',
-                'image/jpeg'    => 'jpg',
-                'image/jpg'     => 'jpg',
-                'image/webp'    => 'webp',
-                'image/svg+xml' => 'svg',
-                'application/pdf' => 'pdf',
+            if (preg_match('/<\?php|<\?=|<script\b|<svg\b/i', $decoded)) {
+                Response::error('SVG, script, or executable payloads are not allowed. Upload a clean PNG, JPG, JPEG, or WebP image.', 422);
+            }
+
+            $rasterMimes = [
+                'image/png'  => 'png',
+                'image/jpeg' => 'jpg',
+                'image/jpg'  => 'jpg',
+                'image/webp' => 'webp',
             ];
 
-            if (!isset($allowedMimes[$mime])) {
-                Response::error('Unsupported file format. Please upload a PNG, JPG, JPEG, SVG, WebP, or PDF logo.', 422);
+            if ($declaredMime !== '' && !isset($rasterMimes[$declaredMime])) {
+                Response::error('Unsupported file format. Only PNG, JPG, JPEG, and WebP images are allowed.', 422);
             }
 
-            if (preg_match('/<\?php|<\?=/i', $decoded)) {
-                Response::error('Uploaded file contains disallowed server-side code.', 422);
-            }
-
-            $finfo = finfo_open(FILEINFO_MIME_TYPE);
-            $detectedMime = $finfo ? strtolower((string)finfo_buffer($finfo, $decoded)) : '';
+            $finfo = function_exists('finfo_open') ? finfo_open(FILEINFO_MIME_TYPE) : false;
+            $detectedMime = $finfo ? strtolower((string)finfo_buffer($finfo, $decoded)) : $declaredMime;
             if ($finfo) {
                 finfo_close($finfo);
             }
 
-            $ext = $allowedMimes[$mime];
-            if ($ext === 'pdf') {
-                if (!str_starts_with(ltrim($decoded), '%PDF-') || ($detectedMime !== '' && $detectedMime !== 'application/pdf')) {
-                    Response::error('Invalid PDF signature for uploaded logo.', 422);
-                }
-            } elseif ($ext === 'svg') {
-                if (!preg_match('/<svg\b[^>]*>/i', $decoded) || preg_match('/<script\b|<foreignObject\b|<iframe\b|<object\b|<embed\b|\bon[a-z]+\s*=|javascript:|data:text\/html/i', $decoded)) {
-                    Response::error('Uploaded SVG contains unsafe or invalid markup.', 422);
-                }
-            } else {
-                $rasterAllowed = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
-                if (!in_array($detectedMime, $rasterAllowed, true)) {
-                    Response::error('Uploaded file bytes do not match a valid PNG, JPG, or WebP image.', 422);
-                }
-                $imgInfo = @getimagesizefromstring($decoded);
-                if (!$imgInfo || empty($imgInfo[0]) || empty($imgInfo[1])) {
-                    Response::error('Uploaded raster logo image is corrupted or invalid.', 422);
-                }
-                $ext = $allowedMimes[$detectedMime];
+            if (!isset($rasterMimes[$detectedMime])) {
+                Response::error('Uploaded file bytes do not match a valid PNG, JPG, or WebP image.', 422);
             }
 
-            $parentUploads = dirname(HAMBAKTECH_ROOT) . '/uploads';
-            $uploadDir = is_dir($parentUploads)
-                ? ($parentUploads . '/logos')
-                : (HAMBAKTECH_ROOT . '/uploads/logos');
-            if (!is_dir($uploadDir)) {
-                mkdir($uploadDir, 0750, true);
+            $imgInfo = @getimagesizefromstring($decoded);
+            if (!$imgInfo || empty($imgInfo[0]) || empty($imgInfo[1])) {
+                Response::error('Uploaded logo image is corrupted or unreadable.', 422);
             }
+            $width = (int)$imgInfo[0];
+            $height = (int)$imgInfo[1];
+            if ($width < 24 || $height < 16 || $width > 4096 || $height > 4096 || ($width * $height) > 16000000) {
+                Response::error('Logo dimensions must be between 24x16 and 4096x4096 pixels.', 422);
+            }
+
+            $ext = $rasterMimes[$detectedMime];
+            $rootBase = strtolower(basename(HAMBAKTECH_ROOT));
+            $parentDir = dirname(HAMBAKTECH_ROOT);
+            if (in_array($rootBase, ['api', 'backend'], true) || is_dir($parentDir . '/uploads')) {
+                $uploadDir = $parentDir . '/uploads/logos';
+            } else {
+                $uploadDir = HAMBAKTECH_ROOT . '/uploads/logos';
+            }
+            if (!is_dir($uploadDir)) {
+                @mkdir($uploadDir, 0755, true);
+            }
+            @chmod(dirname($uploadDir), 0755);
+            @chmod($uploadDir, 0755);
+
             $htaccessPath = $uploadDir . '/.htaccess';
+            $htaccessRules = "<IfModule mod_php.c>\n    php_flag engine off\n</IfModule>\nOptions -Indexes -ExecCGI\n<FilesMatch \"\\.(php[0-9]?|phtml|phar|cgi|pl|sh|svg)$\">\n    Require all denied\n</FilesMatch>\n";
             if (!file_exists($htaccessPath)) {
-                @file_put_contents($htaccessPath, "<IfModule mod_php.c>\n    php_flag engine off\n</IfModule>\nOptions -Indexes -ExecCGI\n<FilesMatch \"\\.(php[0-9]?|phtml|phar|cgi|pl|sh)$\">\n    Require all denied\n</FilesMatch>\n");
+                @file_put_contents($htaccessPath, $htaccessRules);
+                @chmod($htaccessPath, 0644);
             }
 
             $safeFilename = 'logo_' . time() . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
             $targetPath = $uploadDir . '/' . $safeFilename;
-            $res = file_put_contents($targetPath, $decoded);
 
-            if ($res === false) {
-                Response::error('Failed to write uploaded logo to server storage.', 500);
+            // Safely decode & re-encode via GD to strip embedded metadata/payloads while preserving alpha
+            $written = false;
+            if (function_exists('imagecreatefromstring')) {
+                $gdImage = @imagecreatefromstring($decoded);
+                if ($gdImage === false) {
+                    Response::error('Uploaded image could not be decoded safely. Please re-export as PNG, JPG, or WebP.', 422);
+                }
+                if ($ext === 'png' && function_exists('imagepng')) {
+                    imagealphablending($gdImage, false);
+                    imagesavealpha($gdImage, true);
+                    $written = @imagepng($gdImage, $targetPath, 6);
+                } elseif ($ext === 'webp' && function_exists('imagewebp')) {
+                    imagealphablending($gdImage, false);
+                    imagesavealpha($gdImage, true);
+                    $written = @imagewebp($gdImage, $targetPath, 92);
+                } elseif ($ext === 'webp' && function_exists('imagepng')) {
+                    $ext = 'png';
+                    $safeFilename = 'logo_' . time() . '_' . bin2hex(random_bytes(6)) . '.png';
+                    $targetPath = $uploadDir . '/' . $safeFilename;
+                    imagealphablending($gdImage, false);
+                    imagesavealpha($gdImage, true);
+                    $written = @imagepng($gdImage, $targetPath, 6);
+                } elseif (function_exists('imagejpeg')) {
+                    $written = @imagejpeg($gdImage, $targetPath, 92);
+                }
+                if (PHP_VERSION_ID < 80000 && is_resource($gdImage)) {
+                    imagedestroy($gdImage);
+                }
+            } else {
+                $written = file_put_contents($targetPath, $decoded) !== false;
             }
-            @chmod($targetPath, 0640);
+
+            if (!$written || !file_exists($targetPath)) {
+                Response::error('Failed to store uploaded logo image cleanly.', 500);
+            }
+            @chmod($targetPath, 0644);
 
             $finalUrl = '/uploads/logos/' . $safeFilename;
+            $uploadMeta = ['mode' => 'file', 'format' => $ext, 'width' => $width, 'height' => $height];
         } else {
-            Response::error('Please select an image file from your device or provide a direct image URL.', 422);
+            Response::error('Please select a PNG, JPG, or WebP image file or provide a valid image URL.', 422);
         }
 
         // 1. Commit to website_branding
-        $existing = $this->db->fetchOne('SELECT id FROM website_branding LIMIT 1');
         if (!$existing) {
             $this->db->execute(
                 'INSERT INTO website_branding (id, company_name, logo_url, updated_at) VALUES (:id, "HAMBAK TECH & SERVICES", :url, NOW())',
@@ -7944,16 +8020,33 @@ class AdminController
             );
         }
 
-        // 2. Commit to system_settings branding_settings
+        // 2. Sync to system_settings branding_settings
         $brandingSetting = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "branding_settings"');
-        $bVals = $brandingSetting ? json_decode($brandingSetting['setting_value'], true) : [];
-        if (!is_array($bVals)) $bVals = [];
+        $bVals = $brandingSetting ? json_decode((string)$brandingSetting['setting_value'], true) : [];
+        if (!is_array($bVals)) {
+            $bVals = [];
+        }
         $bVals['logo_url'] = $finalUrl;
+        $bJson = json_encode($bVals, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         $this->db->execute(
-            'INSERT INTO system_settings (id, setting_key, setting_value, category, description)
-             VALUES ("set_brand_cfg", "branding_settings", :val, "branding", "Branding assets")
-             ON DUPLICATE KEY UPDATE setting_value = :val2',
-            ['val' => json_encode($bVals), 'val2' => json_encode($bVals)]
+            'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
+             VALUES ("set_brand_cfg", "branding_settings", :val, "branding", "Branding assets", NOW())
+             ON DUPLICATE KEY UPDATE setting_value = :val2, updated_at = NOW()',
+            ['val' => $bJson, 'val2' => $bJson]
+        );
+
+        $this->recordAdminAudit(
+            $admin,
+            'BRAND_LOGO_UPDATED',
+            [
+                'previous_value' => ['logo_url' => $previousUrl],
+                'new_value' => ['logo_url' => $finalUrl],
+                'upload' => $uploadMeta,
+            ],
+            $request,
+            'branding',
+            (string)($existing['id'] ?? 'website_branding'),
+            'success'
         );
 
         FootprintService::record(
@@ -7970,7 +8063,10 @@ class AdminController
             $request->getIp()
         );
 
-        Response::success(['logo_url' => $finalUrl], 'Logo uploaded and published successfully across the platform.');
+        Response::success(
+            array_merge(['logo_url' => $finalUrl], $uploadMeta),
+            'Logo uploaded and published successfully across the platform.'
+        );
     }
 
     /**
@@ -7981,8 +8077,9 @@ class AdminController
         $admin = Auth::requirePermission($request, 'cms');
 
         $defaultLogo = '/logo.png';
+        $existing = $this->db->fetchOne('SELECT id, logo_url FROM website_branding LIMIT 1');
+        $previousUrl = (string)($existing['logo_url'] ?? $defaultLogo);
 
-        $existing = $this->db->fetchOne('SELECT id FROM website_branding LIMIT 1');
         if (!$existing) {
             $this->db->execute(
                 'INSERT INTO website_branding (id, company_name, logo_url, updated_at) VALUES (:id, "HAMBAK TECH & SERVICES", :url, NOW())',
@@ -7996,12 +8093,30 @@ class AdminController
         }
 
         $brandingSetting = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "branding_settings"');
-        $bVals = $brandingSetting ? json_decode($brandingSetting['setting_value'], true) : [];
-        if (!is_array($bVals)) $bVals = [];
+        $bVals = $brandingSetting ? json_decode((string)$brandingSetting['setting_value'], true) : [];
+        if (!is_array($bVals)) {
+            $bVals = [];
+        }
         $bVals['logo_url'] = $defaultLogo;
+        $bJson = json_encode($bVals, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         $this->db->execute(
-            'UPDATE system_settings SET setting_value = :val WHERE setting_key = "branding_settings"',
-            ['val' => json_encode($bVals)]
+            'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
+             VALUES ("set_brand_cfg", "branding_settings", :val, "branding", "Branding assets", NOW())
+             ON DUPLICATE KEY UPDATE setting_value = :val2, updated_at = NOW()',
+            ['val' => $bJson, 'val2' => $bJson]
+        );
+
+        $this->recordAdminAudit(
+            $admin,
+            'BRAND_LOGO_RESET',
+            [
+                'previous_value' => ['logo_url' => $previousUrl],
+                'new_value' => ['logo_url' => $defaultLogo],
+            ],
+            $request,
+            'branding',
+            (string)($existing['id'] ?? 'website_branding'),
+            'success'
         );
 
         FootprintService::record(

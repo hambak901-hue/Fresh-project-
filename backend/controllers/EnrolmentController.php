@@ -2945,7 +2945,7 @@ class EnrolmentController
             'order' => $this->formatOrderRow($fresh, true),
         ], !empty($fresh['result_document_id'])
             ? 'Provider result document retrieved and saved securely.'
-            : ($sync['message'] ?? 'Provider checked; no PDF document attached upstream yet.'));
+            : ($sync['message'] ?? 'Provider checked; no result document attached upstream yet.'));
     }
 
     /**
@@ -2987,13 +2987,14 @@ class EnrolmentController
         $markCompleted = !$isManualOrder && in_array((string)$request->input('mark_completed', '1'), ['1', 'true', 'yes'], true);
         $notifyCustomerFlag = !$isManualOrder && in_array((string)$request->input('notify_customer', '1'), ['1', 'true', 'yes'], true);
 
-        $doc = ResultDocumentService::storeAdminUploadedPdf(
+        $doc = ResultDocumentService::storeAdminUploadedResultDocument(
             $this->db,
             'enrolment',
             $row,
             $file,
             (string)$admin['id'],
-            $trackingId !== '' ? $trackingId : null
+            $trackingId !== '' ? $trackingId : null,
+            true
         );
 
         $prevStatus = (string)$row['status'];
@@ -3072,7 +3073,7 @@ class EnrolmentController
             (string)($fresh['status'] ?? $prevStatus),
             'admin',
             (string)$admin['id'],
-            $remarks !== '' ? $remarks : 'Official result PDF document uploaded by administrator',
+            $remarks !== '' ? $remarks : 'Official result document uploaded by administrator',
             !$isManualOrder
         );
 

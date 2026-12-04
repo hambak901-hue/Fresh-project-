@@ -9,6 +9,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useCms } from '../../context/CmsContext';
 import { api } from '../../lib/api';
 import { ThemeToggle } from '../ThemeToggle';
+import { BrandLogo } from '../common/BrandLogo';
 import {
   Mail,
   KeyRound,
@@ -155,17 +156,8 @@ export const EmailVerificationScreen: React.FC<EmailVerificationScreenProps> = (
           </div>
         </div>
 
-        <div className="text-center space-y-2">
-          <div className="w-14 h-14 rounded-2xl bg-emerald-600 flex items-center justify-center shadow-lg shadow-emerald-600/25 mx-auto overflow-hidden p-1.5">
-            <img
-              src={logoSrc}
-              alt={brandName}
-              className="w-full h-full object-contain rounded-lg bg-white"
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).style.display = 'none';
-              }}
-            />
-          </div>
+        <div className="text-center space-y-2.5">
+          <BrandLogo src={logoSrc} alt={brandName} variant="auth" />
           <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
             {verifiedDone ? 'Email Verified!' : 'Verify Your Email Address'}
           </h1>

@@ -274,17 +274,17 @@ export function StaffPermissionsManagement() {
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/60 border border-slate-800 rounded-2xl p-6 sm:p-8">
+      <div className="bg-gradient-to-r from-white dark:from-slate-900 via-slate-50 dark:via-slate-900 to-indigo-50/70 dark:to-indigo-950/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-semibold rounded-full mb-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/20 text-indigo-700 dark:text-indigo-400 text-xs font-semibold rounded-full mb-3">
               <ShieldAlert className="w-3.5 h-3.5" />
               <span>Role-Based Access Control (RBAC)</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               Staff &amp; Permissions Management
             </h1>
-            <p className="text-sm text-slate-400 mt-1 max-w-xl">
+            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-xl">
               Authorize platform operators, assign granular permission scopes for compliance &amp; finance, and audit staff actions.
             </p>
           </div>
@@ -298,7 +298,7 @@ export function StaffPermissionsManagement() {
             </button>
             <button
               onClick={fetchStaff}
-              className="p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl transition"
+              className="p-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl transition"
               title="Refresh"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -311,25 +311,25 @@ export function StaffPermissionsManagement() {
         <div
           className={`p-3.5 rounded-xl text-xs flex items-center gap-2 ${
             message.type === 'success'
-              ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-300'
+              ? 'bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
               : 'bg-red-500/10 border border-red-500/30 text-red-400'
           }`}
         >
           {message.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
           ) : (
-            <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
+            <AlertCircle className="w-4 h-4 shrink-0 text-red-700 dark:text-red-400" />
           )}
           <span>{message.text}</span>
         </div>
       )}
 
       {/* Staff Accounts Table */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden text-xs">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden text-xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-800 bg-slate-950/60 text-slate-400 uppercase tracking-wider text-[11px] font-semibold">
+              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400 uppercase tracking-wider text-[11px] font-semibold">
                 <th className="py-3.5 px-4">Staff Member</th>
                 <th className="py-3.5 px-4">Administrative Role</th>
                 <th className="py-3.5 px-4">Granular Permissions</th>
@@ -337,29 +337,29 @@ export function StaffPermissionsManagement() {
                 <th className="py-3.5 px-4 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60 font-sans">
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60 font-sans">
               {staff.map(s => {
                 const isSuperAdmin = s.role === 'superadmin';
                 const isSuspended = s.status === 'suspended';
                 return (
-                  <tr key={s.id} className="hover:bg-slate-800/40 transition">
+                  <tr key={s.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition">
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-3">
                         <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold ${
-                          isSuperAdmin ? 'bg-amber-500/20 text-amber-300' : 'bg-indigo-500/20 text-indigo-300'
+                          isSuperAdmin ? 'bg-amber-100/80 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300' : 'bg-indigo-100/80 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'
                         }`}>
                           {s.full_name?.charAt(0) || 'S'}
                         </div>
                         <div>
-                          <p className="font-bold text-white flex items-center gap-2">
+                          <p className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
                             <span>{s.full_name}</span>
                             {isSuperAdmin && (
-                              <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                              <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-amber-100/80 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
                                 OWNER
                               </span>
                             )}
                           </p>
-                          <p className="text-[11px] text-slate-500 font-mono">{s.email}</p>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-500 font-mono">{s.email}</p>
                         </div>
                       </div>
                     </td>
@@ -368,7 +368,7 @@ export function StaffPermissionsManagement() {
                         <span className={`px-2.5 py-0.5 rounded border font-mono text-[10px] font-semibold uppercase ${getRoleBadgeClasses(s.role)}`}>
                           {getRoleLabel(s.role)}
                         </span>
-                        <div className="text-[10px] text-slate-400 font-mono">
+                        <div className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">
                           {getDashboardLabel(s.assigned_dashboard || normalizeDashboardKey(s.role))}
                         </div>
                       </div>
@@ -376,23 +376,23 @@ export function StaffPermissionsManagement() {
                     <td className="py-3.5 px-4">
                       <div className="flex flex-wrap gap-1 max-w-sm">
                         {isSuperAdmin ? (
-                          <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-mono text-[10px]">
+                          <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-mono text-[10px]">
                             ALL PERMISSIONS (FULL ROOT)
                           </span>
                         ) : (s.permissions && s.permissions.length > 0) ? (
                           s.permissions.map(p => (
-                            <span key={p} className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] font-mono">
+                            <span key={p} className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-mono">
                               {p}
                             </span>
                           ))
                         ) : (
-                          <span className="text-slate-500 italic text-[10px]">No Permissions Assigned</span>
+                          <span className="text-slate-600 dark:text-slate-500 italic text-[10px]">No Permissions Assigned</span>
                         )}
                       </div>
                     </td>
                     <td className="py-3.5 px-4 text-center">
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold capitalize ${
-                        s.status === 'active' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'
+                        s.status === 'active' ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400'
                       }`}>
                         {s.status}
                       </span>
@@ -407,7 +407,7 @@ export function StaffPermissionsManagement() {
                               setEditDashboard(normalizeDashboardKey(s.assigned_dashboard, s.role));
                               setEditPermissions(Array.isArray(s.permissions) ? s.permissions : []);
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 font-semibold"
+                            className="px-2.5 py-1 rounded-lg bg-indigo-100/80 dark:bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-700 dark:text-indigo-300 font-semibold"
                           >
                             Permissions
                           </button>
@@ -415,7 +415,7 @@ export function StaffPermissionsManagement() {
                             type="button"
                             onClick={() => handleToggleStaffStatus(s)}
                             className={`p-1.5 rounded-lg transition ${
-                              isSuspended ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'
+                              isSuspended ? 'bg-emerald-100/80 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : 'bg-red-100/80 dark:bg-red-500/20 text-red-700 dark:text-red-300'
                             }`}
                             title={isSuspended ? 'Reactivate' : 'Suspend Staff'}
                           >
@@ -434,16 +434,16 @@ export function StaffPermissionsManagement() {
       {/* Create Staff Modal */}
       {createModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleCreateStaff} className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg p-6 space-y-4 text-xs shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="font-bold text-white text-base flex items-center gap-2">
-                <UserPlus className="w-5 h-5 text-indigo-400" />
+          <form onSubmit={handleCreateStaff} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg p-6 space-y-4 text-xs shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h3 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
+                <UserPlus className="w-5 h-5 text-indigo-700 dark:text-indigo-400" />
                 <span>Create New Administrative Account</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setCreateModalOpen(false)}
-                className="text-slate-400 hover:text-white"
+                className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 &times;
               </button>
@@ -451,53 +451,53 @@ export function StaffPermissionsManagement() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-slate-400">Full Name</label>
+                <label className="text-slate-600 dark:text-slate-400">Full Name</label>
                 <input
                   type="text"
                   required
                   value={fullName}
                   onChange={e => setFullName(e.target.value)}
                   placeholder="e.g. Ibrahim Abubakar"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-slate-400">Staff Email</label>
+                <label className="text-slate-600 dark:text-slate-400">Staff Email</label>
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                   placeholder="e.g. ibrahim@hambaktech.com.ng"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
-                <label className="text-slate-400">Staff Phone Number</label>
+                <label className="text-slate-600 dark:text-slate-400">Staff Phone Number</label>
                 <input
                   type="tel"
                   value={phone}
                   onChange={e => setPhone(e.target.value)}
                   placeholder="e.g. 08031234567"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-slate-400">Initial Password (min 8 chars)</label>
+                <label className="text-slate-600 dark:text-slate-400">Initial Password (min 8 chars)</label>
                 <input
                   type="password"
                   required
                   minLength={8}
                   value={password}
                   onChange={e => setPassword(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-slate-400">Administrative Role</label>
+                <label className="text-slate-600 dark:text-slate-400">Administrative Role</label>
                 <select
                   value={role}
                   onChange={e => {
@@ -505,7 +505,7 @@ export function StaffPermissionsManagement() {
                     setRole(nextRole);
                     setAssignedDashboard(normalizeDashboardKey(nextRole));
                   }}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                 >
                   <option value="support">Support Agent (Help Desk)</option>
                   <option value="staff">Operations Staff (Desk Operator)</option>
@@ -517,11 +517,11 @@ export function StaffPermissionsManagement() {
             </div>
 
             <div className="space-y-1">
-              <label className="text-slate-400">Assigned Console Workspace</label>
+              <label className="text-slate-600 dark:text-slate-400">Assigned Console Workspace</label>
               <select
                 value={assignedDashboard}
                 onChange={e => setAssignedDashboard(e.target.value as DashboardKey)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white"
               >
                 {DASHBOARD_CATALOG_FALLBACK.filter(d => d.category === 'console').map(dc => (
                   <option key={dc.key} value={dc.key}>
@@ -531,8 +531,8 @@ export function StaffPermissionsManagement() {
               </select>
             </div>
 
-            <div className="space-y-2 pt-2 border-t border-slate-800">
-              <label className="text-slate-400 font-semibold">Quick Role Appointment Presets</label>
+            <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <label className="text-slate-600 dark:text-slate-400 font-semibold">Quick Role Appointment Presets</label>
               <div className="flex flex-wrap gap-1.5">
                 {ROLE_APPOINTMENTS.map(preset => (
                   <button
@@ -543,7 +543,7 @@ export function StaffPermissionsManagement() {
                       setAssignedDashboard(preset.assigned_dashboard);
                       setSelectedPermissions(preset.permissions);
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 hover:border-indigo-500 text-[11px] text-slate-200 transition"
+                    className="px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 hover:border-indigo-500 text-[11px] text-slate-800 dark:text-slate-200 transition"
                   >
                     {preset.label}
                   </button>
@@ -552,18 +552,18 @@ export function StaffPermissionsManagement() {
             </div>
 
             {role !== 'superadmin' && (
-              <div className="space-y-2 pt-2 border-t border-slate-800">
-                <label className="text-slate-400 font-semibold">Granted Permission Scopes</label>
+              <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <label className="text-slate-600 dark:text-slate-400 font-semibold">Granted Permission Scopes</label>
                 <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                   {PERMISSION_OPTIONS.map(opt => (
-                    <label key={opt.id} className="flex items-center gap-2 p-2 rounded-lg bg-slate-950 border border-slate-800/80 cursor-pointer hover:border-slate-700">
+                    <label key={opt.id} className="flex items-center gap-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 cursor-pointer hover:border-slate-400 dark:hover:border-slate-700">
                       <input
                         type="checkbox"
                         checked={selectedPermissions.includes(opt.id)}
                         onChange={() => togglePermission(opt.id, selectedPermissions, setSelectedPermissions)}
                         className="accent-indigo-600 rounded"
                       />
-                      <span className="text-white text-xs">{opt.label}</span>
+                      <span className="text-slate-900 dark:text-white text-xs">{opt.label}</span>
                     </label>
                   ))}
                 </div>
@@ -582,7 +582,7 @@ export function StaffPermissionsManagement() {
               <button
                 type="button"
                 onClick={() => setCreateModalOpen(false)}
-                className="px-4 py-2 bg-slate-800 text-slate-300 hover:text-white rounded-xl font-semibold"
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl font-semibold"
               >
                 Cancel
               </button>
@@ -594,13 +594,13 @@ export function StaffPermissionsManagement() {
       {/* Edit Staff Permissions Modal */}
       {editingStaff && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleUpdateStaff} className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg p-6 space-y-4 text-xs shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="font-bold text-white text-base">Edit Permissions: {editingStaff.full_name}</h3>
+          <form onSubmit={handleUpdateStaff} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg p-6 space-y-4 text-xs shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h3 className="font-bold text-slate-900 dark:text-white text-base">Edit Permissions: {editingStaff.full_name}</h3>
               <button
                 type="button"
                 onClick={() => setEditingStaff(null)}
-                className="text-slate-400 hover:text-white"
+                className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 &times;
               </button>
@@ -608,7 +608,7 @@ export function StaffPermissionsManagement() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-slate-400">Assigned Role</label>
+                <label className="text-slate-600 dark:text-slate-400">Assigned Role</label>
                 <select
                   value={editRole}
                   onChange={e => {
@@ -616,7 +616,7 @@ export function StaffPermissionsManagement() {
                     setEditRole(nextRole);
                     setEditDashboard(normalizeDashboardKey(nextRole));
                   }}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                 >
                   <option value="support">Support Agent (Help Desk)</option>
                   <option value="staff">Operations Staff (Desk Operator)</option>
@@ -630,11 +630,11 @@ export function StaffPermissionsManagement() {
               </div>
 
               <div className="space-y-1">
-                <label className="text-slate-400">Assigned Dashboard Workspace</label>
+                <label className="text-slate-600 dark:text-slate-400">Assigned Dashboard Workspace</label>
                 <select
                   value={editDashboard}
                   onChange={e => setEditDashboard(e.target.value as DashboardKey)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white"
                 >
                   {DASHBOARD_CATALOG_FALLBACK.map(dc => (
                     <option key={dc.key} value={dc.key}>
@@ -645,8 +645,8 @@ export function StaffPermissionsManagement() {
               </div>
             </div>
 
-            <div className="space-y-2 pt-2 border-t border-slate-800">
-              <label className="text-slate-400 font-semibold">Quick Role Appointment Presets</label>
+            <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <label className="text-slate-600 dark:text-slate-400 font-semibold">Quick Role Appointment Presets</label>
               <div className="flex flex-wrap gap-1.5">
                 {ROLE_APPOINTMENTS.map(preset => (
                   <button
@@ -657,7 +657,7 @@ export function StaffPermissionsManagement() {
                       setEditDashboard(preset.assigned_dashboard);
                       setEditPermissions(preset.permissions);
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 hover:border-indigo-500 text-[11px] text-slate-200 transition"
+                    className="px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 hover:border-indigo-500 text-[11px] text-slate-800 dark:text-slate-200 transition"
                   >
                     {preset.label}
                   </button>
@@ -666,18 +666,18 @@ export function StaffPermissionsManagement() {
             </div>
 
             {isConsoleRole(editRole) && editRole !== 'superadmin' && (
-              <div className="space-y-2 pt-2 border-t border-slate-800">
-                <label className="text-slate-400 font-semibold">Active Permission Scopes</label>
+              <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <label className="text-slate-600 dark:text-slate-400 font-semibold">Active Permission Scopes</label>
                 <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                   {PERMISSION_OPTIONS.map(opt => (
-                    <label key={opt.id} className="flex items-center gap-2 p-2 rounded-lg bg-slate-950 border border-slate-800/80 cursor-pointer hover:border-slate-700">
+                    <label key={opt.id} className="flex items-center gap-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 cursor-pointer hover:border-slate-400 dark:hover:border-slate-700">
                       <input
                         type="checkbox"
                         checked={editPermissions.includes(opt.id)}
                         onChange={() => togglePermission(opt.id, editPermissions, setEditPermissions)}
                         className="accent-indigo-600 rounded"
                       />
-                      <span className="text-white text-xs">{opt.label}</span>
+                      <span className="text-slate-900 dark:text-white text-xs">{opt.label}</span>
                     </label>
                   ))}
                 </div>
@@ -696,7 +696,7 @@ export function StaffPermissionsManagement() {
               <button
                 type="button"
                 onClick={() => setEditingStaff(null)}
-                className="px-4 py-2 bg-slate-800 text-slate-300 hover:text-white rounded-xl font-semibold"
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl font-semibold"
               >
                 Cancel
               </button>

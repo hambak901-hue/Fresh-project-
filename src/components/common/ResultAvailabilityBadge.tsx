@@ -15,7 +15,7 @@ export const ResultAvailabilityBadge: React.FC<ResultAvailabilityBadgeProps> = (
 
   const map: Record<string, { label: string; classes: string }> = {
     document_available: {
-      label: 'Official PDF Ready',
+      label: 'Official Result Ready',
       classes:
         'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25',
     },
@@ -24,7 +24,7 @@ export const ResultAvailabilityBadge: React.FC<ResultAvailabilityBadgeProps> = (
       classes: 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/25',
     },
     document_unavailable: {
-      label: 'PDF Unavailable',
+      label: 'Result Unavailable',
       classes: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25',
     },
     processing: {

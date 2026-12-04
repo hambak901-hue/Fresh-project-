@@ -17,6 +17,7 @@ import {
 } from '../../lib/roles';
 import { DashboardKey, MfaChallengeResponse, RoleDashboardConfig } from '../../types';
 import { ThemeToggle } from '../ThemeToggle';
+import { BrandLogo } from '../common/BrandLogo';
 import { InstallAppButton } from '../pwa/InstallPromptSystem';
 import {
   LayoutDashboard,
@@ -226,12 +227,12 @@ class AdminErrorBoundary extends React.Component<{ children: React.ReactNode }, 
   render() {
     if (this.state.hasError) {
       return (
-        <div className="p-8 max-w-xl mx-auto my-8 bg-slate-900 border border-red-500/30 rounded-2xl text-center space-y-4 shadow-xl">
-          <div className="w-12 h-12 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 flex items-center justify-center mx-auto">
+        <div className="p-8 max-w-xl mx-auto my-8 bg-white dark:bg-slate-900 border border-red-200 dark:border-red-500/30 rounded-2xl text-center space-y-4 shadow-xl">
+          <div className="w-12 h-12 rounded-xl bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto">
             <AlertCircle className="w-6 h-6" />
           </div>
-          <h3 className="text-base font-bold text-white">Module Display Error</h3>
-          <p className="text-xs text-slate-400 leading-relaxed font-mono">
+          <h3 className="text-base font-bold text-slate-900 dark:text-white">Module Display Error</h3>
+          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed font-mono">
             {this.state.error?.message || 'An unexpected rendering error occurred in this module.'}
           </p>
           <div className="pt-2 flex justify-center gap-3">
@@ -715,17 +716,8 @@ export function SuperAdminDashboard({
             <ThemeToggle compact />
           </div>
 
-          <div className="text-center space-y-2">
-            <div className="w-14 h-14 rounded-2xl bg-blue-700 flex items-center justify-center shadow-lg shadow-blue-700/25 mx-auto text-white overflow-hidden p-1.5">
-              <img
-                src={logoSrc}
-                alt={brandName}
-                className="w-full h-full object-contain rounded-lg bg-white"
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).style.display = 'none';
-                }}
-              />
-            </div>
+          <div className="text-center space-y-2.5">
+            <BrandLogo src={logoSrc} alt={brandName} variant="auth" />
             <h2 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
               {brandName} Staff &amp; Admin Console
             </h2>
@@ -1177,43 +1169,35 @@ export function SuperAdminDashboard({
       >
         <div className="flex flex-col h-full">
           {/* Header Brand */}
-          <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950/50">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden p-1 shadow-sm">
-                <img
-                  src={logoSrc}
-                  alt={brandName}
-                  className="w-full h-full object-contain"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).style.display = 'none';
-                  }}
-                />
-              </div>
-              <div>
-                <span className="font-extrabold text-sm text-slate-900 dark:text-white tracking-tight flex items-center gap-1.5">
-                  <span>{brandName}</span>
-                  <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded border uppercase ${
-                    effectiveConsoleRole === 'superadmin'
-                      ? 'bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30'
-                      : effectiveConsoleRole === 'admin'
-                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
-                      : effectiveConsoleRole === 'manager'
-                      ? 'bg-purple-500/15 text-purple-600 dark:text-purple-300 border-purple-500/30'
-                      : effectiveConsoleRole === 'support'
-                      ? 'bg-cyan-500/15 text-cyan-600 dark:text-cyan-300 border-cyan-500/30'
-                      : 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/30'
-                  }`}>
-                    {effectiveConsoleRole === 'superadmin' ? 'ROOT' : effectiveConsoleRole.toUpperCase()}
-                  </span>
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-950/50">
+            <div className="min-w-0 space-y-1.5">
+              <BrandLogo src={logoSrc} alt={brandName} variant="sidebar" />
+              <div className="flex items-center gap-1.5">
+                <span className="font-extrabold text-xs text-slate-900 dark:text-white tracking-tight truncate">
+                  {brandName}
                 </span>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {activeConfig?.badge_text || getDashboardLabel(effectiveConsoleRole)}
-                </p>
+                <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded border uppercase shrink-0 ${
+                  effectiveConsoleRole === 'superadmin'
+                    ? 'bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30'
+                    : effectiveConsoleRole === 'admin'
+                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                    : effectiveConsoleRole === 'manager'
+                    ? 'bg-purple-500/15 text-purple-600 dark:text-purple-300 border-purple-500/30'
+                    : effectiveConsoleRole === 'support'
+                    ? 'bg-cyan-500/15 text-cyan-600 dark:text-cyan-300 border-cyan-500/30'
+                    : 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/30'
+                }`}>
+                  {effectiveConsoleRole === 'superadmin' ? 'ROOT' : effectiveConsoleRole.toUpperCase()}
+                </span>
               </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {activeConfig?.badge_text || getDashboardLabel(effectiveConsoleRole)}
+              </p>
             </div>
             <button
               onClick={() => setMobileMenuOpen(false)}
-              className="lg:hidden p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+              className="lg:hidden p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white shrink-0"
+              aria-label="Close navigation menu"
             >
               <X className="w-5 h-5" />
             </button>
@@ -1373,11 +1357,11 @@ export function SuperAdminDashboard({
         {/* View Router */}
         <main className="p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-5">
           {activeConfig?.announcement_banner?.enabled && activeConfig.announcement_banner.message && (
-            <div className="p-3.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-200 text-xs flex items-start gap-2.5">
-              <Bell className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
+            <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 text-indigo-900 dark:text-indigo-200 text-xs flex items-start gap-2.5">
+              <Bell className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
               <div>
-                <p className="font-bold text-white">{activeConfig.announcement_banner.title}</p>
-                <p className="text-slate-300 mt-0.5">{activeConfig.announcement_banner.message}</p>
+                <p className="font-bold text-slate-900 dark:text-white">{activeConfig.announcement_banner.title}</p>
+                <p className="text-slate-700 dark:text-slate-300 mt-0.5">{activeConfig.announcement_banner.message}</p>
               </div>
             </div>
           )}

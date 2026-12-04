@@ -187,13 +187,13 @@ export const SupportManagement: React.FC = () => {
     const p = String(priority || 'medium').toLowerCase();
     switch (p) {
       case 'urgent':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-red-500/20 text-red-400 border border-red-500/30">URGENT</span>;
+        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-red-100/80 dark:bg-red-500/20 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-500/30">URGENT</span>;
       case 'high':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">HIGH</span>;
+        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100/80 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-500/30">HIGH</span>;
       case 'medium':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-blue-500/20 text-blue-400 border border-blue-500/30">MEDIUM</span>;
+        return <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-blue-100/80 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-500/30">MEDIUM</span>;
       default:
-        return <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-400">LOW</span>;
+        return <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">LOW</span>;
     }
   };
 
@@ -201,38 +201,38 @@ export const SupportManagement: React.FC = () => {
     const s = String(status || 'open').toLowerCase();
     switch (s) {
       case 'open':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">OPEN</span>;
+        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100/80 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30">OPEN</span>;
       case 'in_progress':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">IN PROGRESS</span>;
+        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-100/80 dark:bg-cyan-500/20 text-cyan-700 dark:text-cyan-400 border border-cyan-200 dark:border-cyan-500/30">IN PROGRESS</span>;
       case 'waiting_customer':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-purple-500/20 text-purple-400 border border-purple-500/30">WAITING CUSTOMER</span>;
+        return <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-purple-100/80 dark:bg-purple-500/20 text-purple-700 dark:text-purple-400 border border-purple-200 dark:border-purple-500/30">WAITING CUSTOMER</span>;
       case 'resolved':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-green-500/20 text-green-400 border border-green-500/30">RESOLVED</span>;
+        return <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-green-100/80 dark:bg-green-500/20 text-green-700 dark:text-green-400 border border-green-200 dark:border-green-500/30">RESOLVED</span>;
       case 'closed':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-700 text-slate-400">CLOSED</span>;
+        return <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-400">CLOSED</span>;
       default:
-        return <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-300 uppercase">{formatLabel(s, 'open')}</span>;
+        return <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 uppercase">{formatLabel(s, 'open')}</span>;
     }
   };
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-800">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-semibold uppercase tracking-wider mb-2">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/20 text-indigo-700 dark:text-indigo-400 text-xs font-semibold uppercase tracking-wider mb-2">
             <LifeBuoy className="w-3.5 h-3.5" />
             Support Administration &bull; Stage 8
           </div>
-          <h2 className="text-2xl font-bold text-white tracking-tight">Support Centre Management</h2>
-          <p className="text-slate-400 text-xs sm:text-sm mt-1">
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">Support Centre Management</h2>
+          <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-1">
             Resolve customer inquiries, handle verification escalations, prioritize urgent cases, and maintain staff internal notes.
           </p>
         </div>
         <div className="flex items-center gap-3">
           <button
             onClick={() => fetchTickets()}
-            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium rounded-xl flex items-center gap-2 transition"
+            className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-xl flex items-center gap-2 transition"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -243,14 +243,14 @@ export const SupportManagement: React.FC = () => {
       {feedback && (
         <div className={`p-4 rounded-xl flex items-center justify-between text-xs font-medium ${
           feedback.type === 'success'
-            ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400'
+            ? 'bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
             : 'bg-red-500/10 border border-red-500/30 text-red-400'
         }`}>
           <div className="flex items-center gap-2">
             {feedback.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
             <span>{feedback.message}</span>
           </div>
-          <button onClick={() => setFeedback(null)} className="text-slate-400 hover:text-white">
+          <button onClick={() => setFeedback(null)} className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -258,43 +258,43 @@ export const SupportManagement: React.FC = () => {
 
       {/* Metrics Bar */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-          <p className="text-[11px] font-medium text-slate-400">Total Tickets</p>
-          <p className="text-xl font-bold text-white mt-1">{metrics.total}</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl">
+          <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">Total Tickets</p>
+          <p className="text-xl font-bold text-slate-900 dark:text-white mt-1">{metrics.total}</p>
         </div>
-        <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-          <p className="text-[11px] font-medium text-emerald-400">Open Tickets</p>
-          <p className="text-xl font-bold text-emerald-400 mt-1">{metrics.open}</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl">
+          <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">Open Tickets</p>
+          <p className="text-xl font-bold text-emerald-700 dark:text-emerald-400 mt-1">{metrics.open}</p>
         </div>
-        <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-          <p className="text-[11px] font-medium text-cyan-400">In Progress</p>
-          <p className="text-xl font-bold text-cyan-400 mt-1">{metrics.in_progress}</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl">
+          <p className="text-[11px] font-medium text-cyan-700 dark:text-cyan-400">In Progress</p>
+          <p className="text-xl font-bold text-cyan-700 dark:text-cyan-400 mt-1">{metrics.in_progress}</p>
         </div>
-        <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-          <p className="text-[11px] font-medium text-purple-400">Waiting Customer</p>
-          <p className="text-xl font-bold text-purple-400 mt-1">{metrics.waiting_customer}</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl">
+          <p className="text-[11px] font-medium text-purple-700 dark:text-purple-400">Waiting Customer</p>
+          <p className="text-xl font-bold text-purple-700 dark:text-purple-400 mt-1">{metrics.waiting_customer}</p>
         </div>
-        <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-          <p className="text-[11px] font-medium text-green-400">Resolved</p>
-          <p className="text-xl font-bold text-green-400 mt-1">{metrics.resolved}</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl">
+          <p className="text-[11px] font-medium text-green-700 dark:text-green-400">Resolved</p>
+          <p className="text-xl font-bold text-green-700 dark:text-green-400 mt-1">{metrics.resolved}</p>
         </div>
-        <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-          <p className="text-[11px] font-medium text-slate-500">Closed</p>
-          <p className="text-xl font-bold text-slate-400 mt-1">{metrics.closed}</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl">
+          <p className="text-[11px] font-medium text-slate-600 dark:text-slate-500">Closed</p>
+          <p className="text-xl font-bold text-slate-600 dark:text-slate-400 mt-1">{metrics.closed}</p>
         </div>
       </div>
 
       {/* Filter / Search Bar */}
-      <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
         <div className="relative flex-1">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-600 dark:text-slate-500" />
           <input
             type="text"
             placeholder="Search tickets by subject, customer name, email, or #reference..."
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && fetchTickets()}
-            className="w-full pl-10 pr-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+            className="w-full pl-10 pr-4 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500"
           />
         </div>
 
@@ -303,7 +303,7 @@ export const SupportManagement: React.FC = () => {
           <select
             value={statusFilter}
             onChange={e => setStatusFilter(e.target.value)}
-            className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-300 focus:outline-none focus:border-indigo-500"
+            className="px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-indigo-500"
           >
             <option value="all">All Statuses</option>
             <option value="open">Open</option>
@@ -317,7 +317,7 @@ export const SupportManagement: React.FC = () => {
           <select
             value={priorityFilter}
             onChange={e => setPriorityFilter(e.target.value)}
-            className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-300 focus:outline-none focus:border-indigo-500"
+            className="px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-indigo-500"
           >
             <option value="all">All Priorities</option>
             <option value="urgent">Urgent</option>
@@ -330,7 +330,7 @@ export const SupportManagement: React.FC = () => {
           <select
             value={categoryFilter}
             onChange={e => setCategoryFilter(e.target.value)}
-            className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-300 focus:outline-none focus:border-indigo-500"
+            className="px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-indigo-500"
           >
             <option value="all">All Categories</option>
             <option value="verification">Identity Verification</option>
@@ -353,20 +353,20 @@ export const SupportManagement: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Ticket Cards List */}
         <div className="lg:col-span-5 space-y-3">
-          <div className="flex items-center justify-between text-xs text-slate-400 px-1">
+          <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 px-1">
             <span>Tickets ({tickets.length})</span>
             <span>Sorted by recent update</span>
           </div>
 
           {loading ? (
-            <div className="p-12 text-center bg-slate-900 border border-slate-800 rounded-2xl text-slate-400">
-              <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-400" />
+            <div className="p-12 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-slate-600 dark:text-slate-400">
+              <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-700 dark:text-indigo-400" />
               <p className="text-xs">Loading support tickets...</p>
             </div>
           ) : tickets.length === 0 ? (
-            <div className="p-12 text-center bg-slate-900 border border-slate-800 rounded-2xl text-slate-400 space-y-2">
+            <div className="p-12 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-slate-600 dark:text-slate-400 space-y-2">
               <Inbox className="w-8 h-8 mx-auto text-slate-600" />
-              <p className="text-sm font-semibold text-white">No Support Tickets Found</p>
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">No Support Tickets Found</p>
               <p className="text-xs">Tickets submitted by customers will show up here for administrative review.</p>
             </div>
           ) : (
@@ -380,35 +380,35 @@ export const SupportManagement: React.FC = () => {
                     onClick={() => handleOpenTicket(ticket)}
                     className={`p-4 rounded-xl border cursor-pointer transition ${
                       isSelected
-                        ? 'bg-indigo-950/40 border-indigo-500/60 shadow-lg shadow-indigo-900/20'
-                        : 'bg-slate-900 border-slate-800 hover:border-slate-700 hover:bg-slate-900/80'
+                        ? 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-400 dark:border-indigo-500/60 shadow-lg shadow-indigo-900/20'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-900/80'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <span className="font-mono text-[10px] text-indigo-400 font-bold">{ref}</span>
+                      <span className="font-mono text-[10px] text-indigo-700 dark:text-indigo-400 font-bold">{ref}</span>
                       <div className="flex items-center gap-1.5">
                         {getPriorityBadge(ticket.priority)}
                         {getStatusBadge(ticket.status)}
                       </div>
                     </div>
 
-                    <h4 className="text-xs font-semibold text-white truncate">{ticket.subject || 'Untitled Support Request'}</h4>
+                    <h4 className="text-xs font-semibold text-slate-900 dark:text-white truncate">{ticket.subject || 'Untitled Support Request'}</h4>
 
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 mt-2">
-                      <span className="truncate max-w-[140px] text-slate-300">
+                    <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400 mt-2">
+                      <span className="truncate max-w-[140px] text-slate-700 dark:text-slate-300">
                         {ticket.customer_name || ticket.customer_email || `User #${ticket.user_id}`}
                       </span>
-                      <span className="text-[10px] text-slate-500">
+                      <span className="text-[10px] text-slate-600 dark:text-slate-500">
                         {ticket.created_at ? new Date(ticket.created_at).toLocaleDateString() : '—'}
                       </span>
                     </div>
 
-                    <div className="mt-2 pt-2 border-t border-slate-800/60 flex items-center justify-between text-[10px] text-slate-400">
-                      <span className="capitalize px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                    <div className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-800/60 flex items-center justify-between text-[10px] text-slate-600 dark:text-slate-400">
+                      <span className="capitalize px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                         {formatLabel(ticket.category, 'general')}
                       </span>
                       {ticket.assigned_staff_name ? (
-                        <span className="text-indigo-400">Assigned: {ticket.assigned_staff_name}</span>
+                        <span className="text-indigo-700 dark:text-indigo-400">Assigned: {ticket.assigned_staff_name}</span>
                       ) : (
                         <span className="text-amber-500/80">Unassigned</span>
                       )}
@@ -423,21 +423,21 @@ export const SupportManagement: React.FC = () => {
         {/* Right: Selected Ticket Detail & Conversation Thread */}
         <div className="lg:col-span-7">
           {selectedTicket ? (
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl flex flex-col h-[750px] overflow-hidden">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl flex flex-col h-[750px] overflow-hidden">
               {/* Ticket Top bar */}
-              <div className="p-4 sm:p-5 border-b border-slate-800 bg-slate-950/40 space-y-3">
+              <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/40 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono font-bold text-indigo-400">
+                      <span className="text-xs font-mono font-bold text-indigo-700 dark:text-indigo-400">
                         {selectedTicket.ticket_number || selectedTicket.reference || `#TKT-${selectedTicket.id}`}
                       </span>
-                      <span className="text-[10px] text-slate-500">&bull;</span>
-                      <span className="text-xs text-slate-400 capitalize">{formatLabel(selectedTicket.category, 'general')}</span>
+                      <span className="text-[10px] text-slate-600 dark:text-slate-500">&bull;</span>
+                      <span className="text-xs text-slate-600 dark:text-slate-400 capitalize">{formatLabel(selectedTicket.category, 'general')}</span>
                     </div>
-                    <h3 className="text-base font-bold text-white mt-1">{selectedTicket.subject || 'Untitled Support Request'}</h3>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      Submitted by: <span className="text-white font-medium">{selectedTicket.customer_name || 'Customer'}</span> ({selectedTicket.customer_email || `ID #${selectedTicket.user_id}`})
+                    <h3 className="text-base font-bold text-slate-900 dark:text-white mt-1">{selectedTicket.subject || 'Untitled Support Request'}</h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                      Submitted by: <span className="text-slate-900 dark:text-white font-medium">{selectedTicket.customer_name || 'Customer'}</span> ({selectedTicket.customer_email || `ID #${selectedTicket.user_id}`})
                     </p>
                   </div>
 
@@ -446,7 +446,7 @@ export const SupportManagement: React.FC = () => {
                     <select
                       value={selectedTicket.status || 'open'}
                       onChange={e => handleStatusChange(e.target.value)}
-                      className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 focus:outline-none"
+                      className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 focus:outline-none"
                     >
                       <option value="open">Open</option>
                       <option value="in_progress">In Progress</option>
@@ -459,7 +459,7 @@ export const SupportManagement: React.FC = () => {
                     <select
                       value={selectedTicket.priority || 'medium'}
                       onChange={e => handlePriorityChange(e.target.value)}
-                      className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 focus:outline-none"
+                      className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 focus:outline-none"
                     >
                       <option value="low">Low Priority</option>
                       <option value="medium">Medium Priority</option>
@@ -473,12 +473,12 @@ export const SupportManagement: React.FC = () => {
               {/* Message Thread */}
               <div className="flex-1 p-4 sm:p-5 overflow-y-auto space-y-4">
                 {loadingDetails ? (
-                  <div className="py-20 text-center text-slate-500">
-                    <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-indigo-400" />
+                  <div className="py-20 text-center text-slate-600 dark:text-slate-500">
+                    <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-indigo-700 dark:text-indigo-400" />
                     <p className="text-xs">Loading replies...</p>
                   </div>
                 ) : ticketReplies.length === 0 ? (
-                  <div className="py-20 text-center text-slate-500">
+                  <div className="py-20 text-center text-slate-600 dark:text-slate-500">
                     <MessageSquare className="w-8 h-8 mx-auto text-slate-700 mb-2" />
                     <p className="text-xs">No replies in this thread yet. Send a response below.</p>
                   </div>
@@ -492,34 +492,34 @@ export const SupportManagement: React.FC = () => {
                         key={reply.id}
                         className={`flex flex-col ${
                           isInternal
-                            ? 'bg-amber-950/30 border border-amber-500/30 rounded-xl p-4'
+                            ? 'bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-500/30 rounded-xl p-4'
                             : isStaff
-                            ? 'bg-indigo-950/20 border border-indigo-500/20 rounded-xl p-4 ml-6'
-                            : 'bg-slate-950/60 border border-slate-800 rounded-xl p-4 mr-6'
+                            ? 'bg-indigo-50 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-500/20 rounded-xl p-4 ml-6'
+                            : 'bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl p-4 mr-6'
                         }`}
                       >
-                        <div className="flex items-center justify-between text-[11px] mb-2 pb-1.5 border-b border-slate-800/60">
+                        <div className="flex items-center justify-between text-[11px] mb-2 pb-1.5 border-b border-slate-200 dark:border-slate-800/60">
                           <div className="flex items-center gap-2">
-                            <span className={`font-semibold ${isInternal ? 'text-amber-400' : isStaff ? 'text-indigo-400' : 'text-slate-300'}`}>
+                            <span className={`font-semibold ${isInternal ? 'text-amber-700 dark:text-amber-400' : isStaff ? 'text-indigo-700 dark:text-indigo-400' : 'text-slate-700 dark:text-slate-300'}`}>
                               {reply.author_name || (isStaff ? 'Administrative Officer' : 'Customer')}
                             </span>
                             {isInternal && (
-                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 uppercase">
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100/80 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 uppercase">
                                 Internal Staff Note
                               </span>
                             )}
                             {isStaff && !isInternal && (
-                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-500/20 text-indigo-300 uppercase">
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-100/80 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 uppercase">
                                 Staff Reply
                               </span>
                             )}
                           </div>
-                          <span className="text-[10px] text-slate-500">
+                          <span className="text-[10px] text-slate-600 dark:text-slate-500">
                             {new Date(reply.created_at).toLocaleString()}
                           </span>
                         </div>
 
-                        <p className="text-xs text-slate-200 whitespace-pre-wrap leading-relaxed">
+                        <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
                           {reply.message}
                         </p>
                       </div>
@@ -529,7 +529,7 @@ export const SupportManagement: React.FC = () => {
               </div>
 
               {/* Reply Form */}
-              <form onSubmit={handleSendReply} className="p-4 border-t border-slate-800 bg-slate-950/80 space-y-3">
+              <form onSubmit={handleSendReply} className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/80 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <button
@@ -538,7 +538,7 @@ export const SupportManagement: React.FC = () => {
                       className={`px-3 py-1 rounded-lg text-xs font-medium transition ${
                         !isInternalNote
                           ? 'bg-indigo-600 text-white'
-                          : 'bg-slate-800 text-slate-400 hover:text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       Customer Response
@@ -549,7 +549,7 @@ export const SupportManagement: React.FC = () => {
                       className={`px-3 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
                         isInternalNote
                           ? 'bg-amber-600 text-white'
-                          : 'bg-slate-800 text-slate-400 hover:text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       <Lock className="w-3 h-3" />
@@ -557,7 +557,7 @@ export const SupportManagement: React.FC = () => {
                     </button>
                   </div>
                   {isInternalNote && (
-                    <span className="text-[11px] text-amber-400 font-mono">
+                    <span className="text-[11px] text-amber-700 dark:text-amber-400 font-mono">
                       Not visible to the customer
                     </span>
                   )}
@@ -574,7 +574,7 @@ export const SupportManagement: React.FC = () => {
                     }
                     value={replyText}
                     onChange={e => setReplyText(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 resize-none"
+                    className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 resize-none"
                   />
                 </div>
 
@@ -599,12 +599,12 @@ export const SupportManagement: React.FC = () => {
               </form>
             </div>
           ) : (
-            <div className="h-[750px] bg-slate-900 border border-slate-800 rounded-2xl flex flex-col items-center justify-center p-8 text-center text-slate-400 space-y-3">
-              <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 flex items-center justify-center text-indigo-400">
+            <div className="h-[750px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl flex flex-col items-center justify-center p-8 text-center text-slate-600 dark:text-slate-400 space-y-3">
+              <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-500/10 flex items-center justify-center text-indigo-700 dark:text-indigo-400">
                 <LifeBuoy className="w-8 h-8" />
               </div>
-              <h3 className="text-base font-bold text-white">Select a Ticket</h3>
-              <p className="text-xs text-slate-400 max-w-sm">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">Select a Ticket</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-sm">
                 Choose a ticket from the left panel to review customer communications, update operational priority, or compose replies.
               </p>
             </div>

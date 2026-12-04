@@ -191,38 +191,38 @@ const InstallSystemOverlays: React.FC = () => {
       {needRefresh && (
         <div
           role="alert"
-          className="no-print fixed bottom-4 right-4 z-[80] max-w-sm w-[calc(100%-2rem)] p-4 rounded-2xl bg-slate-900 border border-blue-500/40 text-white shadow-2xl flex items-start gap-3"
+          className="no-print fixed bottom-4 right-4 z-[80] max-w-sm w-[calc(100%-2rem)] p-4 rounded-2xl bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-500/40 text-slate-900 dark:text-white shadow-2xl flex items-start gap-3"
         >
-          <div className="w-9 h-9 rounded-xl bg-blue-600/20 border border-blue-500/40 text-blue-400 flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-600/20 border border-blue-200 dark:border-blue-500/40 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
             <RefreshCw className="w-4 h-4" />
           </div>
           <div className="flex-1 text-xs space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <div className="font-bold">Update Available</div>
+              <div className="font-bold text-slate-900 dark:text-white">Update Available</div>
               <button
                 type="button"
                 onClick={dismissUpdatePrompt}
                 aria-label="Dismiss update notification"
-                className="p-0.5 rounded text-slate-400 hover:text-white transition"
+                className="p-0.5 rounded text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            <p className="text-slate-300 leading-relaxed">
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
               A newer version of HAMBAKTECH is ready. Finish any active transaction, then tap Update Now.
             </p>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={applyAppUpdate}
-                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold transition"
+                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 dark:hover:bg-blue-500 text-white font-bold transition"
               >
                 Update Now
               </button>
               <button
                 type="button"
                 onClick={dismissUpdatePrompt}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition"
+                className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-semibold transition"
               >
                 Later
               </button>

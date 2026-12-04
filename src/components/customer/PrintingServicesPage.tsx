@@ -1433,24 +1433,24 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
 
           {/* Right Live Estimate Sticky Summary */}
           <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-20">
-            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 text-white space-y-4 shadow-lg">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 text-slate-900 dark:text-white space-y-4 shadow-lg">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
                 <div>
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400">Live Cost Estimator</span>
-                  <h3 className="text-sm font-bold">{selectedCategory?.name}</h3>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-700 dark:text-emerald-400 font-semibold">Live Cost Estimator</span>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">{selectedCategory?.name}</h3>
                 </div>
-                {estimateLoading && <Loader2 className="w-4 h-4 animate-spin text-blue-400" />}
+                {estimateLoading && <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400" />}
               </div>
 
               {estimateError ? (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs text-rose-700 dark:text-rose-300">
                   {estimateError}
                 </div>
               ) : estimate ? (
                 <div className="space-y-2.5 text-xs">
-                  <div className="flex justify-between text-slate-400">
+                  <div className="flex justify-between text-slate-600 dark:text-slate-400">
                     <span>Measurement Basis</span>
-                    <span className="font-mono text-slate-200">
+                    <span className="font-mono text-slate-800 dark:text-slate-200">
                       {estimate.measurement_method === 'per_sq_ft'
                         ? `${estimate.sq_ft} sq.ft × ${estimate.quantity}`
                         : estimate.measurement_method === 'per_linear_ft'
@@ -1458,7 +1458,7 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
                           : `${estimate.effective_units} ${estimate.unit_label}(s)`}
                     </span>
                   </div>
-                  <div className="flex justify-between text-slate-300">
+                  <div className="flex justify-between text-slate-700 dark:text-slate-300">
                     <span>Printing Charge</span>
                     <span className="font-mono font-semibold">
                       {estimate.manual_quote_required && estimate.printing_charge === 0
@@ -1467,28 +1467,28 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
                     </span>
                   </div>
                   {estimate.discount_amount > 0 && (
-                    <div className="flex justify-between text-emerald-400">
+                    <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
                       <span>Bulk Discount ({estimate.discount_percent}%)</span>
                       <span className="font-mono">-₦{estimate.discount_amount.toLocaleString()}</span>
                     </div>
                   )}
                   {estimate.finishing_charge > 0 && (
-                    <div className="flex justify-between text-slate-300">
+                    <div className="flex justify-between text-slate-700 dark:text-slate-300">
                       <span>Finishing Add-ons</span>
                       <span className="font-mono">+₦{estimate.finishing_charge.toLocaleString()}</span>
                     </div>
                   )}
                   {estimate.urgent_charge > 0 && (
-                    <div className="flex justify-between text-amber-400">
+                    <div className="flex justify-between text-amber-700 dark:text-amber-400">
                       <span>Urgent Priority</span>
                       <span className="font-mono">+₦{estimate.urgent_charge.toLocaleString()}</span>
                     </div>
                   )}
-                  <div className="flex justify-between pt-2 border-t border-slate-800 text-slate-200 font-semibold">
+                  <div className="flex justify-between pt-2 border-t border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 font-semibold">
                     <span>Printing Subtotal</span>
                     <span className="font-mono">₦{estimate.printing_subtotal.toLocaleString()}</span>
                   </div>
-                  <div className="flex justify-between text-slate-300">
+                  <div className="flex justify-between text-slate-700 dark:text-slate-300">
                     <span>
                       {estimate.collection_method === 'office_collection'
                         ? 'Office Collection Fee'
@@ -1504,16 +1504,16 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
                             : `₦${estimate.delivery_charge.toLocaleString()}`}
                     </span>
                   </div>
-                  <div className="flex justify-between items-baseline pt-3 border-t border-slate-700">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Estimated Total</span>
-                    <span className="text-xl font-extrabold font-mono text-emerald-400">
+                  <div className="flex justify-between items-baseline pt-3 border-t border-slate-200 dark:border-slate-700">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Estimated Total</span>
+                    <span className="text-xl font-extrabold font-mono text-emerald-700 dark:text-emerald-400">
                       ₦{estimate.total_estimate.toLocaleString()}
                     </span>
                   </div>
                 </div>
               ) : null}
 
-              <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-[11px] text-blue-200 leading-relaxed">
+              <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/20 text-[11px] text-blue-800 dark:text-blue-200 leading-relaxed">
                 <strong>Manual Review Notice:</strong> Final pricing is confirmed by our printing team after inspecting your uploaded files and finishing specs. You are only charged after approving the official quotation.
               </div>
             </div>

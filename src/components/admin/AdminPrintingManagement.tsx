@@ -103,7 +103,7 @@ function statusBadge(status: string): string {
     case 'Refunded':
       return 'bg-purple-500/15 text-purple-400 border-purple-500/30';
     default:
-      return 'bg-slate-500/15 text-slate-300 border-slate-500/30';
+      return 'bg-slate-100 dark:bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-500/30';
   }
 }
 
@@ -593,18 +593,18 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
       {/* Header & Refresh */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-blue-400">
+          <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-blue-400">
             <Printer className="w-4 h-4" />
             <span>Printing &amp; Document Services Administration</span>
           </div>
-          <h2 className="text-xl font-extrabold text-white tracking-tight mt-0.5">
+          <h2 className="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight mt-0.5">
             Print Orders, Manual Quotations, Dynamic Rates &amp; Lagos Delivery
           </h2>
         </div>
         <button
           type="button"
           onClick={loadAll}
-          className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 flex items-center gap-2 self-start"
+          className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2 self-start"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>Refresh Console</span>
@@ -613,7 +613,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
 
       {/* Feedback Alerts */}
       {error && (
-        <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center justify-between">
+        <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-center justify-between">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
@@ -624,7 +624,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
         </div>
       )}
       {success && (
-        <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center justify-between">
+        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs flex items-center justify-between">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{success}</span>
@@ -638,35 +638,35 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
       {/* Metrics Cards */}
       {metrics && (
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-          <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-            <span className="text-[10px] uppercase text-slate-400 font-semibold">Pending Requests</span>
-            <div className="text-2xl font-extrabold font-mono text-amber-400 mt-1">{metrics.pending_requests}</div>
+          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] uppercase text-slate-600 dark:text-slate-400 font-semibold">Pending Requests</span>
+            <div className="text-2xl font-extrabold font-mono text-amber-700 dark:text-amber-400 mt-1">{metrics.pending_requests}</div>
           </div>
-          <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-            <span className="text-[10px] uppercase text-slate-400 font-semibold">Quotations Sent</span>
-            <div className="text-2xl font-extrabold font-mono text-blue-400 mt-1">
+          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] uppercase text-slate-600 dark:text-slate-400 font-semibold">Quotations Sent</span>
+            <div className="text-2xl font-extrabold font-mono text-blue-700 dark:text-blue-400 mt-1">
               {metrics.quotations_pending_customer + metrics.awaiting_payment}
             </div>
           </div>
-          <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-            <span className="text-[10px] uppercase text-slate-400 font-semibold">Processing Jobs</span>
-            <div className="text-2xl font-extrabold font-mono text-sky-400 mt-1">{metrics.active_production}</div>
+          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] uppercase text-slate-600 dark:text-slate-400 font-semibold">Processing Jobs</span>
+            <div className="text-2xl font-extrabold font-mono text-sky-700 dark:text-sky-400 mt-1">{metrics.active_production}</div>
           </div>
-          <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-            <span className="text-[10px] uppercase text-slate-400 font-semibold">Ready Collection/Disp</span>
-            <div className="text-2xl font-extrabold font-mono text-indigo-400 mt-1">
+          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] uppercase text-slate-600 dark:text-slate-400 font-semibold">Ready Collection/Disp</span>
+            <div className="text-2xl font-extrabold font-mono text-indigo-700 dark:text-indigo-400 mt-1">
               {metrics.ready_for_collection} / {metrics.ready_for_dispatch}
             </div>
           </div>
-          <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-            <span className="text-[10px] uppercase text-slate-400 font-semibold">Collected Revenue</span>
-            <div className="text-xl font-extrabold font-mono text-emerald-400 mt-1">
+          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] uppercase text-slate-600 dark:text-slate-400 font-semibold">Collected Revenue</span>
+            <div className="text-xl font-extrabold font-mono text-emerald-700 dark:text-emerald-400 mt-1">
               ₦{metrics.total_collected.toLocaleString()}
             </div>
           </div>
-          <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-            <span className="text-[10px] uppercase text-slate-400 font-semibold">Est. Gross Profit</span>
-            <div className="text-xl font-extrabold font-mono text-white mt-1">
+          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] uppercase text-slate-600 dark:text-slate-400 font-semibold">Est. Gross Profit</span>
+            <div className="text-xl font-extrabold font-mono text-slate-900 dark:text-white mt-1">
               ₦{metrics.estimated_gross_profit.toLocaleString()}
             </div>
           </div>
@@ -674,7 +674,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
       )}
 
       {/* Admin Module Navigation Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
         {canOperateOrders && (
           <button
             type="button"
@@ -682,7 +682,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
             className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 ${
               activeTab === 'orders'
                 ? 'bg-blue-700 text-white'
-                : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-200 dark:hover:bg-slate-800'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
@@ -695,7 +695,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
           className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 ${
             activeTab === 'pricing'
               ? 'bg-blue-700 text-white'
-              : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-200 dark:hover:bg-slate-800'
           }`}
         >
           <Tag className="w-3.5 h-3.5" />
@@ -707,7 +707,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
           className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 ${
             activeTab === 'zones'
               ? 'bg-blue-700 text-white'
-              : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-200 dark:hover:bg-slate-800'
           }`}
         >
           <Truck className="w-3.5 h-3.5" />
@@ -720,7 +720,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
             className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 ${
               activeTab === 'payments'
                 ? 'bg-blue-700 text-white'
-                : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-200 dark:hover:bg-slate-800'
             }`}
           >
             <CreditCard className="w-3.5 h-3.5" />
@@ -733,7 +733,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
           className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 ${
             activeTab === 'reports'
               ? 'bg-blue-700 text-white'
-              : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-200 dark:hover:bg-slate-800'
           }`}
         >
           <BarChart3 className="w-3.5 h-3.5" />
@@ -766,7 +766,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                 className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold transition ${
                   queueFilter === q.id
                     ? 'bg-emerald-500 text-slate-950 font-bold'
-                    : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-200 dark:hover:bg-slate-800'
                 }`}
               >
                 {q.label}
@@ -777,19 +777,19 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
           {/* Search & Dropdown Filters */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <Search className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400 absolute left-3 top-2.5" />
               <input
                 type="text"
                 placeholder="Search ref, customer, job title..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white"
+                className="w-full pl-8 pr-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
               />
             </div>
             <select
               value={categoryFilter}
               onChange={e => setCategoryFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white"
+              className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
             >
               <option value="all">All Service Categories</option>
               {categories.map(c => (
@@ -801,7 +801,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
             <select
               value={staffFilter}
               onChange={e => setStaffFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white"
+              className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
             >
               <option value="all">All Assigned Staff</option>
               {staffList.map(s => (
@@ -813,10 +813,10 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
           </div>
 
           {/* Orders Table */}
-          <div className="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-950 text-slate-400 uppercase text-[10px]">
+                <thead className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 uppercase text-[10px]">
                   <tr>
                     <th className="px-4 py-3">Order Ref</th>
                     <th className="px-4 py-3">Customer</th>
@@ -828,45 +828,45 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                     <th className="px-4 py-3 text-right">Manage</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800">
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {filteredOrders.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={8} className="px-4 py-8 text-center text-slate-600 dark:text-slate-400">
                         No printing orders match the active filter.
                       </td>
                     </tr>
                   ) : (
                     filteredOrders.map(o => (
-                      <tr key={o.id} className="hover:bg-slate-800/40">
-                        <td className="px-4 py-3 font-mono font-bold text-blue-400">{o.order_reference}</td>
+                      <tr key={o.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                        <td className="px-4 py-3 font-mono font-bold text-blue-700 dark:text-blue-400">{o.order_reference}</td>
                         <td className="px-4 py-3">
-                          <div className="font-semibold text-white">{o.customer_name}</div>
-                          <div className="text-[10px] text-slate-400">{o.customer_phone}</div>
+                          <div className="font-semibold text-slate-900 dark:text-white">{o.customer_name}</div>
+                          <div className="text-[10px] text-slate-600 dark:text-slate-400">{o.customer_phone}</div>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="font-semibold text-slate-200">{o.service_title}</div>
-                          <div className="text-[10px] text-slate-400">
+                          <div className="font-semibold text-slate-800 dark:text-slate-200">{o.service_title}</div>
+                          <div className="text-[10px] text-slate-600 dark:text-slate-400">
                             {o.category_name} &bull; Qty: {o.quantity}
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-[11px] text-slate-300">
+                        <td className="px-4 py-3 text-[11px] text-slate-700 dark:text-slate-300">
                           {o.collection_method === 'paid_delivery' ? (
-                            <span className="text-blue-400">Delivery ({o.delivery_lga_lcda})</span>
+                            <span className="text-blue-700 dark:text-blue-400">Delivery ({o.delivery_lga_lcda})</span>
                           ) : (
-                            <span className="text-emerald-400">Office Collection</span>
+                            <span className="text-emerald-700 dark:text-emerald-400">Office Collection</span>
                           )}
                         </td>
                         <td className="px-4 py-3 font-mono">
-                          <div className="font-bold text-white">₦{Number(o.total_amount).toLocaleString()}</div>
-                          <div className="text-[10px] text-emerald-400">Paid: ₦{Number(o.amount_paid).toLocaleString()}</div>
+                          <div className="font-bold text-slate-900 dark:text-white">₦{Number(o.total_amount).toLocaleString()}</div>
+                          <div className="text-[10px] text-emerald-700 dark:text-emerald-400">Paid: ₦{Number(o.amount_paid).toLocaleString()}</div>
                         </td>
                         <td className="px-4 py-3">
                           <span className={`px-2 py-0.5 rounded-lg border text-[10px] font-semibold ${statusBadge(o.status)}`}>
                             {o.status}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-[11px] text-slate-300">
-                          {o.assigned_staff_name || <span className="text-slate-500">Unassigned</span>}
+                        <td className="px-4 py-3 text-[11px] text-slate-700 dark:text-slate-300">
+                          {o.assigned_staff_name || <span className="text-slate-600 dark:text-slate-500">Unassigned</span>}
                         </td>
                         <td className="px-4 py-3 text-right">
                           <button
@@ -893,14 +893,14 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
       {activeTab === 'pricing' && (
         <div className="space-y-4">
           {!canManagePricing && (
-            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
+            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-2">
               <Lock className="w-4 h-4 shrink-0" />
               <span>Read-only view: Only staff with <strong>printing_pricing</strong> or Super Admin can modify printing rates &amp; categories.</span>
             </div>
           )}
 
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-white">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Configurable Printing Services, Banner Per-Foot Basis &amp; Rates
             </h3>
             {canManagePricing && (
@@ -938,26 +938,26 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {categories.map(cat => (
-              <div key={cat.id} className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+              <div key={cat.id} className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
-                      <h4 className="text-sm font-bold text-white">{cat.name}</h4>
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">{cat.name}</h4>
                       <span
                         className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                          cat.is_active ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'
+                          cat.is_active ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400'
                         }`}
                       >
                         {cat.is_active ? 'Active' : 'Disabled'}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5">{cat.description}</p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">{cat.description}</p>
                   </div>
                   {canManagePricing && (
                     <button
                       type="button"
                       onClick={() => setEditingCat({ ...cat })}
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-white flex items-center gap-1"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs text-slate-900 dark:text-white flex items-center gap-1"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                       <span>Edit Rates</span>
@@ -965,22 +965,22 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                   )}
                 </div>
 
-                <div className="grid grid-cols-4 gap-2 text-[11px] bg-slate-950 p-3 rounded-xl border border-slate-800">
+                <div className="grid grid-cols-4 gap-2 text-[11px] bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
                   <div>
-                    <span className="text-slate-500 block">B&amp;W Rate</span>
-                    <span className="font-mono font-bold text-white">₦{Number(cat.bw_rate).toLocaleString()}</span>
+                    <span className="text-slate-600 dark:text-slate-500 block">B&amp;W Rate</span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-white">₦{Number(cat.bw_rate).toLocaleString()}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">Colour Rate</span>
-                    <span className="font-mono font-bold text-blue-400">₦{Number(cat.color_rate).toLocaleString()}</span>
+                    <span className="text-slate-600 dark:text-slate-500 block">Colour Rate</span>
+                    <span className="font-mono font-bold text-blue-700 dark:text-blue-400">₦{Number(cat.color_rate).toLocaleString()}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">Basis</span>
-                    <span className="font-mono text-amber-400">{cat.measurement_method}</span>
+                    <span className="text-slate-600 dark:text-slate-500 block">Basis</span>
+                    <span className="font-mono text-amber-700 dark:text-amber-400">{cat.measurement_method}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">Internal Cost</span>
-                    <span className="font-mono text-rose-400">₦{Number(cat.internal_cost_estimate || 0).toLocaleString()}</span>
+                    <span className="text-slate-600 dark:text-slate-500 block">Internal Cost</span>
+                    <span className="font-mono text-rose-700 dark:text-rose-400">₦{Number(cat.internal_cost_estimate || 0).toLocaleString()}</span>
                   </div>
                 </div>
               </div>
@@ -995,7 +995,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
       {activeTab === 'zones' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-white">Lagos Delivery Zones, Fixed Fees &amp; Free Thresholds</h3>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Lagos Delivery Zones, Fixed Fees &amp; Free Thresholds</h3>
             {canManagePricing && (
               <button
                 type="button"
@@ -1020,10 +1020,10 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
             )}
           </div>
 
-          <div className="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-950 text-slate-400 uppercase text-[10px]">
+                <thead className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 uppercase text-[10px]">
                   <tr>
                     <th className="px-4 py-3">Destination Group</th>
                     <th className="px-4 py-3">LGA / LCDA</th>
@@ -1034,18 +1034,18 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                     {canManagePricing && <th className="px-4 py-3 text-right">Edit</th>}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800">
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {zones.map(z => (
-                    <tr key={z.id} className="hover:bg-slate-800/40">
-                      <td className="px-4 py-3 font-semibold text-white">{z.destination_group}</td>
-                      <td className="px-4 py-3 text-slate-300">{z.lga_lcda}</td>
-                      <td className="px-4 py-3 font-mono text-sky-400">{z.pricing_mode}</td>
-                      <td className="px-4 py-3 font-mono font-bold text-white">₦{Number(z.fixed_fee).toLocaleString()}</td>
-                      <td className="px-4 py-3 font-mono text-emerald-400">
+                    <tr key={z.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{z.destination_group}</td>
+                      <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{z.lga_lcda}</td>
+                      <td className="px-4 py-3 font-mono text-sky-700 dark:text-sky-400">{z.pricing_mode}</td>
+                      <td className="px-4 py-3 font-mono font-bold text-slate-900 dark:text-white">₦{Number(z.fixed_fee).toLocaleString()}</td>
+                      <td className="px-4 py-3 font-mono text-emerald-700 dark:text-emerald-400">
                         {z.free_delivery_enabled ? `₦${Number(z.free_delivery_min_order).toLocaleString()}` : 'Off'}
                       </td>
                       <td className="px-4 py-3">
-                        <span className={`px-2 py-0.5 rounded text-[10px] ${z.is_active ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'}`}>
+                        <span className={`px-2 py-0.5 rounded text-[10px] ${z.is_active ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400'}`}>
                           {z.is_active ? 'Active' : 'Inactive'}
                         </span>
                       </td>
@@ -1054,7 +1054,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                           <button
                             type="button"
                             onClick={() => setEditingZone({ ...z })}
-                            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-white"
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs text-slate-900 dark:text-white"
                           >
                             Edit
                           </button>
@@ -1073,10 +1073,10 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
       {/* TAB 4: PAYMENT RECORDS                                              */}
       {/* =================================================================== */}
       {activeTab === 'payments' && canOperateOrders && (
-        <div className="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-950 text-slate-400 uppercase text-[10px]">
+              <thead className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 uppercase text-[10px]">
                 <tr>
                   <th className="px-4 py-3">Pay Ref / Order</th>
                   <th className="px-4 py-3">Customer</th>
@@ -1086,35 +1086,35 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                   <th className="px-4 py-3 text-right">Review Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {payments.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                    <td colSpan={6} className="px-4 py-8 text-center text-slate-600 dark:text-slate-400">
                       No printing payments recorded yet.
                     </td>
                   </tr>
                 ) : (
                   payments.map(p => (
-                    <tr key={p.id} className="hover:bg-slate-800/40">
+                    <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="px-4 py-3">
-                        <div className="font-mono font-bold text-blue-400">{p.reference}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">{p.order_reference}</div>
+                        <div className="font-mono font-bold text-blue-700 dark:text-blue-400">{p.reference}</div>
+                        <div className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">{p.order_reference}</div>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-white">{p.customer_name || p.payer_name}</div>
-                        <div className="text-[10px] text-slate-400">{p.service_title}</div>
+                        <div className="font-semibold text-slate-900 dark:text-white">{p.customer_name || p.payer_name}</div>
+                        <div className="text-[10px] text-slate-600 dark:text-slate-400">{p.service_title}</div>
                       </td>
-                      <td className="px-4 py-3 uppercase font-mono text-[11px] text-slate-300">
+                      <td className="px-4 py-3 uppercase font-mono text-[11px] text-slate-700 dark:text-slate-300">
                         {p.gateway} &bull; {p.payment_scope}
                       </td>
-                      <td className="px-4 py-3 font-mono font-bold text-white">₦{Number(p.amount).toLocaleString()}</td>
+                      <td className="px-4 py-3 font-mono font-bold text-slate-900 dark:text-white">₦{Number(p.amount).toLocaleString()}</td>
                       <td className="px-4 py-3">
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                             p.status === 'confirmed'
-                              ? 'bg-emerald-500/15 text-emerald-400'
+                              ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
                               : p.status === 'pending'
-                                ? 'bg-amber-500/15 text-amber-400'
+                                ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400'
                                 : 'bg-rose-500/15 text-rose-400'
                           }`}
                         >
@@ -1134,13 +1134,13 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                             <button
                               type="button"
                               onClick={() => handleReviewPayment(p.id, 'reject')}
-                              className="px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 text-[11px] font-bold"
+                              className="px-2.5 py-1 rounded-lg bg-rose-100/80 dark:bg-rose-600/20 hover:bg-rose-600/30 text-rose-700 dark:text-rose-300 text-[11px] font-bold"
                             >
                               Reject
                             </button>
                           </div>
                         ) : (
-                          <span className="text-[11px] text-slate-500">{p.confirmed_by_name || '—'}</span>
+                          <span className="text-[11px] text-slate-600 dark:text-slate-500">{p.confirmed_by_name || '—'}</span>
                         )}
                       </td>
                     </tr>
@@ -1159,13 +1159,13 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
         <div className="space-y-6">
           {reports && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div className="lg:col-span-8 rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
-                <div className="p-4 border-b border-slate-800 font-bold text-xs text-white uppercase tracking-wider">
+              <div className="lg:col-span-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+                <div className="p-4 border-b border-slate-200 dark:border-slate-800 font-bold text-xs text-slate-900 dark:text-white uppercase tracking-wider">
                   Category Performance &amp; Margin Breakdown
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-950 text-slate-400 text-[10px] uppercase">
+                    <thead className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 text-[10px] uppercase">
                       <tr>
                         <th className="px-4 py-2.5">Category</th>
                         <th className="px-4 py-2.5">Orders</th>
@@ -1175,15 +1175,15 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                         <th className="px-4 py-2.5">Margin</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800">
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                       {reports.by_category.map(row => (
                         <tr key={row.category_key}>
-                          <td className="px-4 py-2.5 font-semibold text-white">{row.category_name}</td>
+                          <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">{row.category_name}</td>
                           <td className="px-4 py-2.5 font-mono">{row.order_count}</td>
                           <td className="px-4 py-2.5 font-mono">₦{row.quoted_total.toLocaleString()}</td>
-                          <td className="px-4 py-2.5 font-mono text-emerald-400">₦{row.collected_total.toLocaleString()}</td>
-                          <td className="px-4 py-2.5 font-mono text-rose-400">₦{row.internal_cost_total.toLocaleString()}</td>
-                          <td className="px-4 py-2.5 font-mono font-bold text-blue-400">₦{row.margin.toLocaleString()}</td>
+                          <td className="px-4 py-2.5 font-mono text-emerald-700 dark:text-emerald-400">₦{row.collected_total.toLocaleString()}</td>
+                          <td className="px-4 py-2.5 font-mono text-rose-700 dark:text-rose-400">₦{row.internal_cost_total.toLocaleString()}</td>
+                          <td className="px-4 py-2.5 font-mono font-bold text-blue-700 dark:text-blue-400">₦{row.margin.toLocaleString()}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1191,13 +1191,13 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                 </div>
               </div>
 
-              <div className="lg:col-span-4 rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
-                <div className="font-bold text-xs text-white uppercase tracking-wider">Staff Print Workload</div>
+              <div className="lg:col-span-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+                <div className="font-bold text-xs text-slate-900 dark:text-white uppercase tracking-wider">Staff Print Workload</div>
                 <div className="space-y-2 text-xs">
                   {reports.by_staff.map(s => (
-                    <div key={s.staff_name} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                      <span className="font-medium text-slate-200">{s.staff_name}</span>
-                      <span className="font-mono text-slate-400">
+                    <div key={s.staff_name} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                      <span className="font-medium text-slate-800 dark:text-slate-200">{s.staff_name}</span>
+                      <span className="font-mono text-slate-600 dark:text-slate-400">
                         {s.completed_jobs}/{s.total_jobs} done
                       </span>
                     </div>
@@ -1208,10 +1208,10 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
           )}
 
           {settings && (
-            <form onSubmit={handleSaveSettings} className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+            <form onSubmit={handleSaveSettings} className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Settings className="w-4 h-4 text-blue-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Settings className="w-4 h-4 text-blue-700 dark:text-blue-400" />
                   <span>Printing Office Collection, Support &amp; Upload Settings</span>
                 </h3>
                 {canManagePricing && (
@@ -1228,57 +1228,57 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Office Collection Title</label>
+                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Office Collection Title</label>
                   <input
                     type="text"
                     disabled={!canManagePricing}
                     value={settings.office_collection_title}
                     onChange={e => setSettings({ ...settings, office_collection_title: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Office Collection Hours</label>
+                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Office Collection Hours</label>
                   <input
                     type="text"
                     disabled={!canManagePricing}
                     value={settings.office_collection_hours}
                     onChange={e => setSettings({ ...settings, office_collection_hours: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
                   />
                 </div>
                 <div className="md:col-span-2">
-                  <label className="block text-[11px] text-slate-400 mb-1">Main Office Address</label>
+                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Main Office Address</label>
                   <input
                     type="text"
                     disabled={!canManagePricing}
                     value={settings.office_collection_address}
                     onChange={e => setSettings({ ...settings, office_collection_address: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Support Phone</label>
+                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Support Phone</label>
                   <input
                     type="text"
                     disabled={!canManagePricing}
                     value={settings.printing_support_phone}
                     onChange={e => setSettings({ ...settings, printing_support_phone: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Support WhatsApp</label>
+                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Support WhatsApp</label>
                   <input
                     type="text"
                     disabled={!canManagePricing}
                     value={settings.printing_support_whatsapp}
                     onChange={e => setSettings({ ...settings, printing_support_whatsapp: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Default Deposit %</label>
+                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Default Deposit %</label>
                   <input
                     type="number"
                     min={10}
@@ -1286,11 +1286,11 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                     disabled={!canManagePricing}
                     value={settings.default_deposit_percent}
                     onChange={e => setSettings({ ...settings, default_deposit_percent: Number(e.target.value || 50) })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Max Upload Size (MB)</label>
+                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Max Upload Size (MB)</label>
                   <input
                     type="number"
                     min={2}
@@ -1298,7 +1298,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                     disabled={!canManagePricing}
                     value={settings.max_upload_mb}
                     onChange={e => setSettings({ ...settings, max_upload_mb: Number(e.target.value || 15) })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
                   />
                 </div>
               </div>
@@ -1312,26 +1312,26 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
       {/* =================================================================== */}
       {selectedOrder && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-5xl w-full max-h-[92vh] overflow-y-auto shadow-2xl text-slate-100">
-            <div className="sticky top-0 z-10 bg-slate-900 border-b border-slate-800 p-5 flex items-center justify-between">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-5xl w-full max-h-[92vh] overflow-y-auto shadow-2xl text-slate-900 dark:text-slate-100">
+            <div className="sticky top-0 z-10 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 p-5 flex items-center justify-between">
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs font-bold text-blue-400">{selectedOrder.order_reference}</span>
+                  <span className="font-mono text-xs font-bold text-blue-700 dark:text-blue-400">{selectedOrder.order_reference}</span>
                   <span className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold ${statusBadge(selectedOrder.status)}`}>
                     {selectedOrder.status}
                   </span>
-                  <span className="text-[11px] text-slate-400 font-mono">
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400 font-mono">
                     Paid: ₦{Number(selectedOrder.amount_paid).toLocaleString()} / ₦{Number(selectedOrder.total_amount).toLocaleString()}
                   </span>
                 </div>
-                <h3 className="text-base font-extrabold text-white mt-0.5">
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white mt-0.5">
                   {selectedOrder.service_title} &mdash; {selectedOrder.customer_name}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedOrder(null)}
-                className="p-2 rounded-xl bg-slate-800 text-slate-400 hover:text-white"
+                className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1340,26 +1340,26 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
             <div className="p-5 space-y-6">
               {/* Customer Specs & Files */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                  <div className="font-bold text-white">Customer Specs &amp; Attachments</div>
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="font-bold text-slate-900 dark:text-white">Customer Specs &amp; Attachments</div>
                   <div className="grid grid-cols-2 gap-1 text-[11px]">
-                    <span className="text-slate-400">Customer:</span>
+                    <span className="text-slate-600 dark:text-slate-400">Customer:</span>
                     <span>{selectedOrder.customer_name} ({selectedOrder.customer_phone})</span>
-                    <span className="text-slate-400">Category / Qty:</span>
+                    <span className="text-slate-600 dark:text-slate-400">Category / Qty:</span>
                     <span>{selectedOrder.category_name} × {selectedOrder.quantity}</span>
-                    <span className="text-slate-400">Colour / Size:</span>
+                    <span className="text-slate-600 dark:text-slate-400">Colour / Size:</span>
                     <span>{selectedOrder.color_mode} / {selectedOrder.paper_size || 'Default'}</span>
                     {selectedOrder.width_ft && (
                       <>
-                        <span className="text-slate-400">Dimensions:</span>
+                        <span className="text-slate-600 dark:text-slate-400">Dimensions:</span>
                         <span>{selectedOrder.width_ft}ft × {selectedOrder.height_ft}ft ({selectedOrder.sq_ft} sq.ft)</span>
                       </>
                     )}
-                    <span className="text-slate-400">Collection:</span>
+                    <span className="text-slate-600 dark:text-slate-400">Collection:</span>
                     <span>{selectedOrder.collection_method}</span>
                     {selectedOrder.collection_method === 'paid_delivery' && (
                       <>
-                        <span className="text-slate-400">Lagos Delivery:</span>
+                        <span className="text-slate-600 dark:text-slate-400">Lagos Delivery:</span>
                         <span>
                           {selectedOrder.delivery_recipient_name} ({selectedOrder.delivery_recipient_phone}) —{' '}
                           {selectedOrder.delivery_address}, {selectedOrder.delivery_town}, {selectedOrder.delivery_lga_lcda} (Landmark: {selectedOrder.delivery_landmark})
@@ -1368,18 +1368,18 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                     )}
                   </div>
                   {selectedOrder.special_instructions && (
-                    <div className="p-2 rounded-lg bg-slate-900 text-slate-300 text-[11px]">
+                    <div className="p-2 rounded-lg bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 text-[11px]">
                       <strong>Instructions:</strong> {selectedOrder.special_instructions}
                     </div>
                   )}
                   {selectedOrder.uploaded_files?.length > 0 && (
-                    <div className="space-y-1 pt-2 border-t border-slate-800">
+                    <div className="space-y-1 pt-2 border-t border-slate-200 dark:border-slate-800">
                       {selectedOrder.uploaded_files.map(f => (
                         <button
                           key={f.id}
                           type="button"
                           onClick={() => handlePreviewFile(f.file_url, f.file_name)}
-                          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-blue-400 hover:underline text-[11px]"
+                          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-blue-700 dark:text-blue-400 hover:underline text-[11px]"
                         >
                           <span className="truncate">{f.file_name}</span>
                           <Eye className="w-3.5 h-3.5 shrink-0" />
@@ -1390,17 +1390,17 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                 </div>
 
                 {/* Staff Assignment & Dispatch Control */}
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-4">
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-4">
                   <div className="space-y-2">
-                    <div className="font-bold text-white flex items-center gap-1.5">
-                      <Users className="w-4 h-4 text-blue-400" />
+                    <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-blue-700 dark:text-blue-400" />
                       <span>Staff Assignment</span>
                     </div>
                     <div className="flex gap-2">
                       <select
                         value={assignStaffId}
                         onChange={e => setAssignStaffId(e.target.value)}
-                        className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white"
+                        className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
                       >
                         <option value="">Unassigned</option>
                         {staffList.map(s => (
@@ -1421,13 +1421,13 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                   </div>
 
                   {/* Status Update Form */}
-                  <form onSubmit={handleUpdateStatus} className="space-y-2 pt-3 border-t border-slate-800">
-                    <div className="font-bold text-white">Order Status Transition (15 Statuses)</div>
+                  <form onSubmit={handleUpdateStatus} className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                    <div className="font-bold text-slate-900 dark:text-white">Order Status Transition (15 Statuses)</div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <select
                         value={statusInput}
                         onChange={e => setStatusInput(e.target.value as PrintingOrderStatus)}
-                        className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white"
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
                       >
                         {ALL_STATUSES.map(st => (
                           <option key={st} value={st}>
@@ -1440,7 +1440,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                         placeholder="Transition note (optional)"
                         value={statusNote}
                         onChange={e => setStatusNote(e.target.value)}
-                        className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white"
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
                       />
                     </div>
                     <input
@@ -1448,10 +1448,10 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                       placeholder="Tracking / courier / pickup bay note (optional)"
                       value={trackingNote}
                       onChange={e => setTrackingNote(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white"
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
                     />
                     {statusInput === 'Refunded' && Number(selectedOrder.amount_paid) > 0 && (
-                      <label className="flex items-center gap-2 text-[11px] text-amber-300">
+                      <label className="flex items-center gap-2 text-[11px] text-amber-800 dark:text-amber-300">
                         <input
                           type="checkbox"
                           checked={refundToWallet}
@@ -1485,15 +1485,15 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
               </div>
 
               {/* Official Quotation Preparation Form */}
-              <form onSubmit={handleSendQuote} className="p-4 rounded-xl bg-slate-950 border border-blue-500/30 space-y-3 text-xs">
+              <form onSubmit={handleSendQuote} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-blue-200 dark:border-blue-500/30 space-y-3 text-xs">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="font-bold text-white flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-blue-400" />
+                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-blue-700 dark:text-blue-400" />
                     <span>Prepare &amp; Send Official Quotation (Internal Cost Never Shown to Customer)</span>
                   </div>
                   <div className="font-mono text-xs">
-                    Total: <strong className="text-emerald-400">₦{liveQuoteTotal.toLocaleString()}</strong> &bull; Est Margin:{' '}
-                    <strong className={liveQuoteMargin >= 0 ? 'text-blue-400' : 'text-rose-400'}>
+                    Total: <strong className="text-emerald-700 dark:text-emerald-400">₦{liveQuoteTotal.toLocaleString()}</strong> &bull; Est Margin:{' '}
+                    <strong className={liveQuoteMargin >= 0 ? 'text-blue-700 dark:text-blue-400' : 'text-rose-700 dark:text-rose-400'}>
                       ₦{liveQuoteMargin.toLocaleString()}
                     </strong>
                   </div>
@@ -1501,51 +1501,51 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Printing (₦)</label>
+                    <label className="block text-[10px] text-slate-600 dark:text-slate-400 mb-1">Printing (₦)</label>
                     <input
                       type="number"
                       min={0}
                       step="0.01"
                       value={qPrinting}
                       onChange={e => setQPrinting(Number(e.target.value || 0))}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 font-mono"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Finishing (₦)</label>
+                    <label className="block text-[10px] text-slate-600 dark:text-slate-400 mb-1">Finishing (₦)</label>
                     <input
                       type="number"
                       min={0}
                       step="0.01"
                       value={qFinishing}
                       onChange={e => setQFinishing(Number(e.target.value || 0))}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 font-mono"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Urgent (₦)</label>
+                    <label className="block text-[10px] text-slate-600 dark:text-slate-400 mb-1">Urgent (₦)</label>
                     <input
                       type="number"
                       min={0}
                       step="0.01"
                       value={qUrgent}
                       onChange={e => setQUrgent(Number(e.target.value || 0))}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 font-mono"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Discount (₦)</label>
+                    <label className="block text-[10px] text-slate-600 dark:text-slate-400 mb-1">Discount (₦)</label>
                     <input
                       type="number"
                       min={0}
                       step="0.01"
                       value={qDiscount}
                       onChange={e => setQDiscount(Number(e.target.value || 0))}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 font-mono"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Delivery Fee (₦)</label>
+                    <label className="block text-[10px] text-slate-600 dark:text-slate-400 mb-1">Delivery Fee (₦)</label>
                     <input
                       type="number"
                       min={0}
@@ -1553,24 +1553,24 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                       disabled={qFreeDelivery || selectedOrder.collection_method === 'office_collection'}
                       value={qFreeDelivery || selectedOrder.collection_method === 'office_collection' ? 0 : qDelivery}
                       onChange={e => setQDelivery(Number(e.target.value || 0))}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 font-mono"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] text-rose-400 mb-1">Internal Cost (Private)</label>
+                    <label className="block text-[10px] text-rose-700 dark:text-rose-400 mb-1">Internal Cost (Private)</label>
                     <input
                       type="number"
                       min={0}
                       step="0.01"
                       value={qInternalCost}
                       onChange={e => setQInternalCost(Number(e.target.value || 0))}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-rose-500/40 font-mono text-rose-300"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-500/40 font-mono text-rose-700 dark:text-rose-300"
                     />
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-4">
-                  <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                  <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300">
                     <input
                       type="checkbox"
                       checked={qDepositEnabled}
@@ -1580,19 +1580,19 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                   </label>
                   {qDepositEnabled && (
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-slate-400">Deposit %:</span>
+                      <span className="text-[11px] text-slate-600 dark:text-slate-400">Deposit %:</span>
                       <input
                         type="number"
                         min={10}
                         max={90}
                         value={qDepositPercent}
                         onChange={e => setQDepositPercent(Number(e.target.value || 50))}
-                        className="w-16 px-2 py-1 rounded bg-slate-900 border border-slate-800 font-mono text-xs"
+                        className="w-16 px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono text-xs"
                       />
                     </div>
                   )}
                   {selectedOrder.collection_method === 'paid_delivery' && (
-                    <label className="flex items-center gap-2 text-[11px] text-emerald-300">
+                    <label className="flex items-center gap-2 text-[11px] text-emerald-700 dark:text-emerald-300">
                       <input
                         type="checkbox"
                         checked={qFreeDelivery}
@@ -1605,7 +1605,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                     type="date"
                     value={qDueDate}
                     onChange={e => setQDueDate(e.target.value)}
-                    className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs"
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs"
                   />
                 </div>
 
@@ -1615,7 +1615,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                     placeholder="Customer-visible quotation notes (turnaround, paper grade, delivery schedule)..."
                     value={qNotes}
                     onChange={e => setQNotes(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs"
+                    className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs"
                   />
                   <button
                     type="submit"
@@ -1630,9 +1630,9 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
 
               {/* Record Offline Payment & Communication */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-                <form onSubmit={handleRecordOfflinePayment} className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-                  <div className="font-bold text-white flex items-center gap-1.5">
-                    <Wallet className="w-4 h-4 text-emerald-400" />
+                <form onSubmit={handleRecordOfflinePayment} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Wallet className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                     <span>Record Counter / Bank / POS Payment</span>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
@@ -1643,12 +1643,12 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                       placeholder="Amount"
                       value={offPayAmount}
                       onChange={e => setOffPayAmount(Number(e.target.value || 0))}
-                      className="px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-800 font-mono"
+                      className="px-2.5 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono"
                     />
                     <select
                       value={offPayScope}
                       onChange={e => setOffPayScope(e.target.value as any)}
-                      className="px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-800"
+                      className="px-2.5 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
                     >
                       <option value="full">Full</option>
                       <option value="deposit">Deposit</option>
@@ -1658,7 +1658,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                     <select
                       value={offPayGateway}
                       onChange={e => setOffPayGateway(e.target.value as any)}
-                      className="px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-800"
+                      className="px-2.5 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
                     >
                       <option value="cash">Cash</option>
                       <option value="pos">POS</option>
@@ -1671,7 +1671,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                       placeholder="Receipt / Bank Ref"
                       value={offPayRef}
                       onChange={e => setOffPayRef(e.target.value)}
-                      className="flex-1 px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-800"
+                      className="flex-1 px-2.5 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
                     />
                     <button
                       type="submit"
@@ -1682,9 +1682,9 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                     </button>
                   </div>
                   {detailPayments.length > 0 && (
-                    <div className="space-y-1 pt-2 border-t border-slate-800 max-h-28 overflow-y-auto">
+                    <div className="space-y-1 pt-2 border-t border-slate-200 dark:border-slate-800 max-h-28 overflow-y-auto">
                       {detailPayments.map(p => (
-                        <div key={p.id} className="flex justify-between text-[11px] text-slate-300">
+                        <div key={p.id} className="flex justify-between text-[11px] text-slate-700 dark:text-slate-300">
                           <span className="font-mono">{p.reference} ({p.gateway})</span>
                           <span className="font-mono font-bold">₦{Number(p.amount).toLocaleString()} [{p.status}]</span>
                         </div>
@@ -1694,19 +1694,19 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                 </form>
 
                 {/* Messages & Internal Notes */}
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3 flex flex-col">
-                  <div className="font-bold text-white">Customer Communication &amp; Internal Staff Notes</div>
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3 flex flex-col">
+                  <div className="font-bold text-slate-900 dark:text-white">Customer Communication &amp; Internal Staff Notes</div>
                   <div className="space-y-2 max-h-40 overflow-y-auto flex-1">
                     {detailMessages.map(m => (
                       <div
                         key={m.id}
                         className={`p-2 rounded-lg text-[11px] ${
                           m.is_internal
-                            ? 'bg-amber-500/10 border border-amber-500/30 text-amber-200'
-                            : 'bg-slate-900 border border-slate-800 text-slate-200'
+                            ? 'bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-900 dark:text-amber-200'
+                            : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200'
                         }`}
                       >
-                        <div className="flex justify-between text-[10px] text-slate-400">
+                        <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400">
                           <span>
                             {m.sender_name} ({m.is_internal ? 'INTERNAL ONLY' : m.sender_role})
                           </span>
@@ -1717,7 +1717,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                     ))}
                   </div>
                   <form onSubmit={handleSendAdminMessage} className="space-y-2">
-                    <label className="flex items-center gap-2 text-[11px] text-amber-300">
+                    <label className="flex items-center gap-2 text-[11px] text-amber-800 dark:text-amber-300">
                       <input
                         type="checkbox"
                         checked={adminMsgInternal}
@@ -1731,7 +1731,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                         placeholder={adminMsgInternal ? 'Write internal production note...' : 'Reply to customer...'}
                         value={adminMsgText}
                         onChange={e => setAdminMsgText(e.target.value)}
-                        className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs"
+                        className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs"
                       />
                       <button type="submit" disabled={detailBusy} className="px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-600 text-white font-bold">
                         Send
@@ -1742,17 +1742,17 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
               </div>
 
               {/* Status History Log */}
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                <div className="font-bold text-xs text-white">Audit Status History</div>
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="font-bold text-xs text-slate-900 dark:text-white">Audit Status History</div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto text-[11px]">
                   {detailHistory.map(h => (
-                    <div key={h.id} className="p-2 rounded-lg bg-slate-900 border border-slate-800">
-                      <div className="flex justify-between font-bold text-slate-200">
+                    <div key={h.id} className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                      <div className="flex justify-between font-bold text-slate-800 dark:text-slate-200">
                         <span>{h.to_status}</span>
-                        <span className="font-mono text-[10px] text-slate-400">{new Date(h.created_at).toLocaleString()}</span>
+                        <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400">{new Date(h.created_at).toLocaleString()}</span>
                       </div>
-                      {h.note && <p className="text-slate-400 mt-0.5">{h.note}</p>}
-                      <span className="text-[10px] text-slate-500">By {h.actor_name} ({h.actor_role})</span>
+                      {h.note && <p className="text-slate-600 dark:text-slate-400 mt-0.5">{h.note}</p>}
+                      <span className="text-[10px] text-slate-600 dark:text-slate-500">By {h.actor_name} ({h.actor_role})</span>
                     </div>
                   ))}
                 </div>
@@ -1769,34 +1769,34 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <form
             onSubmit={handleSaveCategory}
-            className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 text-xs text-white"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 text-xs text-slate-900 dark:text-white"
           >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <h3 className="text-base font-bold">
                 {editingCat.id ? `Edit Pricing: ${editingCat.name}` : 'Create Printing Category'}
               </h3>
-              <button type="button" onClick={() => setEditingCat(null)} className="text-slate-400 hover:text-white">
+              <button type="button" onClick={() => setEditingCat(null)} className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Service Name *</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Service Name *</label>
                 <input
                   type="text"
                   required
                   value={editingCat.name || ''}
                   onChange={e => setEditingCat({ ...editingCat, name: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Measurement Method (Banner Per-Foot / Per-Page)</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Measurement Method (Banner Per-Foot / Per-Page)</label>
                 <select
                   value={editingCat.measurement_method || 'per_page'}
                   onChange={e => setEditingCat({ ...editingCat, measurement_method: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                 >
                   <option value="per_page">Per Page (per_page)</option>
                   <option value="per_copy">Per Copy (per_copy)</option>
@@ -1808,106 +1808,106 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Black &amp; White Rate (₦)</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Black &amp; White Rate (₦)</label>
                 <input
                   type="number"
                   min={0}
                   step="0.01"
                   value={editingCat.bw_rate ?? 0}
                   onChange={e => setEditingCat({ ...editingCat, bw_rate: Number(e.target.value || 0) })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Full Colour Rate (₦)</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Full Colour Rate (₦)</label>
                 <input
                   type="number"
                   min={0}
                   step="0.01"
                   value={editingCat.color_rate ?? 0}
                   onChange={e => setEditingCat({ ...editingCat, color_rate: Number(e.target.value || 0) })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Base Rate (₦)</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Base Rate (₦)</label>
                 <input
                   type="number"
                   min={0}
                   step="0.01"
                   value={editingCat.base_rate ?? 0}
                   onChange={e => setEditingCat({ ...editingCat, base_rate: Number(e.target.value || 0) })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Unit Label (page, sq.ft, card, print)</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Unit Label (page, sq.ft, card, print)</label>
                 <input
                   type="text"
                   value={editingCat.unit_label || 'unit'}
                   onChange={e => setEditingCat({ ...editingCat, unit_label: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Minimum Quantity</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Minimum Quantity</label>
                 <input
                   type="number"
                   min={1}
                   value={editingCat.min_quantity ?? 1}
                   onChange={e => setEditingCat({ ...editingCat, min_quantity: Math.max(1, Number(e.target.value || 1)) })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-rose-400 mb-1">Internal Cost Estimate / Unit (Private)</label>
+                <label className="block text-[11px] text-rose-700 dark:text-rose-400 mb-1">Internal Cost Estimate / Unit (Private)</label>
                 <input
                   type="number"
                   min={0}
                   step="0.01"
                   value={editingCat.internal_cost_estimate ?? 0}
                   onChange={e => setEditingCat({ ...editingCat, internal_cost_estimate: Number(e.target.value || 0) })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-rose-500/40 font-mono text-rose-300"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-rose-300 dark:border-rose-500/40 font-mono text-rose-700 dark:text-rose-300"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Urgent Fee Type</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Urgent Fee Type</label>
                 <select
                   value={editingCat.urgent_fee_type || 'percent'}
                   onChange={e => setEditingCat({ ...editingCat, urgent_fee_type: e.target.value as any })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                 >
                   <option value="percent">Percentage (%)</option>
                   <option value="flat">Flat Fee (₦)</option>
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Urgent Fee Value</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Urgent Fee Value</label>
                 <input
                   type="number"
                   min={0}
                   step="0.01"
                   value={editingCat.urgent_fee_value ?? 25}
                   onChange={e => setEditingCat({ ...editingCat, urgent_fee_value: Number(e.target.value || 0) })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Description</label>
+              <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Description</label>
               <textarea
                 rows={2}
                 value={editingCat.description || ''}
                 onChange={e => setEditingCat({ ...editingCat, description: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
               />
             </div>
 
             {/* Finishing Options quick editor */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-300">Finishing Options</span>
+                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">Finishing Options</span>
                 <button
                   type="button"
                   onClick={() =>
@@ -1919,7 +1919,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                       ],
                     })
                   }
-                  className="text-[11px] text-blue-400 hover:underline"
+                  className="text-[11px] text-blue-700 dark:text-blue-400 hover:underline"
                 >
                   + Add Finishing
                 </button>
@@ -1935,7 +1935,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                       next[idx] = { ...next[idx], label: e.target.value };
                       setEditingCat({ ...editingCat, finishing_options: next });
                     }}
-                    className="col-span-7 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800"
+                    className="col-span-7 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                   />
                   <input
                     type="number"
@@ -1947,7 +1947,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                       next[idx] = { ...next[idx], fee: Number(e.target.value || 0) };
                       setEditingCat({ ...editingCat, finishing_options: next });
                     }}
-                    className="col-span-4 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 font-mono"
+                    className="col-span-4 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
                   />
                   <button
                     type="button"
@@ -1955,7 +1955,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                       const next = (editingCat.finishing_options || []).filter((_, i) => i !== idx);
                       setEditingCat({ ...editingCat, finishing_options: next });
                     }}
-                    className="col-span-1 text-rose-400 hover:text-rose-300"
+                    className="col-span-1 text-rose-700 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -1966,7 +1966,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
             {/* Bulk Discount Tiers quick editor */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-300">Bulk Discounts</span>
+                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">Bulk Discounts</span>
                 <button
                   type="button"
                   onClick={() =>
@@ -1975,7 +1975,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                       bulk_discounts: [...(editingCat.bulk_discounts || []), { min_qty: 100, discount_percent: 10, label: '100+ units: 10% off' }],
                     })
                   }
-                  className="text-[11px] text-emerald-400 hover:underline"
+                  className="text-[11px] text-emerald-700 dark:text-emerald-400 hover:underline"
                 >
                   + Add Tier
                 </button>
@@ -1992,7 +1992,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                       next[idx] = { ...next[idx], min_qty: Number(e.target.value || 1) };
                       setEditingCat({ ...editingCat, bulk_discounts: next });
                     }}
-                    className="col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 font-mono"
+                    className="col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
                   />
                   <input
                     type="number"
@@ -2005,7 +2005,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                       next[idx] = { ...next[idx], discount_percent: Number(e.target.value || 0) };
                       setEditingCat({ ...editingCat, bulk_discounts: next });
                     }}
-                    className="col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 font-mono"
+                    className="col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
                   />
                   <input
                     type="text"
@@ -2016,7 +2016,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                       next[idx] = { ...next[idx], label: e.target.value };
                       setEditingCat({ ...editingCat, bulk_discounts: next });
                     }}
-                    className="col-span-5 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800"
+                    className="col-span-5 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                   />
                   <button
                     type="button"
@@ -2024,7 +2024,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                       const next = (editingCat.bulk_discounts || []).filter((_, i) => i !== idx);
                       setEditingCat({ ...editingCat, bulk_discounts: next });
                     }}
-                    className="col-span-1 text-rose-400 hover:text-rose-300"
+                    className="col-span-1 text-rose-700 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -2032,7 +2032,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
               ))}
             </div>
 
-            <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+            <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
               <label className="flex items-center gap-2">
                 <input
                   type="checkbox"
@@ -2060,54 +2060,54 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveZone}
-            className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-4 text-xs text-white"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-4 text-xs text-slate-900 dark:text-white"
           >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <h3 className="text-base font-bold">
                 {editingZone.id ? 'Edit Lagos Delivery Zone' : 'Add Lagos Delivery Zone'}
               </h3>
-              <button type="button" onClick={() => setEditingZone(null)} className="text-slate-400 hover:text-white">
+              <button type="button" onClick={() => setEditingZone(null)} className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-3">
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Destination Group *</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Destination Group *</label>
                 <input
                   type="text"
                   required
                   value={editingZone.destination_group || ''}
                   onChange={e => setEditingZone({ ...editingZone, destination_group: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Lagos LGA / LCDA *</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Lagos LGA / LCDA *</label>
                 <input
                   type="text"
                   required
                   value={editingZone.lga_lcda || ''}
                   onChange={e => setEditingZone({ ...editingZone, lga_lcda: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Towns Covered</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Towns Covered</label>
                 <input
                   type="text"
                   value={editingZone.towns_covered || ''}
                   onChange={e => setEditingZone({ ...editingZone, towns_covered: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Pricing Mode</label>
+                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Pricing Mode</label>
                   <select
                     value={editingZone.pricing_mode || 'fixed'}
                     onChange={e => setEditingZone({ ...editingZone, pricing_mode: e.target.value as any })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                   >
                     <option value="fixed">Fixed Delivery Fee</option>
                     <option value="manual_quote">Manual Quote</option>
@@ -2115,32 +2115,32 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Fixed Fee (₦)</label>
+                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Fixed Fee (₦)</label>
                   <input
                     type="number"
                     min={0}
                     value={editingZone.fixed_fee ?? 0}
                     onChange={e => setEditingZone({ ...editingZone, fixed_fee: Number(e.target.value || 0) })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Free Delivery Min Order (₦)</label>
+                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Free Delivery Min Order (₦)</label>
                   <input
                     type="number"
                     min={0}
                     value={editingZone.free_delivery_min_order ?? 0}
                     onChange={e => setEditingZone({ ...editingZone, free_delivery_min_order: Number(e.target.value || 0) })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Estimated ETA</label>
+                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">Estimated ETA</label>
                   <input
                     type="text"
                     value={editingZone.estimated_eta || ''}
                     onChange={e => setEditingZone({ ...editingZone, estimated_eta: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                   />
                 </div>
               </div>
@@ -2164,7 +2164,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="submit"
                 disabled={zoneSaving}
@@ -2180,14 +2180,14 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
       {/* Inline File Preview Modal */}
       {previewFile && (
         <div className="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 min-w-0">
-                <FileText className="w-4 h-4 text-blue-400 shrink-0" />
-                <span className="text-sm font-bold text-white truncate">
+                <FileText className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
+                <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
                   {previewFile.name}
                 </span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400 shrink-0">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 shrink-0">
                   {previewFile.mimeType}
                 </span>
               </div>
@@ -2203,13 +2203,13 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                 <button
                   type="button"
                   onClick={closePreviewModal}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+                  className="p-1.5 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
-            <div className="flex-1 bg-slate-950 flex items-center justify-center p-4 overflow-auto min-h-[360px]">
+            <div className="flex-1 bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4 overflow-auto min-h-[360px]">
               {previewFile.mimeType.startsWith('image/') ? (
                 <img
                   src={previewFile.url}
@@ -2220,12 +2220,12 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                 <iframe
                   src={previewFile.url}
                   title={previewFile.name}
-                  className="w-full h-[72vh] rounded-lg border border-slate-800 bg-white"
+                  className="w-full h-[72vh] rounded-lg border border-slate-200 dark:border-slate-800 bg-white"
                 />
               ) : (
                 <div className="text-center space-y-3 py-8">
-                  <FileText className="w-10 h-10 text-slate-500 mx-auto" />
-                  <p className="text-xs text-slate-300">
+                  <FileText className="w-10 h-10 text-slate-600 dark:text-slate-500 mx-auto" />
+                  <p className="text-xs text-slate-700 dark:text-slate-300">
                     Inline browser preview is not supported for <strong>{previewFile.mimeType}</strong>. Use Download to inspect the file locally.
                   </p>
                   <a

@@ -1421,34 +1421,34 @@ export const TelecomPage: React.FC = () => {
   return (
     <div className="space-y-8">
       {/* Sovereign Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>
-          <div className="flex items-center gap-2 text-xs font-bold text-emerald-400">
+          <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-400">
             <Smartphone className="w-4 h-4" />
             <span className="uppercase tracking-wider">Telecommunications Engine</span>
             <span className="text-slate-600">&bull;</span>
-            <span className="text-slate-300">Carrier Network Direct Gateway</span>
+            <span className="text-slate-700 dark:text-slate-300">Carrier Network Direct Gateway</span>
           </div>
-          <h1 className="text-2xl font-black text-white tracking-tight mt-1">
+          <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight mt-1">
             Carrier &amp; Utility Vending Hub
           </h1>
-          <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">
             Real-time direct integration for Airtime, SME/Corporate Data, PIN Generation, Airtime-to-Cash, Cable TV, STS Electricity Tokens, Exam PINs, and Bulk SMS.
           </p>
         </div>
 
         {/* Live Provider Status Badge */}
         <div className="flex items-center gap-3">
-          <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-right">
-            <div className="text-[10px] uppercase font-bold text-slate-400">Fulfillment Engine</div>
-            <div className="text-xs font-bold text-emerald-400 flex items-center justify-end gap-1.5 mt-0.5">
+          <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-right">
+            <div className="text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400">Fulfillment Engine</div>
+            <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400 flex items-center justify-end gap-1.5 mt-0.5">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
               Instant Automated Delivery
             </div>
           </div>
-          <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-right">
-            <div className="text-[10px] uppercase font-bold text-slate-400">Your Wallet</div>
-            <div className="text-xs font-mono font-bold text-white mt-0.5">
+          <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-right">
+            <div className="text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400">Your Wallet</div>
+            <div className="text-xs font-mono font-bold text-slate-900 dark:text-white mt-0.5">
               ₦{(user?.wallet_balance ?? 0).toLocaleString()}
             </div>
           </div>
@@ -1457,11 +1457,11 @@ export const TelecomPage: React.FC = () => {
 
       {/* 10-Service Tab Navigation Bar */}
       <div className="overflow-x-auto pb-2 scrollbar-none">
-        <div className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-slate-900 border border-slate-800 w-max text-xs font-bold">
+        <div className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-max text-xs font-bold">
           <button
             onClick={() => { setActiveTab('airtime'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
-              activeTab === 'airtime' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-400 hover:text-white'
+              activeTab === 'airtime' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Zap className="w-3.5 h-3.5" />
@@ -1471,7 +1471,7 @@ export const TelecomPage: React.FC = () => {
           <button
             onClick={() => { setActiveTab('data'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
-              activeTab === 'data' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-400 hover:text-white'
+              activeTab === 'data' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Smartphone className="w-3.5 h-3.5" />
@@ -1481,7 +1481,7 @@ export const TelecomPage: React.FC = () => {
           <button
             onClick={() => { setActiveTab('airtime_pin'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
-              activeTab === 'airtime_pin' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-400 hover:text-white'
+              activeTab === 'airtime_pin' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Printer className="w-3.5 h-3.5" />
@@ -1491,7 +1491,7 @@ export const TelecomPage: React.FC = () => {
           <button
             onClick={() => { setActiveTab('data_pin'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
-              activeTab === 'data_pin' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-400 hover:text-white'
+              activeTab === 'data_pin' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <CreditCard className="w-3.5 h-3.5" />
@@ -1501,7 +1501,7 @@ export const TelecomPage: React.FC = () => {
           <button
             onClick={() => { setActiveTab('airtime_swap'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
-              activeTab === 'airtime_swap' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-400 hover:text-white'
+              activeTab === 'airtime_swap' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Repeat className="w-3.5 h-3.5" />
@@ -1511,7 +1511,7 @@ export const TelecomPage: React.FC = () => {
           <button
             onClick={() => { setActiveTab('cable'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
-              activeTab === 'cable' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-400 hover:text-white'
+              activeTab === 'cable' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Tv className="w-3.5 h-3.5" />
@@ -1521,7 +1521,7 @@ export const TelecomPage: React.FC = () => {
           <button
             onClick={() => { setActiveTab('electricity'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
-              activeTab === 'electricity' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-400 hover:text-white'
+              activeTab === 'electricity' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Lightbulb className="w-3.5 h-3.5" />
@@ -1531,7 +1531,7 @@ export const TelecomPage: React.FC = () => {
           <button
             onClick={() => { setActiveTab('exam'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
-              activeTab === 'exam' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-400 hover:text-white'
+              activeTab === 'exam' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <GraduationCap className="w-3.5 h-3.5" />
@@ -1541,7 +1541,7 @@ export const TelecomPage: React.FC = () => {
           <button
             onClick={() => { setActiveTab('bulksms'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
-              activeTab === 'bulksms' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-400 hover:text-white'
+              activeTab === 'bulksms' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <MessageSquare className="w-3.5 h-3.5" />
@@ -1551,7 +1551,7 @@ export const TelecomPage: React.FC = () => {
           <button
             onClick={() => { setActiveTab('history'); setError(null); setSuccessMsg(null); loadOrders(); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
-              activeTab === 'history' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-400 hover:text-white'
+              activeTab === 'history' ? 'bg-emerald-500 text-slate-950 shadow-md font-black' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Receipt className="w-3.5 h-3.5" />
@@ -1562,15 +1562,15 @@ export const TelecomPage: React.FC = () => {
 
       {/* Global Alerts */}
       {catalogError && (
-        <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs">
+        <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 text-amber-800 dark:text-amber-300 text-xs">
           <div className="flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
             <span className="font-semibold">{catalogError}</span>
           </div>
           <button
             type="button"
             onClick={loadAllCatalogs}
-            className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-bold whitespace-nowrap"
+            className="px-3 py-1.5 rounded-lg bg-amber-100/80 dark:bg-amber-500/20 hover:bg-amber-500/30 border border-amber-300 dark:border-amber-500/40 text-amber-900 dark:text-amber-200 font-bold whitespace-nowrap"
           >
             Retry Load
           </button>
@@ -1578,14 +1578,14 @@ export const TelecomPage: React.FC = () => {
       )}
 
       {error && (
-        <div className="flex items-start gap-3 p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs animate-in fade-in">
+        <div className="flex items-start gap-3 p-4 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-rose-700 dark:text-rose-400 text-xs animate-in fade-in">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <div className="flex-1 font-semibold">{error}</div>
         </div>
       )}
 
       {successMsg && (
-        <div className="flex items-start gap-3 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs animate-in fade-in">
+        <div className="flex items-start gap-3 p-4 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs animate-in fade-in">
           <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
           <div className="flex-1 font-bold">{successMsg}</div>
         </div>
@@ -1596,20 +1596,20 @@ export const TelecomPage: React.FC = () => {
       {/* ============================================================== */}
       {activeTab === 'airtime' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 space-y-6">
+          <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <Zap className="w-4 h-4 text-amber-400" />
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Zap className="w-4 h-4 text-amber-700 dark:text-amber-400" />
                 <span>Instant VTU Airtime Recharge</span>
               </h2>
-              <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-amber-500/10 text-amber-400 border border-amber-500/20">
+              <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-500/20">
                 {airtimeDiscountPercent}% Cash Discount
               </span>
             </div>
 
             <form onSubmit={handlePurchaseAirtime} className="space-y-5">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Select Network Carrier</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Select Network Carrier</label>
                 <div className="grid grid-cols-4 gap-2">
                   {(['MTN', 'AIRTEL', 'GLO', '9MOBILE'] as const).map(net => (
                     <button
@@ -1618,8 +1618,8 @@ export const TelecomPage: React.FC = () => {
                       onClick={() => setAirtimeNetwork(net)}
                       className={`py-3 text-center rounded-xl text-xs font-black transition-all border ${
                         airtimeNetwork === net
-                          ? 'bg-amber-500/10 border-amber-500/50 text-amber-400 shadow-sm'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-300 dark:border-amber-500/50 text-amber-700 dark:text-amber-400 shadow-sm'
+                          : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       {net}
@@ -1629,19 +1629,19 @@ export const TelecomPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Recipient Nigerian Phone Number</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Recipient Nigerian Phone Number</label>
                 <input
                   type="tel"
                   value={airtimePhone}
                   onChange={e => setAirtimePhone(e.target.value)}
                   placeholder="e.g. 08031234567"
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500 font-mono"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-amber-500 font-mono"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Recharge Amount (₦)</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Recharge Amount (₦)</label>
                 <div className="grid grid-cols-4 gap-2 mb-2">
                   {[200, 500, 1000, 2000].map(amt => (
                     <button
@@ -1650,8 +1650,8 @@ export const TelecomPage: React.FC = () => {
                       onClick={() => setAirtimeAmount(amt)}
                       className={`py-2 text-center rounded-lg text-xs font-bold border ${
                         airtimeAmount === amt
-                          ? 'bg-slate-800 border-amber-500/40 text-amber-400'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          ? 'bg-slate-100 dark:bg-slate-800 border-amber-300 dark:border-amber-500/40 text-amber-700 dark:text-amber-400'
+                          : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       ₦{amt.toLocaleString()}
@@ -1664,23 +1664,23 @@ export const TelecomPage: React.FC = () => {
                   max="50000"
                   value={airtimeAmount}
                   onChange={e => setAirtimeAmount(Number(e.target.value))}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
                   required
                 />
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
-                <div className="flex justify-between text-slate-400">
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                <div className="flex justify-between text-slate-600 dark:text-slate-400">
                   <span>Nominal Airtime Value:</span>
-                  <span className="font-mono text-white font-bold">₦{airtimeAmount.toLocaleString()}</span>
+                  <span className="font-mono text-slate-900 dark:text-white font-bold">₦{airtimeAmount.toLocaleString()}</span>
                 </div>
-                <div className="flex justify-between text-emerald-400">
+                <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
                   <span>Discount Saved ({airtimeDiscountPercent}%):</span>
                   <span className="font-mono font-bold">-₦{airtimeDiscount.toLocaleString()}</span>
                 </div>
-                <div className="border-t border-slate-800 pt-2 flex justify-between font-bold text-white">
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-2 flex justify-between font-bold text-slate-900 dark:text-white">
                   <span>Net Amount Deducted:</span>
-                  <span className="font-mono text-amber-400 text-sm">₦{airtimePayable.toLocaleString()}</span>
+                  <span className="font-mono text-amber-700 dark:text-amber-400 text-sm">₦{airtimePayable.toLocaleString()}</span>
                 </div>
               </div>
 
@@ -1704,28 +1704,28 @@ export const TelecomPage: React.FC = () => {
             </form>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-5">
-            <h3 className="text-sm font-bold text-white">VTU Gateway Architecture</h3>
-            <div className="space-y-3 text-xs text-slate-300">
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <span className="text-slate-400">Carrier Gateway:</span>
-                <span className="font-bold text-emerald-400">Enterprise Telecom Core</span>
+          <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">VTU Gateway Architecture</h3>
+            <div className="space-y-3 text-xs text-slate-700 dark:text-slate-300">
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-600 dark:text-slate-400">Carrier Gateway:</span>
+                <span className="font-bold text-emerald-700 dark:text-emerald-400">Enterprise Telecom Core</span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <span className="text-slate-400">Route Redundancy:</span>
-                <span className="font-semibold text-slate-300">Carrier Auto-Switch</span>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-600 dark:text-slate-400">Route Redundancy:</span>
+                <span className="font-semibold text-slate-700 dark:text-slate-300">Carrier Auto-Switch</span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <span className="text-slate-400">Delivery Latency:</span>
-                <span className="font-mono text-emerald-400 font-bold">&lt; 2.5 seconds</span>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-600 dark:text-slate-400">Delivery Latency:</span>
+                <span className="font-mono text-emerald-700 dark:text-emerald-400 font-bold">&lt; 2.5 seconds</span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <span className="text-slate-400">Supported Networks:</span>
-                <span className="font-bold text-white">MTN, GLO, AIRTEL, 9MOBILE</span>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-600 dark:text-slate-400">Supported Networks:</span>
+                <span className="font-bold text-slate-900 dark:text-white">MTN, GLO, AIRTEL, 9MOBILE</span>
               </div>
             </div>
-            <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-slate-400 text-[11px] leading-relaxed">
-              <span className="font-bold text-emerald-400">Automatic Ported Number Handling:</span> All airtime top-ups automatically route via carrier lookup even if a line was ported to another network.
+            <div className="p-4 rounded-xl bg-emerald-50/60 dark:bg-emerald-500/5 border border-emerald-200 dark:border-emerald-500/20 text-slate-600 dark:text-slate-400 text-[11px] leading-relaxed">
+              <span className="font-bold text-emerald-700 dark:text-emerald-400">Automatic Ported Number Handling:</span> All airtime top-ups automatically route via carrier lookup even if a line was ported to another network.
             </div>
           </div>
         </div>
@@ -1736,18 +1736,18 @@ export const TelecomPage: React.FC = () => {
       {/* ============================================================== */}
       {activeTab === 'data' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 space-y-6">
+          <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <Smartphone className="w-4 h-4 text-emerald-400" />
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Smartphone className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                   <span>Data Bundle Purchase</span>
                 </h2>
-                <p className="text-[11px] text-slate-400 mt-0.5">
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                   Select network, validate recipient number, pick data category &amp; bundle plan.
                 </p>
               </div>
-              <span className="text-[10px] text-slate-400 font-mono">
+              <span className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">
                 {filteredDataPlans.length} plan{filteredDataPlans.length === 1 ? '' : 's'}
               </span>
             </div>
@@ -1755,7 +1755,7 @@ export const TelecomPage: React.FC = () => {
             <form onSubmit={handlePurchaseData} className="space-y-5">
               {/* Step 1: Select Carrier Network */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
                   1. Select Network Carrier
                 </label>
                 <div className="grid grid-cols-4 gap-2">
@@ -1781,8 +1781,8 @@ export const TelecomPage: React.FC = () => {
                       }}
                       className={`py-3 text-center rounded-xl text-xs font-black transition-all border ${
                         dataNetwork === net
-                          ? 'bg-emerald-500/10 border-emerald-500/50 text-emerald-400 shadow-sm'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-300 dark:border-emerald-500/50 text-emerald-700 dark:text-emerald-400 shadow-sm'
+                          : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       {net}
@@ -1793,7 +1793,7 @@ export const TelecomPage: React.FC = () => {
 
               {/* Step 2 & 3: Recipient Phone & Network Match Validation */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   2. Recipient Nigerian Phone Number
                 </label>
                 <div className="flex gap-2">
@@ -1806,14 +1806,14 @@ export const TelecomPage: React.FC = () => {
                       setError(null);
                     }}
                     placeholder="e.g. 08147837664 or +2348147837664"
-                    className="flex-1 px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-mono"
+                    className="flex-1 px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-mono"
                     required
                   />
                   <button
                     type="button"
                     onClick={() => runPhoneValidation(dataNetwork, dataPhone)}
                     disabled={validatingPhone || dataPhone.replace(/\D+/g, '').length < 10}
-                    className="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 text-xs font-bold disabled:opacity-50 whitespace-nowrap"
+                    className="px-4 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-emerald-700 dark:text-emerald-400 border border-slate-300 dark:border-slate-700 text-xs font-bold disabled:opacity-50 whitespace-nowrap"
                   >
                     {validatingPhone ? 'Checking...' : 'Validate'}
                   </button>
@@ -1823,14 +1823,14 @@ export const TelecomPage: React.FC = () => {
                   <div
                     className={`mt-2 p-3 rounded-xl border text-xs flex items-start gap-2 ${
                       phoneValidation.valid && (phoneValidation.matches_network || isPortedNumber)
-                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                        ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
                         : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
                     }`}
                   >
                     {phoneValidation.valid && (phoneValidation.matches_network || isPortedNumber) ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
                     ) : (
-                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      <AlertCircle className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0 mt-0.5" />
                     )}
                     <div className="flex-1">
                       <div className="font-semibold">
@@ -1857,17 +1857,17 @@ export const TelecomPage: React.FC = () => {
                                   setSelectedPlanId(firstPlan?.id || '');
                                 }
                               }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-emerald-400 hover:text-emerald-300 text-[11px] font-bold"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 text-[11px] font-bold"
                             >
                               Switch network to {phoneValidation.detected_network}
                             </button>
                           )}
-                          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-200 font-semibold cursor-pointer">
+                          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-800 dark:text-slate-200 font-semibold cursor-pointer">
                             <input
                               type="checkbox"
                               checked={isPortedNumber}
                               onChange={e => setIsPortedNumber(e.target.checked)}
-                              className="rounded border-slate-700 bg-slate-900 text-emerald-500"
+                              className="rounded border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-emerald-500"
                             />
                             <span>Ported number (MNP) — keep {dataNetwork}</span>
                           </label>
@@ -1880,7 +1880,7 @@ export const TelecomPage: React.FC = () => {
 
               {/* Step 4: Dynamic Data Category Dropdown */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   3. Data Category / Service Type ({dataNetwork})
                 </label>
                 <select
@@ -1893,7 +1893,7 @@ export const TelecomPage: React.FC = () => {
                     );
                     setSelectedPlanId(firstInCat?.id || '');
                   }}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-semibold focus:outline-none focus:border-emerald-500"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-semibold focus:outline-none focus:border-emerald-500"
                   required
                 >
                   {availableDataCategories.length === 0 ? (
@@ -1910,13 +1910,13 @@ export const TelecomPage: React.FC = () => {
 
               {/* Step 5: Dynamic Data Plan Dropdown */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   4. Select Data Plan ({activeDataCategory || dataNetwork})
                 </label>
                 <select
                   value={selectedDataPlan?.id || ''}
                   onChange={e => setSelectedPlanId(e.target.value)}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-semibold focus:outline-none focus:border-emerald-500"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-semibold focus:outline-none focus:border-emerald-500"
                   required
                 >
                   {filteredDataPlans.length === 0 ? (
@@ -1962,48 +1962,48 @@ export const TelecomPage: React.FC = () => {
 
           <div className="lg:col-span-5 space-y-5">
             {/* Order Summary & Confirmation Card */}
-            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-              <h3 className="text-sm font-bold text-white">Order Summary</h3>
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Order Summary</h3>
               {selectedDataPlan ? (
-                <div className="space-y-3 text-xs text-slate-300">
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                    <span className="text-slate-400">Carrier Network:</span>
-                    <span className="font-bold text-white">{selectedDataPlan.network}</span>
+                <div className="space-y-3 text-xs text-slate-700 dark:text-slate-300">
+                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-600 dark:text-slate-400">Carrier Network:</span>
+                    <span className="font-bold text-slate-900 dark:text-white">{selectedDataPlan.network}</span>
                   </div>
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                    <span className="text-slate-400">Data Category:</span>
-                    <span className="font-semibold text-emerald-400">{selectedDataPlan.type}</span>
+                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-600 dark:text-slate-400">Data Category:</span>
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">{selectedDataPlan.type}</span>
                   </div>
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                    <span className="text-slate-400">Bundle Size:</span>
-                    <span className="font-bold text-white">{selectedDataPlan.size}</span>
+                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-600 dark:text-slate-400">Bundle Size:</span>
+                    <span className="font-bold text-slate-900 dark:text-white">{selectedDataPlan.size}</span>
                   </div>
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                    <span className="text-slate-400">Plan Name:</span>
-                    <span className="font-semibold text-slate-200 text-right">{selectedDataPlan.name}</span>
+                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-600 dark:text-slate-400">Plan Name:</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 text-right">{selectedDataPlan.name}</span>
                   </div>
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                    <span className="text-slate-400">Validity Period:</span>
-                    <span className="font-semibold text-white">{selectedDataPlan.validity}</span>
+                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-600 dark:text-slate-400">Validity Period:</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">{selectedDataPlan.validity}</span>
                   </div>
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                    <span className="text-slate-400">Recipient Number:</span>
-                    <span className="font-mono font-bold text-white">
+                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-600 dark:text-slate-400">Recipient Number:</span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-white">
                       {phoneValidation?.formatted_phone || dataPhone || '—'}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/30">
-                    <span className="font-bold text-slate-200">Total Price (Wallet Debit):</span>
-                    <span className="font-mono text-emerald-400 font-black text-base">
+                  <div className="flex items-center justify-between p-3.5 rounded-xl bg-emerald-50/60 dark:bg-emerald-500/5 border border-emerald-200 dark:border-emerald-500/30">
+                    <span className="font-bold text-slate-800 dark:text-slate-200">Total Price (Wallet Debit):</span>
+                    <span className="font-mono text-emerald-700 dark:text-emerald-400 font-black text-base">
                       ₦{(selectedDataPlan.price ?? 0).toLocaleString()}
                     </span>
                   </div>
                 </div>
               ) : (
-                <div className="text-xs text-slate-500">Select a network, category, and plan to review your order.</div>
+                <div className="text-xs text-slate-600 dark:text-slate-500">Select a network, category, and plan to review your order.</div>
               )}
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400 leading-relaxed">
-                <span className="font-bold text-white">Wallet &amp; Refund Guarantee:</span> All data bundle purchases are verified against your Transaction PIN and carrier prefix rules, with automatic wallet refund if delivery fails.
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                <span className="font-bold text-slate-900 dark:text-white">Wallet &amp; Refund Guarantee:</span> All data bundle purchases are verified against your Transaction PIN and carrier prefix rules, with automatic wallet refund if delivery fails.
               </div>
             </div>
 
@@ -2011,20 +2011,20 @@ export const TelecomPage: React.FC = () => {
               <div
                 className={`rounded-2xl border p-5 space-y-3 text-xs ${
                   dataOrderResult.status === 'successful'
-                    ? 'bg-emerald-500/10 border-emerald-500/30'
+                    ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30'
                     : dataOrderResult.status === 'pending'
-                    ? 'bg-amber-500/10 border-amber-500/30'
+                    ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/30'
                     : 'bg-rose-500/10 border-rose-500/30'
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-black text-white text-sm">Data Order Receipt</span>
-                  <span className="px-2 py-0.5 rounded uppercase text-[10px] font-bold bg-slate-900 text-emerald-400">
+                  <span className="font-black text-slate-900 dark:text-white text-sm">Data Order Receipt</span>
+                  <span className="px-2 py-0.5 rounded uppercase text-[10px] font-bold bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400">
                     {dataOrderResult.status}
                   </span>
                 </div>
-                <p className="text-slate-200 font-medium">{dataOrderResult.message}</p>
-                <div className="space-y-1 text-[11px] font-mono text-slate-300 bg-slate-950/70 p-3 rounded-xl">
+                <p className="text-slate-800 dark:text-slate-200 font-medium">{dataOrderResult.message}</p>
+                <div className="space-y-1 text-[11px] font-mono text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-950/70 p-3 rounded-xl">
                   <div>Ref: {dataOrderResult.reference}</div>
                   <div>Plan: {dataOrderResult.plan}</div>
                   <div>Recipient: {dataOrderResult.phone}</div>
@@ -2036,7 +2036,7 @@ export const TelecomPage: React.FC = () => {
                     setActiveTab('history');
                     loadOrders();
                   }}
-                  className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-emerald-400 font-bold text-xs"
+                  className="w-full py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-emerald-700 dark:text-emerald-400 font-bold text-xs"
                 >
                   Open Orders &amp; Receipts
                 </button>
@@ -2052,21 +2052,21 @@ export const TelecomPage: React.FC = () => {
       {/* ============================================================== */}
       {activeTab === 'airtime_pin' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 space-y-6">
+          <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <Printer className="w-4 h-4 text-emerald-400" />
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Printer className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                   <span>Airtime PIN Recharge Card Generator</span>
                 </h2>
-                <p className="text-[11px] text-slate-400 mt-0.5">
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                   Live Ulamadata PIN denominations, stock counts, and HambakTech selling prices.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => loadAirtimePins(true)}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold flex items-center gap-1"
+                className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-semibold flex items-center gap-1"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>Refresh Stock</span>
@@ -2074,8 +2074,8 @@ export const TelecomPage: React.FC = () => {
             </div>
 
             {networkAirtimePinDenoms.length > 0 && networkAirtimePinDenoms.every(d => !d.in_stock || d.available_stock <= 0) && (
-              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
                 <div>
                   <span className="font-bold">Carrier Stock Currently Depleted:</span>{' '}
                   {pinNetwork} Airtime PINs currently report <span className="font-mono font-bold">0 in stock</span> from Ulamadata. Purchases are safely blocked until live stock replenishes.
@@ -2085,7 +2085,7 @@ export const TelecomPage: React.FC = () => {
 
             <form onSubmit={handlePurchaseAirtimePin} className="space-y-5">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Carrier Network</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Carrier Network</label>
                 <div className="grid grid-cols-4 gap-2">
                   {(['MTN', 'AIRTEL', 'GLO', '9MOBILE'] as const).map(net => {
                     const netHasStock = airtimePinDenoms.some(d => d.network === net && d.in_stock && d.available_stock > 0);
@@ -2106,12 +2106,12 @@ export const TelecomPage: React.FC = () => {
                         }}
                         className={`py-3 text-center rounded-xl text-xs font-black transition-all border ${
                           pinNetwork === net
-                            ? 'bg-emerald-500/10 border-emerald-500/50 text-emerald-400'
-                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-300 dark:border-emerald-500/50 text-emerald-700 dark:text-emerald-400'
+                            : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
                         <div>{net}</div>
-                        <div className={`text-[9px] font-semibold mt-0.5 ${netHasStock ? 'text-emerald-400' : 'text-rose-400/90'}`}>
+                        <div className={`text-[9px] font-semibold mt-0.5 ${netHasStock ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-400/90'}`}>
                           {netHasStock ? 'In Stock' : 'Out of Stock'}
                         </div>
                       </button>
@@ -2121,11 +2121,11 @@ export const TelecomPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
                   Live Denominations ({pinNetwork})
                 </label>
                 {networkAirtimePinDenoms.length === 0 ? (
-                  <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400">
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
                     {airtimePinCatalogueStatus || `No active ${pinNetwork} Airtime PIN denominations synced yet.`}
                   </div>
                 ) : (
@@ -2148,20 +2148,20 @@ export const TelecomPage: React.FC = () => {
                           }}
                           className={`p-3 text-left rounded-xl border transition-all ${
                             !inStock
-                              ? 'opacity-50 cursor-not-allowed bg-slate-950/60 border-slate-800/70 text-slate-500'
+                              ? 'opacity-50 cursor-not-allowed bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800/70 text-slate-600 dark:text-slate-500'
                               : isSelected
-                              ? 'bg-slate-800 border-emerald-500 text-white'
-                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+                              ? 'bg-slate-100 dark:bg-slate-800 border-emerald-500 text-slate-900 dark:text-white'
+                              : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-400 dark:hover:border-slate-700'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1">
-                            <span className={`font-black text-sm ${inStock ? 'text-white' : 'text-slate-400'}`}>
+                            <span className={`font-black text-sm ${inStock ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}`}>
                               ₦{denom.denomination.toLocaleString()}
                             </span>
                             <span
                               className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
                                 inStock
-                                  ? 'bg-emerald-500/15 text-emerald-400'
+                                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
                                   : 'bg-rose-500/15 text-rose-400'
                               }`}
                             >
@@ -2169,16 +2169,16 @@ export const TelecomPage: React.FC = () => {
                             </span>
                           </div>
                           {inStock ? (
-                            <div className="text-emerald-400 font-mono font-bold text-xs mt-1">
+                            <div className="text-emerald-700 dark:text-emerald-400 font-mono font-bold text-xs mt-1">
                               Pay ₦{unitPrice.toLocaleString()}
                             </div>
                           ) : (
-                            <div className="text-slate-500 text-[11px] font-medium mt-1">
+                            <div className="text-slate-600 dark:text-slate-500 text-[11px] font-medium mt-1">
                               Unavailable upstream
                             </div>
                           )}
                           {inStock && denom.discount_percent > 0 && (
-                            <div className="text-[9px] text-amber-400 font-semibold mt-0.5">
+                            <div className="text-[9px] text-amber-700 dark:text-amber-400 font-semibold mt-0.5">
                               Save {denom.discount_percent}%
                             </div>
                           )}
@@ -2191,7 +2191,7 @@ export const TelecomPage: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Quantity (Max {airtimePinHasStock ? `${airtimePinMaxQty} available` : '0'})
                   </label>
                   <input
@@ -2203,12 +2203,12 @@ export const TelecomPage: React.FC = () => {
                     onChange={e =>
                       setPinQuantity(Math.max(1, Math.min(Math.max(1, airtimePinMaxQty), Number(e.target.value) || 1)))
                     }
-                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono disabled:opacity-50 disabled:cursor-not-allowed"
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Business / Card Name</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Business / Card Name</label>
                   <input
                     type="text"
                     maxLength={50}
@@ -2216,30 +2216,30 @@ export const TelecomPage: React.FC = () => {
                     value={pinBusinessName}
                     onChange={e => setPinBusinessName(e.target.value)}
                     placeholder="e.g. HambakTech Enterprise"
-                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white disabled:opacity-50 disabled:cursor-not-allowed"
                     required
                   />
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5 text-xs">
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
                 {airtimePinHasStock && selectedAirtimePinDenom ? (
                   <>
-                    <div className="flex justify-between text-slate-400">
+                    <div className="flex justify-between text-slate-600 dark:text-slate-400">
                       <span>Unit Price ({pinNetwork} ₦{selectedAirtimePinDenom.denomination.toLocaleString()}):</span>
-                      <span className="font-mono text-white">₦{airtimePinUnitPrice.toLocaleString()}</span>
+                      <span className="font-mono text-slate-900 dark:text-white">₦{airtimePinUnitPrice.toLocaleString()}</span>
                     </div>
-                    <div className="flex justify-between items-center pt-1.5 border-t border-slate-800/80">
-                      <span className="text-slate-300 font-semibold">Total Wallet Charge:</span>
-                      <span className="font-mono text-emerald-400 font-black text-base">
+                    <div className="flex justify-between items-center pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
+                      <span className="text-slate-700 dark:text-slate-300 font-semibold">Total Wallet Charge:</span>
+                      <span className="font-mono text-emerald-700 dark:text-emerald-400 font-black text-base">
                         ₦{airtimePinTotalCost.toLocaleString()}
                       </span>
                     </div>
                   </>
                 ) : (
-                  <div className="flex justify-between items-center text-slate-400">
+                  <div className="flex justify-between items-center text-slate-600 dark:text-slate-400">
                     <span>Availability ({pinNetwork}):</span>
-                    <span className="font-semibold text-amber-300">Unavailable — 0 Upstream Stock</span>
+                    <span className="font-semibold text-amber-800 dark:text-amber-300">Unavailable — 0 Upstream Stock</span>
                   </div>
                 )}
               </div>
@@ -2269,14 +2269,14 @@ export const TelecomPage: React.FC = () => {
             </form>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-            <h3 className="text-sm font-bold text-white flex items-center justify-between">
+          <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center justify-between">
               <span>Generated Airtime Cards</span>
               {generatedAirtimePins.length > 0 && (
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-400 text-xs flex items-center gap-1.5 font-bold"
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-emerald-700 dark:text-emerald-400 text-xs flex items-center gap-1.5 font-bold"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>Print Cards</span>
@@ -2285,9 +2285,9 @@ export const TelecomPage: React.FC = () => {
             </h3>
 
             {pendingAirtimePinOrder && (
-              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5 text-xs">
-                <div className="font-bold text-amber-300">Order Pending Verification ({pendingAirtimePinOrder.provider_ref || pendingAirtimePinOrder.reference})</div>
-                <p className="text-slate-300">
+              <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 space-y-2.5 text-xs">
+                <div className="font-bold text-amber-800 dark:text-amber-300">Order Pending Verification ({pendingAirtimePinOrder.provider_ref || pendingAirtimePinOrder.reference})</div>
+                <p className="text-slate-700 dark:text-slate-300">
                   Vouchers are still settling upstream. Do not retry payment — click Requery to fetch verified PINs once complete.
                 </p>
                 <button
@@ -2301,43 +2301,43 @@ export const TelecomPage: React.FC = () => {
             )}
 
             {generatedAirtimePins.length === 0 && !pendingAirtimePinOrder ? (
-              <div className="p-8 text-center text-xs text-slate-500 rounded-xl bg-slate-950 border border-slate-800">
+              <div className="p-8 text-center text-xs text-slate-600 dark:text-slate-500 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                 Verified airtime recharge PINs, paired serial numbers, dial codes, and balance check codes will appear here ready to copy or print.
               </div>
             ) : (
               <div className="space-y-3 max-h-[28rem] overflow-y-auto pr-1">
                 {generatedAirtimePins.map((item, idx) => (
-                  <div key={idx} className="p-4 rounded-xl bg-slate-950 border border-emerald-500/30 space-y-2">
+                  <div key={idx} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-emerald-200 dark:border-emerald-500/30 space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-black text-emerald-400">
+                      <span className="font-black text-emerald-700 dark:text-emerald-400">
                         {item.network || pinNetwork} ₦{(item.value ?? pinDenom).toLocaleString()} RECHARGE
                       </span>
-                      <span className="font-bold text-slate-400">{item.card_name || pinBusinessName}</span>
+                      <span className="font-bold text-slate-600 dark:text-slate-400">{item.card_name || pinBusinessName}</span>
                     </div>
-                    <div className="flex items-center justify-between gap-2 py-2 px-3 rounded-lg bg-slate-900 border border-slate-800">
-                      <span className="font-mono text-base font-black text-white tracking-widest">{item.pin}</span>
+                    <div className="flex items-center justify-between gap-2 py-2 px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                      <span className="font-mono text-base font-black text-slate-900 dark:text-white tracking-widest">{item.pin}</span>
                       <button
                         type="button"
                         onClick={() => copyToClipboard(item.pin, `PIN #${idx + 1}`)}
-                        className="text-[10px] font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
+                        className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 flex items-center gap-1"
                       >
                         <Copy className="w-3 h-3" />
                         <span>Copy PIN</span>
                       </button>
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
+                    <div className="flex items-center justify-between text-[10px] text-slate-600 dark:text-slate-400 font-mono">
                       <button
                         type="button"
                         onClick={() => copyToClipboard(item.serial, `Serial #${idx + 1}`)}
-                        className="hover:text-white flex items-center gap-1"
+                        className="hover:text-slate-900 dark:hover:text-white flex items-center gap-1"
                       >
                         <span>SN: {item.serial}</span>
                         <Copy className="w-2.5 h-2.5" />
                       </button>
-                      {item.load_code && <span className="text-amber-400">Dial: {item.load_code}</span>}
+                      {item.load_code && <span className="text-amber-700 dark:text-amber-400">Dial: {item.load_code}</span>}
                     </div>
                     {item.check_balance && (
-                      <div className="text-[10px] text-slate-500 font-mono">Check Balance: {item.check_balance}</div>
+                      <div className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">Check Balance: {item.check_balance}</div>
                     )}
                   </div>
                 ))}
@@ -2352,16 +2352,16 @@ export const TelecomPage: React.FC = () => {
       {/* ============================================================== */}
       {activeTab === 'data_pin' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 space-y-6">
+          <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-emerald-400" />
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                 <span>Data PIN Voucher Printing</span>
               </h2>
               <button
                 type="button"
                 onClick={loadDataPins}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold flex items-center gap-1"
+                className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-semibold flex items-center gap-1"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>Refresh</span>
@@ -2369,11 +2369,11 @@ export const TelecomPage: React.FC = () => {
             </div>
 
             {(!dataPinAvailable || networkDataPinDenoms.length === 0) && (
-              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
                 <div>
-                  <div className="font-bold text-amber-300">Data PIN Catalogue Awaiting Provider Confirmation</div>
-                  <p className="mt-1 text-slate-300">
+                  <div className="font-bold text-amber-800 dark:text-amber-300">Data PIN Catalogue Awaiting Provider Confirmation</div>
+                  <p className="mt-1 text-slate-700 dark:text-slate-300">
                     {dataPinCatalogueStatus ||
                       'Awaiting confirmed Ulamadata Data PIN plan IDs and pricing. Data PIN purchases are safely disabled so ordinary data plans are never mischarged or misrouted.'}
                   </p>
@@ -2383,7 +2383,7 @@ export const TelecomPage: React.FC = () => {
 
             <form onSubmit={handlePurchaseDataPin} className="space-y-5">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Carrier Network</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Carrier Network</label>
                 <div className="grid grid-cols-4 gap-2">
                   {(['MTN', 'AIRTEL', 'GLO', '9MOBILE'] as const).map(net => (
                     <button
@@ -2396,8 +2396,8 @@ export const TelecomPage: React.FC = () => {
                       }}
                       className={`py-3 text-center rounded-xl text-xs font-black transition-all border ${
                         dataPinNetwork === net
-                          ? 'bg-emerald-500/10 border-emerald-500/50 text-emerald-400'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-300 dark:border-emerald-500/50 text-emerald-700 dark:text-emerald-400'
+                          : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       {net}
@@ -2407,9 +2407,9 @@ export const TelecomPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Select Data PIN Plan</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Select Data PIN Plan</label>
                 {networkDataPinDenoms.length === 0 ? (
-                  <div className="p-5 rounded-xl bg-slate-950 border border-slate-800 text-center text-xs text-slate-500">
+                  <div className="p-5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-center text-xs text-slate-600 dark:text-slate-500">
                     No verified {dataPinNetwork} Data PIN plans are enabled yet.
                   </div>
                 ) : (
@@ -2429,29 +2429,29 @@ export const TelecomPage: React.FC = () => {
                           }}
                           className={`p-3 text-left rounded-xl border transition-all ${
                             !inStock
-                              ? 'opacity-50 cursor-not-allowed bg-slate-950/60 border-slate-800/70 text-slate-500'
+                              ? 'opacity-50 cursor-not-allowed bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800/70 text-slate-600 dark:text-slate-500'
                               : isSelected
-                              ? 'bg-slate-800 border-emerald-500 text-white'
-                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+                              ? 'bg-slate-100 dark:bg-slate-800 border-emerald-500 text-slate-900 dark:text-white'
+                              : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-400 dark:hover:border-slate-700'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1">
-                            <span className={`font-black text-sm ${inStock ? 'text-white' : 'text-slate-400'}`}>{denom.size}</span>
+                            <span className={`font-black text-sm ${inStock ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}`}>{denom.size}</span>
                             <span
                               className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                                inStock ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'
+                                inStock ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400'
                               }`}
                             >
                               {inStock ? `${denom.available_stock} left` : 'Out of Stock'}
                             </span>
                           </div>
-                          <div className="text-[10px] text-slate-400 mt-0.5">{denom.validity || '30 Days'}</div>
+                          <div className="text-[10px] text-slate-600 dark:text-slate-400 mt-0.5">{denom.validity || '30 Days'}</div>
                           {inStock ? (
-                            <div className="text-emerald-400 font-mono font-bold text-xs mt-1">
+                            <div className="text-emerald-700 dark:text-emerald-400 font-mono font-bold text-xs mt-1">
                               ₦{(denom.selling_price ?? denom.price).toLocaleString()}
                             </div>
                           ) : (
-                            <div className="text-slate-500 text-[11px] font-medium mt-1">Unavailable upstream</div>
+                            <div className="text-slate-600 dark:text-slate-500 text-[11px] font-medium mt-1">Unavailable upstream</div>
                           )}
                         </button>
                       );
@@ -2462,7 +2462,7 @@ export const TelecomPage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Quantity (Max {selectedDataPinPlan && selectedDataPinPlan.in_stock ? dataPinMaxQty : 0})
                   </label>
                   <input
@@ -2474,28 +2474,28 @@ export const TelecomPage: React.FC = () => {
                     onChange={e =>
                       setDataPinQuantity(Math.max(1, Math.min(Math.max(1, dataPinMaxQty), Number(e.target.value) || 1)))
                     }
-                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono disabled:opacity-50 disabled:cursor-not-allowed"
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Business Name on Card</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Business Name on Card</label>
                   <input
                     type="text"
                     maxLength={50}
                     disabled={!selectedDataPinPlan || !selectedDataPinPlan.in_stock || selectedDataPinPlan.available_stock <= 0}
                     value={dataPinBusinessName}
                     onChange={e => setDataPinBusinessName(e.target.value)}
-                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white disabled:opacity-50 disabled:cursor-not-allowed"
                     required
                   />
                 </div>
               </div>
 
               {selectedDataPinPlan && (
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex justify-between items-center text-xs">
-                  <span className="text-slate-300 font-semibold">Total Wallet Charge:</span>
-                  <span className="font-mono text-emerald-400 font-black text-base">
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex justify-between items-center text-xs">
+                  <span className="text-slate-700 dark:text-slate-300 font-semibold">Total Wallet Charge:</span>
+                  <span className="font-mono text-emerald-700 dark:text-emerald-400 font-black text-base">
                     ₦{dataPinTotalCost.toLocaleString()}
                   </span>
                 </div>
@@ -2530,14 +2530,14 @@ export const TelecomPage: React.FC = () => {
             </form>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-            <h3 className="text-sm font-bold text-white flex items-center justify-between">
+          <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center justify-between">
               <span>Generated Data Cards</span>
               {generatedDataPins.length > 0 && (
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-400 text-xs flex items-center gap-1.5 font-bold"
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-emerald-700 dark:text-emerald-400 text-xs flex items-center gap-1.5 font-bold"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>Print Cards</span>
@@ -2546,8 +2546,8 @@ export const TelecomPage: React.FC = () => {
             </h3>
 
             {pendingDataPinOrder && (
-              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2 text-xs">
-                <div className="font-bold text-amber-300">Data PIN Order Pending Verification</div>
+              <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 space-y-2 text-xs">
+                <div className="font-bold text-amber-800 dark:text-amber-300">Data PIN Order Pending Verification</div>
                 <button
                   type="button"
                   onClick={() => handleQueryStatus(pendingDataPinOrder.provider_ref || pendingDataPinOrder.id)}
@@ -2559,31 +2559,31 @@ export const TelecomPage: React.FC = () => {
             )}
 
             {generatedDataPins.length === 0 && !pendingDataPinOrder ? (
-              <div className="p-8 text-center text-xs text-slate-500 rounded-xl bg-slate-950 border border-slate-800">
+              <div className="p-8 text-center text-xs text-slate-600 dark:text-slate-500 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                 Verified Data PIN vouchers paired with serial numbers and USSD loading instructions will appear here.
               </div>
             ) : (
               <div className="space-y-3 max-h-[28rem] overflow-y-auto pr-1">
                 {generatedDataPins.map((item, idx) => (
-                  <div key={idx} className="p-4 rounded-xl bg-slate-950 border border-emerald-500/30 space-y-2">
+                  <div key={idx} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-emerald-200 dark:border-emerald-500/30 space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-black text-emerald-400">{item.network || dataPinNetwork} {item.denomination_label || 'DATA PIN'}</span>
-                      <span className="font-bold text-slate-400">{item.card_name || dataPinBusinessName}</span>
+                      <span className="font-black text-emerald-700 dark:text-emerald-400">{item.network || dataPinNetwork} {item.denomination_label || 'DATA PIN'}</span>
+                      <span className="font-bold text-slate-600 dark:text-slate-400">{item.card_name || dataPinBusinessName}</span>
                     </div>
-                    <div className="flex items-center justify-between gap-2 py-2 px-3 rounded-lg bg-slate-900 border border-slate-800">
-                      <span className="font-mono text-base font-black text-white tracking-widest">{item.pin}</span>
+                    <div className="flex items-center justify-between gap-2 py-2 px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                      <span className="font-mono text-base font-black text-slate-900 dark:text-white tracking-widest">{item.pin}</span>
                       <button
                         type="button"
                         onClick={() => copyToClipboard(item.pin, `Data PIN #${idx + 1}`)}
-                        className="text-[10px] font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
+                        className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 flex items-center gap-1"
                       >
                         <Copy className="w-3 h-3" />
                         <span>Copy</span>
                       </button>
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
+                    <div className="flex items-center justify-between text-[10px] text-slate-600 dark:text-slate-400 font-mono">
                       <span>SN: {item.serial}</span>
-                      {item.load_code && <span className="text-amber-400">{item.load_code}</span>}
+                      {item.load_code && <span className="text-amber-700 dark:text-amber-400">{item.load_code}</span>}
                     </div>
                   </div>
                 ))}
@@ -2598,26 +2598,26 @@ export const TelecomPage: React.FC = () => {
       {/* ============================================================== */}
       {activeTab === 'airtime_swap' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 space-y-6">
+          <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <Repeat className="w-4 h-4 text-emerald-400" />
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Repeat className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                 <span>Airtime to Cash Conversion</span>
               </h2>
-              <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded border border-emerald-500/20">
+              <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-2.5 py-1 rounded border border-emerald-200 dark:border-emerald-500/20">
                 {swapConversionRate}% Cash Payout
               </span>
             </div>
 
             {!airtimeSwapEnabled && (
-              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+              <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs">
                 Airtime to Cash conversion is temporarily disabled by administrator.
               </div>
             )}
 
             <form onSubmit={handleInitiateSwap} className="space-y-5">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Sender Carrier Network</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Sender Carrier Network</label>
                 <div className="grid grid-cols-4 gap-2">
                   {(['MTN', 'AIRTEL', 'GLO', '9MOBILE'] as const).map(net => {
                     const netCfg = swapConfigs.find(c => c.network === net);
@@ -2628,13 +2628,13 @@ export const TelecomPage: React.FC = () => {
                         onClick={() => setSwapNetwork(net)}
                         className={`py-3 text-center rounded-xl text-xs font-black transition-all border ${
                           swapNetwork === net
-                            ? 'bg-emerald-500/10 border-emerald-500/50 text-emerald-400'
-                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-300 dark:border-emerald-500/50 text-emerald-700 dark:text-emerald-400'
+                            : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
                         <div>{net}</div>
                         {netCfg && (
-                          <div className="text-[9px] font-semibold text-slate-400 mt-0.5">
+                          <div className="text-[9px] font-semibold text-slate-600 dark:text-slate-400 mt-0.5">
                             {netCfg.conversion_rate_percent ?? netCfg.conversion_rate}%
                           </div>
                         )}
@@ -2645,19 +2645,19 @@ export const TelecomPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Phone Number Sending Airtime</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Phone Number Sending Airtime</label>
                 <input
                   type="tel"
                   value={swapSenderPhone}
                   onChange={e => setSwapSenderPhone(e.target.value)}
                   placeholder="e.g. 08031234567"
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Airtime Amount (₦{swapMinAmount.toLocaleString()} – ₦{swapMaxAmount.toLocaleString()})
                 </label>
                 <input
@@ -2666,46 +2666,46 @@ export const TelecomPage: React.FC = () => {
                   max={swapMaxAmount}
                   value={swapAmount}
                   onChange={e => setSwapAmount(Number(e.target.value))}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono"
                   required
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Destination Bank / Method</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Destination Bank / Method</label>
                   <input
                     type="text"
                     value={swapBankName}
                     onChange={e => setSwapBankName(e.target.value)}
                     placeholder="e.g. OPay / Hambak Wallet"
-                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Account Number</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Account Number</label>
                   <input
                     type="text"
                     value={swapAccountNumber}
                     onChange={e => setSwapAccountNumber(e.target.value)}
                     placeholder="Optional (defaults to wallet)"
-                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono"
                   />
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
-                <div className="flex justify-between text-slate-400">
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                <div className="flex justify-between text-slate-600 dark:text-slate-400">
                   <span>Airtime to Transfer:</span>
-                  <span className="font-mono text-white font-bold">₦{swapAmount.toLocaleString()}</span>
+                  <span className="font-mono text-slate-900 dark:text-white font-bold">₦{swapAmount.toLocaleString()}</span>
                 </div>
-                <div className="flex justify-between text-emerald-400">
+                <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
                   <span>Conversion Rate ({swapNetwork}):</span>
                   <span className="font-mono font-bold">{swapConversionRate}% Cashout</span>
                 </div>
-                <div className="border-t border-slate-800 pt-2 flex justify-between font-bold text-white">
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-2 flex justify-between font-bold text-slate-900 dark:text-white">
                   <span>You Will Receive:</span>
-                  <span className="font-mono text-emerald-400 text-base">₦{estimatedSwapPayout.toLocaleString()}</span>
+                  <span className="font-mono text-emerald-700 dark:text-emerald-400 text-base">₦{estimatedSwapPayout.toLocaleString()}</span>
                 </div>
               </div>
 
@@ -2729,22 +2729,22 @@ export const TelecomPage: React.FC = () => {
             </form>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-            <h3 className="text-sm font-bold text-white">Transfer Instructions</h3>
+          <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Transfer Instructions</h3>
             {swapResult ? (
               <div className="space-y-4 text-xs">
-                <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
-                  <div className="font-bold text-emerald-400">Step 1: Transfer Airtime</div>
-                  <p className="text-slate-300 text-[11px]">
+                <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 space-y-2">
+                  <div className="font-bold text-emerald-700 dark:text-emerald-400">Step 1: Transfer Airtime</div>
+                  <p className="text-slate-700 dark:text-slate-300 text-[11px]">
                     Transfer <strong>₦{Number(swapResult.amount_airtime ?? swapResult.amount ?? swapAmount).toLocaleString()}</strong> airtime to our merchant receiving line:
                   </p>
-                  <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between font-mono font-bold text-white">
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between font-mono font-bold text-slate-900 dark:text-white">
                     <span>{swapResult.merchant_phone || swapResult.transfer_number || 'Pending Merchant Number'}</span>
                     {(swapResult.merchant_phone || swapResult.transfer_number) && (
                       <button
                         type="button"
                         onClick={() => copyToClipboard(swapResult.merchant_phone || swapResult.transfer_number, 'phone')}
-                        className="text-emerald-400 text-[10px] hover:underline"
+                        className="text-emerald-700 dark:text-emerald-400 text-[10px] hover:underline"
                       >
                         {copiedText === 'phone' ? 'Copied' : 'Copy'}
                       </button>
@@ -2752,22 +2752,22 @@ export const TelecomPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                  <div className="font-bold text-white">Step 2: Dial USSD Code</div>
-                  <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 font-mono text-amber-400 text-xs">
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="font-bold text-slate-900 dark:text-white">Step 2: Dial USSD Code</div>
+                  <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono text-amber-700 dark:text-amber-400 text-xs">
                     {swapResult.ussd_transfer_instruction || swapResult.ussd_code || swapResult.instructions || 'Transfer to merchant number above.'}
                   </div>
-                  <p className="text-[10px] text-slate-400">
+                  <p className="text-[10px] text-slate-600 dark:text-slate-400">
                     Replace PIN with your carrier share PIN (Default MTN PIN is 0000).
                   </p>
                 </div>
 
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400">
-                  Cash payout of <strong className="text-emerald-400">₦{Number(swapResult.cash_payout ?? swapResult.estimated_payout ?? estimatedSwapPayout).toLocaleString()}</strong> will be credited to your wallet or selected bank once transfer is verified.
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400">
+                  Cash payout of <strong className="text-emerald-700 dark:text-emerald-400">₦{Number(swapResult.cash_payout ?? swapResult.estimated_payout ?? estimatedSwapPayout).toLocaleString()}</strong> will be credited to your wallet or selected bank once transfer is verified.
                 </div>
               </div>
             ) : (
-              <div className="p-8 text-center text-xs text-slate-500 rounded-xl bg-slate-950 border border-slate-800">
+              <div className="p-8 text-center text-xs text-slate-600 dark:text-slate-500 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                 Submit the swap form to receive the exact USSD code and merchant number to transfer airtime.
               </div>
             )}
@@ -2780,16 +2780,16 @@ export const TelecomPage: React.FC = () => {
       {/* ============================================================== */}
       {activeTab === 'cable' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 space-y-6">
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <Tv className="w-4 h-4 text-emerald-400" />
+          <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Tv className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               <span>Cable TV Subscription &amp; Renewal</span>
             </h2>
 
             <div className="space-y-5">
               {/* Provider */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Select Cable Provider</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Select Cable Provider</label>
                 <div className="grid grid-cols-4 gap-2">
                   {(['GOTV', 'DSTV', 'STARTIMES', 'SHOWMAX'] as const).map(p => (
                     <button
@@ -2803,8 +2803,8 @@ export const TelecomPage: React.FC = () => {
                       }}
                       className={`py-3 text-center rounded-xl text-xs font-black transition-all border ${
                         cableProvider === p
-                          ? 'bg-emerald-500/10 border-emerald-500/50 text-emerald-400'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-300 dark:border-emerald-500/50 text-emerald-700 dark:text-emerald-400'
+                          : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       {p}
@@ -2815,7 +2815,7 @@ export const TelecomPage: React.FC = () => {
 
               {/* Smartcard Number & Verification */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Smartcard / IUC / UIC Number</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Smartcard / IUC / UIC Number</label>
                 <div className="flex gap-2">
                   <input
                     type="text"
@@ -2825,13 +2825,13 @@ export const TelecomPage: React.FC = () => {
                       setSmartcardCustomer(null);
                     }}
                     placeholder="Enter 10-11 digit Smartcard Number"
-                    className="flex-1 px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono focus:border-emerald-500"
+                    className="flex-1 px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:border-emerald-500"
                   />
                   <button
                     type="button"
                     onClick={handleValidateSmartcard}
                     disabled={validatingSmartcard || !smartcardNumber}
-                    className="px-4 py-3 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 disabled:opacity-50"
+                    className="px-4 py-3 rounded-xl font-bold text-xs bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-emerald-700 dark:text-emerald-400 border border-slate-300 dark:border-slate-700 disabled:opacity-50"
                   >
                     {validatingSmartcard ? 'Validating...' : 'Verify IUC'}
                   </button>
@@ -2840,28 +2840,28 @@ export const TelecomPage: React.FC = () => {
 
               {/* Verified Smartcard Badge */}
               {smartcardCustomer && (
-                <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between text-xs animate-in fade-in">
+                <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-between text-xs animate-in fade-in">
                   <div>
-                    <div className="font-black text-white text-sm">{smartcardCustomer.customerName}</div>
-                    <div className="text-[11px] text-emerald-400 mt-0.5">
+                    <div className="font-black text-slate-900 dark:text-white text-sm">{smartcardCustomer.customerName}</div>
+                    <div className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-0.5">
                       Status: {smartcardCustomer.status} &bull; Due: {smartcardCustomer.dueDate}
                     </div>
                   </div>
-                  <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                  <ShieldCheck className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
                 </div>
               )}
 
               {/* Package Selection */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
                   Bouquet Package ({currentCableBouquets.length})
                 </label>
                 {currentCableBouquets.length === 0 ? (
-                  <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400">
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
                     No active bouquets available for {cableProvider}.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-2.5 max-h-60 overflow-y-auto p-1 bg-slate-950 rounded-xl border border-slate-800">
+                  <div className="grid grid-cols-2 gap-2.5 max-h-60 overflow-y-auto p-1 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800">
                     {currentCableBouquets.map(pkg => (
                       <button
                         key={pkg.id}
@@ -2869,15 +2869,15 @@ export const TelecomPage: React.FC = () => {
                         onClick={() => setSelectedCablePackageId(pkg.id)}
                         className={`p-3 text-left rounded-xl border text-xs transition-all ${
                           selectedCablePackageId === pkg.id
-                            ? 'bg-slate-800 border-emerald-500 text-white'
-                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                            ? 'bg-slate-100 dark:bg-slate-800 border-emerald-500 text-slate-900 dark:text-white'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
-                        <div className="font-bold text-white">{pkg.name}</div>
-                        <div className="text-[10px] text-slate-500">
+                        <div className="font-bold text-slate-900 dark:text-white">{pkg.name}</div>
+                        <div className="text-[10px] text-slate-600 dark:text-slate-500">
                           {pkg.channels && pkg.channels > 0 ? `${pkg.channels} Channels` : 'Official Bouquet'}
                         </div>
-                        <div className="text-emerald-400 font-mono font-bold mt-1">₦{pkg.price.toLocaleString()}</div>
+                        <div className="text-emerald-700 dark:text-emerald-400 font-mono font-bold mt-1">₦{pkg.price.toLocaleString()}</div>
                       </button>
                     ))}
                   </div>
@@ -2907,23 +2907,23 @@ export const TelecomPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-            <h3 className="text-sm font-bold text-white">Cable API Direct Link</h3>
-            <div className="space-y-3 text-xs text-slate-300">
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <span className="text-slate-400">Provider Core:</span>
-                <span className="font-bold text-white">MultiChoice Direct Bridge</span>
+          <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Cable API Direct Link</h3>
+            <div className="space-y-3 text-xs text-slate-700 dark:text-slate-300">
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-600 dark:text-slate-400">Provider Core:</span>
+                <span className="font-bold text-slate-900 dark:text-white">MultiChoice Direct Bridge</span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <span className="text-slate-400">Validation:</span>
-                <span className="font-semibold text-emerald-400">Real-Time Account Name</span>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-600 dark:text-slate-400">Validation:</span>
+                <span className="font-semibold text-emerald-700 dark:text-emerald-400">Real-Time Account Name</span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <span className="text-slate-400">Bouquet Auto-Match:</span>
-                <span className="font-semibold text-slate-300">Automatic Channel Sync</span>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-600 dark:text-slate-400">Bouquet Auto-Match:</span>
+                <span className="font-semibold text-slate-700 dark:text-slate-300">Automatic Channel Sync</span>
               </div>
             </div>
-            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400 leading-relaxed">
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
               Ensure your decoder is powered on and tuned to Channel 200 (GOtv) or 100 (DStv) during recharge for instant sub-60 second viewing restoration.
             </div>
           </div>
@@ -2935,16 +2935,16 @@ export const TelecomPage: React.FC = () => {
       {/* ============================================================== */}
       {activeTab === 'electricity' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 space-y-6">
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <Lightbulb className="w-4 h-4 text-emerald-400" />
+          <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Lightbulb className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               <span>Electricity Bill Payment &amp; Token Generator</span>
             </h2>
 
             <div className="space-y-5">
               {/* Disco Selection */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Distribution Company (Disco)</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Distribution Company (Disco)</label>
                 <select
                   value={selectedDiscoId}
                   onChange={e => {
@@ -2955,7 +2955,7 @@ export const TelecomPage: React.FC = () => {
                     const nextMin = Math.max(500, Number(nextDisco?.minimum_amount ?? nextDisco?.min ?? 500));
                     setMeterAmount(prev => (prev < nextMin ? nextMin : prev));
                   }}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:border-emerald-500 font-semibold"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:border-emerald-500 font-semibold"
                 >
                   {discos.map(disco => (
                     <option key={disco.id} value={disco.id}>
@@ -2967,15 +2967,15 @@ export const TelecomPage: React.FC = () => {
 
               {/* Meter Type */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Meter Type</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Meter Type</label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => { setMeterType('prepaid'); setMeterCustomer(null); }}
                     className={`py-3 text-center rounded-xl text-xs font-bold border transition-all ${
                       meterType === 'prepaid'
-                        ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400 font-black'
-                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                        ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-500 text-emerald-700 dark:text-emerald-400 font-black'
+                        : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     Prepaid (STS Token)
@@ -2985,8 +2985,8 @@ export const TelecomPage: React.FC = () => {
                     onClick={() => { setMeterType('postpaid'); setMeterCustomer(null); }}
                     className={`py-3 text-center rounded-xl text-xs font-bold border transition-all ${
                       meterType === 'postpaid'
-                        ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400 font-black'
-                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                        ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-500 text-emerald-700 dark:text-emerald-400 font-black'
+                        : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     Postpaid (Bill Settlement)
@@ -2996,7 +2996,7 @@ export const TelecomPage: React.FC = () => {
 
               {/* Meter Number & Verification */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Meter Number</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Meter Number</label>
                 <div className="flex gap-2">
                   <input
                     type="text"
@@ -3006,13 +3006,13 @@ export const TelecomPage: React.FC = () => {
                       setMeterCustomer(null);
                     }}
                     placeholder="Enter 11-13 digit Meter Number"
-                    className="flex-1 px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono focus:border-emerald-500"
+                    className="flex-1 px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:border-emerald-500"
                   />
                   <button
                     type="button"
                     onClick={handleValidateMeter}
                     disabled={validatingMeter || !meterNumber}
-                    className="px-4 py-3 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 disabled:opacity-50"
+                    className="px-4 py-3 rounded-xl font-bold text-xs bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-emerald-700 dark:text-emerald-400 border border-slate-300 dark:border-slate-700 disabled:opacity-50"
                   >
                     {validatingMeter ? 'Checking...' : 'Verify Meter'}
                   </button>
@@ -3021,13 +3021,13 @@ export const TelecomPage: React.FC = () => {
 
               {/* Verified Meter Badge */}
               {meterCustomer && (
-                <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-1 text-xs animate-in fade-in">
+                <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 space-y-1 text-xs animate-in fade-in">
                   <div className="flex justify-between items-center">
-                    <span className="font-black text-white text-sm">{meterCustomer.customerName}</span>
-                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    <span className="font-black text-slate-900 dark:text-white text-sm">{meterCustomer.customerName}</span>
+                    <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                   </div>
-                  <div className="text-[11px] text-slate-300">{meterCustomer.address}</div>
-                  <div className="text-[10px] font-mono text-emerald-400">
+                  <div className="text-[11px] text-slate-700 dark:text-slate-300">{meterCustomer.address}</div>
+                  <div className="text-[10px] font-mono text-emerald-700 dark:text-emerald-400">
                     Tariff: {meterCustomer.tariffClass}
                   </div>
                 </div>
@@ -3035,7 +3035,7 @@ export const TelecomPage: React.FC = () => {
 
               {/* Amount */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Purchase Amount (Min ₦{selectedDiscoMinAmount.toLocaleString()})
                 </label>
                 <input
@@ -3044,7 +3044,7 @@ export const TelecomPage: React.FC = () => {
                   max="100000"
                   value={meterAmount}
                   onChange={e => setMeterAmount(Number(e.target.value))}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono focus:border-emerald-500"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:border-emerald-500"
                   required
                 />
               </div>
@@ -3070,18 +3070,18 @@ export const TelecomPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-            <h3 className="text-sm font-bold text-white">Generated Electricity Token</h3>
+          <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Generated Electricity Token</h3>
             {electricityReceipt ? (
-              <div className="p-5 rounded-xl bg-slate-950 border border-emerald-500/40 space-y-4">
-                <div className="text-center pb-3 border-b border-slate-800">
-                  <div className="text-xs uppercase font-bold text-slate-400">Standard 20-Digit STS Token</div>
-                  <div className="font-mono text-xl font-black text-emerald-400 tracking-wider mt-2 py-2 px-3 rounded-lg bg-slate-900 border border-slate-800">
+              <div className="p-5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-emerald-300 dark:border-emerald-500/40 space-y-4">
+                <div className="text-center pb-3 border-b border-slate-200 dark:border-slate-800">
+                  <div className="text-xs uppercase font-bold text-slate-600 dark:text-slate-400">Standard 20-Digit STS Token</div>
+                  <div className="font-mono text-xl font-black text-emerald-700 dark:text-emerald-400 tracking-wider mt-2 py-2 px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                     {electricityReceipt.token}
                   </div>
                   <button
                     onClick={() => copyToClipboard(electricityReceipt.token, 'token')}
-                    className="text-[10px] text-slate-400 hover:text-white mt-2 inline-flex items-center gap-1 font-bold"
+                    className="text-[10px] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white mt-2 inline-flex items-center gap-1 font-bold"
                   >
                     <Copy className="w-3 h-3" />
                     <span>{copiedText === 'token' ? 'Copied Token' : 'Copy Token'}</span>
@@ -3089,30 +3089,30 @@ export const TelecomPage: React.FC = () => {
                 </div>
 
                 <div className="space-y-2 text-xs">
-                  <div className="flex justify-between text-slate-400">
+                  <div className="flex justify-between text-slate-600 dark:text-slate-400">
                     <span>Units Generated:</span>
-                    <span className="font-mono text-white font-bold">{electricityReceipt.units}</span>
+                    <span className="font-mono text-slate-900 dark:text-white font-bold">{electricityReceipt.units}</span>
                   </div>
-                  <div className="flex justify-between text-slate-400">
+                  <div className="flex justify-between text-slate-600 dark:text-slate-400">
                     <span>Meter Number:</span>
-                    <span className="font-mono text-white">{electricityReceipt.meterNumber}</span>
+                    <span className="font-mono text-slate-900 dark:text-white">{electricityReceipt.meterNumber}</span>
                   </div>
-                  <div className="flex justify-between text-slate-400">
+                  <div className="flex justify-between text-slate-600 dark:text-slate-400">
                     <span>Customer:</span>
-                    <span className="text-white font-bold">{electricityReceipt.customerName}</span>
+                    <span className="text-slate-900 dark:text-white font-bold">{electricityReceipt.customerName}</span>
                   </div>
                 </div>
 
                 <button
                   onClick={() => window.print()}
-                  className="w-full py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center justify-center gap-2"
+                  className="w-full py-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white font-bold text-xs flex items-center justify-center gap-2"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>Print Payment Slip</span>
                 </button>
               </div>
             ) : (
-              <div className="p-8 text-center text-xs text-slate-500 rounded-xl bg-slate-950 border border-slate-800">
+              <div className="p-8 text-center text-xs text-slate-600 dark:text-slate-500 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                 Your generated 20-digit token and allocated kWh power units will display here with printable receipt.
               </div>
             )}
@@ -3125,15 +3125,15 @@ export const TelecomPage: React.FC = () => {
       {/* ============================================================== */}
       {activeTab === 'exam' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 space-y-6">
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <GraduationCap className="w-4 h-4 text-emerald-400" />
+          <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <GraduationCap className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               <span>Examination Result Checker PINs &amp; Tokens</span>
             </h2>
 
             <form onSubmit={handlePurchaseExam} className="space-y-5">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Examination Board</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Examination Board</label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {examPackages.map(pkg => (
                     <button
@@ -3142,19 +3142,19 @@ export const TelecomPage: React.FC = () => {
                       onClick={() => setSelectedExamId(pkg.id)}
                       className={`p-3 text-center rounded-xl border text-xs transition-all ${
                         selectedExamId === pkg.id
-                          ? 'bg-slate-800 border-emerald-500 text-white font-black shadow-sm'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          ? 'bg-slate-100 dark:bg-slate-800 border-emerald-500 text-slate-900 dark:text-white font-black shadow-sm'
+                          : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       <div className="font-bold">{pkg.code || pkg.exam_name || pkg.name}</div>
-                      <div className="text-emerald-400 font-mono text-[11px] mt-1">₦{pkg.price.toLocaleString()}</div>
+                      <div className="text-emerald-700 dark:text-emerald-400 font-mono text-[11px] mt-1">₦{pkg.price.toLocaleString()}</div>
                     </button>
                   ))}
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Quantity (Max {maxExamQty})
                 </label>
                 <input
@@ -3163,14 +3163,14 @@ export const TelecomPage: React.FC = () => {
                   max={maxExamQty}
                   value={examQuantity}
                   onChange={e => setExamQuantity(Math.max(1, Math.min(maxExamQty, Number(e.target.value) || 1)))}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono"
                   required
                 />
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex justify-between items-center text-xs">
-                <span className="text-slate-400">Total Purchase Cost:</span>
-                <span className="font-mono text-emerald-400 font-black text-sm">
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex justify-between items-center text-xs">
+                <span className="text-slate-600 dark:text-slate-400">Total Purchase Cost:</span>
+                <span className="font-mono text-emerald-700 dark:text-emerald-400 font-black text-sm">
                   ₦{((selectedExamPkg?.price ?? 0) * examQuantity).toLocaleString()}
                 </span>
               </div>
@@ -3195,13 +3195,13 @@ export const TelecomPage: React.FC = () => {
             </form>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-            <h3 className="text-sm font-bold text-white flex items-center justify-between">
+          <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center justify-between">
               <span>Generated Examination PINs</span>
               {generatedExamPins.length > 0 && (
                 <button
                   onClick={() => window.print()}
-                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-400 text-xs flex items-center gap-1.5 font-bold"
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-emerald-700 dark:text-emerald-400 text-xs flex items-center gap-1.5 font-bold"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>Print Slip</span>
@@ -3210,23 +3210,23 @@ export const TelecomPage: React.FC = () => {
             </h3>
 
             {generatedExamPins.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500 rounded-xl bg-slate-950 border border-slate-800">
+              <div className="p-8 text-center text-xs text-slate-600 dark:text-slate-500 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                 Purchased result checker PINs with serial numbers and online check instructions will display here.
               </div>
             ) : (
               <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
                 {generatedExamPins.map((item, idx) => (
-                  <div key={idx} className="p-4 rounded-xl bg-slate-950 border border-emerald-500/30 space-y-2">
+                  <div key={idx} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-emerald-200 dark:border-emerald-500/30 space-y-2">
                     <div className="flex items-center justify-between text-[11px] font-bold">
-                      <span className="text-emerald-400">{item.exam} RESULT CHECKER</span>
-                      <span className="text-slate-400">PIN #{idx + 1}</span>
+                      <span className="text-emerald-700 dark:text-emerald-400">{item.exam} RESULT CHECKER</span>
+                      <span className="text-slate-600 dark:text-slate-400">PIN #{idx + 1}</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 font-mono text-center text-sm font-black text-white tracking-widest">
+                    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono text-center text-sm font-black text-slate-900 dark:text-white tracking-widest">
                       {item.pin}
                     </div>
-                    <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                    <div className="flex justify-between text-[10px] font-mono text-slate-600 dark:text-slate-400">
                       <span>Serial: {item.serial}</span>
-                      <span className="text-amber-400">Online Check Active</span>
+                      <span className="text-amber-700 dark:text-amber-400">Online Check Active</span>
                     </div>
                   </div>
                 ))}
@@ -3241,21 +3241,21 @@ export const TelecomPage: React.FC = () => {
       {/* ============================================================== */}
       {activeTab === 'bulksms' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 space-y-6">
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <MessageSquare className="w-4 h-4 text-emerald-400" />
+          <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               <span>Bulk SMS Dispatch Portal</span>
             </h2>
 
             {!bulkSmsConfig.enabled && (
-              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+              <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs">
                 Bulk SMS service is currently disabled by administrator.
               </div>
             )}
 
             <form onSubmit={handleSendBulkSms} className="space-y-5">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Sender ID (Max 11 Characters)
                 </label>
                 <input
@@ -3264,13 +3264,13 @@ export const TelecomPage: React.FC = () => {
                   value={smsSenderId}
                   onChange={e => setSmsSenderId(e.target.value)}
                   placeholder="e.g. HAMBAK"
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-bold"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-bold"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Recipients (Separate with comma or new line — Max {bulkSmsConfig.max_recipients})
                 </label>
                 <textarea
@@ -3278,15 +3278,15 @@ export const TelecomPage: React.FC = () => {
                   value={smsRecipients}
                   onChange={e => setSmsRecipients(e.target.value)}
                   placeholder="08031234567, 08123456789&#10;07089123456"
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono focus:border-emerald-500"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:border-emerald-500"
                   required
                 />
               </div>
 
               <div>
                 <div className="flex justify-between items-center mb-1.5">
-                  <label className="text-xs font-semibold text-slate-300">Message Content</label>
-                  <span className="text-[11px] font-mono text-slate-400">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Message Content</label>
+                  <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
                     {smsLength} chars &bull; {smsPages} page{smsPages > 1 ? 's' : ''}
                   </span>
                 </div>
@@ -3295,23 +3295,23 @@ export const TelecomPage: React.FC = () => {
                   value={smsMessage}
                   onChange={e => setSmsMessage(e.target.value)}
                   placeholder="Type your SMS message here..."
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:border-emerald-500"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:border-emerald-500"
                   required
                 />
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
-                <div className="flex justify-between text-slate-400">
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                <div className="flex justify-between text-slate-600 dark:text-slate-400">
                   <span>Recipients Count:</span>
-                  <span className="font-mono text-white font-bold">{recipientCount} recipients</span>
+                  <span className="font-mono text-slate-900 dark:text-white font-bold">{recipientCount} recipients</span>
                 </div>
-                <div className="flex justify-between text-slate-400">
+                <div className="flex justify-between text-slate-600 dark:text-slate-400">
                   <span>Pages per Recipient:</span>
-                  <span className="font-mono text-white">{smsPages} page(s)</span>
+                  <span className="font-mono text-slate-900 dark:text-white">{smsPages} page(s)</span>
                 </div>
-                <div className="border-t border-slate-800 pt-2 flex justify-between font-bold text-white">
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-2 flex justify-between font-bold text-slate-900 dark:text-white">
                   <span>Total SMS Units Cost:</span>
-                  <span className="font-mono text-emerald-400 text-sm">₦{totalSmsCost.toLocaleString()}</span>
+                  <span className="font-mono text-emerald-700 dark:text-emerald-400 text-sm">₦{totalSmsCost.toLocaleString()}</span>
                 </div>
               </div>
 
@@ -3341,23 +3341,23 @@ export const TelecomPage: React.FC = () => {
             </form>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-            <h3 className="text-sm font-bold text-white">DND Gateway Routing</h3>
-            <div className="space-y-3 text-xs text-slate-300">
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <span className="text-slate-400">Delivery Route:</span>
-                <span className="font-bold text-emerald-400">Corporate DND Bypass</span>
+          <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">DND Gateway Routing</h3>
+            <div className="space-y-3 text-xs text-slate-700 dark:text-slate-300">
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-600 dark:text-slate-400">Delivery Route:</span>
+                <span className="font-bold text-emerald-700 dark:text-emerald-400">Corporate DND Bypass</span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <span className="text-slate-400">Price per SMS:</span>
-                <span className="font-mono text-white">₦{bulkSmsConfig.unit_price.toFixed(2)} / page</span>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-600 dark:text-slate-400">Price per SMS:</span>
+                <span className="font-mono text-slate-900 dark:text-white">₦{bulkSmsConfig.unit_price.toFixed(2)} / page</span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <span className="text-slate-400">Standard Page:</span>
-                <span className="font-mono text-white">160 Characters</span>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-600 dark:text-slate-400">Standard Page:</span>
+                <span className="font-mono text-slate-900 dark:text-white">160 Characters</span>
               </div>
             </div>
-            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400 leading-relaxed">
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
               Nigeria Communications Commission (NCC) Do-Not-Disturb (DND) active lines receive deliveries through our direct banking corporate route.
             </div>
           </div>
@@ -3370,15 +3370,15 @@ export const TelecomPage: React.FC = () => {
       {activeTab === 'history' && (
         <div className="space-y-6">
           {/* Query Live Reference Bar */}
-          <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col sm:flex-row items-center gap-3">
+          <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center gap-3">
             <div className="flex-1 w-full relative">
-              <Search className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-500" />
+              <Search className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-600 dark:text-slate-500" />
               <input
                 type="text"
                 value={queryRef}
                 onChange={e => setQueryRef(e.target.value)}
                 placeholder="Query live transaction reference on carrier network..."
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono focus:border-emerald-500"
+                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:border-emerald-500"
               />
             </div>
             <button
@@ -3392,14 +3392,14 @@ export const TelecomPage: React.FC = () => {
 
           {/* Query Result Modal/Card */}
           {queryStatusResult && (
-            <div className="p-5 rounded-2xl bg-slate-900 border border-emerald-500/40 space-y-2 text-xs">
+            <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 space-y-2 text-xs">
               <div className="flex justify-between items-center">
-                <span className="font-black text-white text-sm">Query Status Result</span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-400">
+                <span className="font-black text-slate-900 dark:text-white text-sm">Query Status Result</span>
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
                   {queryStatusResult.result?.status?.toUpperCase() || 'VERIFIED'}
                 </span>
               </div>
-              <div className="text-slate-300 font-mono text-[11px]">
+              <div className="text-slate-700 dark:text-slate-300 font-mono text-[11px]">
                 {queryStatusResult.result?.message}
               </div>
             </div>
@@ -3408,7 +3408,7 @@ export const TelecomPage: React.FC = () => {
           {/* Table Header Filters */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <span className="text-xs text-slate-400">Filter Service:</span>
+              <span className="text-xs text-slate-600 dark:text-slate-400">Filter Service:</span>
               <select
                 value={historyFilterService}
                 onChange={e => {
@@ -3416,7 +3416,7 @@ export const TelecomPage: React.FC = () => {
                   setHistoryFilterService(val);
                   loadOrders(val);
                 }}
-                className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
               >
                 <option value="all">All Services</option>
                 <option value="data">Data Bundles</option>
@@ -3432,7 +3432,7 @@ export const TelecomPage: React.FC = () => {
             </div>
             <button
               onClick={() => loadOrders()}
-              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs flex items-center gap-1.5"
+              className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs flex items-center gap-1.5"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Refresh Orders</span>
@@ -3440,10 +3440,10 @@ export const TelecomPage: React.FC = () => {
           </div>
 
           {/* Orders Table */}
-          <div className="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-950 text-slate-400 font-semibold uppercase text-[10px] border-b border-slate-800">
+                <thead className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 font-semibold uppercase text-[10px] border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-3 px-4">Service</th>
                     <th className="py-3 px-4">Network/Provider</th>
@@ -3455,42 +3455,42 @@ export const TelecomPage: React.FC = () => {
                     <th className="py-3 px-4">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60">
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60">
                   {orders.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-slate-500">
+                      <td colSpan={8} className="py-12 text-center text-slate-600 dark:text-slate-500">
                         No orders recorded for this category yet.
                       </td>
                     </tr>
                   ) : (
                     orders.map(o => (
                       <tr key={o.id} className="hover:bg-slate-850/50">
-                        <td className="py-3.5 px-4 font-black text-white uppercase text-[11px]">
+                        <td className="py-3.5 px-4 font-black text-slate-900 dark:text-white uppercase text-[11px]">
                           {o.service.replace('_', ' ')}
                         </td>
-                        <td className="py-3.5 px-4 font-mono font-bold text-emerald-400">{o.network || 'DIRECT'}</td>
-                        <td className="py-3.5 px-4 text-slate-200">
+                        <td className="py-3.5 px-4 font-mono font-bold text-emerald-700 dark:text-emerald-400">{o.network || 'DIRECT'}</td>
+                        <td className="py-3.5 px-4 text-slate-800 dark:text-slate-200">
                           <div>{o.plan}</div>
                           {(o.voucher_count ?? 0) > 0 && (
-                            <span className="inline-block mt-0.5 text-[10px] font-bold text-emerald-400">
+                            <span className="inline-block mt-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
                               {o.voucher_count} verified voucher(s)
                             </span>
                           )}
                         </td>
-                        <td className="py-3.5 px-4 font-mono text-slate-300">{o.phone}</td>
-                        <td className="py-3.5 px-4 font-mono font-bold text-white">
+                        <td className="py-3.5 px-4 font-mono text-slate-700 dark:text-slate-300">{o.phone}</td>
+                        <td className="py-3.5 px-4 font-mono font-bold text-slate-900 dark:text-white">
                           ₦{(o.amount ?? 0).toLocaleString()}
                         </td>
-                        <td className="py-3.5 px-4 font-mono text-[11px] text-slate-400">
+                        <td className="py-3.5 px-4 font-mono text-[11px] text-slate-600 dark:text-slate-400">
                           {o.provider_ref}
                         </td>
                         <td className="py-3.5 px-4">
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
                               o.status === 'successful'
-                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/20'
                                 : o.status === 'pending'
-                                ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                                ? 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-500/20'
                                 : 'bg-rose-500/10 text-rose-400 border-rose-500/20'
                             }`}
                           >
@@ -3502,7 +3502,7 @@ export const TelecomPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => openOrderReceiptModal(o)}
-                              className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-400 font-bold text-[10px] flex items-center gap-1"
+                              className="px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-emerald-700 dark:text-emerald-400 font-bold text-[10px] flex items-center gap-1"
                             >
                               <Receipt className="w-3 h-3" />
                               <span>{(o.service === 'airtime_pin' || o.service === 'data_pin') ? 'PINs / Receipt' : 'Receipt'}</span>
@@ -3511,7 +3511,7 @@ export const TelecomPage: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => handleQueryStatus(o.id)}
-                                className="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-bold text-[10px]"
+                                className="px-2 py-1 rounded bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 font-bold text-[10px]"
                               >
                                 Verify
                               </button>
@@ -3533,11 +3533,11 @@ export const TelecomPage: React.FC = () => {
       {/* ============================================================== */}
       {selectedOrderReceipt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-5 shadow-2xl animate-in zoom-in-95 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5 shadow-2xl animate-in zoom-in-95 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2">
-                <Receipt className="w-4 h-4 text-emerald-400" />
-                <h3 className="font-black text-white text-sm">Official Transaction Receipt</h3>
+                <Receipt className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                <h3 className="font-black text-slate-900 dark:text-white text-sm">Official Transaction Receipt</h3>
               </div>
               <button
                 type="button"
@@ -3545,42 +3545,42 @@ export const TelecomPage: React.FC = () => {
                   setSelectedOrderReceipt(null);
                   setReceiptVouchers([]);
                 }}
-                className="text-slate-400 hover:text-white text-xs font-bold"
+                className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white text-xs font-bold"
               >
                 ✕ Close
               </button>
             </div>
 
             <div className="text-center py-2">
-              <div className="text-[10px] uppercase font-bold text-slate-400">HambakTech Enterprise Portal</div>
-              <div className="font-black text-white text-lg mt-0.5">
+              <div className="text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400">HambakTech Enterprise Portal</div>
+              <div className="font-black text-slate-900 dark:text-white text-lg mt-0.5">
                 ₦{(selectedOrderReceipt.amount ?? 0).toLocaleString()}
               </div>
-              <div className="text-xs text-emerald-400 font-bold mt-1 uppercase">
+              <div className="text-xs text-emerald-700 dark:text-emerald-400 font-bold mt-1 uppercase">
                 {selectedOrderReceipt.status} &bull; {selectedOrderReceipt.service.replace('_', ' ')}
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
-              <div className="flex justify-between text-slate-400">
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+              <div className="flex justify-between text-slate-600 dark:text-slate-400">
                 <span>Product / Plan:</span>
-                <span className="font-bold text-white">{selectedOrderReceipt.plan}</span>
+                <span className="font-bold text-slate-900 dark:text-white">{selectedOrderReceipt.plan}</span>
               </div>
-              <div className="flex justify-between text-slate-400">
+              <div className="flex justify-between text-slate-600 dark:text-slate-400">
                 <span>Carrier / Gateway:</span>
-                <span className="font-mono text-emerald-400">{selectedOrderReceipt.network || 'DIRECT'}</span>
+                <span className="font-mono text-emerald-700 dark:text-emerald-400">{selectedOrderReceipt.network || 'DIRECT'}</span>
               </div>
-              <div className="flex justify-between text-slate-400">
+              <div className="flex justify-between text-slate-600 dark:text-slate-400">
                 <span>Card Name / Recipient:</span>
-                <span className="font-mono text-white">{selectedOrderReceipt.phone}</span>
+                <span className="font-mono text-slate-900 dark:text-white">{selectedOrderReceipt.phone}</span>
               </div>
-              <div className="flex justify-between text-slate-400">
+              <div className="flex justify-between text-slate-600 dark:text-slate-400">
                 <span>Order Reference:</span>
-                <span className="font-mono text-slate-300 text-[11px]">{selectedOrderReceipt.provider_ref}</span>
+                <span className="font-mono text-slate-700 dark:text-slate-300 text-[11px]">{selectedOrderReceipt.provider_ref}</span>
               </div>
-              <div className="flex justify-between text-slate-400">
+              <div className="flex justify-between text-slate-600 dark:text-slate-400">
                 <span>Timestamp:</span>
-                <span className="text-slate-300">
+                <span className="text-slate-700 dark:text-slate-300">
                   {new Date(selectedOrderReceipt.created_at).toLocaleString('en-NG')}
                 </span>
               </div>
@@ -3588,13 +3588,13 @@ export const TelecomPage: React.FC = () => {
 
             {(selectedOrderReceipt.service === 'airtime_pin' || selectedOrderReceipt.service === 'data_pin') && (
               <div className="space-y-2.5">
-                <div className="text-xs font-bold text-white">Verified Recharge Vouchers</div>
+                <div className="text-xs font-bold text-slate-900 dark:text-white">Verified Recharge Vouchers</div>
                 {loadingReceiptVouchers ? (
-                  <div className="p-4 text-center text-xs text-slate-400 rounded-xl bg-slate-950 border border-slate-800">
+                  <div className="p-4 text-center text-xs text-slate-600 dark:text-slate-400 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                     Loading stored PIN vouchers...
                   </div>
                 ) : receiptVouchers.length === 0 ? (
-                  <div className="p-4 text-center text-xs text-slate-500 rounded-xl bg-slate-950 border border-slate-800">
+                  <div className="p-4 text-center text-xs text-slate-600 dark:text-slate-500 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                     {selectedOrderReceipt.status === 'pending'
                       ? 'Vouchers will appear here once provider verification settles.'
                       : 'No vouchers attached to this order.'}
@@ -3602,25 +3602,25 @@ export const TelecomPage: React.FC = () => {
                 ) : (
                   <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                     {receiptVouchers.map((v, i) => (
-                      <div key={i} className="p-3 rounded-xl bg-slate-950 border border-emerald-500/30 space-y-1.5 text-xs">
+                      <div key={i} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-emerald-200 dark:border-emerald-500/30 space-y-1.5 text-xs">
                         <div className="flex items-center justify-between text-[10px]">
-                          <span className="font-black text-emerald-400">
+                          <span className="font-black text-emerald-700 dark:text-emerald-400">
                             #{v.index || i + 1} &bull; {v.denomination_label || selectedOrderReceipt.network}
                           </span>
-                          {v.load_code && <span className="font-mono text-amber-400">Dial: {v.load_code}</span>}
+                          {v.load_code && <span className="font-mono text-amber-700 dark:text-amber-400">Dial: {v.load_code}</span>}
                         </div>
-                        <div className="flex items-center justify-between bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-800">
-                          <span className="font-mono font-black text-white tracking-wider">{v.pin}</span>
+                        <div className="flex items-center justify-between bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800">
+                          <span className="font-mono font-black text-slate-900 dark:text-white tracking-wider">{v.pin}</span>
                           <button
                             type="button"
                             onClick={() => copyToClipboard(v.pin, `Receipt PIN #${i + 1}`)}
-                            className="text-[10px] font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
+                            className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 flex items-center gap-1"
                           >
                             <Copy className="w-3 h-3" />
                             <span>Copy PIN</span>
                           </button>
                         </div>
-                        <div className="text-[10px] font-mono text-slate-400">SN: {v.serial}</div>
+                        <div className="text-[10px] font-mono text-slate-600 dark:text-slate-400">SN: {v.serial}</div>
                       </div>
                     ))}
                   </div>
@@ -3632,7 +3632,7 @@ export const TelecomPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center justify-center gap-1.5"
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white font-bold text-xs flex items-center justify-center gap-1.5"
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span>Print Receipt</span>

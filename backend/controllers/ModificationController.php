@@ -2209,10 +2209,16 @@ class ModificationController
             );
         }
 
-        // Sync official provider PDF / tracking ID / details on completed or newly completed records (recovering missing docs safely)
+        // Sync official provider PDF/image / tracking ID / details on completed or newly completed records (recovering missing docs safely)
         if ($newStatus === 'completed' || $prevStatus === 'completed') {
             $freshForDoc = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $row['id']]) ?: $row;
-            ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $res, $adapter->getAuthHeaders());
+            $syncOut = ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $res, $adapter->getAuthHeaders());
+            if (empty($syncOut['document']) && empty($freshForDoc['result_document_id']) && !empty($row['provider_response'])) {
+                $cachedRaw = json_decode((string)$row['provider_response'], true);
+                if (is_array($cachedRaw)) {
+                    ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $cachedRaw, $adapter->getAuthHeaders());
+                }
+            }
         }
 
         $updatedRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $row['id']]) ?: $row;
@@ -3420,12 +3426,12 @@ class ModificationController
             'request' => $this->formatRequestRow($fresh, true),
         ], !empty($fresh['result_document_id'])
             ? 'Provider result document retrieved and saved securely.'
-            : ($sync['message'] ?? 'Provider checked; no PDF document attached upstream yet.'));
+            : ($sync['message'] ?? 'Provider checked; no result document attached upstream yet.'));
     }
 
     /**
      * POST /api/admin/modifications/:id/result-document
-     * Uploads an official PDF manually sourced from the provider portal (strictly stored as admin_uploaded, is_provider_issued = 0).
+     * Uploads an official result document (PDF or verified JPG/PNG/WEBP) manually (strictly stored as admin_uploaded, is_provider_issued = 0).
      */
     public function adminUploadResultDocument(Request $request, array $params): void
     {
@@ -3463,13 +3469,14 @@ class ModificationController
         $markCompleted = !$isManualOrder && in_array((string)$request->input('mark_completed', '1'), ['1', 'true', 'yes'], true);
         $notifyCustomerFlag = !$isManualOrder && in_array((string)$request->input('notify_customer', '1'), ['1', 'true', 'yes'], true);
 
-        $doc = ResultDocumentService::storeAdminUploadedPdf(
+        $doc = ResultDocumentService::storeAdminUploadedResultDocument(
             $this->db,
             'modification',
             $row,
             $file,
             (string)$admin['id'],
-            $trackingId !== '' ? $trackingId : null
+            $trackingId !== '' ? $trackingId : null,
+            true
         );
 
         $prevStatus = (string)$row['status'];
@@ -3548,7 +3555,7 @@ class ModificationController
             (string)($fresh['status'] ?? $prevStatus),
             'admin',
             (string)$admin['id'],
-            $remarks !== '' ? $remarks : 'Official result PDF document uploaded by administrator',
+            $remarks !== '' ? $remarks : 'Official result document uploaded by administrator',
             !$isManualOrder
         );
 

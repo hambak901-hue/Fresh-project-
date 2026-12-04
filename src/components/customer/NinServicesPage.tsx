@@ -9,6 +9,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../lib/api';
 import {
+  fallbackResultFilename,
+  getResultTypeLabel,
+  isPdfDocument,
+} from '../../lib/resultFormat';
+import {
   buildOperationSignature,
   isTerminalRejectionError,
   isUncertainNetworkOutcome,
@@ -3078,52 +3083,63 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                             {new Date(order.created_at).toLocaleString('en-NG')}
                           </td>
                           <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
-                            {hasResultPdf && order.result_document && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleOfficialResultFile(
-                                      `enr_prev_${order.id}`,
-                                      order.result_document!.file_url,
-                                      order.result_document!.original_name || `HAMBAK_ENROLMENT_${order.order_number}.pdf`,
-                                      order.result_document!.mime_type,
-                                      'preview'
-                                    )
-                                  }
-                                  disabled={loadingOfficialDocId === `enr_prev_${order.id}`}
-                                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
-                                >
-                                  {loadingOfficialDocId === `enr_prev_${order.id}` ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <Eye className="w-3 h-3" />
-                                  )}
-                                  <span>Preview</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleOfficialResultFile(
-                                      `enr_dl_${order.id}`,
-                                      order.result_document!.file_url,
-                                      order.result_document!.original_name || `HAMBAK_ENROLMENT_${order.order_number}.pdf`,
-                                      order.result_document!.mime_type,
-                                      'download'
-                                    )
-                                  }
-                                  disabled={loadingOfficialDocId === `enr_dl_${order.id}`}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
-                                >
-                                  {loadingOfficialDocId === `enr_dl_${order.id}` ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <Download className="w-3 h-3" />
-                                  )}
-                                  <span>Official PDF</span>
-                                </button>
-                              </>
-                            )}
+                            {hasResultPdf && order.result_document && (() => {
+                              const docLabel = getResultTypeLabel(
+                                order.result_document.mime_type,
+                                order.result_document.original_name
+                              );
+                              const fileName = fallbackResultFilename(
+                                `HAMBAK_ENROLMENT_${order.order_number}`,
+                                order.result_document.mime_type,
+                                order.result_document.original_name
+                              );
+                              return (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleOfficialResultFile(
+                                        `enr_prev_${order.id}`,
+                                        order.result_document!.file_url,
+                                        fileName,
+                                        order.result_document!.mime_type,
+                                        'preview'
+                                      )
+                                    }
+                                    disabled={loadingOfficialDocId === `enr_prev_${order.id}`}
+                                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
+                                  >
+                                    {loadingOfficialDocId === `enr_prev_${order.id}` ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Eye className="w-3 h-3" />
+                                    )}
+                                    <span>Preview</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleOfficialResultFile(
+                                        `enr_dl_${order.id}`,
+                                        order.result_document!.file_url,
+                                        fileName,
+                                        order.result_document!.mime_type,
+                                        'download'
+                                      )
+                                    }
+                                    disabled={loadingOfficialDocId === `enr_dl_${order.id}`}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                                  >
+                                    {loadingOfficialDocId === `enr_dl_${order.id}` ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Download className="w-3 h-3" />
+                                    )}
+                                    <span>Official {docLabel}</span>
+                                  </button>
+                                </>
+                              );
+                            })()}
                             <button
                               type="button"
                               onClick={() => handleSwitchCategory('enrolment')}
@@ -3202,52 +3218,63 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                             {new Date(item.created_at).toLocaleString('en-NG')}
                           </td>
                           <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
-                            {hasResultPdf && item.result_document && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleOfficialResultFile(
-                                      `add_prev_${item.id}`,
-                                      item.result_document!.file_url,
-                                      item.result_document!.original_name || `HAMBAK_RESULT_${item.request_number}.pdf`,
-                                      item.result_document!.mime_type,
-                                      'preview'
-                                    )
-                                  }
-                                  disabled={loadingOfficialDocId === `add_prev_${item.id}`}
-                                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
-                                >
-                                  {loadingOfficialDocId === `add_prev_${item.id}` ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <Eye className="w-3 h-3" />
-                                  )}
-                                  <span>Preview</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleOfficialResultFile(
-                                      `add_dl_${item.id}`,
-                                      item.result_document!.file_url,
-                                      item.result_document!.original_name || `HAMBAK_RESULT_${item.request_number}.pdf`,
-                                      item.result_document!.mime_type,
-                                      'download'
-                                    )
-                                  }
-                                  disabled={loadingOfficialDocId === `add_dl_${item.id}`}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
-                                >
-                                  {loadingOfficialDocId === `add_dl_${item.id}` ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <Download className="w-3 h-3" />
-                                  )}
-                                  <span>Official PDF</span>
-                                </button>
-                              </>
-                            )}
+                            {hasResultPdf && item.result_document && (() => {
+                              const docLabel = getResultTypeLabel(
+                                item.result_document.mime_type,
+                                item.result_document.original_name
+                              );
+                              const fileName = fallbackResultFilename(
+                                `HAMBAK_RESULT_${item.request_number}`,
+                                item.result_document.mime_type,
+                                item.result_document.original_name
+                              );
+                              return (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleOfficialResultFile(
+                                        `add_prev_${item.id}`,
+                                        item.result_document!.file_url,
+                                        fileName,
+                                        item.result_document!.mime_type,
+                                        'preview'
+                                      )
+                                    }
+                                    disabled={loadingOfficialDocId === `add_prev_${item.id}`}
+                                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
+                                  >
+                                    {loadingOfficialDocId === `add_prev_${item.id}` ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Eye className="w-3 h-3" />
+                                    )}
+                                    <span>Preview</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleOfficialResultFile(
+                                        `add_dl_${item.id}`,
+                                        item.result_document!.file_url,
+                                        fileName,
+                                        item.result_document!.mime_type,
+                                        'download'
+                                      )
+                                    }
+                                    disabled={loadingOfficialDocId === `add_dl_${item.id}`}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                                  >
+                                    {loadingOfficialDocId === `add_dl_${item.id}` ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Download className="w-3 h-3" />
+                                    )}
+                                    <span>Official {docLabel}</span>
+                                  </button>
+                                </>
+                              );
+                            })()}
                             <button
                               type="button"
                               onClick={() => handleSwitchCategory('additional')}
@@ -3322,59 +3349,70 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                               {st.label}
                             </span>
                             {String(item.status).toLowerCase() === 'completed' && !hasResultPdf && (
-                              <div className="text-[10px] text-slate-500 mt-0.5">No PDF file</div>
+                              <div className="text-[10px] text-slate-500 mt-0.5">No result file</div>
                             )}
                           </td>
                           <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400 text-[11px]">
                             {new Date(item.created_at).toLocaleString('en-NG')}
                           </td>
                           <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
-                            {hasResultPdf && item.result_document && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleOfficialResultFile(
-                                      `mod_prev_${item.id}`,
-                                      item.result_document!.file_url,
-                                      item.result_document!.original_name || `HAMBAK_RESULT_${item.request_number}.pdf`,
-                                      item.result_document!.mime_type,
-                                      'preview'
-                                    )
-                                  }
-                                  disabled={loadingOfficialDocId === `mod_prev_${item.id}`}
-                                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
-                                >
-                                  {loadingOfficialDocId === `mod_prev_${item.id}` ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <Eye className="w-3 h-3" />
-                                  )}
-                                  <span>Preview</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleOfficialResultFile(
-                                      `mod_dl_${item.id}`,
-                                      item.result_document!.file_url,
-                                      item.result_document!.original_name || `HAMBAK_RESULT_${item.request_number}.pdf`,
-                                      item.result_document!.mime_type,
-                                      'download'
-                                    )
-                                  }
-                                  disabled={loadingOfficialDocId === `mod_dl_${item.id}`}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
-                                >
-                                  {loadingOfficialDocId === `mod_dl_${item.id}` ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <Download className="w-3 h-3" />
-                                  )}
-                                  <span>Official PDF</span>
-                                </button>
-                              </>
-                            )}
+                            {hasResultPdf && item.result_document && (() => {
+                              const docLabel = getResultTypeLabel(
+                                item.result_document.mime_type,
+                                item.result_document.original_name
+                              );
+                              const fileName = fallbackResultFilename(
+                                `HAMBAK_RESULT_${item.request_number}`,
+                                item.result_document.mime_type,
+                                item.result_document.original_name
+                              );
+                              return (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleOfficialResultFile(
+                                        `mod_prev_${item.id}`,
+                                        item.result_document!.file_url,
+                                        fileName,
+                                        item.result_document!.mime_type,
+                                        'preview'
+                                      )
+                                    }
+                                    disabled={loadingOfficialDocId === `mod_prev_${item.id}`}
+                                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
+                                  >
+                                    {loadingOfficialDocId === `mod_prev_${item.id}` ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Eye className="w-3 h-3" />
+                                    )}
+                                    <span>Preview</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleOfficialResultFile(
+                                        `mod_dl_${item.id}`,
+                                        item.result_document!.file_url,
+                                        fileName,
+                                        item.result_document!.mime_type,
+                                        'download'
+                                      )
+                                    }
+                                    disabled={loadingOfficialDocId === `mod_dl_${item.id}`}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                                  >
+                                    {loadingOfficialDocId === `mod_dl_${item.id}` ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Download className="w-3 h-3" />
+                                    )}
+                                    <span>Official {docLabel}</span>
+                                  </button>
+                                </>
+                              );
+                            })()}
                             <button
                               type="button"
                               onClick={() => handleSwitchCategory(targetDomain === 'BVN' ? 'bvn_mod' : 'nin_mod')}
@@ -3519,11 +3557,19 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
               </div>
             </div>
             <div className="p-4 bg-slate-100 dark:bg-slate-950 flex items-center justify-center max-h-[75vh] overflow-auto">
-              <iframe
-                src={officialDocPreview.blobUrl}
-                title={officialDocPreview.name}
-                className="w-full h-[65vh] rounded-xl bg-white"
-              />
+              {isPdfDocument(officialDocPreview.mimeType, officialDocPreview.name) ? (
+                <iframe
+                  src={officialDocPreview.blobUrl}
+                  title={officialDocPreview.name}
+                  className="w-full h-[65vh] rounded-xl bg-white"
+                />
+              ) : (
+                <img
+                  src={officialDocPreview.blobUrl}
+                  alt={officialDocPreview.name}
+                  className="max-w-full max-h-[68vh] object-contain rounded-xl"
+                />
+              )}
             </div>
           </div>
         </div>

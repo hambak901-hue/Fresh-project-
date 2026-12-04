@@ -191,7 +191,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, onOpenAuth
                 className="w-full h-72 sm:h-96 object-cover object-center group-hover:scale-105 transition-transform duration-700"
                 loading="eager"
                 onError={(e) => {
-                  (e.target as HTMLImageElement).src = '/logo.png';
+                  const img = e.currentTarget;
+                  img.src = '/logo.png';
+                  img.classList.remove('object-cover');
+                  img.classList.add('object-contain', 'bg-white', 'p-8');
                 }}
               />
               <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent" />

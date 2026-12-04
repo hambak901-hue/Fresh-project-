@@ -242,23 +242,23 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-sm animate-fade-in font-sans">
-      <div className="relative w-full max-w-lg bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden text-slate-100 flex flex-col max-h-[92vh]">
+      <div className="relative w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden text-slate-900 dark:text-slate-100 flex flex-col max-h-[92vh]">
         {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-slate-800 shrink-0">
+        <div className="flex items-center justify-between p-5 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center shadow-sm">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shadow-sm">
               <Wallet className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white tracking-tight">Fund Wallet</h3>
-              <p className="text-xs text-slate-400">
-                Available: <span className="text-emerald-400 font-mono font-bold">₦{Number(user?.wallet_balance ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}</span>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white tracking-tight">Fund Wallet</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Available: <span className="text-emerald-700 dark:text-emerald-400 font-mono font-bold">₦{Number(user?.wallet_balance ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}</span>
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            className="p-1.5 rounded-xl text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 transition"
           >
             <X className="w-5 h-5" />
           </button>
@@ -266,40 +266,40 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
 
         {/* Paystack-Only Checkout Header Badge */}
         <div className="px-5 pt-3 shrink-0">
-          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-950 rounded-2xl border border-emerald-500/30 text-xs">
-            <div className="flex items-center gap-2 font-bold text-emerald-400">
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 rounded-2xl border border-emerald-200 dark:border-emerald-500/30 text-xs">
+            <div className="flex items-center gap-2 font-bold text-emerald-700 dark:text-emerald-400">
               <ShieldCheck className="w-4 h-4 shrink-0" />
               <span>Paystack Instant Checkout</span>
             </div>
-            <span className="text-[10px] text-slate-400 font-medium">Card, Bank Transfer &amp; USSD</span>
+            <span className="text-[10px] text-slate-600 dark:text-slate-400 font-medium">Card, Bank Transfer &amp; USSD</span>
           </div>
         </div>
 
         {/* Body Container */}
         <div className="p-5 space-y-4 overflow-y-auto flex-1 text-xs">
           {errorMessage && (
-            <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 flex items-center gap-2">
+            <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorMessage}</span>
             </div>
           )}
 
           {successMessage && (
-            <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 flex items-center gap-2">
+            <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{successMessage}</span>
             </div>
           )}
 
           {needsEmailVerification ? (
-            <div className="p-5 rounded-2xl bg-amber-950/30 border border-amber-500/40 text-center space-y-3">
-              <div className="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto">
+            <div className="p-5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-500/40 text-center space-y-3">
+              <div className="w-11 h-11 rounded-2xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-amber-700 dark:text-amber-400 flex items-center justify-center mx-auto">
                 <Lock className="w-5 h-5" />
               </div>
-              <h4 className="text-sm font-bold text-white">Verify Your Email to Fund Wallet</h4>
-              <p className="text-xs text-slate-300 leading-relaxed">
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">Verify Your Email to Fund Wallet</h4>
+              <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                 To protect your wallet and transactions, please verify{' '}
-                <strong className="font-mono text-amber-300 break-all">{user?.email}</strong> before initializing a Paystack deposit.
+                <strong className="font-mono text-amber-800 dark:text-amber-300 break-all">{user?.email}</strong> before initializing a Paystack deposit.
               </p>
               <button
                 type="button"
@@ -316,9 +316,9 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
             </div>
           ) : pendingCheckout ? (
               <div className="space-y-4">
-                <div className="p-4 rounded-2xl bg-slate-950 border border-emerald-500/40 space-y-3">
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-emerald-300 dark:border-emerald-500/40 space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-emerald-400 font-bold">
+                    <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-bold">
                       <Clock className="w-4 h-4 animate-pulse" />
                       <span>
                         {pendingCheckout.transferDetails
@@ -326,33 +326,33 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                           : 'Awaiting Paystack Confirmation'}
                       </span>
                     </div>
-                    <span className="text-[10px] font-mono text-slate-400">{pendingCheckout.reference}</span>
+                    <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400">{pendingCheckout.reference}</span>
                   </div>
 
                   {pendingCheckout.transferDetails ? (
                     <div className="space-y-2.5 text-xs">
-                      <p className="text-slate-300 leading-relaxed">
+                      <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
                         {pendingCheckout.transferDetails.note || 'Transfer the exact amount below to credit your wallet automatically.'}
                       </p>
-                      <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-slate-900 border border-slate-800">
+                      <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                         <div>
-                          <span className="text-[10px] text-slate-500 uppercase block">Bank Name</span>
-                          <strong className="text-white">{pendingCheckout.transferDetails.bank_name}</strong>
+                          <span className="text-[10px] text-slate-600 dark:text-slate-500 uppercase block">Bank Name</span>
+                          <strong className="text-slate-900 dark:text-white">{pendingCheckout.transferDetails.bank_name}</strong>
                         </div>
                         <div>
-                          <span className="text-[10px] text-slate-500 uppercase block">Exact Amount</span>
-                          <strong className="text-emerald-400 font-mono">
+                          <span className="text-[10px] text-slate-600 dark:text-slate-500 uppercase block">Exact Amount</span>
+                          <strong className="text-emerald-700 dark:text-emerald-400 font-mono">
                             ₦{Number(pendingCheckout.transferDetails.amount || pendingCheckout.amount).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                           </strong>
                         </div>
                         <div className="col-span-2">
-                          <span className="text-[10px] text-slate-500 uppercase block">Beneficiary Name</span>
-                          <strong className="text-white">{pendingCheckout.transferDetails.account_name}</strong>
+                          <span className="text-[10px] text-slate-600 dark:text-slate-500 uppercase block">Beneficiary Name</span>
+                          <strong className="text-slate-900 dark:text-white">{pendingCheckout.transferDetails.account_name}</strong>
                         </div>
-                        <div className="col-span-2 flex items-center justify-between pt-2 border-t border-slate-800">
+                        <div className="col-span-2 flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
                           <div>
-                            <span className="text-[10px] text-slate-500 uppercase block">Temporary Account Number</span>
-                            <span className="text-base font-extrabold font-mono text-emerald-400 tracking-wider">
+                            <span className="text-[10px] text-slate-600 dark:text-slate-500 uppercase block">Temporary Account Number</span>
+                            <span className="text-base font-extrabold font-mono text-emerald-700 dark:text-emerald-400 tracking-wider">
                               {pendingCheckout.transferDetails.account_number}
                             </span>
                           </div>
@@ -363,9 +363,9 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                               setCopiedDynAcc(true);
                               setTimeout(() => setCopiedDynAcc(false), 2000);
                             }}
-                            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1"
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1"
                           >
-                            {copiedDynAcc ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                            {copiedDynAcc ? <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                             <span>{copiedDynAcc ? 'Copied' : 'Copy'}</span>
                           </button>
                         </div>
@@ -373,16 +373,16 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                     </div>
                   ) : (
                     <div className="space-y-2.5 text-xs">
-                      <p className="text-slate-300 leading-relaxed">
+                      <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
                         Complete your payment of{' '}
-                        <strong className="text-white font-mono">₦{pendingCheckout.amount.toLocaleString()}</strong> on the Paystack checkout page, then click verify below.
+                        <strong className="text-slate-900 dark:text-white font-mono">₦{pendingCheckout.amount.toLocaleString()}</strong> on the Paystack checkout page, then click verify below.
                       </p>
                       {pendingCheckout.checkoutUrl && (
                         <a
                           href={pendingCheckout.checkoutUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold transition"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-emerald-700 dark:text-emerald-300 font-semibold transition"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                           <span>Re-open Checkout Window</span>
@@ -409,7 +409,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                       setErrorMessage(null);
                       setSuccessMessage(null);
                     }}
-                    className="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs transition"
+                    className="px-4 py-3 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-semibold text-xs transition"
                   >
                     Start New Deposit
                   </button>
@@ -419,7 +419,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
             <div className="space-y-4">
               {/* Preset Amounts */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Select Preset Amount (NGN)</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Select Preset Amount (NGN)</label>
                 <div className="grid grid-cols-4 gap-2 mb-2">
                   {['1000', '2500', '5000', '10000'].map(val => (
                     <button
@@ -429,7 +429,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                       className={`py-2.5 text-xs font-bold rounded-xl border transition-all ${
                         amount === val
                           ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-extrabold shadow-sm'
-                          : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                          : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-700'
                       }`}
                     >
                       ₦{Number(val).toLocaleString()}
@@ -443,30 +443,30 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                   value={amount}
                   onChange={e => setAmount(e.target.value)}
                   placeholder="Or enter custom amount in ₦"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white font-mono focus:outline-none focus:border-emerald-500 transition"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500 transition"
                 />
               </div>
 
               {/* Payment Gateway (Paystack Only) */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Payment Gateway</label>
-                <div className="p-3.5 rounded-2xl border bg-emerald-950/30 border-emerald-500 text-white shadow-sm ring-1 ring-emerald-500/40">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Payment Gateway</label>
+                <div className="p-3.5 rounded-2xl border bg-emerald-50 dark:bg-emerald-950/30 border-emerald-500 text-slate-900 dark:text-white shadow-sm ring-1 ring-emerald-500/40">
                   <div className="flex items-center justify-between mb-1">
-                    <span className="font-bold text-emerald-400 flex items-center gap-1.5">
+                    <span className="font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
                       <CreditCard className="w-4 h-4" />
                       <span>Paystack Online Checkout</span>
                     </span>
                     <span
                       className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${
                         paystackActive
-                          ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
-                          : 'bg-slate-800 text-slate-400 border-slate-700'
+                          ? 'bg-emerald-100/80 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700'
                       }`}
                     >
                       {paystackActive ? 'ACTIVE' : 'OFFLINE'}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                  <p className="text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed">
                     Fund instantly using Debit Card, Bank Transfer via Paystack, USSD, or QR. Your wallet is credited automatically upon confirmation.
                   </p>
                 </div>
@@ -494,13 +494,13 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
 
               {/* Dedicated Personal Bank Account (Paystack DVA) */}
               {vaState && (vaState.dva_feature_enabled !== false) && (
-                <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-200 flex items-center gap-1.5">
-                      <Building className="w-3.5 h-3.5 text-indigo-400" />
+                    <span className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                      <Building className="w-3.5 h-3.5 text-indigo-700 dark:text-indigo-400" />
                       <span>Personal Dedicated Bank Account</span>
                     </span>
-                    <span className="text-[10px] font-mono text-slate-400 uppercase">
+                    <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400 uppercase">
                       {(vaState.provisioning_status || (vaState.has_virtual_account ? 'active' : vaState.assignment_status)).replace(/_/g, ' ')}
                     </span>
                   </div>
@@ -508,10 +508,10 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                   {vaState.has_virtual_account && vaState.virtual_account ? (
                     <div className="flex items-center justify-between gap-2 pt-1">
                       <div>
-                        <div className="text-[11px] text-slate-400">
+                        <div className="text-[11px] text-slate-600 dark:text-slate-400">
                           {vaState.virtual_account.bank_name} &bull; {vaState.virtual_account.account_name}
                         </div>
-                        <div className="text-sm font-black font-mono text-emerald-400 tracking-wider">
+                        <div className="text-sm font-black font-mono text-emerald-700 dark:text-emerald-400 tracking-wider">
                           {vaState.virtual_account.account_number}
                         </div>
                       </div>
@@ -522,19 +522,19 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                           setCopiedDva(true);
                           setTimeout(() => setCopiedDva(false), 2000);
                         }}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1"
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-[11px] font-semibold flex items-center gap-1"
                       >
-                        {copiedDva ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                        {copiedDva ? <Check className="w-3 h-3 text-emerald-700 dark:text-emerald-400" /> : <Copy className="w-3 h-3" />}
                         <span>{copiedDva ? 'Copied' : 'Copy'}</span>
                       </button>
                     </div>
                   ) : vaState.provisioning_status === 'processing' || vaState.provisioning_status === 'pending_identification' || vaState.assignment_status === 'pending' ? (
-                    <p className="text-[11px] text-amber-300">
+                    <p className="text-[11px] text-amber-800 dark:text-amber-300">
                       {vaState.message || 'Awaiting Paystack confirmation for your dedicated account assignment.'}
                     </p>
                   ) : vaState.provisioning_status === 'failed' ? (
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-rose-300">
+                      <span className="text-[11px] text-rose-700 dark:text-rose-300">
                         {vaState.message || 'Dedicated account setup failed temporarily.'}
                       </span>
                       <button
@@ -548,7 +548,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                     </div>
                   ) : vaState.eligible ? (
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-slate-400">
+                      <span className="text-[11px] text-slate-600 dark:text-slate-400">
                         Activate your permanent personal Paystack account for direct transfers.
                       </span>
                       <button
@@ -561,7 +561,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                       </button>
                     </div>
                   ) : (
-                    <p className="text-[11px] text-slate-400">
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
                       {vaState.message || 'Complete email verification, KYC Level 2, and BVN validation to unlock your dedicated Paystack bank account.'}
                     </p>
                   )}
@@ -572,32 +572,32 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
 
           {/* Recent Ledger Entries */}
           {summary?.recentTransactions && summary.recentTransactions.length > 0 && (
-            <div className="pt-2 border-t border-slate-800">
-              <span className="text-[10px] text-slate-500 uppercase tracking-wider font-semibold block mb-2">
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+              <span className="text-[10px] text-slate-600 dark:text-slate-500 uppercase tracking-wider font-semibold block mb-2">
                 Recent Ledger History
               </span>
               <div className="space-y-1.5">
                 {summary.recentTransactions.slice(0, 3).map((txn: any) => (
                   <div
                     key={txn.id}
-                    className="flex items-center justify-between p-2 rounded-xl bg-slate-950 border border-slate-800/80 text-[11px]"
+                    className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 text-[11px]"
                   >
                     <div className="flex items-center gap-2">
                       <div
                         className={`w-5 h-5 rounded-lg flex items-center justify-center ${
-                          txn.type === 'credit' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
+                          txn.type === 'credit' ? 'bg-emerald-100/80 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400' : 'bg-rose-100/80 dark:bg-rose-500/20 text-rose-700 dark:text-rose-400'
                         }`}
                       >
                         {txn.type === 'credit' ? <ArrowDownLeft className="w-3 h-3" /> : <ArrowUpRight className="w-3 h-3" />}
                       </div>
                       <div>
-                        <div className="font-semibold text-slate-200 truncate max-w-[200px]">{txn.description}</div>
-                        <div className="text-[10px] text-slate-500 font-mono">{txn.reference}</div>
+                        <div className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[200px]">{txn.description}</div>
+                        <div className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">{txn.reference}</div>
                       </div>
                     </div>
                     <div
                       className={`font-mono font-bold ${
-                        txn.type === 'credit' ? 'text-emerald-400' : 'text-slate-300'
+                        txn.type === 'credit' ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300'
                       }`}
                     >
                       {txn.type === 'credit' ? '+' : '-'}₦{Number(txn.amount).toLocaleString()}

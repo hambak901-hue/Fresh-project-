@@ -729,14 +729,14 @@ export const GlobalSettingsManagement: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-800">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs font-semibold uppercase tracking-wider mb-2">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs font-semibold uppercase tracking-wider mb-2">
             <Sliders className="w-3.5 h-3.5" />
             Super Admin Control Plane &bull; {SETTINGS_CATEGORIES.length} Sections
           </div>
-          <h2 className="text-2xl font-bold text-white tracking-tight">Global System Settings Management</h2>
-          <p className="text-slate-400 text-xs sm:text-sm mt-1">
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">Global System Settings Management</h2>
+          <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-1">
             Comprehensive control over all {SETTINGS_CATEGORIES.length} administrative settings categories. All changes persist to MySQL and immediately control platform behavior without code edits.
           </p>
         </div>
@@ -745,7 +745,7 @@ export const GlobalSettingsManagement: React.FC = () => {
           <button
             type="button"
             onClick={() => loadSettings()}
-            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium rounded-xl flex items-center gap-2 transition"
+            className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-xl flex items-center gap-2 transition"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Reload Config</span>
@@ -756,14 +756,14 @@ export const GlobalSettingsManagement: React.FC = () => {
       {feedback && (
         <div className={`p-4 rounded-xl flex items-center justify-between text-xs font-medium ${
           feedback.type === 'success'
-            ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400'
+            ? 'bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
             : 'bg-red-500/10 border border-red-500/30 text-red-400'
         }`}>
           <div className="flex items-center gap-2">
             {feedback.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
             <span>{feedback.message}</span>
           </div>
-          <button type="button" onClick={() => setFeedback(null)} className="text-slate-400 hover:text-white">
+          <button type="button" onClick={() => setFeedback(null)} className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -773,17 +773,17 @@ export const GlobalSettingsManagement: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-4 space-y-3">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-600 dark:text-slate-500" />
             <input
               type="text"
               placeholder={`Search ${SETTINGS_CATEGORIES.length} setting categories...`}
               value={searchCategory}
               onChange={e => setSearchCategory(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              className="w-full pl-9 pr-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500"
             />
           </div>
 
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-2 max-h-[750px] overflow-y-auto space-y-1">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2 max-h-[750px] overflow-y-auto space-y-1">
             {filteredCategories.map(cat => {
               const Icon = cat.icon;
               const isSelected = selectedCategoryKey === cat.key;
@@ -798,23 +798,23 @@ export const GlobalSettingsManagement: React.FC = () => {
                   className={`w-full flex items-center justify-between gap-2 p-2.5 rounded-xl text-left transition ${
                     isSelected
                       ? 'bg-indigo-600 text-white font-semibold shadow-md shadow-indigo-600/30'
-                      : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 truncate">
-                    <Icon className={`w-4 h-4 shrink-0 ${isSelected ? 'text-white' : 'text-slate-400'}`} />
+                    <Icon className={`w-4 h-4 shrink-0 ${isSelected ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}`} />
                     <span className="text-xs truncate">{cat.name}</span>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     {cat.superAdminOnly && (
                       <span className={`text-[9px] px-1.5 py-0.5 rounded font-mono ${
-                        isSelected ? 'bg-amber-400/20 text-amber-100' : 'bg-amber-500/10 text-amber-400'
+                        isSelected ? 'bg-amber-400/20 text-amber-100' : 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400'
                       }`}>
                         ROOT
                       </span>
                     )}
                     <span className={`text-[9px] px-1.5 py-0.5 rounded font-mono ${
-                      isSelected ? 'bg-indigo-800 text-indigo-100' : 'bg-slate-800 text-slate-500'
+                      isSelected ? 'bg-indigo-800 text-indigo-100' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-500'
                     }`}>
                       {cat.group}
                     </span>
@@ -827,29 +827,29 @@ export const GlobalSettingsManagement: React.FC = () => {
 
         {/* Right: Active Category Form */}
         <div className="lg:col-span-8">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 sm:p-7 space-y-6">
-            <div className="border-b border-slate-800 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-7 space-y-6">
+            <div className="border-b border-slate-200 dark:border-slate-800 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+                <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/20 flex items-center justify-center text-indigo-700 dark:text-indigo-400">
                   <activeCategory.icon className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-bold text-white tracking-tight">{activeCategory.name}</h3>
-                  <p className="text-xs text-slate-400 mt-0.5">{activeCategory.description}</p>
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">{activeCategory.name}</h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{activeCategory.description}</p>
                 </div>
               </div>
               {activeCategory.superAdminOnly && (
-                <span className="self-start sm:self-center text-[10px] font-mono px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 shrink-0">
+                <span className="self-start sm:self-center text-[10px] font-mono px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-700 dark:text-amber-400 shrink-0">
                   SUPER ADMIN PROTECTED
                 </span>
               )}
             </div>
 
             {isLockedForRole && (
-              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-start gap-3">
-                <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+              <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-start gap-3">
+                <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
                 <div>
-                  <p className="font-semibold text-amber-200">Super Administrator Privileges Required</p>
+                  <p className="font-semibold text-amber-900 dark:text-amber-200">Super Administrator Privileges Required</p>
                   <p className="text-amber-300/80 mt-0.5">
                     You can inspect this category, but only a Super Administrator can modify security, authentication, provider routing, payment gateways, SMTP, PIN, MFA, or referral engine policies.
                   </p>
@@ -858,8 +858,8 @@ export const GlobalSettingsManagement: React.FC = () => {
             )}
 
             {loading ? (
-              <div className="py-20 text-center text-slate-400">
-                <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-400" />
+              <div className="py-20 text-center text-slate-600 dark:text-slate-400">
+                <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-700 dark:text-indigo-400" />
                 <p className="text-xs">Loading category configuration...</p>
               </div>
             ) : (
@@ -883,12 +883,12 @@ export const GlobalSettingsManagement: React.FC = () => {
                       : (rawVal !== undefined && rawVal !== null ? String(rawVal) : '');
 
                     return (
-                      <div key={field.key} className="bg-slate-950/60 border border-slate-800/80 p-4 rounded-xl space-y-1.5">
+                      <div key={field.key} className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80 p-4 rounded-xl space-y-1.5">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                          <label className="text-xs font-semibold text-slate-200">
+                          <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                             {field.label}
                           </label>
-                          <span className="text-[10px] font-mono text-slate-500">{field.key}</span>
+                          <span className="text-[10px] font-mono text-slate-600 dark:text-slate-500">{field.key}</span>
                         </div>
 
                         {field.type === 'text' && (
@@ -897,7 +897,7 @@ export const GlobalSettingsManagement: React.FC = () => {
                             readOnly={field.readOnly || isLockedForRole}
                             value={displayStringVal}
                             onChange={e => handleFieldChange(field.key, e.target.value)}
-                            className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 read-only:opacity-65"
+                            className="w-full px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none focus:border-indigo-500 read-only:opacity-65"
                           />
                         )}
 
@@ -907,7 +907,7 @@ export const GlobalSettingsManagement: React.FC = () => {
                             readOnly={field.readOnly || isLockedForRole}
                             value={displayStringVal}
                             onChange={e => handleFieldChange(field.key, e.target.value)}
-                            className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 font-mono read-only:opacity-65"
+                            className="w-full px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none focus:border-indigo-500 font-mono read-only:opacity-65"
                           />
                         )}
 
@@ -918,7 +918,7 @@ export const GlobalSettingsManagement: React.FC = () => {
                             readOnly={field.readOnly || isLockedForRole}
                             value={rawVal !== undefined && rawVal !== null ? String(rawVal) : ''}
                             onChange={e => handleFieldChange(field.key, e.target.value === '' ? 0 : parseFloat(e.target.value))}
-                            className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 font-mono read-only:opacity-65"
+                            className="w-full px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none focus:border-indigo-500 font-mono read-only:opacity-65"
                           />
                         )}
 
@@ -928,7 +928,7 @@ export const GlobalSettingsManagement: React.FC = () => {
                             readOnly={field.readOnly || isLockedForRole}
                             value={displayStringVal}
                             onChange={e => handleFieldChange(field.key, e.target.value)}
-                            className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 resize-none leading-relaxed read-only:opacity-65"
+                            className="w-full px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none focus:border-indigo-500 resize-none leading-relaxed read-only:opacity-65"
                           />
                         )}
 
@@ -937,7 +937,7 @@ export const GlobalSettingsManagement: React.FC = () => {
                             disabled={field.readOnly || isLockedForRole}
                             value={rawVal !== undefined && rawVal !== null ? String(rawVal) : field.options[0]?.value}
                             onChange={e => handleFieldChange(field.key, e.target.value)}
-                            className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-indigo-500 disabled:opacity-65"
+                            className="w-full px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 disabled:opacity-65"
                           >
                             {field.options.map(opt => (
                               <option key={opt.value} value={opt.value}>
@@ -955,9 +955,9 @@ export const GlobalSettingsManagement: React.FC = () => {
                                 disabled={field.readOnly || isLockedForRole}
                                 checked={rawVal === true || rawVal === 1 || rawVal === '1' || rawVal === 'true'}
                                 onChange={e => handleFieldChange(field.key, e.target.checked)}
-                                className="w-4 h-4 rounded border-slate-700 text-indigo-600 focus:ring-indigo-500 bg-slate-900 disabled:opacity-65"
+                                className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-indigo-500 bg-white dark:bg-slate-900 disabled:opacity-65"
                               />
-                              <span className="text-xs text-slate-300 font-medium">
+                              <span className="text-xs text-slate-700 dark:text-slate-300 font-medium">
                                 {(rawVal === true || rawVal === 1 || rawVal === '1' || rawVal === 'true') ? 'Enabled / Active' : 'Disabled / Inactive'}
                               </span>
                             </label>
@@ -965,16 +965,16 @@ export const GlobalSettingsManagement: React.FC = () => {
                         )}
 
                         {field.helper && (
-                          <p className="text-[11px] text-slate-500 pt-0.5">{field.helper}</p>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-500 pt-0.5">{field.helper}</p>
                         )}
                       </div>
                     );
                   })}
                 </div>
 
-                <div className="pt-4 border-t border-slate-800 flex items-center justify-between gap-4">
-                  <span className="text-[11px] text-slate-500 font-mono">
-                    Affects MySQL table: <code className="text-indigo-400">system_settings</code>
+                <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+                  <span className="text-[11px] text-slate-600 dark:text-slate-500 font-mono">
+                    Affects MySQL table: <code className="text-indigo-700 dark:text-indigo-400">system_settings</code>
                   </span>
 
                   <button

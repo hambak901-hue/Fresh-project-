@@ -23,6 +23,11 @@ import {
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import {
+  fallbackResultFilename,
+  getResultTypeLabel,
+  isPdfDocument,
+} from '../../lib/resultFormat';
+import {
   buildOperationSignature,
   isTerminalRejectionError,
   isUncertainNetworkOutcome,
@@ -206,9 +211,10 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   const [uploadingInfoDoc, setUploadingInfoDoc] = useState(false);
   const [submittingInfo, setSubmittingInfo] = useState(false);
 
-  // Protected Result PDF Preview
+  // Protected Result Preview
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState<string>('');
+  const [previewMimeType, setPreviewMimeType] = useState<string>('application/pdf');
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
@@ -563,10 +569,11 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         }
       }
       setPreviewBlobUrl(blobUrl);
+      setPreviewMimeType(targetDoc?.mime_type || 'application/pdf');
       const labelSuffix = docMeta && docMeta.id !== req.result_document?.id ? ` (${docMeta.source_label || 'Slip'})` : '';
       setPreviewTitle(`${req.service_name} — ${req.request_number}${labelSuffix}`);
     } catch (e: any) {
-      setError(e?.message || 'Unable to load result PDF preview.');
+      setError(e?.message || 'Unable to load result document preview.');
     } finally {
       setLoadingPreview(false);
     }
@@ -586,10 +593,14 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     setDownloadingId(`${req.id}_${dlKeySuffix}`);
     setError(null);
     try {
-      const fname = targetDoc?.original_name || `${req.request_number}_${dlKeySuffix}.pdf`;
+      const fname = fallbackResultFilename(
+        `${req.request_number}_${dlKeySuffix}`,
+        targetDoc?.mime_type,
+        targetDoc?.original_name
+      );
       await api.downloadProtectedFile(url, fname);
     } catch (e: any) {
-      setError(e?.message || 'Unable to download PDF.');
+      setError(e?.message || 'Unable to download result document.');
     } finally {
       setDownloadingId(null);
     }
@@ -1311,31 +1322,37 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                         </button>
                       )}
 
-                      {req.has_result_document && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => void handlePreviewPdf(req)}
-                            className="px-3 py-1.5 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold flex items-center gap-1.5"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                            <span>Preview PDF</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDownloadPdf(req)}
-                            disabled={downloadingId === `${req.id}_primary`}
-                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1.5"
-                          >
-                            {downloadingId === `${req.id}_primary` ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Download className="w-3.5 h-3.5" />
-                            )}
-                            <span>Download PDF</span>
-                          </button>
-                        </>
-                      )}
+                      {req.has_result_document && (() => {
+                        const docLabel = getResultTypeLabel(
+                          req.result_document?.mime_type,
+                          req.result_document?.original_name
+                        );
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handlePreviewPdf(req)}
+                              className="px-3 py-1.5 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold flex items-center gap-1.5"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>Preview {docLabel}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadPdf(req)}
+                              disabled={downloadingId === `${req.id}_primary`}
+                              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1.5"
+                            >
+                              {downloadingId === `${req.id}_primary` ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Download className="w-3.5 h-3.5" />
+                              )}
+                              <span>Download {docLabel}</span>
+                            </button>
+                          </>
+                        );
+                      })()}
 
                       {req.secondary_result_document && (
                         <button
@@ -1496,7 +1513,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <div className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
-                        Official Result PDF Available
+                        Official Result {getResultTypeLabel(detailReq.result_document?.mime_type, detailReq.result_document?.original_name)} Available
                       </div>
                       <p className="text-[11px] text-emerald-700/90 dark:text-emerald-200/80">
                         {detailReq.result_document?.source_label || 'Verified Result Document'}
@@ -1755,7 +1772,17 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <iframe src={previewBlobUrl} title={previewTitle} className="w-full flex-1 bg-slate-100" />
+            <div className="flex-1 bg-slate-100 dark:bg-slate-950 flex items-center justify-center overflow-auto p-3">
+              {isPdfDocument(previewMimeType, previewTitle) ? (
+                <iframe src={previewBlobUrl} title={previewTitle} className="w-full h-full rounded-xl bg-white" />
+              ) : (
+                <img
+                  src={previewBlobUrl}
+                  alt={previewTitle}
+                  className="max-w-full max-h-full object-contain rounded-xl shadow-lg"
+                />
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -3156,7 +3156,7 @@ class AdditionalServicesController
             'request' => $this->formatRequestRow($fresh, true),
         ], !empty($fresh['result_document_id'])
             ? 'Official result document retrieved and stored securely.'
-            : ($sync['message'] ?? 'Provider checked; no PDF document returned yet.'));
+            : ($sync['message'] ?? 'Provider checked; no result document returned yet.'));
     }
 
     public function adminUploadResultDocument(Request $request, array $params): void
@@ -3195,7 +3195,7 @@ class AdditionalServicesController
         $markCompleted = !$isManualOrder && in_array((string)$request->input('mark_completed', '1'), ['1', 'true', 'yes'], true);
         $notifyCustomerFlag = !$isManualOrder && in_array((string)$request->input('notify_customer', '1'), ['1', 'true', 'yes'], true);
 
-        $doc = ResultDocumentService::storeAdminUploadedPdf($this->db, 'modification', $row, $file, (string)$admin['id'], $trackingId !== '' ? $trackingId : null);
+        $doc = ResultDocumentService::storeAdminUploadedResultDocument($this->db, 'modification', $row, $file, (string)$admin['id'], $trackingId !== '' ? $trackingId : null, true);
 
         $prevStatus = (string)$row['status'];
         $docAudit = [];
@@ -3251,7 +3251,7 @@ class AdditionalServicesController
             ['id' => $row['id']]
         ) ?: $row;
 
-        $this->appendStatusHistory((string)$row['id'], $prevStatus, (string)($fresh['status'] ?? $prevStatus), 'admin', (string)$admin['id'], $remarks ?: 'Official result PDF uploaded by administrator', !$isManualOrder);
+        $this->appendStatusHistory((string)$row['id'], $prevStatus, (string)($fresh['status'] ?? $prevStatus), 'admin', (string)$admin['id'], $remarks ?: 'Official result document uploaded by administrator', !$isManualOrder);
         $this->recordAudit($admin, 'ADMIN_ADDITIONAL_RESULT_UPLOADED', [
             'request_id' => $row['id'],
             'request_number' => $row['request_number'],
