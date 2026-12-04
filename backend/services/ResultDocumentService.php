@@ -683,6 +683,128 @@ class ResultDocumentService
     }
 
     /**
+     * Decodes a base64 provider raster image payload (JPEG/PNG/WEBP) and validates MIME, magic bytes, and GD decode.
+     *
+     * @return array{ok:bool,bytes:?string,mime:string,ext:string,error:?string}
+     */
+    public static function decodeAndValidateProviderImageBase64(string $rawBase64, string $declaredMime = ''): array
+    {
+        $clean = trim($rawBase64);
+        if ($clean === '') {
+            return ['ok' => false, 'bytes' => null, 'mime' => '', 'ext' => '', 'error' => 'Empty base64 image payload.'];
+        }
+
+        if (preg_match('/^data:([^;]+);base64,(.*)$/is', $clean, $m)) {
+            $declaredMime = strtolower(trim($m[1])) ?: $declaredMime;
+            $clean = $m[2];
+        }
+
+        $clean = preg_replace('/\s+/', '', $clean) ?? '';
+        $bytes = base64_decode($clean, true);
+        if (!is_string($bytes) || $bytes === '') {
+            return ['ok' => false, 'bytes' => null, 'mime' => '', 'ext' => '', 'error' => 'Invalid base64 encoding returned for provider image document.'];
+        }
+
+        return self::validateProviderImageBytes($bytes, $declaredMime);
+    }
+
+    /**
+     * Strictly validates provider-issued raster image bytes (JPEG, PNG, WEBP):
+     * - Min 64 bytes / Max 15 MB
+     * - Rejects HTML/SVG/PHP/script content
+     * - Mandatory server-side fileinfo MIME detection + magic header + GD getimagesizefromstring/imagecreatefromstring
+     *
+     * @return array{ok:bool,bytes:?string,mime:string,ext:string,error:?string}
+     */
+    public static function validateProviderImageBytes(string $bytes, string $declaredMime = ''): array
+    {
+        self::assertFileInfoAvailable();
+        self::assertGdImageAvailable();
+
+        $fail = static fn (string $msg, string $mime = ''): array => [
+            'ok' => false,
+            'bytes' => null,
+            'mime' => $mime,
+            'ext' => '',
+            'error' => $msg,
+        ];
+
+        $len = strlen($bytes);
+        if ($len < self::MIN_SUPPORTING_DOC_BYTES) {
+            return $fail('Provider image result is empty or truncated.');
+        }
+        if ($len > self::MAX_PDF_BYTES) {
+            return $fail('Provider image result exceeds 15MB security limit.');
+        }
+
+        $headSample = ltrim(substr($bytes, 0, 512));
+        if (
+            stripos($headSample, '<svg') !== false
+            || stripos($headSample, '<!doctype html') !== false
+            || stripos($headSample, '<html') !== false
+            || stripos($headSample, '<script') !== false
+            || stripos($headSample, '<?php') !== false
+        ) {
+            return $fail('Active markup or script payloads are prohibited inside provider result documents.');
+        }
+
+        $detected = self::detectBufferMime($bytes);
+        $rules = [
+            'image/jpeg' => ['ext' => 'jpg', 'type' => IMAGETYPE_JPEG],
+            'image/png' => ['ext' => 'png', 'type' => IMAGETYPE_PNG],
+            'image/webp' => ['ext' => 'webp', 'type' => IMAGETYPE_WEBP],
+        ];
+        if (!isset($rules[$detected])) {
+            return $fail('Unsupported provider image MIME type: ' . ($detected ?: 'unknown'), $detected);
+        }
+
+        $declLower = strtolower(trim($declaredMime));
+        if ($declLower === 'image/jpg') {
+            $declLower = 'image/jpeg';
+        }
+        if ($declLower !== '' && !in_array($declLower, [$detected, 'application/octet-stream'], true)) {
+            return $fail('Declared MIME type does not match provider image bytes.', $detected);
+        }
+
+        $rule = $rules[$detected];
+        if ($rule['type'] === IMAGETYPE_JPEG && substr($bytes, 0, 3) !== "\xFF\xD8\xFF") {
+            return $fail('Provider JPEG failed magic signature verification.', $detected);
+        }
+        if ($rule['type'] === IMAGETYPE_PNG && substr($bytes, 0, 8) !== "\x89PNG\r\n\x1A\n") {
+            return $fail('Provider PNG failed magic signature verification.', $detected);
+        }
+        if ($rule['type'] === IMAGETYPE_WEBP && (substr($bytes, 0, 4) !== 'RIFF' || substr($bytes, 8, 4) !== 'WEBP')) {
+            return $fail('Provider WEBP failed magic signature verification.', $detected);
+        }
+
+        $imgInfo = @getimagesizefromstring($bytes);
+        if (!is_array($imgInfo) || (int)($imgInfo[2] ?? 0) !== $rule['type']) {
+            return $fail('Provider image header failed structural verification.', $detected);
+        }
+        $width = (int)($imgInfo[0] ?? 0);
+        $height = (int)($imgInfo[1] ?? 0);
+        if ($width < 10 || $height < 10 || $width > 16000 || $height > 16000) {
+            return $fail('Provider image dimensions are outside permitted bounds.', $detected);
+        }
+
+        $gdRes = @imagecreatefromstring($bytes);
+        if ($gdRes === false) {
+            return $fail('Provider image is corrupted or cannot be decoded safely.', $detected);
+        }
+        if (function_exists('imagedestroy')) {
+            @imagedestroy($gdRes);
+        }
+
+        return [
+            'ok' => true,
+            'bytes' => $bytes,
+            'mime' => $detected,
+            'ext' => $rule['ext'],
+            'error' => null,
+        ];
+    }
+
+    /**
      * Strict validator for customer/staff supporting documents (PDF, JPG, JPEG, PNG, WEBP).
      * Verifies upload error status, non-empty size bounds, filename safety, mandatory fileinfo MIME,
      * magic header bytes, and GD image decoding for raster images. Explicitly rejects SVG/HTML/XML/scripts.
@@ -1479,25 +1601,50 @@ class ResultDocumentService
         }
         $mergedDetails = array_merge($existingPayload, $details);
 
+        $provStatusLower = strtolower(trim((string)($providerRes['status'] ?? $providerRes['provider_status'] ?? $recordRow['status'] ?? '')));
+        $forceRelease = !FulfilmentRouterService::isInternalManualOrder($recordRow)
+            && in_array($provStatusLower, ['completed', 'verified', 'successful'], true);
+
         $existingDocId = trim((string)($recordRow['result_document_id'] ?? ''));
         $storedDoc = null;
         $lastRetrievalError = null;
         $retrievalStatus = $existingDocId !== '' ? 'ready' : 'unavailable';
 
-        $needsPdf = ($existingDocId === '');
-        if (!$needsPdf && $existingDocId !== '') {
+        $needsDoc = ($existingDocId === '');
+        if (!$needsDoc && $existingDocId !== '') {
             $existingDocRow = $db->fetchOne('SELECT * FROM identity_result_documents WHERE id = :id LIMIT 1', ['id' => $existingDocId]);
             if (!$existingDocRow || ($existingDocRow['retrieval_status'] ?? '') !== 'ready' || self::resolveStoredFilePath($existingDocRow) === null) {
-                $needsPdf = true;
+                $needsDoc = true;
+            } elseif ($forceRelease && !empty($existingDocRow['is_provider_issued']) && self::hasResultDocsPhase6BColumns($db) && ($existingDocRow['release_status'] ?? 'locked') !== 'released') {
+                self::setDocumentReleaseState($db, $existingDocId, 'released');
             }
         }
 
-        if ($needsPdf) {
+        if ($needsDoc) {
             foreach ($extracted['extracted_files'] as $ef) {
-                $decoded = self::decodeAndValidatePdfBase64((string)$ef['base64'], (string)($ef['mime'] ?? 'application/pdf'));
-                if ($decoded['ok'] && is_string($decoded['bytes'])) {
+                $efKey = strtolower(trim((string)($ef['key'] ?? 'official_result')));
+                $declaredMime = strtolower(trim((string)($ef['mime'] ?? '')));
+                $looksLikeImage = str_starts_with($declaredMime, 'image/')
+                    || str_contains($efKey, 'image');
+
+                $decoded = null;
+                if ($looksLikeImage) {
+                    $decoded = self::decodeAndValidateProviderImageBase64((string)$ef['base64'], $declaredMime);
+                } else {
+                    $decoded = self::decodeAndValidatePdfBase64((string)$ef['base64'], $declaredMime !== '' ? $declaredMime : 'application/pdf');
+                    if (empty($decoded['ok'])) {
+                        $imgFallback = self::decodeAndValidateProviderImageBase64((string)$ef['base64'], $declaredMime === 'application/pdf' ? '' : $declaredMime);
+                        if (!empty($imgFallback['ok'])) {
+                            $decoded = $imgFallback;
+                        }
+                    }
+                }
+
+                if (!empty($decoded['ok']) && is_string($decoded['bytes'])) {
+                    $resolvedMime = (string)($decoded['mime'] ?? 'application/pdf');
+                    $resolvedExt = (string)($decoded['ext'] ?? ($resolvedMime === 'application/pdf' ? 'pdf' : 'jpg'));
                     try {
-                        $persisted = self::persistPdfBytes(
+                        $persisted = self::persistProviderResultBytes(
                             $db,
                             $domain,
                             $recordId,
@@ -1505,11 +1652,13 @@ class ResultDocumentService
                             $decoded['bytes'],
                             'provider_base64',
                             true,
-                            self::sanitizePdfFilename($refNum . '_' . ($ef['key'] ?? 'official_result') . '.pdf'),
+                            self::sanitizeResultFilename($refNum . '_' . ($ef['key'] ?? 'official_result') . '.' . $resolvedExt, $resolvedExt),
                             (string)($ef['key'] ?? 'provider_base64'),
                             $provRef !== '' ? $provRef : null,
                             $trackingId ? (string)$trackingId : null,
-                            null
+                            null,
+                            $forceRelease,
+                            $resolvedMime
                         );
                         if ($storedDoc === null) {
                             $storedDoc = $persisted;
@@ -1528,7 +1677,7 @@ class ResultDocumentService
                     }
                 } else {
                     if ($storedDoc === null) {
-                        $lastRetrievalError = $decoded['error'] ?? 'Invalid provider base64 PDF';
+                        $lastRetrievalError = $decoded['error'] ?? 'Invalid provider base64 document';
                     }
                 }
             }
@@ -1550,7 +1699,8 @@ class ResultDocumentService
                                 'provider_url',
                                 $provRef !== '' ? $provRef : null,
                                 $trackingId ? (string)$trackingId : null,
-                                null
+                                null,
+                                $forceRelease
                             );
                             $retrievalStatus = 'ready';
                             $lastRetrievalError = null;
@@ -1588,7 +1738,7 @@ class ResultDocumentService
             $updateSets[] = 'result_retrieved_at = NOW()';
             $params['docid'] = $storedDoc['id'];
             $params['rsrc'] = $storedDoc['document_source'];
-        } elseif ($needsPdf) {
+        } elseif ($needsDoc) {
             $updateSets[] = 'result_retrieval_status = :rstat';
             $updateSets[] = 'result_retrieval_error = :rerr';
             $params['rstat'] = $retrievalStatus;
@@ -1878,6 +2028,10 @@ class ResultDocumentService
      *   7. Lock parent order + existing versions inside ACID transaction, increment version_number, mark superseded versions non-current
      *   8. Promote new document to is_current=1, retrieval_status='ready', and explicit verification/release states
      */
+    /**
+     * Persists validated PDF bytes through a recoverable staged lifecycle.
+     * Strictly enforces %PDF- validation for all callers (especially manual/admin uploads).
+     */
     public static function persistPdfBytes(
         Database $db,
         string $domain,
@@ -1893,18 +2047,71 @@ class ResultDocumentService
         ?string $uploadedBy,
         bool $forceRelease = false
     ): array {
-        $table = self::tableForDomain($domain);
+        return self::persistProviderResultBytes(
+            $db,
+            $domain,
+            $recordId,
+            $userId,
+            $bytes,
+            $documentSource,
+            $isProviderIssued,
+            $originalName,
+            $providerDocRef,
+            $providerRef,
+            $trackingId,
+            $uploadedBy,
+            $forceRelease,
+            'application/pdf'
+        );
+    }
 
-        // 1. Validate PDF signature, structure, MIME, and size before touching storage or DB
-        $validation = self::validatePdfBytes($bytes, 'application/pdf');
-        if (!$validation['ok'] || !is_string($validation['bytes'])) {
-            throw new \RuntimeException($validation['error'] ?? 'Invalid PDF binary payload.');
+    /**
+     * Persists validated official result bytes (strict %PDF- for admin/PDF callers, or verified
+     * JPEG/PNG/WEBP raster image ONLY when $isProviderIssued === true) via recoverable staged writes.
+     */
+    public static function persistProviderResultBytes(
+        Database $db,
+        string $domain,
+        string $recordId,
+        string $userId,
+        string $bytes,
+        string $documentSource,
+        bool $isProviderIssued,
+        string $originalName,
+        ?string $providerDocRef,
+        ?string $providerRef,
+        ?string $trackingId,
+        ?string $uploadedBy,
+        bool $forceRelease = false,
+        string $declaredMime = 'application/pdf'
+    ): array {
+        $table = self::tableForDomain($domain);
+        $declLower = strtolower(trim($declaredMime));
+        if ($declLower === 'image/jpg') {
+            $declLower = 'image/jpeg';
+        }
+
+        if ($isProviderIssued && in_array($declLower, ['image/jpeg', 'image/png', 'image/webp'], true)) {
+            $validation = self::validateProviderImageBytes($bytes, $declLower);
+            if (!$validation['ok'] || !is_string($validation['bytes'])) {
+                throw new \RuntimeException($validation['error'] ?? 'Invalid provider image payload.');
+            }
+            $storedMime = (string)$validation['mime'];
+            $storedExt = (string)$validation['ext'];
+        } else {
+            // 1. Strictly enforce PDF signature, structure, MIME, and size
+            $validation = self::validatePdfBytes($bytes, 'application/pdf');
+            if (!$validation['ok'] || !is_string($validation['bytes'])) {
+                throw new \RuntimeException($validation['error'] ?? 'Invalid PDF binary payload.');
+            }
+            $storedMime = 'application/pdf';
+            $storedExt = 'pdf';
         }
 
         $cleanBytes = $validation['bytes'];
         $sha256 = hash('sha256', $cleanBytes);
         $byteSize = strlen($cleanBytes);
-        $safeOrigName = self::sanitizePdfFilename($originalName);
+        $safeOrigName = self::sanitizeResultFilename($originalName, $storedExt);
         $hasPhase6B = self::hasResultDocsPhase6BColumns($db);
 
         // 2. Quick idempotent deduplication check against an active, non-rejected ready file
@@ -1939,7 +2146,7 @@ class ResultDocumentService
 
         $docId = Security::generateUuid();
         $safePrefix = preg_replace('/[^a-zA-Z0-9_-]/', '', $domain . '_' . $recordId);
-        $storedName = $safePrefix . '_' . date('YmdHis') . '_' . bin2hex(random_bytes(8)) . '.pdf';
+        $storedName = $safePrefix . '_' . date('YmdHis') . '_' . bin2hex(random_bytes(8)) . '.' . $storedExt;
         $relPath = 'results/' . $ym . '/' . $storedName;
         $destPath = $resSub['root'] . '/' . $relPath;
         $tmpFile = $tmpSub['dir'] . '/ird_' . $docId . '_' . bin2hex(random_bytes(4)) . '.part';
@@ -1953,7 +2160,7 @@ class ResultDocumentService
                 $db->execute(
                     'INSERT INTO identity_result_documents
                      (id, domain, record_id, user_id, document_source, is_provider_issued, original_name, stored_name, file_path, mime_type, file_size, sha256_hash, provider_document_ref, provider_reference, tracking_id, uploaded_by, retrieval_status, retrieval_error, retrieved_at, version_number, is_current, supersedes_document_id, verification_status, verified_by, verified_at, verification_notes, release_status, released_at, storage_root_key, relative_path, created_at, updated_at)
-                     VALUES (:id, :dom, :rid, :uid, :src, :ipi, :oname, :sname, :fpath, "application/pdf", :sz, :sha, :pdref, :pref, :trk, :uby, "pending", NULL, NULL, 1, 0, NULL, :vstat, NULL, NULL, NULL, "locked", NULL, :rkey, :rpath, NOW(), NOW())',
+                     VALUES (:id, :dom, :rid, :uid, :src, :ipi, :oname, :sname, :fpath, :mime, :sz, :sha, :pdref, :pref, :trk, :uby, "pending", NULL, NULL, 1, 0, NULL, :vstat, NULL, NULL, NULL, "locked", NULL, :rkey, :rpath, NOW(), NOW())',
                     [
                         'id' => $docId,
                         'dom' => $domain,
@@ -1964,6 +2171,7 @@ class ResultDocumentService
                         'oname' => $safeOrigName,
                         'sname' => $storedName,
                         'fpath' => $destPath,
+                        'mime' => $storedMime,
                         'sz' => $byteSize,
                         'sha' => $sha256,
                         'pdref' => $providerDocRef,
@@ -1984,7 +2192,7 @@ class ResultDocumentService
                 $db->execute(
                     'INSERT INTO identity_result_documents
                      (id, domain, record_id, user_id, document_source, is_provider_issued, original_name, stored_name, file_path, mime_type, file_size, sha256_hash, provider_document_ref, provider_reference, tracking_id, uploaded_by, retrieval_status, retrieval_error, retrieved_at, created_at, updated_at)
-                     VALUES (:id, :dom, :rid, :uid, :src, :ipi, :oname, :sname, :fpath, "application/pdf", :sz, :sha, :pdref, :pref, :trk, :uby, "pending", NULL, NULL, NOW(), NOW())',
+                     VALUES (:id, :dom, :rid, :uid, :src, :ipi, :oname, :sname, :fpath, :mime, :sz, :sha, :pdref, :pref, :trk, :uby, "pending", NULL, NULL, NOW(), NOW())',
                     [
                         'id' => $docId,
                         'dom' => $domain,
@@ -1995,6 +2203,7 @@ class ResultDocumentService
                         'oname' => $safeOrigName,
                         'sname' => $storedName,
                         'fpath' => $destPath,
+                        'mime' => $storedMime,
                         'sz' => $byteSize,
                         'sha' => $sha256,
                         'pdref' => $providerDocRef,
@@ -2323,8 +2532,18 @@ class ResultDocumentService
             ];
         }
 
+        $docMime = strtolower(trim((string)($docRow['mime_type'] ?? 'application/pdf')));
+        if ($docMime === 'image/jpg') {
+            $docMime = 'image/jpeg';
+        }
+        $docSource = strtolower(trim((string)($docRow['document_source'] ?? '')));
+        $isProviderDoc = !empty($docRow['is_provider_issued'])
+            || in_array($docSource, ['provider_base64', 'provider_url', 'provider_binary'], true);
+        $isProviderImage = $isProviderDoc && in_array($docMime, ['image/jpeg', 'image/png', 'image/webp'], true);
+
+        $minBytes = $isProviderImage ? self::MIN_SUPPORTING_DOC_BYTES : self::MIN_PDF_BYTES;
         $actualSize = @filesize($fileReal);
-        if ($actualSize === false || $actualSize < self::MIN_PDF_BYTES) {
+        if ($actualSize === false || $actualSize < $minBytes) {
             return [
                 'valid' => false,
                 'code' => 422,
@@ -2341,13 +2560,27 @@ class ResultDocumentService
             ];
         }
 
-        $headerCheck = @file_get_contents($fileReal, false, null, 0, 5);
-        if ($headerCheck !== '%PDF-') {
-            return [
-                'valid' => false,
-                'code' => 422,
-                'error' => 'Stored result document failed PDF signature integrity validation.',
-            ];
+        if ($isProviderImage) {
+            $imgBytes = @file_get_contents($fileReal);
+            $imgCheck = is_string($imgBytes)
+                ? self::validateProviderImageBytes($imgBytes, $docMime)
+                : ['ok' => false, 'error' => 'Unable to read provider result image bytes.'];
+            if (empty($imgCheck['ok'])) {
+                return [
+                    'valid' => false,
+                    'code' => 422,
+                    'error' => (string)($imgCheck['error'] ?? 'Stored provider result image failed integrity validation.'),
+                ];
+            }
+        } else {
+            $headerCheck = @file_get_contents($fileReal, false, null, 0, 5);
+            if ($headerCheck !== '%PDF-') {
+                return [
+                    'valid' => false,
+                    'code' => 422,
+                    'error' => 'Stored result document failed PDF signature integrity validation.',
+                ];
+            }
         }
 
         $actualHash = @hash_file('sha256', $fileReal);
@@ -2864,11 +3097,29 @@ class ResultDocumentService
         }
         $fileReal = (string)$integrity['path'];
 
+        $docMime = strtolower(trim((string)($doc['mime_type'] ?? 'application/pdf')));
+        $docSource = strtolower(trim((string)($doc['document_source'] ?? '')));
+        $isProviderDoc = !empty($doc['is_provider_issued'])
+            || in_array($docSource, ['provider_base64', 'provider_url', 'provider_binary'], true);
+        $imageMimeToExt = [
+            'image/jpeg' => ['mime' => 'image/jpeg', 'ext' => 'jpg'],
+            'image/jpg' => ['mime' => 'image/jpeg', 'ext' => 'jpg'],
+            'image/png' => ['mime' => 'image/png', 'ext' => 'png'],
+            'image/webp' => ['mime' => 'image/webp', 'ext' => 'webp'],
+        ];
+        if ($isProviderDoc && isset($imageMimeToExt[$docMime])) {
+            $serveMime = $imageMimeToExt[$docMime]['mime'];
+            $serveExt = $imageMimeToExt[$docMime]['ext'];
+        } else {
+            $serveMime = 'application/pdf';
+            $serveExt = 'pdf';
+        }
+
         $refLabel = (string)($record[$numCol] ?? $record['id']);
-        $safeFilename = self::sanitizePdfFilename($refLabel . '_Official_Result.pdf');
+        $safeFilename = self::sanitizeResultFilename($refLabel . '_Official_Result.' . $serveExt, $serveExt);
         $disposition = $forceDownload ? 'attachment' : 'inline';
 
-        header('Content-Type: application/pdf');
+        header('Content-Type: ' . $serveMime);
         header('Content-Disposition: ' . $disposition . '; filename="' . $safeFilename . '"');
         header('Content-Length: ' . (string)$integrity['size']);
         header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
@@ -3060,18 +3311,28 @@ class ResultDocumentService
         return $out;
     }
 
-    public static function sanitizePdfFilename(string $rawName): string
+    public static function sanitizeResultFilename(string $rawName, string $ext = 'pdf'): string
     {
+        $cleanExt = strtolower(trim($ext, '. '));
+        if (!in_array($cleanExt, ['pdf', 'jpg', 'jpeg', 'png', 'webp'], true)) {
+            $cleanExt = 'pdf';
+        }
         $base = basename(str_replace(["\r", "\n", "\0", '"', "'", '/', '\\'], '_', trim($rawName)));
-        $safe = preg_replace('/[^a-zA-Z0-9._-]/', '_', $base) ?? 'official_result.pdf';
+        $safe = preg_replace('/[^a-zA-Z0-9._-]/', '_', $base) ?? ('official_result.' . $cleanExt);
         $safe = ltrim($safe, '.');
         if ($safe === '') {
-            $safe = 'official_result.pdf';
+            $safe = 'official_result.' . $cleanExt;
         }
-        if (!str_ends_with(strtolower($safe), '.pdf')) {
-            $safe .= '.pdf';
+        $suffix = '.' . $cleanExt;
+        if (!str_ends_with(strtolower($safe), $suffix)) {
+            $safe = preg_replace('/\.(pdf|jpe?g|png|webp)$/i', '', $safe) . $suffix;
         }
         return substr($safe, 0, 120);
+    }
+
+    public static function sanitizePdfFilename(string $rawName): string
+    {
+        return self::sanitizeResultFilename($rawName, 'pdf');
     }
 
     // -------------------------------------------------------------------------

@@ -31,7 +31,9 @@ use HambakTech\Services\StatusNormalizationService;
 use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Services\AdminAuditService;
+use HambakTech\Services\ManualCostAndAuditService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
+use HambakTech\Adapters\Verification\VeripineAdapter;
 
 class ModificationController
 {
@@ -178,12 +180,41 @@ class ModificationController
             'required_fields' => $this->decodeJsonColumn($row['required_fields'] ?? null, []),
             'required_documents' => $this->normalizeRequiredDocuments($rawDocs, $isAdmin),
             'form_schema' => $this->normalizeFormSchema($rawSchema, $isAdmin),
+            'processing_tiers' => $this->loadCustomerProcessingTiers($serviceKey, $selling, $isAdmin),
             'updated_at' => $row['updated_at'] ?? null,
         ];
 
         if ($isAdmin) {
-            $mappingSpec = TwoSureVerifyAdapter::getModificationMappingSpec($serviceKey, $rawSchema, $rawDocs);
-            $formatted['provider_id'] = (string)($row['provider_id'] ?? '2sureverify');
+            $provId = (string)($row['provider_id'] ?? 'hambak_manual');
+            $provLower = strtolower(trim($provId));
+            if ($fulfilmentMode === 'internal_manual' || $provLower === 'hambak_manual') {
+                $mappingSpec = [
+                    'service_key' => $serviceKey,
+                    'endpoint' => 'internal://hambak-manual',
+                    'method' => 'INTERNAL',
+                    'provider_schema_verified' => true,
+                    'verification_note' => 'Routed to HAMBAK Internal Fulfilment Desk (internal_manual). External provider payload mapping does not apply.',
+                    'fields' => [],
+                    'files' => [],
+                    'field_trace' => [],
+                    'file_trace' => [],
+                ];
+            } elseif ($provLower === 'veripine') {
+                $mappingSpec = [
+                    'service_key' => $serviceKey,
+                    'endpoint' => (string)($row['endpoint'] ?? ''),
+                    'method' => 'UNSUPPORTED',
+                    'provider_schema_verified' => false,
+                    'verification_note' => 'Veripine does not support verified modification request schemas or multipart file attachments.',
+                    'fields' => [],
+                    'files' => [],
+                    'field_trace' => [],
+                    'file_trace' => [],
+                ];
+            } else {
+                $mappingSpec = TwoSureVerifyAdapter::getModificationMappingSpec($serviceKey, $rawSchema, $rawDocs);
+            }
+            $formatted['provider_id'] = $provId;
             $formatted['provider'] = $formatted['provider_id'];
             $formatted['endpoint'] = (string)($row['endpoint'] ?? '');
             $formatted['wholesale_cost'] = $wholesale;
@@ -196,6 +227,135 @@ class ModificationController
         }
 
         return $formatted;
+    }
+
+    private function loadCustomerProcessingTiers(string $serviceKey, float $baseSellingPrice, bool $isAdmin = false): array
+    {
+        if ($serviceKey === '') {
+            return [];
+        }
+        try {
+            $rows = $this->db->fetchAll(
+                'SELECT * FROM service_manual_cost_tiers WHERE service_key = :sk ORDER BY display_order ASC, is_default DESC, created_at ASC',
+                ['sk' => $serviceKey]
+            );
+        } catch (Throwable) {
+            return [];
+        }
+        if (empty($rows)) {
+            return [];
+        }
+
+        $selectable = [];
+        foreach ($rows as $tr) {
+            $isSelectable = !array_key_exists('is_customer_selectable', $tr) || !empty($tr['is_customer_selectable']);
+            $tierPrice = isset($tr['selling_price']) && $tr['selling_price'] !== null ? round((float)$tr['selling_price'], 2) : 0.0;
+            if (!$isSelectable || $tierPrice <= 0) {
+                continue;
+            }
+            $tMin = max(1, (int)($tr['turnaround_min_value'] ?? 24));
+            $tMax = $tr['turnaround_max_value'] !== null ? max($tMin, (int)$tr['turnaround_max_value']) : null;
+            $tUnit = strtolower((string)($tr['turnaround_unit'] ?? 'hours')) === 'days' ? 'days' : 'hours';
+            $tCost = round((float)($tr['internal_cost'] ?? 0), 2);
+            $entry = [
+                'tier_key' => (string)$tr['tier_key'],
+                'tier_label' => (string)$tr['tier_label'],
+                'selling_price' => $tierPrice,
+                'turnaround_min_value' => $tMin,
+                'turnaround_max_value' => $tMax,
+                'turnaround_unit' => $tUnit,
+                'turnaround_label' => ManualCostAndAuditService::formatTurnaroundText($tMin, $tMax, $tUnit),
+                'sla_hours' => max(1, (int)($tr['sla_hours'] ?? 24)),
+                'is_default' => !empty($tr['is_default']),
+                'display_order' => (int)($tr['display_order'] ?? 1),
+            ];
+            if ($isAdmin) {
+                $tMargin = round($tierPrice - $tCost, 2);
+                $entry['internal_cost'] = $tCost;
+                $entry['manual_margin'] = $tMargin;
+                $entry['manual_margin_percent'] = $tierPrice > 0 ? round(($tMargin / $tierPrice) * 100, 1) : 0.0;
+            }
+            $selectable[] = $entry;
+        }
+
+        return count($selectable) >= 2 ? $selectable : [];
+    }
+
+    private function resolveRequestedProcessingTier(string $serviceKey, string $requestedTierKey): ?array
+    {
+        $tiers = $this->loadCustomerProcessingTiers($serviceKey, 0.0, true);
+        if (empty($tiers)) {
+            if ($requestedTierKey !== '') {
+                try {
+                    $singleMatch = $this->db->fetchOne(
+                        'SELECT * FROM service_manual_cost_tiers WHERE service_key = :sk AND tier_key = :tk AND is_customer_selectable = 1 AND selling_price > 0 LIMIT 1',
+                        ['sk' => $serviceKey, 'tk' => $requestedTierKey]
+                    );
+                    if ($singleMatch) {
+                        $tMin = max(1, (int)($singleMatch['turnaround_min_value'] ?? 24));
+                        $tMax = $singleMatch['turnaround_max_value'] !== null ? max($tMin, (int)$singleMatch['turnaround_max_value']) : null;
+                        $tUnit = strtolower((string)($singleMatch['turnaround_unit'] ?? 'hours')) === 'days' ? 'days' : 'hours';
+                        return [
+                            'tier_key' => (string)$singleMatch['tier_key'],
+                            'tier_label' => (string)$singleMatch['tier_label'],
+                            'selling_price' => round((float)$singleMatch['selling_price'], 2),
+                            'internal_cost' => round((float)($singleMatch['internal_cost'] ?? 0), 2),
+                            'turnaround_label' => ManualCostAndAuditService::formatTurnaroundText($tMin, $tMax, $tUnit),
+                            'sla_hours' => max(1, (int)($singleMatch['sla_hours'] ?? 24)),
+                        ];
+                    }
+                } catch (Throwable) {
+                }
+                Response::error('Selected turnaround speed option is invalid for this service.', 422);
+            }
+            return null;
+        }
+
+        if ($requestedTierKey !== '') {
+            foreach ($tiers as $t) {
+                if (strcasecmp((string)$t['tier_key'], $requestedTierKey) === 0) {
+                    return $t;
+                }
+            }
+            Response::error('Selected turnaround speed option is invalid or currently unavailable.', 422);
+        }
+
+        foreach ($tiers as $t) {
+            if (!empty($t['is_default'])) {
+                return $t;
+            }
+        }
+        return $tiers[0];
+    }
+
+    private function normalizeFieldAliases(array $rawFields, array $formSchema): array
+    {
+        $aliasGroups = [
+            ['new_dob', 'dob'],
+            ['last_name', 'surname'],
+            ['first_name', 'firstname', 'new_first_name'],
+            ['phone', 'phone_number', 'new_phone_number'],
+            ['nin', 'child_nin'],
+            ['parent_nin', 'guardian_nin'],
+            ['address', 'resident_address'],
+        ];
+        foreach ($aliasGroups as $group) {
+            $foundVal = null;
+            foreach ($group as $candidate) {
+                if (isset($rawFields[$candidate]) && is_scalar($rawFields[$candidate]) && trim((string)$rawFields[$candidate]) !== '') {
+                    $foundVal = trim((string)$rawFields[$candidate]);
+                    break;
+                }
+            }
+            if ($foundVal !== null) {
+                foreach ($group as $candidate) {
+                    if (!isset($rawFields[$candidate]) || trim((string)$rawFields[$candidate]) === '') {
+                        $rawFields[$candidate] = $foundVal;
+                    }
+                }
+            }
+        }
+        return $rawFields;
     }
 
     private function formatRequestRow(array $row, bool $isAdmin = false): array
@@ -308,6 +468,8 @@ class ModificationController
             'clarification_deadline' => $row['clarification_deadline'] ?? ($clarReq['submission_deadline'] ?? null),
             'cancelled_at' => $row['cancelled_at'] ?? null,
             'cancellation_reason' => $row['cancellation_reason'] ?? null,
+            'processing_tier_key' => $row['processing_tier_key'] ?? null,
+            'processing_tier_label' => $row['processing_tier_label'] ?? null,
             'estimated_completion_text' => (string)($row['estimated_completion_text'] ?? 'Manual Processing'),
             'status' => (string)($row['status'] ?? 'pending'),
             'query_review_status' => $queryReviewStatus !== '' ? $queryReviewStatus : null,
@@ -1041,8 +1203,8 @@ class ModificationController
         }
 
         // 3. Gather & validate input fields before touching wallet
-        $rawFields = is_array($body['fields'] ?? null) ? $body['fields'] : $body;
         $formSchema = $this->decodeJsonColumn($serviceRow['form_schema'] ?? null, []);
+        $rawFields = $this->normalizeFieldAliases(is_array($body['fields'] ?? null) ? $body['fields'] : $body, $formSchema);
         $requiredFieldKeys = $this->decodeJsonColumn($serviceRow['required_fields'] ?? null, []);
         $requiredDocsSchema = $this->decodeJsonColumn($serviceRow['required_documents'] ?? null, []);
 
@@ -1073,7 +1235,7 @@ class ModificationController
                         Response::error(($fDef['label'] ?? strtoupper($fk)) . ' must be exactly 11 digits.', 422);
                     }
                     $val = $digits;
-                } elseif (in_array($fk, ['phone', 'previous_phone'], true)) {
+                } elseif (in_array($fk, ['phone', 'previous_phone', 'phone_number', 'new_phone_number'], true)) {
                     $digits = preg_replace('/\D/', '', $val) ?? '';
                     if (strlen($digits) < 10 || strlen($digits) > 13) {
                         Response::error(($fDef['label'] ?? 'Phone number') . ' must be a valid Nigerian phone number.', 422);
@@ -1274,6 +1436,14 @@ class ModificationController
             }
         }
 
+        $requestedTierKey = trim((string)($body['tier_key'] ?? $body['processing_tier'] ?? ''));
+        $selectedTier = $this->resolveRequestedProcessingTier($serviceKey, $requestedTierKey);
+        $processingTierKey = $selectedTier !== null ? (string)$selectedTier['tier_key'] : null;
+        $processingTierLabel = $selectedTier !== null ? (string)$selectedTier['tier_label'] : null;
+        if ($selectedTier !== null && $serviceDomain !== 'BVN') {
+            $customerPrice = (float)$selectedTier['selling_price'];
+        }
+
         if ($customerPrice <= 0) {
             Response::error('Service pricing is not yet configured. Please contact support.', 422);
         }
@@ -1301,6 +1471,26 @@ class ModificationController
         }
 
         $orderMeta = $routerService->buildOrderRoutingMetadata($route);
+        $etaText = (string)(!empty($serviceRow['estimated_turnaround']) ? $serviceRow['estimated_turnaround'] : '3 – 10 Business Days');
+        if ($selectedTier !== null) {
+            $etaText = (string)($selectedTier['turnaround_label'] ?? $etaText);
+            if ($isManualRoute) {
+                $tierSlaHours = max(1, (int)($selectedTier['sla_hours'] ?? 24));
+                $orderMeta['internal_fulfilment_cost'] = (float)$selectedTier['internal_cost'];
+                $orderMeta['sla_due_at'] = date('Y-m-d H:i:s', time() + ($tierSlaHours * 3600));
+                $snapArr = json_decode((string)$orderMeta['routing_snapshot_json'], true);
+                if (!is_array($snapArr)) {
+                    $snapArr = [];
+                }
+                $snapArr['processing_tier_key'] = $processingTierKey;
+                $snapArr['processing_tier_label'] = $processingTierLabel;
+                $snapArr['tier_selling_price'] = $customerPrice;
+                $snapArr['internal_fulfilment_cost'] = $orderMeta['internal_fulfilment_cost'];
+                $snapArr['sla_hours'] = $tierSlaHours;
+                $snapArr['sla_due_at'] = $orderMeta['sla_due_at'];
+                $orderMeta['routing_snapshot_json'] = json_encode($snapArr, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: $orderMeta['routing_snapshot_json'];
+            }
+        }
 
         // 8. Atomic Wallet Debit + Persist modification_requests inside a single DB transaction
         $requestId = Security::generateUuid();
@@ -1312,7 +1502,6 @@ class ModificationController
             ? 'mod:' . hash('sha256', (string)$user['id'] . '|' . $idempKeyNorm)
             : null;
         $categorySlug = $serviceDomain === 'BVN' ? 'bvn_modification' : 'nin_modification';
-        $etaText = (string)(!empty($serviceRow['estimated_turnaround']) ? $serviceRow['estimated_turnaround'] : '3 – 10 Business Days');
         $endpoint = (string)$orderMeta['endpoint'];
         $providerId = (string)$orderMeta['provider_id'];
         $persistedCost = $isManualRoute ? (float)$orderMeta['internal_fulfilment_cost'] : $expectedWholesale;
@@ -1342,7 +1531,9 @@ class ModificationController
                 $endpoint,
                 $idempKeyNorm,
                 $etaText,
-                $orderMeta
+                $orderMeta,
+                $processingTierKey,
+                $processingTierLabel
             ) {
                 if ($idempKeyNorm !== null) {
                     $lockedExisting = $db->fetchOne(
@@ -1367,6 +1558,7 @@ class ModificationController
                         'service_key' => $serviceKey,
                         'identity_type' => $serviceDomain,
                         'fulfilment_mode' => $orderMeta['fulfilment_mode'],
+                        'processing_tier_key' => $processingTierKey,
                     ],
                     $txIdempKey
                 );
@@ -1375,11 +1567,13 @@ class ModificationController
                     $db->execute(
                         'INSERT INTO modification_requests
                          (id, request_number, user_id, identity_type, service_key, service_name, masked_identifier, submitted_fields, supporting_documents, enrollment_type,
+                          processing_tier_key, processing_tier_label,
                           customer_price, provider_cost, internal_fulfilment_cost, profit, provider_id, endpoint,
                           fulfilment_mode, routing_snapshot, sla_due_at,
                           payment_reference, idempotency_key, estimated_completion_text, status, created_at)
                          VALUES
                          (:id, :rno, :uid, :itype, :sk, :snm, :mid, :sfields, :sdocs, :etype,
+                          :ptkey, :ptlbl,
                           :cprice, :pcost, :icost, :profit, :pid, :ep,
                           :fmode, :rsnap, :sladue,
                           :pref, :ikey, :eta, "pending", NOW())',
@@ -1394,6 +1588,8 @@ class ModificationController
                             'sfields' => json_encode($submittedFields),
                             'sdocs' => json_encode($storedDocsMeta),
                             'etype' => $enrollmentType,
+                            'ptkey' => $processingTierKey,
+                            'ptlbl' => $processingTierLabel,
                             'cprice' => $customerPrice,
                             'pcost' => $isManualRoute ? 0.00 : $expectedWholesale,
                             'icost' => $orderMeta['internal_fulfilment_cost'],
@@ -1565,7 +1761,7 @@ class ModificationController
             return;
         }
         $providerPayload = array_merge($submittedFields, $plaintextSecrets);
-        $adapter = new TwoSureVerifyAdapter();
+        $adapter = strtolower($providerId) === 'veripine' ? new VeripineAdapter() : new TwoSureVerifyAdapter();
         $providerRes = $adapter->submitModification(
             $endpoint,
             $providerPayload,
@@ -1671,7 +1867,8 @@ class ModificationController
                 try {
                     $freshForDoc = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $requestId]);
                     if ($freshForDoc) {
-                        ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $providerRes, $adapter->getAuthHeaders());
+                        $authHeaders = method_exists($adapter, 'getAuthHeaders') ? $adapter->getAuthHeaders() : [];
+                        ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $providerRes, $authHeaders);
                     }
                 } catch (Throwable $docEx) {
                     Security::logPrivateError('ModificationSubmitPdfSync', $docEx, ['request_id' => $requestId, 'service_key' => $serviceKey]);
@@ -1891,10 +2088,15 @@ class ModificationController
             return ['updated' => false, 'message' => 'No provider reference or transaction_id attached to this request.', 'row' => $row];
         }
 
+        $provId = strtolower(trim((string)($row['provider_id'] ?? '2sureverify')));
+        if ($provId === 'veripine') {
+            return ['updated' => false, 'message' => 'Automated provider status polling is not supported for Veripine modification orders.', 'row' => $row];
+        }
         $adapter = new TwoSureVerifyAdapter();
         if (!$adapter->hasCredentials()) {
             Security::logPrivateError('ModificationPollStatus', 'Live provider credentials not configured on host', [
                 'request_id' => $row['id'] ?? null,
+                'provider_id' => $provId,
             ]);
             return ['updated' => false, 'message' => Security::ERR_PROVIDER_AUTH, 'row' => $row];
         }
@@ -3547,7 +3749,23 @@ class ModificationController
                 $dbParams['pid'] = $reqProvRaw;
             }
         }
-        if (isset($body['required_fields']) && is_array($body['required_fields'])) {
+        $derivedRequiredFields = null;
+        if (isset($body['form_schema']) && is_array($body['form_schema'])) {
+            $normalizedSchema = $this->normalizeFormSchema($body['form_schema'], true);
+            $updates[] = 'form_schema = :fsc';
+            $dbParams['fsc'] = json_encode($normalizedSchema);
+            $derivedRequiredFields = [];
+            foreach ($normalizedSchema as $sf) {
+                if (!empty($sf['key']) && !empty($sf['required']) && empty($sf['conditional_on'])) {
+                    $derivedRequiredFields[] = (string)$sf['key'];
+                }
+            }
+            $derivedRequiredFields = array_values(array_unique($derivedRequiredFields));
+        }
+        if ($derivedRequiredFields !== null) {
+            $updates[] = 'required_fields = :rf';
+            $dbParams['rf'] = json_encode($derivedRequiredFields);
+        } elseif (isset($body['required_fields']) && is_array($body['required_fields'])) {
             $cleanReqFields = [];
             foreach ($body['required_fields'] as $rf) {
                 $s = trim((string)$rf);
@@ -3562,11 +3780,6 @@ class ModificationController
             $normalizedDocs = $this->normalizeRequiredDocuments($body['required_documents'], true);
             $updates[] = 'required_documents = :rdoc';
             $dbParams['rdoc'] = json_encode($normalizedDocs);
-        }
-        if (isset($body['form_schema']) && is_array($body['form_schema'])) {
-            $normalizedSchema = $this->normalizeFormSchema($body['form_schema'], true);
-            $updates[] = 'form_schema = :fsc';
-            $dbParams['fsc'] = json_encode($normalizedSchema);
         }
 
         $targetSelling = isset($dbParams['sp']) ? (float)$dbParams['sp'] : (float)$existing['selling_price'];

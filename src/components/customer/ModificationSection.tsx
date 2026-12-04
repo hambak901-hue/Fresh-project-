@@ -19,6 +19,7 @@ import {
   ModificationBvnTypeItem,
   ModificationDocumentAttachment,
   ModificationFormField,
+  ModificationProcessingTier,
   ModificationRequestItem,
   ModificationServiceItem,
 } from '../../types';
@@ -143,6 +144,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
   }, [services, mode]);
 
   const [selectedServiceKey, setSelectedServiceKey] = useState<string>('');
+  const [selectedTierKey, setSelectedTierKey] = useState<string>('');
   const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [docErrors, setDocErrors] = useState<Record<string, string>>({});
@@ -209,6 +211,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
     setSubmittedRequest(null);
     setPasswordVisible(false);
     setQueryTargetId(null);
+    setSelectedTierKey('');
     modIdemp.retireKey();
     if (mode === 'BVN' && domainServices.length > 0) {
       setSelectedServiceKey(domainServices[0].key || domainServices[0].service_key);
@@ -309,13 +312,37 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
     return activeBvnTypes[0] || null;
   }, [mode, formValues.enrollment_type, activeBvnTypes]);
 
+  const availableTiers = useMemo<ModificationProcessingTier[]>(() => {
+    const tiers = selectedService?.processing_tiers || [];
+    return tiers.length > 1 ? tiers : [];
+  }, [selectedService]);
+
+  const selectedTier = useMemo<ModificationProcessingTier | null>(() => {
+    if (availableTiers.length === 0) return null;
+    if (selectedTierKey) {
+      const matched = availableTiers.find(t => t.tier_key === selectedTierKey);
+      if (matched) return matched;
+    }
+    return availableTiers.find(t => t.is_default) || availableTiers[0] || null;
+  }, [availableTiers, selectedTierKey]);
+
+  const activeTurnaroundText = useMemo(() => {
+    if (selectedTier) {
+      return selectedTier.turnaround_label;
+    }
+    return selectedService?.estimated_turnaround || '3 – 10 Business Days';
+  }, [selectedTier, selectedService]);
+
   const finalCharge = useMemo(() => {
     if (!selectedService) return 0;
     if (mode === 'BVN' && selectedBvnType && Number(selectedBvnType.selling_price) > 0) {
       return Number(selectedBvnType.selling_price);
     }
+    if (selectedTier && Number(selectedTier.selling_price) > 0) {
+      return Number(selectedTier.selling_price);
+    }
     return Number(selectedService.selling_price ?? selectedService.price ?? 0);
-  }, [selectedService, mode, selectedBvnType]);
+  }, [selectedService, mode, selectedBvnType, selectedTier]);
 
   const walletBalance = Number(user?.wallet_balance ?? 0);
   const insufficientBalance = walletBalance < finalCharge;
@@ -347,6 +374,13 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
       }
     });
     setSelectedServiceKey(srv ? (srv.key || srv.service_key) : '');
+    const tiers = srv?.processing_tiers || [];
+    if (tiers.length > 1) {
+      const defTier = tiers.find(t => t.is_default) || tiers[0];
+      setSelectedTierKey(defTier?.tier_key || '');
+    } else {
+      setSelectedTierKey('');
+    }
     setFormValues(prev => {
       const next: Record<string, string> = {};
       if (mode === 'BVN' && prev.enrollment_type) {
@@ -517,7 +551,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
             if (!firstError) firstError = msg;
           }
         }
-        if (['phone', 'previous_phone'].includes(f.key)) {
+        if (['phone', 'previous_phone', 'phone_number', 'new_phone_number'].includes(f.key)) {
           const digits = val.replace(/\D/g, '');
           if (digits.length < 10 || digits.length > 13) {
             const msg = `${f.label} must be a valid Nigerian phone number (10–13 digits).`;
@@ -629,11 +663,13 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
     });
 
     const serviceKey = selectedService.key || selectedService.service_key;
+    const tierKeyToSend = selectedTier?.tier_key || undefined;
     const opSig = buildOperationSignature([
       'submitModification',
       user?.id || '',
       mode,
       serviceKey,
+      tierKeyToSend || '',
       finalCharge,
       payloadFields,
       documentIdsMap,
@@ -644,6 +680,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
       const res = await api.submitModificationRequest({
         identity_type: mode,
         service_key: serviceKey,
+        tier_key: tierKeyToSend,
         fields: payloadFields,
         document_ids: documentIdsMap,
         supporting_documents: supportingDocsArr,
@@ -871,7 +908,8 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                   Request Submitted for Manual Processing
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {submittedRequest.service_name} &middot; Ref{' '}
+                  {submittedRequest.service_name}
+                  {submittedRequest.processing_tier_label ? ` (${submittedRequest.processing_tier_label})` : ''} &middot; Ref{' '}
                   <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
                     {submittedRequest.request_number}
                   </span>
@@ -1140,7 +1178,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                     Estimated Turnaround
                   </span>
                   <span className="text-xs font-bold text-slate-900 dark:text-white mt-0.5 block">
-                    {selectedService.estimated_turnaround || '3 – 10 Business Days'}
+                    {activeTurnaroundText}
                   </span>
                 </div>
               </div>
@@ -1265,6 +1303,51 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                 noValidate
                 className="space-y-5"
               >
+                {availableTiers.length > 1 && (
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                        Select Processing Speed / Turnaround Option <span className="text-rose-500">*</span>
+                      </span>
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Price updates automatically
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {availableTiers.map(tier => {
+                        const isChosen = selectedTier?.tier_key === tier.tier_key;
+                        return (
+                          <button
+                            key={tier.tier_key}
+                            type="button"
+                            onClick={() => {
+                              setSelectedTierKey(tier.tier_key);
+                              setFormError(null);
+                            }}
+                            className={`p-3 rounded-xl border text-left transition ${
+                              isChosen
+                                ? 'bg-blue-600/10 dark:bg-emerald-500/10 border-blue-600 dark:border-emerald-400 ring-1 ring-blue-600/30 dark:ring-emerald-400/30'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-900 dark:text-white">
+                                {tier.turnaround_label}
+                              </span>
+                              <span className="text-sm font-extrabold font-mono text-blue-700 dark:text-emerald-400 tabular-nums">
+                                ₦{Number(tier.selling_price).toLocaleString('en-NG')}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
+                              {tier.tier_label}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Dynamic Input Fields */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {visibleSchemaFields.map(field => {
@@ -1711,7 +1794,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                     <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
                       <span>Estimated Turnaround</span>
                       <span className="font-semibold text-slate-900 dark:text-white truncate max-w-[180px] text-right">
-                        {selectedService.estimated_turnaround || '3 – 10 Business Days'}
+                        {activeTurnaroundText}
                       </span>
                     </div>
                   </div>
@@ -1917,6 +2000,12 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                             <span>
                               Tracking ID: <strong className="font-mono text-slate-900 dark:text-white">{req.provider_tracking_id}</strong>
                             </span>
+                          </>
+                        )}
+                        {req.processing_tier_label && (
+                          <>
+                            <span>&middot;</span>
+                            <span>Speed: {req.processing_tier_label}</span>
                           </>
                         )}
                         <span>&middot;</span>

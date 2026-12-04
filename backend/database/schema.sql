@@ -506,6 +506,8 @@ CREATE TABLE modification_requests (
     sla_due_at DATETIME NULL,
     provider_id VARCHAR(50) NOT NULL DEFAULT '2sureverify',
     endpoint VARCHAR(150) NOT NULL,
+    processing_tier_key VARCHAR(64) NULL,
+    processing_tier_label VARCHAR(150) NULL,
     payment_reference VARCHAR(120) NOT NULL UNIQUE,
     refund_reference VARCHAR(120) NULL UNIQUE,
     refunded_at DATETIME NULL,
@@ -1802,4 +1804,73 @@ CREATE TABLE IF NOT EXISTS printing_payments (
     INDEX idx_pp_order (order_id, status),
     INDEX idx_pp_user (user_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS service_manual_cost_tiers (
+    id VARCHAR(36) PRIMARY KEY,
+    service_key VARCHAR(100) NOT NULL,
+    tier_key VARCHAR(64) NOT NULL,
+    tier_label VARCHAR(150) NOT NULL,
+    internal_cost DECIMAL(15, 2) NOT NULL DEFAULT 0.00,
+    selling_price DECIMAL(15, 2) NULL,
+    turnaround_min_value INT NOT NULL DEFAULT 24,
+    turnaround_max_value INT NULL,
+    turnaround_unit ENUM('hours', 'days') NOT NULL DEFAULT 'hours',
+    sla_hours INT NOT NULL DEFAULT 24,
+    is_default TINYINT(1) NOT NULL DEFAULT 0,
+    is_customer_selectable TINYINT(1) NOT NULL DEFAULT 1,
+    display_order INT NOT NULL DEFAULT 1,
+    updated_by VARCHAR(36) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_smct_service_tier (service_key, tier_key),
+    INDEX idx_smct_service_default (service_key, is_default)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS manual_cost_audit_logs (
+    id VARCHAR(36) PRIMARY KEY,
+    service_key VARCHAR(100) NOT NULL,
+    tier_key VARCHAR(64) NULL,
+    tier_label VARCHAR(150) NULL,
+    action_type VARCHAR(64) NOT NULL DEFAULT 'MANUAL_COST_UPDATED',
+    previous_cost DECIMAL(15, 2) NULL,
+    new_cost DECIMAL(15, 2) NULL,
+    previous_sla_hours INT NULL,
+    new_sla_hours INT NULL,
+    previous_turnaround VARCHAR(150) NULL,
+    new_turnaround VARCHAR(150) NULL,
+    previous_turnaround_unit VARCHAR(16) NULL,
+    new_turnaround_unit VARCHAR(16) NULL,
+    previous_is_default TINYINT(1) NULL,
+    new_is_default TINYINT(1) NULL,
+    reason TEXT NOT NULL,
+    actor_user_id VARCHAR(36) NULL,
+    actor_email VARCHAR(191) NULL,
+    actor_name VARCHAR(191) NULL,
+    actor_role VARCHAR(50) NULL,
+    ip_address VARCHAR(45) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_mcal_service (service_key, created_at),
+    INDEX idx_mcal_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS provider_price_audit_snapshots (
+    id VARCHAR(64) PRIMARY KEY,
+    provider_id VARCHAR(64) NOT NULL,
+    provider_name VARCHAR(150) NOT NULL,
+    service_key VARCHAR(120) NOT NULL,
+    service_name VARCHAR(191) NOT NULL,
+    provider_endpoint VARCHAR(191) NULL,
+    provider_cost DECIMAL(15, 2) NULL,
+    currency VARCHAR(12) NOT NULL DEFAULT 'NGN',
+    availability_status ENUM('AVAILABLE', 'NOT AVAILABLE', 'ERROR') NOT NULL DEFAULT 'NOT AVAILABLE',
+    last_successful_check_at DATETIME NULL,
+    last_checked_at DATETIME NOT NULL,
+    retrieval_error TEXT NULL,
+    raw_summary_json JSON NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_ppas_prov_svc (provider_id, service_key),
+    INDEX idx_ppas_status (provider_id, availability_status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 

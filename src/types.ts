@@ -1613,6 +1613,23 @@ export interface ModificationPayloadMappingSpec {
   }>;
 }
 
+export interface ModificationProcessingTier {
+  tier_key: string;
+  tier_label: string;
+  selling_price: number;
+  turnaround_min_value: number;
+  turnaround_max_value: number | null;
+  turnaround_unit: 'hours' | 'days';
+  turnaround_label: string;
+  sla_hours: number;
+  is_default: boolean;
+  display_order: number;
+  // Admin-only optional fields
+  internal_cost?: number;
+  manual_margin?: number;
+  manual_margin_percent?: number;
+}
+
 export interface ModificationServiceItem {
   id: string;
   key: string;
@@ -1632,6 +1649,7 @@ export interface ModificationServiceItem {
   required_fields: string[];
   required_documents: ModificationRequiredDocument[];
   form_schema: ModificationFormField[];
+  processing_tiers?: ModificationProcessingTier[];
   updated_at?: string | null;
   // Admin-only private fields
   provider_id?: string;
@@ -1725,6 +1743,8 @@ export interface ModificationRequestItem {
   provider_refunded?: boolean | null;
   provider_refunded_amount?: number;
   provider_remarks?: string | null;
+  processing_tier_key?: string | null;
+  processing_tier_label?: string | null;
   estimated_completion_text: string;
   status: ModificationRequestStatus | string;
   reviewed_at?: string | null;
@@ -3322,6 +3342,9 @@ export interface ManualFulfilmentOrder {
   reference_number: string;
   service_key: string;
   service_name: string;
+  processing_tier_key?: string | null;
+  processing_tier_label?: string | null;
+  estimated_completion_text?: string | null;
   customer_id: string;
   customer_name?: string | null;
   customer_email?: string | null;
@@ -3416,6 +3439,8 @@ export interface ManualCostTierItem {
   tier_key: string;
   tier_label: string;
   internal_cost: number;
+  selling_price?: number | null;
+  is_customer_selectable?: boolean;
   turnaround_min_value: number;
   turnaround_max_value: number | null;
   turnaround_unit: 'hours' | 'days';

@@ -60,6 +60,14 @@ class VeripineAdapter implements VerificationAdapterInterface
         return !empty($this->apiKey);
     }
 
+    public function getAuthHeaders(): array
+    {
+        return empty($this->apiKey) ? [] : [
+            'x-api-key: ' . $this->apiKey,
+            'Accept: application/json',
+        ];
+    }
+
     public function checkBalance(): array
     {
         if (empty($this->apiKey)) {
@@ -265,6 +273,187 @@ class VeripineAdapter implements VerificationAdapterInterface
         ];
     }
 
+    /**
+     * Submit a NIN Modification request via Veripine /nin-modification endpoint.
+     */
+    public function submitModification(
+        string $endpoint,
+        array $fields,
+        array $files = [],
+        ?string $reference = null,
+        ?string $serviceKey = null,
+        array $formSchema = [],
+        array $requiredDocs = []
+    ): array {
+        $ref = ($reference !== null && $reference !== '') ? $reference : ('VP_MOD_' . strtoupper(bin2hex(random_bytes(6))));
+        if (empty($this->apiKey)) {
+            return [
+                'success' => false,
+                'accepted' => false,
+                'pending' => false,
+                'status' => 'failed',
+                'code' => 503,
+                'message' => 'Veripine API key is not configured on the production host.',
+                'reference' => $ref,
+            ];
+        }
+
+        $skLower = strtolower(trim((string)($serviceKey ?? ($fields['service_key'] ?? ''))));
+        $serviceTypeMap = [
+            'nin_mod_name' => 'nin_name_modification',
+            'nin_mod_phone' => 'nin_phone_modification',
+            'nin_mod_address' => 'nin_address_modification',
+            'nin_mod_dob' => 'nin_dob_modification',
+            'nin_mod_dob_name' => 'nin_dob_name_modification',
+            'nin_mod_name_phone' => 'nin_name_phone_modification',
+            'gender_modification' => 'nin_gender_modification',
+            'suspended_modification' => 'nin_suspended_modification',
+            'bvn_generated_modification' => 'nin_bvn_generated_modification',
+            'child_modification' => 'nin_child_modification',
+            'nin_over_age' => 'nin_over_age_modification',
+            'second_nin_mod_name' => 'nin_second_name_modification',
+            'second_nin_mod_phone' => 'nin_second_phone_modification',
+            'second_nin_mod_name_auth' => 'nin_second_name_auth_modification',
+            'second_nin_mod_phone_auth' => 'nin_second_phone_auth_modification',
+        ];
+        $mergedPayload = $fields;
+        if (empty($mergedPayload['service_type']) && $skLower !== '' && isset($serviceTypeMap[$skLower])) {
+            $mergedPayload['service_type'] = $serviceTypeMap[$skLower];
+        }
+        $mergedPayload['reference'] = $ref;
+
+        $requestBody = $this->buildPayload('/nin-modification', $mergedPayload);
+        $url = $this->baseUrl . '/nin-modification';
+        $start = microtime(true);
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => json_encode($requestBody),
+            CURLOPT_HTTPHEADER => [
+                'Accept: application/json',
+                'Content-Type: application/json',
+                'x-api-key: ' . $this->apiKey,
+            ],
+            CURLOPT_TIMEOUT => $this->timeout,
+            CURLOPT_SSL_VERIFYPEER => true,
+        ]);
+
+        $raw = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        $latencyMs = (int)round((microtime(true) - $start) * 1000);
+
+        $this->logTransaction('/nin-modification', 'POST', $requestBody, $raw === false ? $err : (string)$raw, $code, $latencyMs, $ref);
+
+        if ($raw === false) {
+            return [
+                'success' => false,
+                'accepted' => false,
+                'pending' => false,
+                'status' => 'failed',
+                'code' => 502,
+                'message' => 'Veripine connection error: ' . $err,
+                'reference' => $ref,
+            ];
+        }
+
+        $decoded = json_decode((string)$raw, true);
+        if (!is_array($decoded)) {
+            return [
+                'success' => false,
+                'accepted' => false,
+                'pending' => false,
+                'status' => 'failed',
+                'code' => $code ?: 502,
+                'message' => 'Invalid response from Veripine modification API.',
+                'reference' => $ref,
+                'raw' => ['raw_text' => (string)$raw],
+            ];
+        }
+
+        $nested = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
+        $provRef = trim((string)($decoded['reference_id'] ?? $nested['reference_id'] ?? $decoded['reference'] ?? $nested['reference'] ?? $ref));
+        $provTxId = trim((string)($decoded['transaction_id'] ?? $nested['transaction_id'] ?? ''));
+        $statusLower = strtolower(trim((string)($decoded['status'] ?? $nested['status'] ?? '')));
+        $rawCost = $decoded['amount'] ?? $decoded['cost'] ?? $nested['amount'] ?? $nested['cost'] ?? null;
+        $providerCost = ($rawCost !== null && is_numeric($rawCost) && (float)$rawCost > 0) ? (float)$rawCost : 0.0;
+
+        $isHttpOk = ($code >= 200 && $code < 300);
+        $explicitSuccess = $decoded['success'] ?? null;
+        $isPending = $isHttpOk && in_array($statusLower, ['pending', 'processing', 'queued', 'submitted', 'in_progress'], true);
+        $isRejected = !$isHttpOk || $explicitSuccess === false || in_array($statusLower, ['failed', 'error', 'rejected', 'declined'], true);
+
+        if ($isPending) {
+            return [
+                'success' => true,
+                'accepted' => true,
+                'pending' => true,
+                'status' => 'pending',
+                'provider_status' => $statusLower !== '' ? $statusLower : 'pending',
+                'reference' => $provRef,
+                'provider_reference' => $provRef,
+                'provider_transaction_id' => $provTxId !== '' ? $provTxId : null,
+                'provider_cost' => $providerCost,
+                'message' => (string)($decoded['message'] ?? 'Request submitted to Veripine and queued for processing.'),
+                'raw' => $decoded,
+            ];
+        }
+
+        if (!$isRejected) {
+            $isDone = in_array($statusLower, ['completed', 'complete', 'success', 'successful', 'approved', 'done'], true);
+            return [
+                'success' => true,
+                'accepted' => true,
+                'pending' => !$isDone,
+                'status' => $isDone ? 'completed' : 'pending',
+                'provider_status' => $statusLower !== '' ? $statusLower : 'submitted',
+                'reference' => $provRef,
+                'provider_reference' => $provRef,
+                'provider_transaction_id' => $provTxId !== '' ? $provTxId : null,
+                'provider_cost' => $providerCost,
+                'message' => (string)($decoded['message'] ?? 'Request accepted by Veripine.'),
+                'raw' => $decoded,
+            ];
+        }
+
+        return [
+            'success' => false,
+            'accepted' => false,
+            'pending' => false,
+            'status' => 'failed',
+            'code' => $code ?: 400,
+            'provider_status' => $statusLower !== '' ? $statusLower : 'failed',
+            'reference' => $provRef,
+            'message' => (string)($decoded['message'] ?? $decoded['error'] ?? 'Veripine modification request failed.'),
+            'raw' => $decoded,
+        ];
+    }
+
+    public function checkStatus(string $reference, ?string $serviceKey = null, ?string $transactionId = null): array
+    {
+        if (empty($this->apiKey)) {
+            return ['success' => false, 'status' => '', 'message' => 'Veripine API key is not configured.'];
+        }
+        $res = $this->verify('/nin-modification-status', [
+            'reference_id' => $reference,
+            'reference' => $reference,
+            'transaction_id' => $transactionId,
+            'service_key' => $serviceKey,
+        ]);
+        $inner = is_array($res['data'] ?? null) ? $res['data'] : [];
+        $innerStatus = strtolower(trim((string)($inner['status'] ?? ($res['success'] ? 'completed' : ''))));
+        return [
+            'success' => !empty($res['success']),
+            'status' => $innerStatus,
+            'message' => (string)($inner['message'] ?? $res['message'] ?? ''),
+            'provider_transaction_id' => (string)($inner['transaction_id'] ?? $transactionId ?? ''),
+            'data' => $inner,
+            'raw' => $res,
+        ];
+    }
+
     private function resolveEndpoint(string $endpoint): string
     {
         $ep = strtolower(trim($endpoint));
@@ -337,13 +526,21 @@ class VeripineAdapter implements VerificationAdapterInterface
                 'nin' => preg_replace('/\D/', '', (string)($payload['nin'] ?? '')),
                 'surname' => trim((string)($payload['surname'] ?? $payload['last_name'] ?? '')),
                 'firstname' => trim((string)($payload['firstname'] ?? $payload['first_name'] ?? '')),
+                'middle_name' => trim((string)($payload['middle_name'] ?? '')),
                 'phone_number' => $cleanPhone($payload['phone_number'] ?? $payload['phone'] ?? ''),
-                'new_surname' => $payload['new_surname'] ?? null,
-                'new_firstname' => $payload['new_firstname'] ?? null,
-                'new_phone' => $payload['new_phone'] ?? null,
-                'new_address' => $payload['new_address'] ?? null,
-                'new_state' => $payload['new_state'] ?? null,
-                'new_lga' => $payload['new_lga'] ?? null,
+                'dob' => trim((string)($payload['new_dob'] ?? $payload['dob'] ?? '')),
+                'current_dob' => trim((string)($payload['current_dob'] ?? '')),
+                'gender' => isset($payload['gender']) ? $normGender : null,
+                'tracking_id' => trim((string)($payload['tracking_id'] ?? '')),
+                'reason' => trim((string)($payload['reason'] ?? '')),
+                'new_surname' => $payload['new_surname'] ?? $payload['last_name'] ?? null,
+                'new_firstname' => $payload['new_firstname'] ?? $payload['first_name'] ?? null,
+                'new_phone' => $payload['new_phone'] ?? $payload['phone_number'] ?? $payload['phone'] ?? null,
+                'new_address' => $payload['new_address'] ?? $payload['resident_address'] ?? $payload['address'] ?? null,
+                'new_state' => $payload['new_state'] ?? $payload['resident_state'] ?? $payload['state'] ?? null,
+                'new_lga' => $payload['new_lga'] ?? $payload['lga_resident'] ?? $payload['lga'] ?? null,
+                'state_of_origin' => $payload['state_of_origin'] ?? null,
+                'lga_origin' => $payload['lga_origin'] ?? null,
                 'consent' => true,
             ], fn($v) => $v !== null && $v !== ''),
             '/nin-modification-status' => [

@@ -127,6 +127,7 @@ export function ManualProviderCostManagement() {
   const [selectedTierKey, setSelectedTierKey] = useState<string>('standard');
   const [tierLabel, setTierLabel] = useState<string>('');
   const [internalCostInput, setInternalCostInput] = useState<string>('0');
+  const [tierSellingPriceInput, setTierSellingPriceInput] = useState<string>('');
   const [minTurnaroundInput, setMinTurnaroundInput] = useState<string>('24');
   const [maxTurnaroundInput, setMaxTurnaroundInput] = useState<string>('48');
   const [turnaroundUnit, setTurnaroundUnit] = useState<'hours' | 'days'>('hours');
@@ -248,6 +249,7 @@ export function ManualProviderCostManagement() {
       setSelectedTierKey(tier.tier_key);
       setTierLabel(tier.tier_label);
       setInternalCostInput(String(tier.internal_cost));
+      setTierSellingPriceInput(tier.selling_price != null ? String(tier.selling_price) : '');
       setMinTurnaroundInput(String(tier.turnaround_min_value));
       setMaxTurnaroundInput(tier.turnaround_max_value !== null ? String(tier.turnaround_max_value) : '');
       setTurnaroundUnit(tier.turnaround_unit === 'days' ? 'days' : 'hours');
@@ -262,6 +264,7 @@ export function ManualProviderCostManagement() {
     setSelectedTierKey('standard');
     setTierLabel(`${svc.name} Standard`);
     setInternalCostInput(String(Number(svc.internal_fulfilment_cost || 0)));
+    setTierSellingPriceInput('');
     setMinTurnaroundInput(String(defaultMin));
     setMaxTurnaroundInput('');
     setTurnaroundUnit(defaultUnit);
@@ -286,6 +289,8 @@ export function ManualProviderCostManagement() {
     setCostModalError(null);
 
     const parsedCost = Number(internalCostInput);
+    const parsedTierPrice =
+      tierSellingPriceInput.trim() !== '' ? Number(tierSellingPriceInput) : null;
     const parsedMin = Math.max(1, Math.floor(Number(minTurnaroundInput) || 1));
     const parsedMax =
       maxTurnaroundInput.trim() !== ''
@@ -296,10 +301,15 @@ export function ManualProviderCostManagement() {
       setCostModalError('Internal fulfilment cost must be ₦0 or greater.');
       return;
     }
-    if (editingService.selling_price > 0 && parsedCost > editingService.selling_price) {
+    if (parsedTierPrice !== null && (!Number.isFinite(parsedTierPrice) || parsedTierPrice <= 0)) {
+      setCostModalError('Optional tier selling price must be greater than ₦0 when provided.');
+      return;
+    }
+    const effectiveFloorPrice = parsedTierPrice ?? editingService.selling_price;
+    if (effectiveFloorPrice > 0 && parsedCost > effectiveFloorPrice) {
       setCostModalError(
-        `Confidential internal cost (${formatCurrency(parsedCost)}) cannot exceed preserved customer selling price (${formatCurrency(
-          editingService.selling_price
+        `Confidential internal cost (${formatCurrency(parsedCost)}) cannot exceed customer price (${formatCurrency(
+          effectiveFloorPrice
         )}).`
       );
       return;
@@ -315,6 +325,7 @@ export function ManualProviderCostManagement() {
         tier_key: selectedTierKey,
         tier_label: tierLabel.trim() || `${editingService.name} Tier`,
         internal_cost: parsedCost,
+        selling_price: parsedTierPrice,
         turnaround_min_value: parsedMin,
         turnaround_max_value: parsedMax,
         turnaround_unit: turnaroundUnit,
@@ -428,12 +439,18 @@ export function ManualProviderCostManagement() {
   };
 
   const projectedModalCost = Number(internalCostInput) || 0;
+  const projectedModalSellingPrice =
+    editingService
+      ? tierSellingPriceInput.trim() !== '' && Number(tierSellingPriceInput) > 0
+        ? Number(tierSellingPriceInput)
+        : editingService.selling_price
+      : 0;
   const projectedModalMargin = editingService
-    ? editingService.selling_price - projectedModalCost
+    ? projectedModalSellingPrice - projectedModalCost
     : 0;
   const projectedModalMarginPct =
-    editingService && editingService.selling_price > 0
-      ? (projectedModalMargin / editingService.selling_price) * 100
+    projectedModalSellingPrice > 0
+      ? (projectedModalMargin / projectedModalSellingPrice) * 100
       : 0;
 
   return (
@@ -1146,10 +1163,10 @@ export function ManualProviderCostManagement() {
               <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                 <div>
                   <p className="text-[10px] uppercase tracking-wider text-slate-500">
-                    Preserved Customer Price
+                    {tierSellingPriceInput.trim() !== '' ? 'Tier Customer Price' : 'Preserved Customer Price'}
                   </p>
                   <p className="text-sm font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                    {formatCurrency(editingService.selling_price)}
+                    {formatCurrency(projectedModalSellingPrice)}
                   </p>
                 </div>
                 <div className="text-right">
@@ -1191,7 +1208,8 @@ export function ManualProviderCostManagement() {
                           <span className="font-mono">{formatCurrency(t.internal_cost)}</span>
                         </div>
                         <p className="text-[10px] text-slate-500 mt-0.5">
-                          {t.tier_label} {t.is_default ? '• Active Default' : ''}
+                          {t.tier_label} {t.selling_price ? `• Sell ${formatCurrency(t.selling_price)}` : ''}{' '}
+                          {t.is_default ? '• Active Default' : ''}
                         </p>
                       </button>
                     ))}
@@ -1264,7 +1282,7 @@ export function ManualProviderCostManagement() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Min Turnaround ({turnaroundUnit})
@@ -1280,14 +1298,28 @@ export function ManualProviderCostManagement() {
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Max Turnaround ({turnaroundUnit}, optional)
+                    Max Turnaround ({turnaroundUnit})
                   </label>
                   <input
                     type="number"
                     min="1"
                     value={maxTurnaroundInput}
                     onChange={e => setMaxTurnaroundInput(e.target.value)}
-                    placeholder="Optional range max"
+                    placeholder="Optional max"
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tier Customer Price (₦, opt.)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={tierSellingPriceInput}
+                    onChange={e => setTierSellingPriceInput(e.target.value)}
+                    placeholder="Base service price"
                     className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
                   />
                 </div>

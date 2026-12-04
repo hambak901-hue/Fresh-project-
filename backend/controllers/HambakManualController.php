@@ -2843,12 +2843,16 @@ class HambakManualController
         $internalNotes = $withDetails ? $this->fetchInternalNotes($domain, (string)$row['id']) : [];
         $assignmentHistory = $withDetails ? $this->fetchAssignmentHistory($domain, (string)$row['id']) : [];
 
+        $snap = FulfilmentRouterService::extractOrderRoutingSnapshot($row);
         $dto = array_merge([
             'id' => (string)$row['id'],
             'domain' => $domain,
             'reference_number' => $reference,
             'service_key' => (string)($row['service_key'] ?? ''),
             'service_name' => (string)($row['service_name'] ?? $row['service_key'] ?? 'Manual Service'),
+            'processing_tier_key' => $row['processing_tier_key'] ?? ($snap['processing_tier_key'] ?? null),
+            'processing_tier_label' => $row['processing_tier_label'] ?? ($snap['processing_tier_label'] ?? null),
+            'estimated_completion_text' => $row['estimated_completion_text'] ?? null,
             'customer_id' => (string)($row['user_id'] ?? ''),
             'customer_name' => (string)($row['customer_name'] ?? 'Customer'),
             'customer_email' => (string)($row['customer_email'] ?? ''),

@@ -823,6 +823,17 @@ export function ManualApplicationWorkspace({
                 {formatCurrencyNaira(order.customer_price)}
               </dd>
             </div>
+            {(order.processing_tier_label || order.estimated_completion_text) && (
+              <div>
+                <dt className="text-slate-500 dark:text-slate-400">Selected Speed / ETA</dt>
+                <dd className="font-semibold text-blue-700 dark:text-emerald-400 mt-0.5">
+                  {order.processing_tier_label || order.estimated_completion_text}
+                  {order.processing_tier_label && order.estimated_completion_text
+                    ? ` (${order.estimated_completion_text})`
+                    : ''}
+                </dd>
+              </div>
+            )}
             <div>
               <dt className="text-slate-500 dark:text-slate-400">SLA Deadline</dt>
               <dd className="font-mono text-slate-800 dark:text-slate-200 mt-0.5">

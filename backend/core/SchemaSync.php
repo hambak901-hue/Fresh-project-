@@ -2137,6 +2137,8 @@ class SchemaSync
                 'document_review_checklist' => 'ADD COLUMN document_review_checklist JSON NULL',
                 'requested_corrections' => 'ADD COLUMN requested_corrections TEXT NULL',
                 'refunded_at' => 'ADD COLUMN refunded_at DATETIME NULL',
+                'processing_tier_key' => 'ADD COLUMN processing_tier_key VARCHAR(64) NULL AFTER endpoint',
+                'processing_tier_label' => 'ADD COLUMN processing_tier_label VARCHAR(150) NULL AFTER processing_tier_key',
             ];
             foreach ($modResultCols as $col => $clause) {
                 $exists = $db->fetchOne(
@@ -2223,6 +2225,7 @@ class SchemaSync
         $fldLast = ['key' => 'last_name', 'provider_param' => 'last_name', 'label' => 'New Surname / Last Name', 'type' => 'text', 'required' => true, 'placeholder' => 'e.g., Adeyemi', 'help_text' => 'Must match supporting court affidavit / ID exactly.'];
         $fldPhone = ['key' => 'phone', 'provider_param' => 'phone', 'label' => 'New Registered Phone Number', 'type' => 'tel', 'required' => true, 'maxLength' => 11, 'placeholder' => 'e.g., 08031234567', 'help_text' => 'Active 11-digit Nigerian mobile number registered in the applicant\'s name.'];
         $fldDob = ['key' => 'dob', 'provider_param' => 'dob', 'label' => 'Correct Date of Birth', 'type' => 'date', 'required' => true, 'help_text' => 'Select the exact date shown on the NPC birth certificate or sworn declaration of age.'];
+        $fldNewDob = ['key' => 'new_dob', 'provider_param' => 'dob', 'label' => 'New Date of Birth (Correct DOB)', 'type' => 'date', 'required' => true, 'help_text' => 'Select the exact corrected Date of Birth matching your NPC birth certificate or court affidavit.'];
         $fldEmail = ['key' => 'email', 'provider_param' => 'email', 'label' => 'NIMC Account Email', 'type' => 'email', 'required' => true, 'placeholder' => 'registered@example.com', 'help_text' => 'Email linked to the applicant\'s NIMC self-service account.'];
         $fldPass = ['key' => 'password', 'provider_param' => 'password', 'label' => 'NIMC Self-Service Password', 'type' => 'password', 'required' => true, 'placeholder' => 'Enter self-service password', 'help_text' => 'Used solely for immediate modification submission and never stored in plain text.'];
         $fldReason = ['key' => 'reason', 'provider_param' => 'reason', 'label' => 'Reason / Supporting Explanation', 'type' => 'textarea', 'required' => false, 'placeholder' => 'Briefly describe why this modification is requested', 'help_text' => 'Optional context for manual verification officers reviewing your request.'];
@@ -2287,15 +2290,30 @@ class SchemaSync
                 'description' => 'Manual NIMC Date of Birth modification requiring verified birth certificate and sworn court affidavit.',
                 'endpoint' => '/api/v1/nin_mod_dob.php',
                 'wholesale_cost' => 53000.00,
-                'selling_price' => 65000.00,
-                'estimated_turnaround' => '5 – 14 Business Days (Subject to NIMC validation)',
-                'supported_notes' => 'Date of Birth modification undergoes strict NIMC compliance scrutiny; ensure supporting documents are clear and authentic.',
-                'required_fields' => ['nin', 'dob'],
+                'selling_price' => 51000.00,
+                'estimated_turnaround' => '7 Days (Express 24 – 48 Hours available)',
+                'supported_notes' => 'Choose Standard (7 Days) or Express (24 – 48 Hours) processing tier below. Date of Birth modification undergoes strict NIMC compliance review.',
+                'required_fields' => ['nin', 'new_dob', 'phone_number', 'state_of_origin', 'lga_origin', 'resident_state', 'lga_resident', 'resident_address'],
                 'required_documents' => [$docNinSlip, $docBirthCert, $docAffidavit],
                 'form_schema' => [
                     $fldNin,
-                    $fldDob,
+                    $fldNewDob,
                     ['key' => 'current_dob', 'provider_param' => 'current_dob', 'label' => 'Currently Registered DOB (Optional)', 'type' => 'date', 'required' => false, 'help_text' => 'Optional: date of birth currently showing on your existing NIN record.'],
+                    ['key' => 'phone_number', 'provider_param' => 'phone_number', 'label' => 'Applicant Contact Phone Number', 'type' => 'tel', 'required' => true, 'maxLength' => 11, 'placeholder' => '08031234567', 'help_text' => 'Active 11-digit Nigerian mobile number for verification updates.'],
+                    ['key' => 'state_of_origin', 'provider_param' => 'state_of_origin', 'label' => 'State of Origin', 'type' => 'text', 'required' => true, 'placeholder' => 'e.g., Kano', 'help_text' => 'Applicant\'s State of Origin as recorded on birth/origin documents.'],
+                    ['key' => 'lga_origin', 'provider_param' => 'lga_origin', 'label' => 'LGA of Origin', 'type' => 'text', 'required' => true, 'placeholder' => 'e.g., Nassarawa', 'help_text' => 'Local Government Area of Origin.'],
+                    ['key' => 'village_origin', 'provider_param' => 'village_origin', 'label' => 'Village / Town of Origin (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'Home town or village'],
+                    ['key' => 'resident_state', 'provider_param' => 'resident_state', 'label' => 'State of Residence', 'type' => 'text', 'required' => true, 'placeholder' => 'e.g., Lagos'],
+                    ['key' => 'lga_resident', 'provider_param' => 'lga_resident', 'label' => 'LGA of Residence', 'type' => 'text', 'required' => true, 'placeholder' => 'e.g., Ikeja'],
+                    ['key' => 'village_resident', 'provider_param' => 'village_resident', 'label' => 'Town / Area of Residence (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'e.g., Ogba'],
+                    ['key' => 'resident_address', 'provider_param' => 'resident_address', 'label' => 'Current Residential Address', 'type' => 'textarea', 'required' => true, 'placeholder' => 'House number, street name, town/city'],
+                    ['key' => 'place_of_birth', 'provider_param' => 'place_of_birth', 'label' => 'Place of Birth (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'Town / hospital of birth'],
+                    ['key' => 'state_of_birth', 'provider_param' => 'state_of_birth', 'label' => 'State of Birth (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'e.g., Kano'],
+                    ['key' => 'lga_of_birth', 'provider_param' => 'lga_of_birth', 'label' => 'LGA of Birth (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'Birth Local Government Area'],
+                    ['key' => 'village_of_birth', 'provider_param' => 'village_of_birth', 'label' => 'Village / Town of Birth (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'Birth town or village'],
+                    ['key' => 'marital_status', 'provider_param' => 'marital_status', 'label' => 'Marital Status (Optional)', 'type' => 'select', 'required' => false, 'options' => [['value' => 'Single', 'label' => 'Single'], ['value' => 'Married', 'label' => 'Married'], ['value' => 'Divorced', 'label' => 'Divorced'], ['value' => 'Widowed', 'label' => 'Widowed']]],
+                    ['key' => 'education_level', 'provider_param' => 'education_level', 'label' => 'Education Level (Optional)', 'type' => 'select', 'required' => false, 'options' => [['value' => 'None', 'label' => 'Non-Formal / None'], ['value' => 'Primary', 'label' => 'Primary'], ['value' => 'Secondary', 'label' => 'Secondary'], ['value' => 'Tertiary', 'label' => 'Tertiary / Degree'], ['value' => 'Postgraduate', 'label' => 'Postgraduate']]],
+                    ['key' => 'birth_type', 'provider_param' => 'birth_type', 'label' => 'Birth Registration Type (Optional)', 'type' => 'select', 'required' => false, 'options' => [['value' => 'Hospital', 'label' => 'Hospital / Maternity Birth'], ['value' => 'Home', 'label' => 'Home Birth'], ['value' => 'Declaration of Age', 'label' => 'Sworn Declaration of Age']]],
                     $fldReason,
                 ],
             ],
@@ -2307,12 +2325,29 @@ class SchemaSync
                 'description' => 'Combined manual NIMC modification for correcting both full names and Date of Birth together.',
                 'endpoint' => '/api/v1/nin_mod_dob_name.php',
                 'wholesale_cost' => 58000.00,
-                'selling_price' => 72000.00,
+                'selling_price' => 70000.00,
                 'estimated_turnaround' => '5 – 14 Business Days (Subject to NIMC validation)',
                 'supported_notes' => 'Upload both your birth record and court affidavit supporting the combined name + DOB correction.',
-                'required_fields' => ['nin', 'first_name', 'last_name', 'dob'],
+                'required_fields' => ['nin', 'first_name', 'last_name', 'new_dob', 'phone_number'],
                 'required_documents' => [$docNinSlip, $docBirthCert, $docAffidavit, $docNewspaper],
-                'form_schema' => [$fldNin, $fldFirst, $fldMiddle, $fldLast, $fldDob, $fldReason],
+                'form_schema' => [
+                    $fldNin,
+                    $fldFirst,
+                    $fldMiddle,
+                    $fldLast,
+                    $fldNewDob,
+                    ['key' => 'phone_number', 'provider_param' => 'phone_number', 'label' => 'Applicant Contact Phone Number', 'type' => 'tel', 'required' => true, 'maxLength' => 11, 'placeholder' => '08031234567'],
+                    ['key' => 'state_of_origin', 'provider_param' => 'state_of_origin', 'label' => 'State of Origin (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'e.g., Kano'],
+                    ['key' => 'lga', 'provider_param' => 'lga', 'label' => 'LGA of Origin (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'Local Government Area'],
+                    ['key' => 'village_town', 'provider_param' => 'village_town', 'label' => 'Village / Town of Origin (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'Home town or village'],
+                    ['key' => 'place_of_birth', 'provider_param' => 'place_of_birth', 'label' => 'Place of Birth (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'Town or hospital of birth'],
+                    ['key' => 'state_of_birth', 'provider_param' => 'state_of_birth', 'label' => 'State of Birth (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'Birth state'],
+                    ['key' => 'lga_of_birth', 'provider_param' => 'lga_of_birth', 'label' => 'LGA of Birth (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'Birth LGA'],
+                    ['key' => 'resident_state', 'provider_param' => 'resident_state', 'label' => 'State of Residence (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'e.g., Lagos'],
+                    ['key' => 'resident_lga', 'provider_param' => 'resident_lga', 'label' => 'LGA of Residence (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'e.g., Ikeja'],
+                    ['key' => 'resident_address', 'provider_param' => 'resident_address', 'label' => 'Current Residential Address (Optional)', 'type' => 'textarea', 'required' => false, 'placeholder' => 'House number, street name, city'],
+                    $fldReason,
+                ],
             ],
             [
                 'id' => 'srv_mod_name_phone',
@@ -2366,6 +2401,7 @@ class SchemaSync
                     ['key' => 'tracking_id', 'provider_param' => 'tracking_id', 'label' => 'NIMC Tracking ID', 'type' => 'text', 'required' => true, 'placeholder' => 'Enter NIMC tracking ID from slip', 'help_text' => '15-character NIMC enrollment/tracking ID printed on your original slip.'],
                     ['key' => 'first_name', 'provider_param' => 'first_name', 'label' => 'Registered First Name', 'type' => 'text', 'required' => false, 'placeholder' => 'First name on NIN record', 'help_text' => 'First name currently associated with the suspended NIN profile.'],
                     ['key' => 'last_name', 'provider_param' => 'last_name', 'label' => 'Registered Surname', 'type' => 'text', 'required' => false, 'placeholder' => 'Surname on NIN record', 'help_text' => 'Surname currently associated with the suspended NIN profile.'],
+                    ['key' => 'dob', 'provider_param' => 'dob', 'label' => 'Registered Date of Birth (Optional)', 'type' => 'date', 'required' => false, 'help_text' => 'Date of birth currently associated with the suspended NIN record.'],
                     ['key' => 'phone', 'provider_param' => 'phone', 'label' => 'Contact Phone Number', 'type' => 'tel', 'required' => false, 'maxLength' => 11, 'placeholder' => '08031234567', 'help_text' => 'Reachable 11-digit mobile number for remediation updates.'],
                     $fldReason,
                 ],
@@ -2388,6 +2424,7 @@ class SchemaSync
                     ['key' => 'bvn', 'provider_param' => 'bvn', 'label' => 'Linked 11-Digit BVN', 'type' => 'text', 'required' => true, 'maxLength' => 11, 'placeholder' => 'Enter linked 11-digit BVN', 'help_text' => 'Provide the 11-digit BVN that generated the NIN record.'],
                     ['key' => 'first_name', 'provider_param' => 'first_name', 'label' => 'First Name (As on BVN)', 'type' => 'text', 'required' => false, 'placeholder' => 'e.g., Ibrahim', 'help_text' => 'First name matching your BVN printout and affidavit.'],
                     ['key' => 'last_name', 'provider_param' => 'last_name', 'label' => 'Surname (As on BVN)', 'type' => 'text', 'required' => false, 'placeholder' => 'e.g., Adeyemi', 'help_text' => 'Surname matching your BVN printout and affidavit.'],
+                    ['key' => 'dob', 'provider_param' => 'dob', 'label' => 'Date of Birth (As on BVN)', 'type' => 'date', 'required' => false, 'help_text' => 'Date of birth matching your BVN printout and supporting record.'],
                     ['key' => 'phone', 'provider_param' => 'phone', 'label' => 'Phone Number Linked to BVN', 'type' => 'tel', 'required' => false, 'maxLength' => 11, 'placeholder' => '08031234567', 'help_text' => 'Active 11-digit Nigerian phone number tied to the BVN.'],
                     $fldReason,
                 ],
@@ -2403,7 +2440,7 @@ class SchemaSync
                 'selling_price' => 18000.00,
                 'estimated_turnaround' => '3 – 10 Business Days (Subject to NIMC review)',
                 'supported_notes' => 'Parent or legal guardian 11-digit NIN and child birth certificate are mandatory.',
-                'required_fields' => ['nin', 'parent_nin'],
+                'required_fields' => ['nin', 'parent_nin', 'first_name', 'last_name', 'dob'],
                 'required_documents' => [$docNinSlip, $docBirthCert, ['key' => 'parent_nin_slip', 'provider_file_param' => 'parent_nin_slip', 'label' => 'Parent / Guardian NIN Slip', 'required' => true, 'accepted_formats' => ['JPG', 'PNG', 'WEBP', 'PDF'], 'max_size_mb' => 5, 'description' => 'Copy of the parent or legal guardian\'s NIN slip.']],
                 'form_schema' => [
                     ['key' => 'nin', 'provider_param' => 'nin', 'label' => 'Child 11-Digit NIN', 'type' => 'text', 'required' => true, 'maxLength' => 11, 'placeholder' => 'Enter child 11-digit NIN', 'help_text' => 'Minor/child\'s existing 11-digit National Identification Number.'],
@@ -2411,6 +2448,8 @@ class SchemaSync
                     ['key' => 'first_name', 'provider_param' => 'first_name', 'label' => 'Child First Name', 'type' => 'text', 'required' => true, 'placeholder' => 'Child first name', 'help_text' => 'Corrected or verified first name of the child as on birth record.'],
                     ['key' => 'last_name', 'provider_param' => 'last_name', 'label' => 'Child Surname / Last Name', 'type' => 'text', 'required' => true, 'placeholder' => 'Child surname', 'help_text' => 'Corrected or verified surname of the child.'],
                     ['key' => 'dob', 'provider_param' => 'dob', 'label' => 'Child Date of Birth', 'type' => 'date', 'required' => true, 'help_text' => 'Verified date of birth on the child\'s NPC birth certificate.'],
+                    ['key' => 'phone', 'provider_param' => 'phone', 'label' => 'Guardian Contact Phone (Optional)', 'type' => 'tel', 'required' => false, 'maxLength' => 11, 'placeholder' => '08031234567'],
+                    ['key' => 'address', 'provider_param' => 'address', 'label' => 'Updated Residential Address (Optional)', 'type' => 'textarea', 'required' => false, 'placeholder' => 'Residential address if also changing address'],
                     $fldReason,
                 ],
             ],
@@ -2435,6 +2474,9 @@ class SchemaSync
                         ['value' => '15-20', 'label' => '15 – 20 Years Adjustment'],
                     ]],
                     $fldDob,
+                    ['key' => 'first_name', 'provider_param' => 'first_name', 'label' => 'First Name (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'Registered first name'],
+                    ['key' => 'last_name', 'provider_param' => 'last_name', 'label' => 'Surname (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'Registered surname'],
+                    ['key' => 'phone', 'provider_param' => 'phone', 'label' => 'Contact Phone Number (Optional)', 'type' => 'tel', 'required' => false, 'maxLength' => 11, 'placeholder' => '08031234567'],
                     $fldReason,
                 ],
             ],
@@ -2476,12 +2518,21 @@ class SchemaSync
                 'description' => 'Authenticated second-time NIN name modification using your active NIMC self-service email and password.',
                 'endpoint' => '/api/v1/second_nin_mod_name_auth.php',
                 'wholesale_cost' => 10000.00,
-                'selling_price' => 15000.00,
+                'selling_price' => 14500.00,
                 'estimated_turnaround' => '3 – 10 Business Days (Subject to NIMC review)',
                 'supported_notes' => 'Password is transmitted only during request submission and immediately masked from storage logs.',
                 'required_fields' => ['nin', 'first_name', 'last_name', 'email', 'password'],
                 'required_documents' => [$docNinSlip, $docAffidavit, $docNewspaper],
-                'form_schema' => [$fldNin, $fldFirst, $fldMiddle, $fldLast, $fldEmail, $fldPass, $fldReason],
+                'form_schema' => [
+                    $fldNin,
+                    $fldFirst,
+                    $fldMiddle,
+                    $fldLast,
+                    ['key' => 'address', 'provider_param' => 'address', 'label' => 'Residential Address (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'Residential address on NIN account'],
+                    $fldEmail,
+                    $fldPass,
+                    $fldReason,
+                ],
             ],
             [
                 'id' => 'srv_mod_sec_phone_pass',
@@ -2491,12 +2542,19 @@ class SchemaSync
                 'description' => 'Authenticated second-time NIN phone number modification using your active NIMC self-service email and password.',
                 'endpoint' => '/api/v1/second_nin_mod_phone_auth.php',
                 'wholesale_cost' => 10000.00,
-                'selling_price' => 15000.00,
+                'selling_price' => 14500.00,
                 'estimated_turnaround' => '3 – 7 Business Days (Subject to NIMC review)',
                 'supported_notes' => 'Password is transmitted only during request submission and immediately masked from storage logs.',
                 'required_fields' => ['nin', 'phone', 'email', 'password'],
                 'required_documents' => [$docNinSlip, $docPassport],
-                'form_schema' => [$fldNin, $fldPhone, $fldEmail, $fldPass, $fldReason],
+                'form_schema' => [
+                    $fldNin,
+                    $fldPhone,
+                    ['key' => 'address', 'provider_param' => 'address', 'label' => 'Residential Address (Optional)', 'type' => 'text', 'required' => false, 'placeholder' => 'Residential address on NIN account'],
+                    $fldEmail,
+                    $fldPass,
+                    $fldReason,
+                ],
             ],
         ];
 
@@ -2511,7 +2569,7 @@ class SchemaSync
             'selling_price' => 17500.00,
             'estimated_turnaround' => '3 – 10 Business Days (Depending on enrollment bank)',
             'supported_notes' => 'Final price dynamically reflects your selected Bank / Enrollment Type. Never submit NIN requests under BVN Modification.',
-            'required_fields' => ['bvn', 'enrollment_type', 'field_to_modify', 'new_value'],
+            'required_fields' => ['bvn', 'enrollment_type', 'field_to_modify', 'phone'],
             'required_documents' => [$docBvnPrintout, $docGovId, $docAffidavit],
             'form_schema' => [
                 ['key' => 'bvn', 'provider_param' => 'bvn', 'label' => '11-Digit BVN Number', 'type' => 'text', 'required' => true, 'maxLength' => 11, 'placeholder' => 'Enter 11-digit BVN', 'help_text' => 'Applicant\'s existing 11-digit NIBSS Bank Verification Number.'],
@@ -2534,9 +2592,16 @@ class SchemaSync
         ];
 
         $allMods = array_merge($ninModCatalog, [$bvnModService]);
+        $phase8Repaired = null;
+        try {
+            $phase8Repaired = $db->fetchOne('SELECT setting_key FROM system_settings WHERE setting_key = "phase8_nin_mod_schema_repaired" LIMIT 1');
+        } catch (Throwable) {
+        }
+        $needsSchemaParityRepair = !$phase8Repaired;
+
         foreach ($allMods as $srv) {
             try {
-                $existing = $db->fetchOne('SELECT id, category_id, provider_id, processing_type, manual_label, estimated_turnaround, required_documents, form_schema, supported_notes, fulfilment_mode, routing_updated_at FROM service_catalogue WHERE service_key = :sk LIMIT 1', ['sk' => $srv['service_key']]);
+                $existing = $db->fetchOne('SELECT id, category_id, provider_id, processing_type, manual_label, estimated_turnaround, required_fields, required_documents, form_schema, supported_notes, fulfilment_mode, routing_updated_at FROM service_catalogue WHERE service_key = :sk LIMIT 1', ['sk' => $srv['service_key']]);
                 if (!$existing) {
                     $db->execute(
                         'INSERT INTO service_catalogue
@@ -2668,10 +2733,19 @@ class SchemaSync
                             $curSchema[] = $srvFieldMap['new_dob'];
                             $schemaChanged = true;
                         }
+                        if ($needsSchemaParityRepair) {
+                            $curSchema = $srv['form_schema'];
+                            $schemaChanged = true;
+                        }
                         if ($schemaChanged) {
                             $updCols[] = 'form_schema = :fschema';
                             $updParams['fschema'] = json_encode(array_values($curSchema));
                         }
+                    }
+
+                    if ($needsSchemaParityRepair) {
+                        $updCols[] = 'required_fields = :rfields';
+                        $updParams['rfields'] = json_encode(array_values($srv['required_fields']));
                     }
 
                     if (empty($existing['supported_notes'])) {
@@ -2688,6 +2762,33 @@ class SchemaSync
                 }
             } catch (Throwable $e) {
                 $errors[] = 'mod_srv:' . $srv['service_key'] . ' => ' . $e->getMessage();
+            }
+        }
+
+        if ($needsSchemaParityRepair) {
+            try {
+                $p7gSync = self::syncManualCostSchemaAndDefaults($db);
+                if (!empty($p7gSync['applied'])) {
+                    $applied = array_merge($applied, $p7gSync['applied']);
+                }
+                if (!empty($p7gSync['errors'])) {
+                    $errors = array_merge($errors, $p7gSync['errors']);
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'phase8_manual_cost_sync => ' . $e->getMessage();
+            }
+            if (empty($errors)) {
+                try {
+                    $db->execute(
+                        'INSERT INTO system_settings (id, setting_key, setting_value, category, description)
+                         SELECT "set_p8_nin_mod_repair", "phase8_nin_mod_schema_repaired", NOW(), "catalog", "One-time Phase 8 schema parity & new_dob field reconciliation across modification services"
+                         FROM DUAL
+                         WHERE NOT EXISTS (SELECT 1 FROM system_settings WHERE setting_key = "phase8_nin_mod_schema_repaired")'
+                    );
+                    $applied[] = 'marker:phase8_nin_mod_schema_repaired';
+                } catch (Throwable $e) {
+                    $errors[] = 'marker:phase8 => ' . $e->getMessage();
+                }
             }
         }
 
@@ -5902,11 +6003,13 @@ class SchemaSync
                     tier_key VARCHAR(64) NOT NULL,
                     tier_label VARCHAR(150) NOT NULL,
                     internal_cost DECIMAL(15, 2) NOT NULL DEFAULT 0.00,
+                    selling_price DECIMAL(15, 2) NULL,
                     turnaround_min_value INT NOT NULL DEFAULT 24,
                     turnaround_max_value INT NULL,
                     turnaround_unit ENUM("hours", "days") NOT NULL DEFAULT "hours",
                     sla_hours INT NOT NULL DEFAULT 24,
                     is_default TINYINT(1) NOT NULL DEFAULT 0,
+                    is_customer_selectable TINYINT(1) NOT NULL DEFAULT 1,
                     display_order INT NOT NULL DEFAULT 1,
                     updated_by VARCHAR(36) NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -5915,6 +6018,19 @@ class SchemaSync
                     INDEX idx_smct_service_default (service_key, is_default)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
             );
+            foreach ([
+                'selling_price' => 'ADD COLUMN selling_price DECIMAL(15, 2) NULL AFTER internal_cost',
+                'is_customer_selectable' => 'ADD COLUMN is_customer_selectable TINYINT(1) NOT NULL DEFAULT 1 AFTER is_default',
+            ] as $tCol => $tClause) {
+                $tExists = $db->fetchOne(
+                    'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "service_manual_cost_tiers" AND COLUMN_NAME = :col LIMIT 1',
+                    ['col' => $tCol]
+                );
+                if (!$tExists) {
+                    $db->execute("ALTER TABLE service_manual_cost_tiers {$tClause}");
+                    $applied[] = "col:service_manual_cost_tiers.{$tCol}";
+                }
+            }
             $db->execute(
                 'CREATE TABLE IF NOT EXISTS manual_cost_audit_logs (
                     id VARCHAR(36) PRIMARY KEY,
@@ -6062,6 +6178,8 @@ class SchemaSync
                     ]
                 );
             }
+            $db->execute('UPDATE service_manual_cost_tiers SET selling_price = 51000.00, is_customer_selectable = 1 WHERE service_key = "nin_mod_dob" AND tier_key = "standard_7d" AND selling_price IS NULL');
+            $db->execute('UPDATE service_manual_cost_tiers SET selling_price = 54000.00, is_customer_selectable = 1 WHERE service_key = "nin_mod_dob" AND tier_key = "express_24_48h" AND selling_price IS NULL');
             $applied[] = 'tiers:seeded';
         } catch (Throwable $e) {
             $errors[] = 'tiers:seed => ' . $e->getMessage();

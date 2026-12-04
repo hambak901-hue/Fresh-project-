@@ -3753,6 +3753,7 @@ export const api = {
   async submitModificationRequest(payload: {
     identity_type: 'NIN' | 'BVN';
     service_key: string;
+    tier_key?: string;
     fields: Record<string, any>;
     document_ids?: Record<string, string>;
     supporting_documents?: Array<{ id: string; doc_key: string }>;
@@ -6394,6 +6395,8 @@ export const api = {
       tier_key?: string;
       tier_label?: string;
       internal_cost: number;
+      selling_price?: number | null;
+      is_customer_selectable?: boolean;
       turnaround_min_value: number;
       turnaround_max_value?: number | null;
       turnaround_unit: 'hours' | 'days';

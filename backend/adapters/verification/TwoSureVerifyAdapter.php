@@ -771,8 +771,25 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 'provider_schema_verified' => false,
                 'fields' => [
                     'nin' => 'nin',
+                    'new_dob' => 'dob',
                     'dob' => 'dob',
                     'current_dob' => 'current_dob',
+                    'phone_number' => 'phone',
+                    'phone' => 'phone',
+                    'state_of_origin' => 'state_of_origin',
+                    'lga_origin' => 'lga_origin',
+                    'village_origin' => 'village_origin',
+                    'resident_state' => 'resident_state',
+                    'lga_resident' => 'lga_resident',
+                    'village_resident' => 'village_resident',
+                    'resident_address' => 'resident_address',
+                    'place_of_birth' => 'place_of_birth',
+                    'state_of_birth' => 'state_of_birth',
+                    'lga_of_birth' => 'lga_of_birth',
+                    'village_of_birth' => 'village_of_birth',
+                    'marital_status' => 'marital_status',
+                    'education_level' => 'education_level',
+                    'birth_type' => 'birth_type',
                     'reason' => 'reason',
                 ],
                 'files' => [
@@ -790,7 +807,22 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                     'first_name' => 'first_name',
                     'middle_name' => 'middle_name',
                     'last_name' => 'last_name',
+                    'new_dob' => 'dob',
                     'dob' => 'dob',
+                    'current_dob' => 'current_dob',
+                    'phone_number' => 'phone',
+                    'phone' => 'phone',
+                    'state_of_origin' => 'state_of_origin',
+                    'lga_origin' => 'lga_origin',
+                    'village_origin' => 'village_origin',
+                    'resident_state' => 'resident_state',
+                    'lga_resident' => 'lga_resident',
+                    'village_resident' => 'village_resident',
+                    'resident_address' => 'resident_address',
+                    'place_of_birth' => 'place_of_birth',
+                    'state_of_birth' => 'state_of_birth',
+                    'lga_of_birth' => 'lga_of_birth',
+                    'village_of_birth' => 'village_of_birth',
                     'reason' => 'reason',
                 ],
                 'files' => [
@@ -843,6 +875,8 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                     'first_name' => 'first_name',
                     'last_name' => 'last_name',
                     'phone' => 'phone',
+                    'dob' => 'dob',
+                    'new_dob' => 'dob',
                     'reason' => 'reason',
                 ],
                 'files' => [
@@ -861,6 +895,8 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                     'first_name' => 'first_name',
                     'last_name' => 'last_name',
                     'phone' => 'phone',
+                    'dob' => 'dob',
+                    'new_dob' => 'dob',
                     'reason' => 'reason',
                 ],
                 'files' => [
@@ -879,6 +915,9 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                     'first_name' => 'first_name',
                     'last_name' => 'last_name',
                     'dob' => 'dob',
+                    'new_dob' => 'dob',
+                    'phone' => 'phone',
+                    'address' => 'address',
                     'reason' => 'reason',
                 ],
                 'files' => [
@@ -894,7 +933,11 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 'fields' => [
                     'nin' => 'nin',
                     'age_range' => 'age_range',
+                    'first_name' => 'first_name',
+                    'last_name' => 'last_name',
+                    'phone' => 'phone',
                     'dob' => 'dob',
+                    'new_dob' => 'dob',
                     'reason' => 'reason',
                 ],
                 'files' => [
@@ -945,6 +988,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                     'last_name' => 'last_name',
                     'email' => 'email',
                     'password' => 'password',
+                    'address' => 'address',
                     'reason' => 'reason',
                 ],
                 'files' => [
@@ -962,6 +1006,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                     'phone' => 'phone',
                     'email' => 'email',
                     'password' => 'password',
+                    'address' => 'address',
                     'reason' => 'reason',
                 ],
                 'files' => [
@@ -980,6 +1025,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                     'old_value' => 'old_value',
                     'new_value' => 'new_value',
                     'new_dob' => 'dob',
+                    'dob' => 'dob',
                     'email' => 'email',
                     'phone' => 'phone',
                     'reason' => 'reason',
@@ -1081,9 +1127,30 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         $fileMap = $spec['files'];
         $blockedKeys = ['service_key', 'consent', 'idempotency_key', 'pin', 'transaction_pin', 'document_ids', 'supporting_documents'];
 
+        // Normalize bidirectional field aliases so new_dob <-> dob, phone_number <-> phone, and last_name <-> surname resolve seamlessly
+        $normalizedInput = $fields;
+        if (empty($normalizedInput['dob']) && !empty($normalizedInput['new_dob'])) {
+            $normalizedInput['dob'] = $normalizedInput['new_dob'];
+        }
+        if (empty($normalizedInput['new_dob']) && !empty($normalizedInput['dob'])) {
+            $normalizedInput['new_dob'] = $normalizedInput['dob'];
+        }
+        if (empty($normalizedInput['phone']) && !empty($normalizedInput['phone_number'])) {
+            $normalizedInput['phone'] = $normalizedInput['phone_number'];
+        }
+        if (empty($normalizedInput['phone_number']) && !empty($normalizedInput['phone'])) {
+            $normalizedInput['phone_number'] = $normalizedInput['phone'];
+        }
+        if (empty($normalizedInput['surname']) && !empty($normalizedInput['last_name'])) {
+            $normalizedInput['surname'] = $normalizedInput['last_name'];
+        }
+        if (empty($normalizedInput['last_name']) && !empty($normalizedInput['surname'])) {
+            $normalizedInput['last_name'] = $normalizedInput['surname'];
+        }
+
         $mappedFields = [];
         $appliedFieldTrace = [];
-        foreach ($fields as $k => $v) {
+        foreach ($normalizedInput as $k => $v) {
             $key = (string)$k;
             if (in_array($key, $blockedKeys, true) || !is_scalar($v)) {
                 continue;

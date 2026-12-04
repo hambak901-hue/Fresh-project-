@@ -239,6 +239,7 @@ class FulfilmentRouterService
 
         $mode = (string)($route['fulfilment_mode'] ?? '');
         $pid = strtolower(trim((string)($route['provider_id'] ?? '')));
+        $catCode = strtolower(trim((string)($route['category_code'] ?? '')));
 
         if ($mode === 'internal_manual' || $pid === 'hambak_manual') {
             return [
@@ -246,6 +247,15 @@ class FulfilmentRouterService
                 'code' => 422,
                 'reason' => 'Service is routed to internal_manual and must not be dispatched to an external provider.',
                 'customer_message' => 'This service uses internal manual fulfilment.',
+            ];
+        }
+
+        if ($pid === 'veripine' && in_array($catCode, ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'additional_services'], true)) {
+            return [
+                'allowed' => false,
+                'code' => 503,
+                'reason' => "External provider 'veripine' does not support verified modification/enrolment document upload schemas.",
+                'customer_message' => 'This service is temporarily unavailable for external automated dispatch. Please contact support.',
             ];
         }
 
@@ -817,6 +827,14 @@ class FulfilmentRouterService
             return ['ok' => false, 'code' => 422, 'message' => "Provider '{$targetProvider}' does not exist."];
         }
         if ($targetMode !== 'internal_manual') {
+            $catLower = strtolower(trim((string)($current['category_code'] ?? '')));
+            if (strtolower($targetProvider) === 'veripine' && in_array($catLower, ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'additional_services'], true)) {
+                return [
+                    'ok' => false,
+                    'code' => 422,
+                    'message' => 'Veripine does not support verified modification, enrolment, or multipart document schemas. Route this SKU to HAMBAK MANUAL or a verified provider.',
+                ];
+            }
             $pType = strtolower(trim((string)($providerRow['provider_type'] ?? '')));
             if (!in_array($pType, ['identity', 'verification'], true)) {
                 return [
@@ -1276,9 +1294,23 @@ class FulfilmentRouterService
             ];
         }
 
-        $serviceRow = $this->db->fetchOne('SELECT id, service_key, name FROM service_catalogue WHERE service_key = :sk LIMIT 1', ['sk' => $serviceKey]);
+        $serviceRow = $this->db->fetchOne(
+            'SELECT s.id, s.service_key, s.name, COALESCE(c.code, "") AS category_code
+             FROM service_catalogue s
+             LEFT JOIN service_categories c ON c.id = s.category_id
+             WHERE s.service_key = :sk
+             LIMIT 1',
+            ['sk' => $serviceKey]
+        );
         if (!$serviceRow) {
             return ['ok' => false, 'code' => 404, 'message' => "Service '{$serviceKey}' not found in service_catalogue."];
+        }
+        if (strtolower($providerId) === 'veripine' && in_array(strtolower(trim((string)($serviceRow['category_code'] ?? ''))), ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'additional_services'], true)) {
+            return [
+                'ok' => false,
+                'code' => 422,
+                'message' => 'Veripine does not support verified modification/enrolment request schemas with file uploads.',
+            ];
         }
 
         $dupParams = ['pid' => $providerId, 'sk' => $serviceKey];

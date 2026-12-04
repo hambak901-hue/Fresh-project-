@@ -102,8 +102,12 @@ class ManualCostAndAuditService
             $formattedTiers = [];
             foreach ($rawTiers as $tr) {
                 $tCost = round((float)($tr['internal_cost'] ?? 0), 2);
-                $tMargin = round($sellingPrice - $tCost, 2);
-                $tMarginPct = $sellingPrice > 0 ? round(($tMargin / $sellingPrice) * 100, 1) : 0.0;
+                $tSellingPrice = (isset($tr['selling_price']) && $tr['selling_price'] !== null && (float)$tr['selling_price'] > 0)
+                    ? round((float)$tr['selling_price'], 2)
+                    : null;
+                $effectiveTierSelling = $tSellingPrice ?? $sellingPrice;
+                $tMargin = round($effectiveTierSelling - $tCost, 2);
+                $tMarginPct = $effectiveTierSelling > 0 ? round(($tMargin / $effectiveTierSelling) * 100, 1) : 0.0;
                 $tMin = max(1, (int)($tr['turnaround_min_value'] ?? 24));
                 $tMax = $tr['turnaround_max_value'] !== null ? max($tMin, (int)$tr['turnaround_max_value']) : null;
                 $tUnit = strtolower((string)($tr['turnaround_unit'] ?? 'hours')) === 'days' ? 'days' : 'hours';
@@ -114,6 +118,8 @@ class ManualCostAndAuditService
                     'tier_key' => (string)$tr['tier_key'],
                     'tier_label' => (string)$tr['tier_label'],
                     'internal_cost' => $tCost,
+                    'selling_price' => $tSellingPrice,
+                    'is_customer_selectable' => !array_key_exists('is_customer_selectable', $tr) || !empty($tr['is_customer_selectable']),
                     'turnaround_min_value' => $tMin,
                     'turnaround_max_value' => $tMax,
                     'turnaround_unit' => $tUnit,
@@ -215,6 +221,24 @@ class ManualCostAndAuditService
             );
         }
 
+        $tierSellingPrice = null;
+        if (array_key_exists('selling_price', $payload)) {
+            $rawTierPrice = $payload['selling_price'];
+            if ($rawTierPrice !== null && $rawTierPrice !== '') {
+                $parsedPrice = (float)$rawTierPrice;
+                if (!is_finite($parsedPrice) || $parsedPrice <= 0) {
+                    return ['ok' => false, 'code' => 422, 'message' => 'Customer tier selling price must be greater than ₦0 when specified.'];
+                }
+                $tierSellingPrice = round($parsedPrice, 2);
+            }
+        } elseif ($existingTier && isset($existingTier['selling_price']) && $existingTier['selling_price'] !== null) {
+            $tierSellingPrice = round((float)$existingTier['selling_price'], 2);
+        }
+
+        $isCustomerSelectable = array_key_exists('is_customer_selectable', $payload)
+            ? !empty($payload['is_customer_selectable'])
+            : ($existingTier && array_key_exists('is_customer_selectable', $existingTier) ? !empty($existingTier['is_customer_selectable']) : true);
+
         $newCost = array_key_exists('internal_cost', $payload)
             ? (float)$payload['internal_cost']
             : (array_key_exists('internal_fulfilment_cost', $payload) ? (float)$payload['internal_fulfilment_cost'] : ($existingTier ? (float)$existingTier['internal_cost'] : $prevServiceCost));
@@ -224,14 +248,15 @@ class ManualCostAndAuditService
         }
         $newCost = round($newCost, 2);
 
-        if ($sellingPrice > 0 && $newCost > $sellingPrice) {
+        $effectiveSellingFloor = $tierSellingPrice ?? $sellingPrice;
+        if ($effectiveSellingFloor > 0 && $newCost > $effectiveSellingFloor) {
             return [
                 'ok' => false,
                 'code' => 422,
                 'message' => sprintf(
-                    'Internal manual cost (₦%s) cannot exceed preserved customer selling price (₦%s).',
+                    'Internal manual cost (₦%s) cannot exceed customer selling price (₦%s).',
                     number_format($newCost, 2),
-                    number_format($sellingPrice, 2)
+                    number_format($effectiveSellingFloor, 2)
                 ),
             ];
         }
@@ -280,6 +305,8 @@ class ManualCostAndAuditService
             $existingTier,
             $tierLabel,
             $newCost,
+            $tierSellingPrice,
+            $isCustomerSelectable,
             $minVal,
             $maxVal,
             $unit,
@@ -312,6 +339,8 @@ class ManualCostAndAuditService
                     'UPDATE service_manual_cost_tiers
                      SET tier_label = :tl,
                          internal_cost = :ic,
+                         selling_price = :sp,
+                         is_customer_selectable = :sel,
                          turnaround_min_value = :tmin,
                          turnaround_max_value = :tmax,
                          turnaround_unit = :unit,
@@ -323,6 +352,8 @@ class ManualCostAndAuditService
                     [
                         'tl' => $tierLabel,
                         'ic' => $newCost,
+                        'sp' => $tierSellingPrice,
+                        'sel' => $isCustomerSelectable ? 1 : 0,
                         'tmin' => $minVal,
                         'tmax' => $maxVal,
                         'unit' => $unit,
@@ -336,11 +367,13 @@ class ManualCostAndAuditService
                 // Ensure a tier record exists even for non-seeded eligible manual services
                 $db->execute(
                     'INSERT INTO service_manual_cost_tiers
-                     (id, service_key, tier_key, tier_label, internal_cost, turnaround_min_value, turnaround_max_value, turnaround_unit, sla_hours, is_default, display_order, updated_by)
-                     VALUES (:id, :sk, :tk, :tl, :ic, :tmin, :tmax, :unit, :sla, :def, 1, :uid)
+                     (id, service_key, tier_key, tier_label, internal_cost, selling_price, is_customer_selectable, turnaround_min_value, turnaround_max_value, turnaround_unit, sla_hours, is_default, display_order, updated_by)
+                     VALUES (:id, :sk, :tk, :tl, :ic, :sp, :sel, :tmin, :tmax, :unit, :sla, :def, 1, :uid)
                      ON DUPLICATE KEY UPDATE
                          tier_label = VALUES(tier_label),
                          internal_cost = VALUES(internal_cost),
+                         selling_price = VALUES(selling_price),
+                         is_customer_selectable = VALUES(is_customer_selectable),
                          turnaround_min_value = VALUES(turnaround_min_value),
                          turnaround_max_value = VALUES(turnaround_max_value),
                          turnaround_unit = VALUES(turnaround_unit),
@@ -354,6 +387,8 @@ class ManualCostAndAuditService
                         'tk' => $effectiveTierKey,
                         'tl' => $tierLabel,
                         'ic' => $newCost,
+                        'sp' => $tierSellingPrice,
+                        'sel' => $isCustomerSelectable ? 1 : 0,
                         'tmin' => $minVal,
                         'tmax' => $maxVal,
                         'unit' => $unit,
