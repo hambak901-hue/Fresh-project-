@@ -145,7 +145,7 @@ class ResultDocumentService
     public static function getStorageSubdir(string $subdir): array
     {
         $clean = trim($subdir, "/\\ \t\n\r");
-        if (!in_array($clean, ['results', 'uploads', 'printing', 'enrolment_samples', '.tmp'], true)) {
+        if (!in_array($clean, ['results', 'uploads', 'neco_uploads', 'printing', 'enrolment_samples', '.tmp'], true)) {
             throw new \InvalidArgumentException('Unsupported private storage subdirectory.');
         }
         $cfg = self::resolveStorageConfig();

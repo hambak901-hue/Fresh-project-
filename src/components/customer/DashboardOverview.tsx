@@ -494,7 +494,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
           <button
             onClick={() => onNavigateToPage('printing')}
-            className="p-4 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-850 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/40 text-left space-y-2 transition-all group col-span-2 sm:col-span-4 lg:col-span-4"
+            className="p-4 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/40 text-left space-y-2 transition-all group col-span-2 sm:col-span-2"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -509,11 +509,36 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   <div className="text-[10px] text-slate-600 dark:text-slate-400 mt-0.5">
                     {needsEmailVerification
                       ? 'Verify your email address to place printing and document orders'
-                      : 'Documents, photocopying, flex banners, plastic ID cards, photos & custom quotes'}
+                      : 'Documents, photocopying, flex banners, plastic ID cards & photos'}
                   </div>
                 </div>
               </div>
               <ArrowRight className="w-4 h-4 text-slate-600 dark:text-slate-400 group-hover:text-indigo-400 transition-colors" />
+            </div>
+          </button>
+
+          <button
+            onClick={() => onNavigateToPage('neco_ncee')}
+            className="p-4 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800 hover:border-blue-600/40 text-left space-y-2 transition-all group col-span-2 sm:col-span-2"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+                  <GraduationCap className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <span>NECO NCEE Registration</span>
+                    {needsEmailVerification && <Lock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />}
+                  </div>
+                  <div className="text-[10px] text-slate-600 dark:text-slate-400 mt-0.5">
+                    {needsEmailVerification
+                      ? 'Verify your email address to start NECO NCEE candidate registration'
+                      : 'Individual NCEE registration, passport upload & 6 Unity College choices'}
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-slate-600 dark:text-slate-400 group-hover:text-blue-500 transition-colors" />
             </div>
           </button>
         </div>

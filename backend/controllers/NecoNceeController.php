@@ -29,6 +29,7 @@ use HambakTech\Core\SchemaSync;
 use HambakTech\Core\Security;
 use HambakTech\Services\FootprintService;
 use HambakTech\Services\FulfilmentRouterService;
+use HambakTech\Services\ResultDocumentService;
 use PDOException;
 use Throwable;
 
@@ -38,6 +39,9 @@ class NecoNceeController
     private const ALLOWED_SCHOOL_TYPES = ['public_primary', 'private_primary', 'tutorial_centre', 'agent_partner'];
     private const ALLOWED_ZONES = ['NC', 'NE', 'NW', 'SE', 'SS', 'SW'];
     private const ALLOWED_SESSION_STATUSES = ['draft', 'open', 'late_open', 'closed', 'archived'];
+    private const NECO_MAX_PASSPORT_BYTES = 1024000;
+    private const NECO_MIN_PASSPORT_DIM = 150;
+    private const NECO_MAX_PASSPORT_DIM = 2500;
 
     private static bool $schemaEnsured = false;
 
@@ -55,7 +59,7 @@ class NecoNceeController
         if (self::$schemaEnsured) {
             return;
         }
-        SchemaSync::syncNecoNceePhase1Schema($this->db);
+        SchemaSync::syncNecoNceePhase2Schema($this->db);
         self::$schemaEnsured = true;
     }
 
@@ -409,8 +413,589 @@ class NecoNceeController
         if (isset($row['unit_price'])) {
             $row['unit_price'] = (float)$row['unit_price'];
         }
+        $row['declaration_accepted'] = !empty($row['declaration_accepted']);
+        if (!empty($row['passport_document_ref'])) {
+            $row['passport_url'] = '/api/neco/passport/' . rawurlencode((string)$row['passport_document_ref']);
+        } else {
+            $row['passport_url'] = null;
+        }
 
         return $row;
+    }
+
+    private function resolveIndividualPrice(array $route, array $session): float
+    {
+        if ($session['individual_selling_price'] !== null && (float)$session['individual_selling_price'] > 0) {
+            return round((float)$session['individual_selling_price'], 2);
+        }
+        $catalogInd = $this->db->fetchOne(
+            'SELECT selling_price FROM service_catalogue WHERE service_key = :sk LIMIT 1',
+            ['sk' => 'neco_ncee_individual']
+        );
+        if ($catalogInd && (float)($catalogInd['selling_price'] ?? 0) > 0) {
+            return round((float)$catalogInd['selling_price'], 2);
+        }
+        $catalogMain = $this->db->fetchOne(
+            'SELECT selling_price FROM service_catalogue WHERE service_key = :sk LIMIT 1',
+            ['sk' => 'NECO_NCEE_REGISTRATION']
+        );
+        if ($catalogMain && (float)($catalogMain['selling_price'] ?? 0) > 0) {
+            return round((float)$catalogMain['selling_price'], 2);
+        }
+        return round((float)($route['selling_price'] ?? 0.0), 2);
+    }
+
+    private function sanitizeIdempotencyKey(?string $raw): ?string
+    {
+        $clean = trim((string)$raw);
+        if ($clean === '') {
+            return null;
+        }
+        if (!preg_match('/^[A-Za-z0-9_.:-]{8,120}$/', $clean)) {
+            Response::error(
+                'Invalid idempotency key format.',
+                422,
+                ['idempotency_key' => 'Idempotency key must be 8-120 alphanumeric/dash/underscore characters.'],
+                'VALIDATION_ERROR'
+            );
+        }
+        return $clean;
+    }
+
+    private function computeAgeOnDate(string $dobIso, string $refDateIso): ?int
+    {
+        try {
+            $dob = new \DateTimeImmutable($dobIso);
+            $ref = new \DateTimeImmutable($refDateIso);
+            if ($dob > $ref) {
+                return -1;
+            }
+            return (int)$dob->diff($ref)->y;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private function verifyOwnedPassportDocument(string $userId, string $docId, ?string $candidateId = null): array
+    {
+        $cleanId = trim($docId);
+        if ($cleanId === '') {
+            Response::error('Passport photograph reference is required.', 422, ['passport_document_ref' => 'Passport photograph upload is required.'], 'VALIDATION_ERROR');
+        }
+        $doc = $this->db->fetchOne(
+            'SELECT * FROM uploaded_documents WHERE id = :id AND document_type = "neco_passport" LIMIT 1',
+            ['id' => $cleanId]
+        );
+        if (!$doc) {
+            Response::error('Uploaded passport photograph was not found.', 422, ['passport_document_ref' => 'Invalid passport photograph reference.'], 'VALIDATION_ERROR');
+        }
+        if ((string)$doc['user_id'] !== $userId) {
+            Response::forbidden('You do not have permission to attach this passport photograph.');
+        }
+        $existingAppId = trim((string)($doc['application_id'] ?? ''));
+        if ($existingAppId !== '' && ($candidateId === null || $existingAppId !== $candidateId)) {
+            Response::error(
+                'Passport photograph is already linked to another candidate application.',
+                422,
+                ['passport_document_ref' => 'Passport photograph is already bound to another application.'],
+                'VALIDATION_ERROR'
+            );
+        }
+        $resolved = ResultDocumentService::resolveStoredFilePath($doc);
+        if ($resolved === null) {
+            Response::error(
+                'Passport photograph failed private storage integrity verification. Please re-upload.',
+                422,
+                ['passport_document_ref' => 'Passport file missing or corrupted on server storage.'],
+                'VALIDATION_ERROR'
+            );
+        }
+        return $doc;
+    }
+
+    private function validateAndPreparePhase2Submission(
+        array $input,
+        array $session,
+        string $userId,
+        ?string $existingCandidateId = null,
+        ?array $existingRow = null
+    ): array {
+        $errors = [];
+        $sessionId = (string)$session['id'];
+
+        // Section A: Examination & Centre Details
+        $examCountry = trim((string)($input['exam_country'] ?? 'Nigeria'));
+        if ($examCountry === '' || mb_strlen($examCountry) > 100) {
+            $errors['exam_country'] = 'Exam country is required.';
+        }
+        $examState = trim((string)($input['exam_state'] ?? ''));
+        if ($examState === '' || mb_strlen($examState) > 100) {
+            $errors['exam_state'] = 'Exam state is required.';
+        }
+        $examNeighbourhood = trim((string)($input['exam_neighbourhood'] ?? ''));
+        if ($examNeighbourhood === '' || mb_strlen($examNeighbourhood) > 150) {
+            $errors['exam_neighbourhood'] = 'Examination neighbourhood is required (max 150 characters).';
+        }
+        $examLga = trim((string)($input['exam_lga'] ?? ''));
+        $examCentreId = trim((string)($input['exam_centre_id'] ?? ''));
+
+        $activeCentresCountRow = $this->db->fetchOne(
+            'SELECT COUNT(*) AS cnt FROM neco_exam_centres WHERE session_id = :sid AND is_active = 1 AND portal_status NOT IN ("full_locked", "inactive")',
+            ['sid' => $sessionId]
+        );
+        $hasConfiguredCentres = (int)($activeCentresCountRow['cnt'] ?? 0) > 0;
+
+        if ($examCentreId === '') {
+            $errors['exam_centre_id'] = $hasConfiguredCentres
+                ? 'Please select an active examination centre.'
+                : 'Examination centre is required (ask admin to configure centres for this session).';
+        } else {
+            $centre = $this->db->fetchOne(
+                'SELECT id, session_id, country, state, lga, max_capacity, hambak_committed_count, portal_status, is_active
+                 FROM neco_exam_centres
+                 WHERE id = :id LIMIT 1',
+                ['id' => $examCentreId]
+            );
+            if (!$centre || (string)$centre['session_id'] !== $sessionId || empty($centre['is_active'])) {
+                $errors['exam_centre_id'] = 'Selected examination centre is invalid or inactive for this exam session.';
+            } elseif (in_array((string)$centre['portal_status'], ['full_locked', 'inactive'], true)) {
+                $errors['exam_centre_id'] = 'Selected examination centre is closed or full.';
+            } else {
+                if ($examState !== '' && strcasecmp((string)$centre['state'], $examState) !== 0) {
+                    $errors['exam_centre_id'] = 'Selected examination centre does not belong to the chosen examination state.';
+                }
+                if ($examCountry !== '' && strcasecmp((string)$centre['country'], $examCountry) !== 0) {
+                    $errors['exam_centre_id'] = 'Selected examination centre does not belong to the chosen examination country.';
+                }
+                if ($examLga === '') {
+                    $examLga = (string)$centre['lga'];
+                }
+            }
+        }
+
+        // Section B: Candidate Information
+        $reqB = [
+            'surname' => [100, 'Surname is required.'],
+            'first_name' => [100, 'First name is required.'],
+            'state_of_origin' => [100, 'State of origin is required.'],
+            'lga_of_origin' => [100, 'LGA of origin is required.'],
+            'residence_state' => [100, 'State of residence is required.'],
+            'residence_lga' => [100, 'LGA of residence is required.'],
+        ];
+        $cleaned = [];
+        foreach ($reqB as $field => [$maxLen, $msg]) {
+            $val = trim((string)($input[$field] ?? ''));
+            if ($val === '') {
+                $errors[$field] = $msg;
+            } elseif (mb_strlen($val) > $maxLen) {
+                $errors[$field] = "{$field} exceeds maximum length of {$maxLen} characters.";
+            }
+            $cleaned[$field] = $val;
+        }
+
+        $middleName = trim((string)($input['middle_name'] ?? ''));
+        if ($middleName !== '' && mb_strlen($middleName) > 100) {
+            $errors['middle_name'] = 'Middle name exceeds 100 characters.';
+        }
+
+        $gender = $this->normalizeGender($input['gender'] ?? '');
+        if ($gender === null) {
+            $errors['gender'] = 'Gender must be Male (M) or Female (F).';
+        }
+
+        $dob = trim((string)($input['date_of_birth'] ?? ''));
+        if ($dob === '' || !$this->validateIsoDate($dob)) {
+            $errors['date_of_birth'] = 'Date of birth must be a valid past YYYY-MM-DD date.';
+        } elseif (!empty($session['age_cutoff_date'])) {
+            $age = $this->computeAgeOnDate($dob, (string)$session['age_cutoff_date']);
+            if ($age !== null && $age < 10) {
+                $errors['date_of_birth'] = 'Candidate does not meet the minimum 10-year age requirement for this examination session.';
+            }
+        }
+
+        $disability = trim((string)($input['disability_status'] ?? 'None'));
+        if ($disability === '') {
+            $disability = 'None';
+        }
+        if (mb_strlen($disability) > 80) {
+            $errors['disability_status'] = 'Disability status exceeds 80 characters.';
+        }
+
+        $primarySchool = trim((string)($input['primary_school_name'] ?? ''));
+        if (mb_strlen($primarySchool) > 255) {
+            $errors['primary_school_name'] = 'Primary school name exceeds 255 characters.';
+        }
+        $contactAddress = trim((string)($input['contact_address'] ?? ''));
+        if (mb_strlen($contactAddress) > 1000) {
+            $errors['contact_address'] = 'Contact address exceeds 1000 characters.';
+        }
+
+        // Encrypted NIN (optional unless configured in session metadata)
+        $sessionMeta = is_string($session['metadata'] ?? null)
+            ? (json_decode((string)$session['metadata'], true) ?: [])
+            : (is_array($session['metadata'] ?? null) ? $session['metadata'] : []);
+        $ninRequired = !empty($sessionMeta['require_nin']);
+
+        $rawNin = trim((string)($input['nin'] ?? ''));
+        $ninEncrypted = $existingRow['nin_encrypted'] ?? null;
+        $ninLast4 = $existingRow['nin_last4'] ?? null;
+        $ninHash = $existingRow['nin_hash'] ?? null;
+        if ($rawNin !== '') {
+            if (!preg_match('/^\d{11}$/', $rawNin)) {
+                $errors['nin'] = 'NIN must be exactly 11 numeric digits.';
+            } else {
+                try {
+                    $ninEncrypted = Encryption::encrypt($rawNin);
+                    $ninLast4 = substr($rawNin, -4);
+                    $ninHash = hash('sha256', $rawNin);
+                } catch (Throwable $e) {
+                    Security::logPrivateError('NecoNceeController::ninEncrypt', $e);
+                    Response::error('Identity encryption subsystem is unavailable.', 503, null, 'ENCRYPTION_UNAVAILABLE');
+                }
+                $dupNinSql = 'SELECT id FROM neco_candidates WHERE session_id = :sid AND nin_hash = :nh AND application_status NOT IN ("draft", "cancelled", "rejected")';
+                $dupParams = ['sid' => $sessionId, 'nh' => $ninHash];
+                if ($existingCandidateId !== null) {
+                    $dupNinSql .= ' AND id <> :eid';
+                    $dupParams['eid'] = $existingCandidateId;
+                }
+                if ($this->db->fetchOne($dupNinSql . ' LIMIT 1', $dupParams)) {
+                    $errors['nin'] = 'An active NECO NCEE application already exists with this NIN for the selected session.';
+                }
+            }
+        } elseif ($ninRequired && empty($ninHash)) {
+            $errors['nin'] = 'Candidate NIN is required for this examination session.';
+        }
+
+        // Section C: Parent/Guardian Details
+        $guardianName = trim((string)($input['guardian_name'] ?? ''));
+        if ($guardianName === '' || mb_strlen($guardianName) < 2 || mb_strlen($guardianName) > 191) {
+            $errors['guardian_name'] = 'Parent/guardian full name is required.';
+        }
+        $guardianPhone = trim((string)($input['guardian_phone'] ?? ''));
+        $digitsOnly = preg_replace('/\D+/', '', $guardianPhone) ?: '';
+        if ($guardianPhone === '' || !preg_match('/^\+?[0-9\s\-()]{10,20}$/', $guardianPhone) || strlen($digitsOnly) < 10) {
+            $errors['guardian_phone'] = 'Valid parent/guardian phone number (10+ digits) is required.';
+        }
+        $guardianEmail = trim((string)($input['guardian_email'] ?? ''));
+        if ($guardianEmail === '' || !filter_var($guardianEmail, FILTER_VALIDATE_EMAIL)) {
+            $errors['guardian_email'] = 'Valid parent/guardian email address is required.';
+        }
+
+        // Section D: 6 School Preference Choices (1 per geopolitical zone)
+        $collegeZoneColumns = [
+            'NC' => 'choice_nc_college_id',
+            'NE' => 'choice_ne_college_id',
+            'NW' => 'choice_nw_college_id',
+            'SE' => 'choice_se_college_id',
+            'SS' => 'choice_ss_college_id',
+            'SW' => 'choice_sw_college_id',
+        ];
+        $collegeValues = array_fill_keys(array_values($collegeZoneColumns), null);
+        $rawChoices = $input['school_choices'] ?? null;
+
+        if (is_array($rawChoices)) {
+            if (count($rawChoices) !== 6) {
+                $errors['school_choices'] = 'Exactly 6 school preference choices (one per geopolitical zone) are required.';
+            } else {
+                $seenZones = [];
+                $seenColleges = [];
+                foreach ($rawChoices as $idx => $ch) {
+                    if (!is_array($ch)) {
+                        $errors["school_choices.{$idx}"] = 'Invalid school choice format.';
+                        continue;
+                    }
+                    $z = strtoupper(trim((string)($ch['geopolitical_zone'] ?? ($ch['zone'] ?? ''))));
+                    $st = trim((string)($ch['state'] ?? ''));
+                    $cid = trim((string)($ch['college_id'] ?? ($ch['school_id'] ?? '')));
+
+                    if (!isset($collegeZoneColumns[$z])) {
+                        $errors["school_choices.{$idx}.geopolitical_zone"] = 'Valid geopolitical zone (NC, NE, NW, SE, SS, SW) is required.';
+                        continue;
+                    }
+                    if (isset($seenZones[$z])) {
+                        $errors["school_choices.{$idx}.geopolitical_zone"] = "Duplicate geopolitical zone '{$z}'. Only one school may be selected per geopolitical zone.";
+                        continue;
+                    }
+                    $seenZones[$z] = true;
+
+                    if ($st === '') {
+                        $errors["school_choices.{$idx}.state"] = "State is required for zone {$z}.";
+                        continue;
+                    }
+                    if ($cid === '') {
+                        $errors["school_choices.{$idx}.college_id"] = "Unity College selection is required for zone {$z}.";
+                        continue;
+                    }
+                    if (isset($seenColleges[$cid])) {
+                        $errors["school_choices.{$idx}.college_id"] = 'Each school preference must be unique.';
+                        continue;
+                    }
+                    $seenColleges[$cid] = true;
+
+                    $college = $this->db->fetchOne(
+                        'SELECT id, name, geopolitical_zone, state, is_active FROM neco_unity_colleges WHERE id = :id LIMIT 1',
+                        ['id' => $cid]
+                    );
+                    if (!$college || empty($college['is_active'])) {
+                        $errors["school_choices.{$idx}.college_id"] = "Selected school for zone {$z} is invalid or inactive.";
+                        continue;
+                    }
+                    if (strtoupper((string)$college['geopolitical_zone']) !== $z) {
+                        $errors["school_choices.{$idx}.college_id"] = "Selected school '{$college['name']}' does not belong to geopolitical zone {$z}.";
+                        continue;
+                    }
+                    if (strcasecmp((string)$college['state'], $st) !== 0) {
+                        $errors["school_choices.{$idx}.state"] = "Selected school '{$college['name']}' does not belong to {$st} State.";
+                        continue;
+                    }
+                    $collegeValues[$collegeZoneColumns[$z]] = (string)$college['id'];
+                }
+                foreach ($collegeZoneColumns as $z => $col) {
+                    if ($collegeValues[$col] === null && !isset($errors['school_choices'])) {
+                        $errors["choice_{$z}"] = "Please select 1 school preference for geopolitical zone {$z}.";
+                    }
+                }
+            }
+        } else {
+            $choiceStates = is_array($input['choice_states'] ?? null) ? $input['choice_states'] : [];
+            $seenColleges = [];
+            foreach ($collegeZoneColumns as $z => $col) {
+                $cid = trim((string)($input[$col] ?? ''));
+                if ($cid === '') {
+                    $errors[$col] = "Please select a school preference for geopolitical zone {$z}.";
+                    continue;
+                }
+                if (isset($seenColleges[$cid])) {
+                    $errors[$col] = 'Duplicate school selection is not allowed.';
+                    continue;
+                }
+                $seenColleges[$cid] = true;
+                $college = $this->db->fetchOne(
+                    'SELECT id, name, geopolitical_zone, state, is_active FROM neco_unity_colleges WHERE id = :id LIMIT 1',
+                    ['id' => $cid]
+                );
+                if (!$college || empty($college['is_active'])) {
+                    $errors[$col] = "Selected school for zone {$z} is invalid or inactive.";
+                    continue;
+                }
+                if (strtoupper((string)$college['geopolitical_zone']) !== $z) {
+                    $errors[$col] = "{$col} must belong to geopolitical zone {$z}.";
+                    continue;
+                }
+                $expectedState = trim((string)($choiceStates[$z] ?? ''));
+                if ($expectedState !== '' && strcasecmp((string)$college['state'], $expectedState) !== 0) {
+                    $errors[$col] = "Selected school for zone {$z} does not match {$expectedState} State.";
+                    continue;
+                }
+                $collegeValues[$col] = (string)$college['id'];
+            }
+        }
+
+        // Section E: Declaration Acceptance
+        $declAccepted = filter_var($input['declaration_accepted'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if (!$declAccepted) {
+            $errors['declaration_accepted'] = 'You must confirm the registration declaration before submitting.';
+        }
+
+        // Section B Passport Check (verified private ownership & SHA-256 on disk)
+        $passportRef = trim((string)($input['passport_document_ref'] ?? ''));
+        if ($passportRef === '') {
+            $errors['passport_document_ref'] = 'Passport photograph upload is required.';
+        }
+
+        if (!empty($errors)) {
+            Response::error('Please complete and correct all highlighted NECO NCEE registration fields.', 422, $errors, 'VALIDATION_ERROR');
+        }
+
+        $this->verifyOwnedPassportDocument($userId, $passportRef, $existingCandidateId);
+
+        return array_merge($cleaned, [
+            'middle_name' => $middleName !== '' ? $middleName : null,
+            'gender' => $gender,
+            'date_of_birth' => $dob,
+            'nin_encrypted' => $ninEncrypted,
+            'nin_last4' => $ninLast4,
+            'nin_hash' => $ninHash,
+            'primary_school_name' => $primarySchool,
+            'contact_address' => $contactAddress !== '' ? $contactAddress : null,
+            'guardian_name' => $guardianName,
+            'guardian_phone' => $guardianPhone,
+            'guardian_email' => $guardianEmail,
+            'disability_status' => $disability,
+            'exam_country' => $examCountry,
+            'exam_state' => $examState,
+            'exam_lga' => $examLga,
+            'exam_neighbourhood' => $examNeighbourhood,
+            'exam_centre_id' => $examCentreId,
+            'passport_document_ref' => $passportRef,
+            'declaration_accepted' => 1,
+            'validation_status' => 'valid',
+            'validation_errors_json' => json_encode([], JSON_UNESCAPED_SLASHES),
+        ], $collegeValues);
+    }
+
+    private function validateAndPreparePartialDraft(
+        array $input,
+        string $sessionId,
+        string $userId,
+        ?string $existingCandidateId = null,
+        ?array $existingRow = null
+    ): array {
+        $errors = [];
+
+        $genderRaw = trim((string)($input['gender'] ?? ''));
+        $gender = $genderRaw !== '' ? $this->normalizeGender($genderRaw) : ($existingRow['gender'] ?? 'M');
+        if ($genderRaw !== '' && $gender === null) {
+            $errors['gender'] = 'Gender must be M or F.';
+        }
+        $gender = $gender ?: 'M';
+
+        $dobRaw = trim((string)($input['date_of_birth'] ?? ''));
+        $dob = $dobRaw !== '' ? $dobRaw : ((string)($existingRow['date_of_birth'] ?? '2015-01-01'));
+        if ($dobRaw !== '' && !$this->validateIsoDate($dobRaw)) {
+            $errors['date_of_birth'] = 'Date of birth must be a valid past YYYY-MM-DD date.';
+        }
+
+        $guardianEmail = trim((string)($input['guardian_email'] ?? ''));
+        if ($guardianEmail !== '' && !filter_var($guardianEmail, FILTER_VALIDATE_EMAIL)) {
+            $errors['guardian_email'] = 'Parent/guardian email address is invalid.';
+        }
+
+        $ninEncrypted = $existingRow['nin_encrypted'] ?? null;
+        $ninLast4 = $existingRow['nin_last4'] ?? null;
+        $ninHash = $existingRow['nin_hash'] ?? null;
+        $rawNin = trim((string)($input['nin'] ?? ''));
+        if ($rawNin !== '') {
+            if (!preg_match('/^\d{11}$/', $rawNin)) {
+                $errors['nin'] = 'NIN must be exactly 11 numeric digits.';
+            } else {
+                $ninEncrypted = Encryption::encrypt($rawNin);
+                $ninLast4 = substr($rawNin, -4);
+                $ninHash = hash('sha256', $rawNin);
+            }
+        }
+
+        $passportRef = trim((string)($input['passport_document_ref'] ?? ($existingRow['passport_document_ref'] ?? '')));
+        if ($passportRef !== '' && $passportRef !== ($existingRow['passport_document_ref'] ?? '')) {
+            $this->verifyOwnedPassportDocument($userId, $passportRef, $existingCandidateId);
+        }
+
+        $examStateDraft = trim((string)($input['exam_state'] ?? ($existingRow['exam_state'] ?? '')));
+        $examCentreId = trim((string)($input['exam_centre_id'] ?? ''));
+        if ($examCentreId !== '') {
+            $centre = $this->db->fetchOne(
+                'SELECT id, session_id, state, portal_status, is_active FROM neco_exam_centres WHERE id = :id LIMIT 1',
+                ['id' => $examCentreId]
+            );
+            if (!$centre || (string)$centre['session_id'] !== $sessionId || empty($centre['is_active'])) {
+                $errors['exam_centre_id'] = 'Selected examination centre is invalid for this session.';
+            } elseif (in_array((string)($centre['portal_status'] ?? ''), ['full_locked', 'inactive'], true)) {
+                $errors['exam_centre_id'] = 'Selected examination centre is closed or full.';
+            } elseif ($examStateDraft !== '' && strcasecmp((string)($centre['state'] ?? ''), $examStateDraft) !== 0) {
+                $errors['exam_centre_id'] = 'Selected examination centre does not belong to the chosen examination state.';
+            }
+        }
+
+        $collegeZoneColumns = [
+            'NC' => 'choice_nc_college_id',
+            'NE' => 'choice_ne_college_id',
+            'NW' => 'choice_nw_college_id',
+            'SE' => 'choice_se_college_id',
+            'SS' => 'choice_ss_college_id',
+            'SW' => 'choice_sw_college_id',
+        ];
+        $collegeValues = [];
+        foreach ($collegeZoneColumns as $z => $col) {
+            $collegeValues[$col] = $existingRow[$col] ?? null;
+            if (array_key_exists($col, $input)) {
+                $cid = trim((string)$input[$col]);
+                if ($cid === '') {
+                    $collegeValues[$col] = null;
+                } else {
+                    $c = $this->db->fetchOne('SELECT id, geopolitical_zone, is_active FROM neco_unity_colleges WHERE id = :id LIMIT 1', ['id' => $cid]);
+                    if (!$c || empty($c['is_active']) || strtoupper((string)$c['geopolitical_zone']) !== $z) {
+                        $errors[$col] = "{$col} is invalid for zone {$z}.";
+                    } else {
+                        $collegeValues[$col] = (string)$c['id'];
+                    }
+                }
+            }
+        }
+        if (is_array($input['school_choices'] ?? null)) {
+            $seenZonesDraft = [];
+            $seenCollegesDraft = [];
+            foreach ($input['school_choices'] as $idx => $ch) {
+                if (!is_array($ch)) {
+                    continue;
+                }
+                $z = strtoupper(trim((string)($ch['geopolitical_zone'] ?? ($ch['zone'] ?? ''))));
+                $st = trim((string)($ch['state'] ?? ''));
+                $cid = trim((string)($ch['college_id'] ?? ($ch['school_id'] ?? '')));
+                if (!isset($collegeZoneColumns[$z])) {
+                    if ($z !== '' || $cid !== '') {
+                        $errors["school_choices.{$idx}.geopolitical_zone"] = 'Valid geopolitical zone (NC, NE, NW, SE, SS, SW) is required.';
+                    }
+                    continue;
+                }
+                if (isset($seenZonesDraft[$z])) {
+                    $errors["school_choices.{$idx}.geopolitical_zone"] = "Duplicate geopolitical zone '{$z}'. Only one school may be selected per geopolitical zone.";
+                    continue;
+                }
+                $seenZonesDraft[$z] = true;
+
+                if ($cid === '') {
+                    $collegeValues[$collegeZoneColumns[$z]] = null;
+                } else {
+                    if (isset($seenCollegesDraft[$cid])) {
+                        $errors["school_choices.{$idx}.college_id"] = 'Each school preference must be unique.';
+                        continue;
+                    }
+                    $seenCollegesDraft[$cid] = true;
+                    $c = $this->db->fetchOne('SELECT id, geopolitical_zone, state, is_active FROM neco_unity_colleges WHERE id = :id LIMIT 1', ['id' => $cid]);
+                    if (!$c || empty($c['is_active']) || strtoupper((string)$c['geopolitical_zone']) !== $z) {
+                        $errors["school_choices_{$z}"] = "Selected school does not match zone {$z}.";
+                    } elseif ($st !== '' && strcasecmp((string)($c['state'] ?? ''), $st) !== 0) {
+                        $errors["school_choices.{$idx}.state"] = "Selected school does not belong to {$st} State.";
+                    } else {
+                        $collegeValues[$collegeZoneColumns[$z]] = (string)$c['id'];
+                    }
+                }
+            }
+        }
+
+        if (!empty($errors)) {
+            Response::error('Draft validation failed.', 422, $errors, 'VALIDATION_ERROR');
+        }
+
+        return array_merge([
+            'surname' => substr(trim((string)($input['surname'] ?? ($existingRow['surname'] ?? ''))), 0, 100),
+            'first_name' => substr(trim((string)($input['first_name'] ?? ($existingRow['first_name'] ?? ''))), 0, 100),
+            'middle_name' => ($mn = trim((string)($input['middle_name'] ?? ($existingRow['middle_name'] ?? '')))) !== '' ? substr($mn, 0, 100) : null,
+            'gender' => $gender,
+            'date_of_birth' => $dob,
+            'nin_encrypted' => $ninEncrypted,
+            'nin_last4' => $ninLast4,
+            'nin_hash' => $ninHash,
+            'state_of_origin' => substr(trim((string)($input['state_of_origin'] ?? ($existingRow['state_of_origin'] ?? ''))), 0, 100),
+            'lga_of_origin' => substr(trim((string)($input['lga_of_origin'] ?? ($existingRow['lga_of_origin'] ?? ''))), 0, 100),
+            'residence_state' => substr(trim((string)($input['residence_state'] ?? ($existingRow['residence_state'] ?? ''))), 0, 100),
+            'residence_lga' => substr(trim((string)($input['residence_lga'] ?? ($existingRow['residence_lga'] ?? ''))), 0, 100),
+            'primary_school_name' => substr(trim((string)($input['primary_school_name'] ?? ($existingRow['primary_school_name'] ?? ''))), 0, 255),
+            'contact_address' => ($ca = trim((string)($input['contact_address'] ?? ($existingRow['contact_address'] ?? '')))) !== '' ? $ca : null,
+            'guardian_name' => ($gn = trim((string)($input['guardian_name'] ?? ($existingRow['guardian_name'] ?? '')))) !== '' ? substr($gn, 0, 191) : null,
+            'guardian_phone' => ($gp = trim((string)($input['guardian_phone'] ?? ($existingRow['guardian_phone'] ?? '')))) !== '' ? substr($gp, 0, 30) : null,
+            'guardian_email' => $guardianEmail !== '' ? $guardianEmail : ($existingRow['guardian_email'] ?? null),
+            'disability_status' => substr(trim((string)($input['disability_status'] ?? ($existingRow['disability_status'] ?? 'None'))) ?: 'None', 0, 80),
+            'exam_country' => substr(trim((string)($input['exam_country'] ?? ($existingRow['exam_country'] ?? 'Nigeria'))) ?: 'Nigeria', 0, 100),
+            'exam_state' => substr(trim((string)($input['exam_state'] ?? ($existingRow['exam_state'] ?? ''))), 0, 100),
+            'exam_lga' => substr(trim((string)($input['exam_lga'] ?? ($existingRow['exam_lga'] ?? ''))), 0, 100),
+            'exam_neighbourhood' => substr(trim((string)($input['exam_neighbourhood'] ?? ($existingRow['exam_neighbourhood'] ?? ''))), 0, 150),
+            'exam_centre_id' => $examCentreId !== '' ? $examCentreId : ($existingRow['exam_centre_id'] ?? null),
+            'passport_document_ref' => $passportRef !== '' ? $passportRef : null,
+            'declaration_accepted' => filter_var($input['declaration_accepted'] ?? false, FILTER_VALIDATE_BOOLEAN) ? 1 : 0,
+            'validation_status' => $passportRef !== '' ? 'valid' : 'needs_passport',
+            'validation_errors_json' => json_encode([], JSON_UNESCAPED_SLASHES),
+        ], $collegeValues);
     }
 
     private function formatBatchRow(array $row): array
@@ -528,11 +1113,37 @@ class NecoNceeController
             $centreParams
         );
 
+        [$indRoute] = $this->resolveManualNecoRoute('neco_ncee_individual');
+        $activeSession = null;
+        foreach ($sessions as $sess) {
+            if (in_array((string)($sess['status'] ?? ''), ['open', 'late_open'], true)) {
+                $activeSession = $sess;
+                break;
+            }
+        }
+        if (!$activeSession && !empty($sessions)) {
+            $activeSession = $sessions[0];
+        }
+        $resolvedIndPrice = $activeSession
+            ? $this->resolveIndividualPrice($indRoute, $activeSession)
+            : round((float)($indRoute['selling_price'] ?? 0.0), 2);
+
         Response::success([
             'services' => $catalogRows,
             'sessions' => $sessions,
             'unity_colleges' => $colleges,
             'exam_centres' => $centres,
+            'pricing' => [
+                'service_key' => 'NECO_NCEE_REGISTRATION',
+                'individual_price' => $resolvedIndPrice,
+                'currency' => 'NGN',
+                'sla_target_hours' => 24,
+            ],
+            'disclosures' => [
+                'manual_processing' => true,
+                'manual_notice' => 'HAMBAK TECH & SERVICES processes all NECO NCEE candidate registrations manually through the official NECO registration portal.',
+                'timeline_notice' => 'Target processing time is within 24 hours after verification and payment confirmation, depending on candidate/passport verification and official NECO portal availability.',
+            ],
             'fulfilment_policy' => [
                 'fulfilment_mode' => 'internal_manual',
                 'provider_id' => 'hambak_manual',
@@ -573,20 +1184,182 @@ class NecoNceeController
     }
 
     /**
+     * POST /api/neco/passport/upload (and alias /api/neco/upload-passport)
+     * Validates candidate passport photograph (< 1MB, JPG/JPEG/PNG, GD decode, >= 150x150)
+     * and stores it safely outside DOCUMENT_ROOT via ResultDocumentService.
+     */
+    public function uploadPassport(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $file = $_FILES['file'] ?? ($_FILES['passport'] ?? null);
+        if (!$file || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            Response::error('Please attach a valid JPG or PNG passport photograph (under 1MB).', 422, ['passport' => 'Passport file is required.'], 'VALIDATION_ERROR');
+        }
+
+        $tmpPath = (string)($file['tmp_name'] ?? '');
+        $imgInfo = ($tmpPath !== '' && is_file($tmpPath) && !is_link($tmpPath)) ? @getimagesize($tmpPath) : false;
+        if (!is_array($imgInfo)) {
+            Response::error('Uploaded file is not a valid JPG or PNG image.', 422, ['passport' => 'Invalid image header.'], 'VALIDATION_ERROR');
+        }
+        $w = (int)($imgInfo[0] ?? 0);
+        $h = (int)($imgInfo[1] ?? 0);
+        if (
+            $w < self::NECO_MIN_PASSPORT_DIM || $h < self::NECO_MIN_PASSPORT_DIM
+            || $w > self::NECO_MAX_PASSPORT_DIM || $h > self::NECO_MAX_PASSPORT_DIM
+        ) {
+            Response::error(
+                sprintf(
+                    'Passport photograph dimensions must be between %dx%d px and %dx%d px (received %dx%d px).',
+                    self::NECO_MIN_PASSPORT_DIM,
+                    self::NECO_MIN_PASSPORT_DIM,
+                    self::NECO_MAX_PASSPORT_DIM,
+                    self::NECO_MAX_PASSPORT_DIM,
+                    $w,
+                    $h
+                ),
+                422,
+                ['passport' => 'Image dimensions out of bounds.'],
+                'VALIDATION_ERROR'
+            );
+        }
+
+        try {
+            $stored = ResultDocumentService::storeUploadedDocument($this->db, $file, (string)$user['id'], [
+                'document_type' => 'neco_passport',
+                'application_domain' => null,
+                'application_id' => null,
+                'subdir' => 'neco_uploads',
+                'prefix' => 'neco_pass',
+                'file_url_prefix' => '/api/neco/passport/',
+                'max_bytes' => self::NECO_MAX_PASSPORT_BYTES,
+                'allowed_exts' => ['jpg', 'jpeg', 'png'],
+            ]);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422, ['passport' => $e->getMessage()], 'VALIDATION_ERROR');
+        } catch (Throwable $e) {
+            Security::logPrivateError('NecoNceeController::uploadPassport', $e, ['user_id' => $user['id']]);
+            Response::error('Failed to store passport photograph securely.', 500);
+        }
+
+        ResultDocumentService::recordDocumentAudit($this->db, $user, 'NECO_PASSPORT_UPLOADED', [
+            'document_id' => $stored['id'],
+            'sha256_hash' => $stored['sha256_hash'],
+            'file_size' => $stored['file_size'],
+            'width' => $w,
+            'height' => $h,
+        ], $request->getIp());
+
+        Response::success([
+            'passport' => [
+                'id' => $stored['id'],
+                'document_ref' => $stored['id'],
+                'original_name' => $stored['original_name'],
+                'mime_type' => $stored['mime_type'],
+                'file_size' => $stored['file_size'],
+                'width' => $w,
+                'height' => $h,
+                'sha256_hash' => $stored['sha256_hash'],
+                'file_url' => $stored['file_url'],
+            ],
+        ], 'Passport photograph uploaded securely.', 201);
+    }
+
+    /**
+     * GET /api/neco/passport/:id
+     * Streams candidate passport photograph strictly to owner or authorized manual staff.
+     */
+    public function streamPassport(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        $this->ensureNecoSchema();
+
+        $docId = trim((string)$request->param('id', ''));
+        if ($docId === '') {
+            Response::error('Passport document ID is required.', 400);
+        }
+
+        $doc = $this->db->fetchOne(
+            'SELECT * FROM uploaded_documents WHERE id = :id AND document_type = "neco_passport" LIMIT 1',
+            ['id' => $docId]
+        );
+        if (!$doc) {
+            Response::notFound('Passport photograph not found.');
+        }
+
+        $isOwner = (string)$doc['user_id'] === (string)$user['id'];
+        if (!$isOwner) {
+            $authorizedStaff = Auth::isAdmin($user) && (
+                Auth::hasPermission($user, 'services')
+                || Auth::isManualFulfilmentSupervisor($user)
+                || Auth::hasPermission($user, 'manual_fulfilment.view')
+            );
+            if (!$authorizedStaff) {
+                Response::forbidden('Access denied. You cannot access this passport photograph.');
+            }
+        }
+
+        $resolved = ResultDocumentService::resolveStoredFilePath($doc);
+        if ($resolved === null) {
+            Response::notFound('Passport photograph file missing from private storage.');
+        }
+
+        ResultDocumentService::streamUploadedFile($doc, $resolved['path'], 'inline');
+    }
+
+    /**
      * POST /api/neco/applications/individual
-     * Creates an independent individual NECO NCEE candidate draft application (batch_id = NULL).
-     * Does NOT deduct wallet or initiate payment in Phase 1.
+     * Creates an independent individual NECO NCEE application (draft or confirmed unpaid submission, batch_id = NULL).
+     * Does NOT deduct wallet or initiate payment in Phase 2.
      */
     public function createIndividualApplication(Request $request): void
     {
         $user = Auth::requireVerifiedEmail($request);
         $this->ensureNecoSchema();
 
+        $userId = (string)$user['id'];
         $input = $request->getBody();
+        $idempotencyKey = $this->sanitizeIdempotencyKey(
+            (string)($request->header('X-Idempotency-Key') ?? ($input['idempotency_key'] ?? ''))
+        );
+
+        if ($idempotencyKey !== null) {
+            $existingIdemp = $this->db->fetchOne(
+                'SELECT * FROM neco_candidates WHERE user_id = :uid AND idempotency_key = :ik LIMIT 1',
+                ['uid' => $userId, 'ik' => $idempotencyKey]
+            );
+            if ($existingIdemp) {
+                Response::success([
+                    'application' => $this->formatCandidateRow($existingIdemp),
+                    'idempotent_replay' => true,
+                ], 'NECO NCEE application retrieved from idempotent submission.', 200);
+            }
+        }
+
+        $mode = strtolower(trim((string)($input['mode'] ?? (!empty($input['submit']) ? 'submit' : 'draft'))));
+        if (!in_array($mode, ['draft', 'partial_draft', 'submit'], true)) {
+            $mode = 'draft';
+        }
+
         $session = $this->loadSessionOrFail((string)($input['session_id'] ?? ''), true);
         [$route, $routingMeta] = $this->resolveManualNecoRoute('neco_ncee_individual');
 
-        $prepared = $this->validateAndPrepareCandidate($input, (string)$session['id']);
+        if ($mode === 'submit') {
+            $prepared = $this->validateAndPreparePhase2Submission($input, $session, $userId);
+            $targetStatus = 'pending';
+        } elseif ($mode === 'partial_draft') {
+            $prepared = $this->validateAndPreparePartialDraft($input, (string)$session['id'], $userId);
+            $targetStatus = 'draft';
+        } else {
+            $prepared = $this->validateAndPrepareCandidate($input, (string)$session['id']);
+            $prepared['exam_neighbourhood'] = substr(trim((string)($input['exam_neighbourhood'] ?? '')), 0, 150);
+            $prepared['residence_state'] = substr(trim((string)($input['residence_state'] ?? '')), 0, 100);
+            $prepared['residence_lga'] = substr(trim((string)($input['residence_lga'] ?? '')), 0, 100);
+            $prepared['declaration_accepted'] = 0;
+            $targetStatus = 'draft';
+        }
+
         $appRef = $this->sanitizeReference(
             isset($input['application_reference']) ? (string)$input['application_reference'] : null,
             'NCEE-IND',
@@ -594,53 +1367,58 @@ class NecoNceeController
             'application_reference'
         );
 
-        $unitPrice = $session['individual_selling_price'] !== null
-            ? round((float)$session['individual_selling_price'], 2)
-            : round((float)($route['selling_price'] ?? 0.0), 2);
-
+        $unitPrice = $this->resolveIndividualPrice($route, $session);
         $candidateId = Security::generateUuid();
-        $userId = (string)$user['id'];
+        $nowStr = date('Y-m-d H:i:s');
 
         try {
             $this->db->withTransaction(function () use (
                 $candidateId,
                 $appRef,
+                $idempotencyKey,
                 $userId,
                 $session,
                 $route,
                 $routingMeta,
                 $prepared,
-                $unitPrice
+                $unitPrice,
+                $targetStatus,
+                $nowStr
             ): void {
                 $this->db->execute(
                     'INSERT INTO neco_candidates (
-                        id, application_reference, batch_id, user_id, school_profile_id, session_id,
-                        service_key, registration_type, row_number,
+                        id, application_reference, idempotency_key, batch_id, user_id, school_profile_id, session_id,
+                        service_key, registration_type, `row_number`,
                         surname, first_name, middle_name, gender, date_of_birth,
                         nin_encrypted, nin_last4, nin_hash,
-                        state_of_origin, lga_of_origin, primary_school_name, contact_address,
+                        state_of_origin, lga_of_origin, residence_state, residence_lga,
+                        primary_school_name, contact_address,
                         guardian_name, guardian_phone, guardian_email, disability_status,
-                        exam_country, exam_state, exam_lga, exam_centre_id,
+                        exam_country, exam_state, exam_lga, exam_neighbourhood, exam_centre_id,
                         choice_nc_college_id, choice_ne_college_id, choice_nw_college_id,
                         choice_se_college_id, choice_ss_college_id, choice_sw_college_id,
-                        passport_document_ref, fulfilment_mode, provider_id, routing_snapshot,
-                        validation_status, validation_errors, payment_status, unit_price, application_status
+                        passport_document_ref, declaration_accepted, declaration_accepted_at,
+                        fulfilment_mode, provider_id, routing_snapshot,
+                        validation_status, validation_errors, payment_status, unit_price, application_status, submitted_at
                     ) VALUES (
-                        :id, :app_ref, NULL, :user_id, NULL, :session_id,
+                        :id, :app_ref, :idemp_key, NULL, :user_id, NULL, :session_id,
                         :service_key, "individual", 1,
                         :surname, :first_name, :middle_name, :gender, :date_of_birth,
                         :nin_encrypted, :nin_last4, :nin_hash,
-                        :state_of_origin, :lga_of_origin, :primary_school_name, :contact_address,
+                        :state_of_origin, :lga_of_origin, :res_state, :res_lga,
+                        :primary_school_name, :contact_address,
                         :guardian_name, :guardian_phone, :guardian_email, :disability_status,
-                        :exam_country, :exam_state, :exam_lga, :exam_centre_id,
+                        :exam_country, :exam_state, :exam_lga, :exam_nb, :exam_centre_id,
                         :choice_nc, :choice_ne, :choice_nw,
                         :choice_se, :choice_ss, :choice_sw,
-                        :passport_ref, "internal_manual", "hambak_manual", :routing_snapshot,
-                        :validation_status, :validation_errors, "unpaid", :unit_price, "draft"
+                        :passport_ref, :decl_acc, :decl_at,
+                        "internal_manual", "hambak_manual", :routing_snapshot,
+                        :validation_status, :validation_errors, "unpaid", :unit_price, :app_status, :submitted_at
                     )',
                     [
                         'id' => $candidateId,
                         'app_ref' => $appRef,
+                        'idemp_key' => $idempotencyKey,
                         'user_id' => $userId,
                         'session_id' => (string)$session['id'],
                         'service_key' => (string)$route['service_key'],
@@ -654,6 +1432,379 @@ class NecoNceeController
                         'nin_hash' => $prepared['nin_hash'],
                         'state_of_origin' => $prepared['state_of_origin'],
                         'lga_of_origin' => $prepared['lga_of_origin'],
+                        'res_state' => $prepared['residence_state'] ?? '',
+                        'res_lga' => $prepared['residence_lga'] ?? '',
+                        'primary_school_name' => $prepared['primary_school_name'] ?? '',
+                        'contact_address' => $prepared['contact_address'] ?? null,
+                        'guardian_name' => $prepared['guardian_name'],
+                        'guardian_phone' => $prepared['guardian_phone'],
+                        'guardian_email' => $prepared['guardian_email'],
+                        'disability_status' => $prepared['disability_status'],
+                        'exam_country' => $prepared['exam_country'],
+                        'exam_state' => $prepared['exam_state'],
+                        'exam_lga' => $prepared['exam_lga'],
+                        'exam_nb' => $prepared['exam_neighbourhood'] ?? '',
+                        'exam_centre_id' => $prepared['exam_centre_id'],
+                        'choice_nc' => $prepared['choice_nc_college_id'],
+                        'choice_ne' => $prepared['choice_ne_college_id'],
+                        'choice_nw' => $prepared['choice_nw_college_id'],
+                        'choice_se' => $prepared['choice_se_college_id'],
+                        'choice_ss' => $prepared['choice_ss_college_id'],
+                        'choice_sw' => $prepared['choice_sw_college_id'],
+                        'passport_ref' => $prepared['passport_document_ref'],
+                        'decl_acc' => !empty($prepared['declaration_accepted']) ? 1 : 0,
+                        'decl_at' => !empty($prepared['declaration_accepted']) ? $nowStr : null,
+                        'routing_snapshot' => $routingMeta['routing_snapshot_json'],
+                        'validation_status' => $prepared['validation_status'],
+                        'validation_errors' => $prepared['validation_errors_json'],
+                        'unit_price' => $unitPrice,
+                        'app_status' => $targetStatus,
+                        'submitted_at' => $targetStatus === 'pending' ? $nowStr : null,
+                    ]
+                );
+
+                if (!empty($prepared['passport_document_ref'])) {
+                    $this->db->execute(
+                        'UPDATE uploaded_documents
+                         SET application_domain = "neco_ncee", application_id = :aid, linked_at = COALESCE(linked_at, NOW())
+                         WHERE id = :did AND user_id = :uid',
+                        ['aid' => $candidateId, 'did' => (string)$prepared['passport_document_ref'], 'uid' => $userId]
+                    );
+                }
+
+                $this->appendStatusHistory(
+                    null,
+                    $candidateId,
+                    $appRef,
+                    null,
+                    $targetStatus,
+                    'customer',
+                    $userId,
+                    $targetStatus === 'pending'
+                        ? 'Individual NECO NCEE application confirmed and awaiting payment (HAMBAK MANUAL).'
+                        : 'Individual NECO NCEE draft application created (HAMBAK MANUAL).',
+                    ['session_id' => $session['id'], 'fulfilment_mode' => 'internal_manual', 'payment_status' => 'unpaid'],
+                    true
+                );
+            });
+        } catch (PDOException $e) {
+            if ((string)$e->getCode() === '23000') {
+                if ($idempotencyKey !== null) {
+                    $replay = $this->db->fetchOne(
+                        'SELECT * FROM neco_candidates WHERE user_id = :uid AND idempotency_key = :ik LIMIT 1',
+                        ['uid' => $userId, 'ik' => $idempotencyKey]
+                    );
+                    if ($replay) {
+                        Response::success([
+                            'application' => $this->formatCandidateRow($replay),
+                            'idempotent_replay' => true,
+                        ], 'NECO NCEE application retrieved from idempotent submission.', 200);
+                    }
+                }
+                Response::error('Duplicate NECO application reference detected.', 409, null, 'DUPLICATE_REFERENCE');
+            }
+            Security::logPrivateError('NecoNceeController::createIndividualApplication', $e);
+            Response::error('Failed to create individual NECO application.', 500);
+        }
+
+        FootprintService::record([
+            'category' => 'service',
+            'action' => $targetStatus === 'pending' ? 'NECO_INDIVIDUAL_SUBMITTED' : 'NECO_INDIVIDUAL_DRAFT_CREATED',
+            'user' => $user,
+            'service_type' => (string)$route['service_key'],
+            'reference' => $appRef,
+            'provider' => 'hambak_manual',
+            'status' => 'pending',
+            'metadata' => ['candidate_id' => $candidateId, 'session_id' => $session['id'], 'payment_status' => 'unpaid'],
+            'ip_address' => $request->getIp(),
+            'user_agent' => $request->getUserAgent(),
+        ]);
+
+        $saved = $this->db->fetchOne('SELECT * FROM neco_candidates WHERE id = :id LIMIT 1', ['id' => $candidateId]);
+        Response::success(
+            ['application' => $saved ? $this->formatCandidateRow($saved) : ['id' => $candidateId, 'application_reference' => $appRef]],
+            $targetStatus === 'pending'
+                ? 'Individual NECO NCEE registration saved and confirmed (awaiting payment).'
+                : 'Individual NECO NCEE application draft saved.',
+            201
+        );
+    }
+
+    /**
+     * PUT /api/neco/applications/:id
+     * Updates an owned draft individual NECO NCEE application (save & continue).
+     */
+    public function updateIndividualApplication(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $idOrRef = trim((string)$request->param('id', ''));
+        $existing = $this->db->fetchOne(
+            'SELECT * FROM neco_candidates WHERE id = :id OR application_reference = :ref LIMIT 1',
+            ['id' => $idOrRef, 'ref' => $idOrRef]
+        );
+        if (!$existing) {
+            Response::notFound('NECO application not found.');
+        }
+        if ((string)$existing['user_id'] !== $userId) {
+            Response::forbidden('Access denied. You do not own this NECO application.');
+        }
+        if ((string)$existing['registration_type'] !== 'individual') {
+            Response::error('Bulk batch candidate records cannot be updated via this individual endpoint.', 422);
+        }
+        if ((string)$existing['application_status'] !== 'draft') {
+            Response::error('Only draft applications can be edited before submission.', 409, null, 'APPLICATION_ALREADY_SUBMITTED');
+        }
+
+        $input = $request->getBody();
+        $sessionId = trim((string)($input['session_id'] ?? (string)$existing['session_id']));
+        $session = $this->loadSessionOrFail($sessionId, true);
+        [$route] = $this->resolveManualNecoRoute('neco_ncee_individual');
+        $prepared = $this->validateAndPreparePartialDraft($input, (string)$session['id'], $userId, (string)$existing['id'], $existing);
+        $unitPrice = $this->resolveIndividualPrice($route, $session);
+
+        $this->db->withTransaction(function () use ($existing, $session, $prepared, $unitPrice, $userId): void {
+            $this->db->execute(
+                'UPDATE neco_candidates SET
+                    session_id = :sid,
+                    surname = :surname,
+                    first_name = :first_name,
+                    middle_name = :middle_name,
+                    gender = :gender,
+                    date_of_birth = :date_of_birth,
+                    nin_encrypted = :nin_encrypted,
+                    nin_last4 = :nin_last4,
+                    nin_hash = :nin_hash,
+                    state_of_origin = :state_of_origin,
+                    lga_of_origin = :lga_of_origin,
+                    residence_state = :res_state,
+                    residence_lga = :res_lga,
+                    primary_school_name = :primary_school_name,
+                    contact_address = :contact_address,
+                    guardian_name = :guardian_name,
+                    guardian_phone = :guardian_phone,
+                    guardian_email = :guardian_email,
+                    disability_status = :disability_status,
+                    exam_country = :exam_country,
+                    exam_state = :exam_state,
+                    exam_lga = :exam_lga,
+                    exam_neighbourhood = :exam_nb,
+                    exam_centre_id = :exam_centre_id,
+                    choice_nc_college_id = :choice_nc,
+                    choice_ne_college_id = :choice_ne,
+                    choice_nw_college_id = :choice_nw,
+                    choice_se_college_id = :choice_se,
+                    choice_ss_college_id = :choice_ss,
+                    choice_sw_college_id = :choice_sw,
+                    passport_document_ref = :passport_ref,
+                    validation_status = :validation_status,
+                    unit_price = :unit_price
+                 WHERE id = :id AND user_id = :uid AND application_status = "draft"',
+                [
+                    'sid' => (string)$session['id'],
+                    'surname' => $prepared['surname'],
+                    'first_name' => $prepared['first_name'],
+                    'middle_name' => $prepared['middle_name'],
+                    'gender' => $prepared['gender'],
+                    'date_of_birth' => $prepared['date_of_birth'],
+                    'nin_encrypted' => $prepared['nin_encrypted'],
+                    'nin_last4' => $prepared['nin_last4'],
+                    'nin_hash' => $prepared['nin_hash'],
+                    'state_of_origin' => $prepared['state_of_origin'],
+                    'lga_of_origin' => $prepared['lga_of_origin'],
+                    'res_state' => $prepared['residence_state'],
+                    'res_lga' => $prepared['residence_lga'],
+                    'primary_school_name' => $prepared['primary_school_name'],
+                    'contact_address' => $prepared['contact_address'],
+                    'guardian_name' => $prepared['guardian_name'],
+                    'guardian_phone' => $prepared['guardian_phone'],
+                    'guardian_email' => $prepared['guardian_email'],
+                    'disability_status' => $prepared['disability_status'],
+                    'exam_country' => $prepared['exam_country'],
+                    'exam_state' => $prepared['exam_state'],
+                    'exam_lga' => $prepared['exam_lga'],
+                    'exam_nb' => $prepared['exam_neighbourhood'],
+                    'exam_centre_id' => $prepared['exam_centre_id'],
+                    'choice_nc' => $prepared['choice_nc_college_id'],
+                    'choice_ne' => $prepared['choice_ne_college_id'],
+                    'choice_nw' => $prepared['choice_nw_college_id'],
+                    'choice_se' => $prepared['choice_se_college_id'],
+                    'choice_ss' => $prepared['choice_ss_college_id'],
+                    'choice_sw' => $prepared['choice_sw_college_id'],
+                    'passport_ref' => $prepared['passport_document_ref'],
+                    'validation_status' => $prepared['validation_status'],
+                    'unit_price' => $unitPrice,
+                    'id' => (string)$existing['id'],
+                    'uid' => $userId,
+                ]
+            );
+
+            if (!empty($prepared['passport_document_ref'])) {
+                $this->db->execute(
+                    'UPDATE uploaded_documents
+                     SET application_domain = "neco_ncee", application_id = :aid, linked_at = COALESCE(linked_at, NOW())
+                     WHERE id = :did AND user_id = :uid',
+                    ['aid' => (string)$existing['id'], 'did' => (string)$prepared['passport_document_ref'], 'uid' => $userId]
+                );
+            }
+        });
+
+        $updated = $this->db->fetchOne('SELECT * FROM neco_candidates WHERE id = :id LIMIT 1', ['id' => (string)$existing['id']]);
+        Response::success([
+            'application' => $updated ? $this->formatCandidateRow($updated) : null,
+        ], 'NECO NCEE draft application updated.');
+    }
+
+    /**
+     * POST /api/neco/applications/:id/submit
+     * Validates all 5 registration sections and confirms an individual application (unpaid pending).
+     */
+    public function submitIndividualApplication(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $idOrRef = trim((string)$request->param('id', ''));
+        $existing = $this->db->fetchOne(
+            'SELECT * FROM neco_candidates WHERE id = :id OR application_reference = :ref LIMIT 1',
+            ['id' => $idOrRef, 'ref' => $idOrRef]
+        );
+        if (!$existing) {
+            Response::notFound('NECO application not found.');
+        }
+        if ((string)$existing['user_id'] !== $userId) {
+            Response::forbidden('Access denied. You do not own this NECO application.');
+        }
+        if ((string)$existing['registration_type'] !== 'individual') {
+            Response::error('Only individual applications can be submitted here.', 422);
+        }
+
+        $input = $request->getBody();
+        $idempotencyKey = $this->sanitizeIdempotencyKey(
+            (string)($request->header('X-Idempotency-Key') ?? ($input['idempotency_key'] ?? ''))
+        );
+
+        if ((string)$existing['application_status'] !== 'draft') {
+            if ($idempotencyKey !== null && (string)($existing['idempotency_key'] ?? '') === $idempotencyKey) {
+                Response::success([
+                    'application' => $this->formatCandidateRow($existing),
+                    'idempotent_replay' => true,
+                ], 'NECO NCEE application retrieved from idempotent submission.');
+            }
+            Response::error('This application has already been submitted.', 409, null, 'APPLICATION_ALREADY_SUBMITTED');
+        }
+
+        // Merge stored draft fields with any overrides passed in request
+        $merged = array_merge([
+            'session_id' => $existing['session_id'],
+            'surname' => $existing['surname'],
+            'first_name' => $existing['first_name'],
+            'middle_name' => $existing['middle_name'],
+            'gender' => $existing['gender'],
+            'date_of_birth' => $existing['date_of_birth'],
+            'state_of_origin' => $existing['state_of_origin'],
+            'lga_of_origin' => $existing['lga_of_origin'],
+            'residence_state' => $existing['residence_state'] ?? '',
+            'residence_lga' => $existing['residence_lga'] ?? '',
+            'primary_school_name' => $existing['primary_school_name'] ?? '',
+            'contact_address' => $existing['contact_address'] ?? '',
+            'guardian_name' => $existing['guardian_name'],
+            'guardian_phone' => $existing['guardian_phone'],
+            'guardian_email' => $existing['guardian_email'],
+            'disability_status' => $existing['disability_status'] ?? 'None',
+            'exam_country' => $existing['exam_country'] ?? 'Nigeria',
+            'exam_state' => $existing['exam_state'] ?? '',
+            'exam_lga' => $existing['exam_lga'] ?? '',
+            'exam_neighbourhood' => $existing['exam_neighbourhood'] ?? '',
+            'exam_centre_id' => $existing['exam_centre_id'],
+            'choice_nc_college_id' => $existing['choice_nc_college_id'],
+            'choice_ne_college_id' => $existing['choice_ne_college_id'],
+            'choice_nw_college_id' => $existing['choice_nw_college_id'],
+            'choice_se_college_id' => $existing['choice_se_college_id'],
+            'choice_ss_college_id' => $existing['choice_ss_college_id'],
+            'choice_sw_college_id' => $existing['choice_sw_college_id'],
+            'passport_document_ref' => $existing['passport_document_ref'],
+        ], $input);
+
+        $session = $this->loadSessionOrFail((string)($merged['session_id'] ?? ''), true);
+        [$route, $routingMeta] = $this->resolveManualNecoRoute('neco_ncee_individual');
+        $prepared = $this->validateAndPreparePhase2Submission($merged, $session, $userId, (string)$existing['id'], $existing);
+        $unitPrice = $this->resolveIndividualPrice($route, $session);
+        $nowStr = date('Y-m-d H:i:s');
+
+        try {
+            $this->db->withTransaction(function () use ($existing, $session, $prepared, $unitPrice, $routingMeta, $idempotencyKey, $nowStr, $userId): void {
+                $locked = $this->db->fetchOne(
+                    'SELECT id, application_status FROM neco_candidates WHERE id = :id FOR UPDATE',
+                    ['id' => (string)$existing['id']]
+                );
+                if (!$locked || (string)$locked['application_status'] !== 'draft') {
+                    throw new \RuntimeException('ALREADY_SUBMITTED');
+                }
+
+                $this->db->execute(
+                    'UPDATE neco_candidates SET
+                        session_id = :sid,
+                        idempotency_key = COALESCE(:idemp_key, idempotency_key),
+                        surname = :surname,
+                        first_name = :first_name,
+                        middle_name = :middle_name,
+                        gender = :gender,
+                        date_of_birth = :date_of_birth,
+                        nin_encrypted = :nin_encrypted,
+                        nin_last4 = :nin_last4,
+                        nin_hash = :nin_hash,
+                        state_of_origin = :state_of_origin,
+                        lga_of_origin = :lga_of_origin,
+                        residence_state = :res_state,
+                        residence_lga = :res_lga,
+                        primary_school_name = :primary_school_name,
+                        contact_address = :contact_address,
+                        guardian_name = :guardian_name,
+                        guardian_phone = :guardian_phone,
+                        guardian_email = :guardian_email,
+                        disability_status = :disability_status,
+                        exam_country = :exam_country,
+                        exam_state = :exam_state,
+                        exam_lga = :exam_lga,
+                        exam_neighbourhood = :exam_nb,
+                        exam_centre_id = :exam_centre_id,
+                        choice_nc_college_id = :choice_nc,
+                        choice_ne_college_id = :choice_ne,
+                        choice_nw_college_id = :choice_nw,
+                        choice_se_college_id = :choice_se,
+                        choice_ss_college_id = :choice_ss,
+                        choice_sw_college_id = :choice_sw,
+                        passport_document_ref = :passport_ref,
+                        declaration_accepted = 1,
+                        declaration_accepted_at = :decl_at,
+                        fulfilment_mode = "internal_manual",
+                        provider_id = "hambak_manual",
+                        routing_snapshot = :routing_snapshot,
+                        validation_status = "valid",
+                        payment_status = "unpaid",
+                        unit_price = :unit_price,
+                        application_status = "pending",
+                        submitted_at = :submitted_at
+                     WHERE id = :id AND user_id = :uid',
+                    [
+                        'sid' => (string)$session['id'],
+                        'idemp_key' => $idempotencyKey,
+                        'surname' => $prepared['surname'],
+                        'first_name' => $prepared['first_name'],
+                        'middle_name' => $prepared['middle_name'],
+                        'gender' => $prepared['gender'],
+                        'date_of_birth' => $prepared['date_of_birth'],
+                        'nin_encrypted' => $prepared['nin_encrypted'],
+                        'nin_last4' => $prepared['nin_last4'],
+                        'nin_hash' => $prepared['nin_hash'],
+                        'state_of_origin' => $prepared['state_of_origin'],
+                        'lga_of_origin' => $prepared['lga_of_origin'],
+                        'res_state' => $prepared['residence_state'],
+                        'res_lga' => $prepared['residence_lga'],
                         'primary_school_name' => $prepared['primary_school_name'],
                         'contact_address' => $prepared['contact_address'],
                         'guardian_name' => $prepared['guardian_name'],
@@ -663,6 +1814,7 @@ class NecoNceeController
                         'exam_country' => $prepared['exam_country'],
                         'exam_state' => $prepared['exam_state'],
                         'exam_lga' => $prepared['exam_lga'],
+                        'exam_nb' => $prepared['exam_neighbourhood'],
                         'exam_centre_id' => $prepared['exam_centre_id'],
                         'choice_nc' => $prepared['choice_nc_college_id'],
                         'choice_ne' => $prepared['choice_ne_college_id'],
@@ -671,53 +1823,66 @@ class NecoNceeController
                         'choice_ss' => $prepared['choice_ss_college_id'],
                         'choice_sw' => $prepared['choice_sw_college_id'],
                         'passport_ref' => $prepared['passport_document_ref'],
+                        'decl_at' => $nowStr,
                         'routing_snapshot' => $routingMeta['routing_snapshot_json'],
-                        'validation_status' => $prepared['validation_status'],
-                        'validation_errors' => $prepared['validation_errors_json'],
                         'unit_price' => $unitPrice,
+                        'submitted_at' => $nowStr,
+                        'id' => (string)$existing['id'],
+                        'uid' => $userId,
                     ]
+                );
+
+                $this->db->execute(
+                    'UPDATE uploaded_documents
+                     SET application_domain = "neco_ncee", application_id = :aid, linked_at = COALESCE(linked_at, NOW())
+                     WHERE id = :did AND user_id = :uid',
+                    ['aid' => (string)$existing['id'], 'did' => (string)$prepared['passport_document_ref'], 'uid' => $userId]
                 );
 
                 $this->appendStatusHistory(
                     null,
-                    $candidateId,
-                    $appRef,
-                    null,
+                    (string)$existing['id'],
+                    (string)$existing['application_reference'],
                     'draft',
+                    'pending',
                     'customer',
                     $userId,
-                    'Individual NECO NCEE draft application created (HAMBAK MANUAL).',
-                    ['session_id' => $session['id'], 'fulfilment_mode' => 'internal_manual'],
+                    'Individual NECO NCEE draft confirmed and submitted (awaiting payment).',
+                    ['session_id' => $session['id'], 'fulfilment_mode' => 'internal_manual', 'payment_status' => 'unpaid'],
                     true
                 );
             });
-        } catch (PDOException $e) {
-            if ((string)$e->getCode() === '23000') {
-                Response::error('Duplicate NECO application reference detected.', 409, null, 'DUPLICATE_REFERENCE');
+        } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'ALREADY_SUBMITTED') {
+                $latest = $this->db->fetchOne('SELECT * FROM neco_candidates WHERE id = :id LIMIT 1', ['id' => (string)$existing['id']]);
+                if ($latest && $idempotencyKey !== null && (string)($latest['idempotency_key'] ?? '') === $idempotencyKey) {
+                    Response::success([
+                        'application' => $this->formatCandidateRow($latest),
+                        'idempotent_replay' => true,
+                    ], 'NECO NCEE application retrieved from idempotent submission.');
+                }
+                Response::error('This application has already been submitted.', 409, null, 'APPLICATION_ALREADY_SUBMITTED');
             }
-            Security::logPrivateError('NecoNceeController::createIndividualApplication', $e);
-            Response::error('Failed to create individual NECO application.', 500);
+            throw $e;
         }
 
         FootprintService::record([
             'category' => 'service',
-            'action' => 'NECO_INDIVIDUAL_DRAFT_CREATED',
+            'action' => 'NECO_INDIVIDUAL_SUBMITTED',
             'user' => $user,
             'service_type' => (string)$route['service_key'],
-            'reference' => $appRef,
+            'reference' => (string)$existing['application_reference'],
             'provider' => 'hambak_manual',
             'status' => 'pending',
-            'metadata' => ['candidate_id' => $candidateId, 'session_id' => $session['id']],
+            'metadata' => ['candidate_id' => $existing['id'], 'session_id' => $session['id'], 'payment_status' => 'unpaid'],
             'ip_address' => $request->getIp(),
             'user_agent' => $request->getUserAgent(),
         ]);
 
-        $saved = $this->db->fetchOne('SELECT * FROM neco_candidates WHERE id = :id LIMIT 1', ['id' => $candidateId]);
-        Response::success(
-            ['application' => $saved ? $this->formatCandidateRow($saved) : ['id' => $candidateId, 'application_reference' => $appRef]],
-            'Individual NECO NCEE application draft created.',
-            201
-        );
+        $saved = $this->db->fetchOne('SELECT * FROM neco_candidates WHERE id = :id LIMIT 1', ['id' => (string)$existing['id']]);
+        Response::success([
+            'application' => $saved ? $this->formatCandidateRow($saved) : null,
+        ], 'Individual NECO NCEE registration confirmed and saved (awaiting payment).');
     }
 
     /**
@@ -745,9 +1910,11 @@ class NecoNceeController
         }
 
         $rows = $this->db->fetchAll(
-            'SELECT c.*, s.session_code, s.title AS session_title, s.exam_year
+            'SELECT c.*, s.session_code, s.title AS session_title, s.exam_year,
+                    ec.centre_name, ec.centre_code, ec.state AS centre_state, ec.lga AS centre_lga
              FROM neco_candidates c
              LEFT JOIN neco_exam_sessions s ON s.id = c.session_id
+             LEFT JOIN neco_exam_centres ec ON ec.id = c.exam_centre_id
              WHERE ' . implode(' AND ', $where) . '
              ORDER BY c.created_at DESC
              LIMIT 200',
@@ -773,9 +1940,11 @@ class NecoNceeController
         }
 
         $row = $this->db->fetchOne(
-            'SELECT c.*, s.session_code, s.title AS session_title, s.exam_year
+            'SELECT c.*, s.session_code, s.title AS session_title, s.exam_year,
+                    ec.centre_name, ec.centre_code, ec.state AS centre_state, ec.lga AS centre_lga
              FROM neco_candidates c
              LEFT JOIN neco_exam_sessions s ON s.id = c.session_id
+             LEFT JOIN neco_exam_centres ec ON ec.id = c.exam_centre_id
              WHERE c.id = :id OR c.application_reference = :ref
              LIMIT 1',
             ['id' => $idOrRef, 'ref' => $idOrRef]
@@ -789,6 +1958,26 @@ class NecoNceeController
             Response::forbidden('Access denied. You do not own this NECO application.');
         }
 
+        $choiceIds = array_values(array_filter([
+            $row['choice_nc_college_id'] ?? null,
+            $row['choice_ne_college_id'] ?? null,
+            $row['choice_nw_college_id'] ?? null,
+            $row['choice_se_college_id'] ?? null,
+            $row['choice_ss_college_id'] ?? null,
+            $row['choice_sw_college_id'] ?? null,
+        ]));
+        $choiceDetails = [];
+        if (!empty($choiceIds)) {
+            $ph = implode(',', array_fill(0, count($choiceIds), '?'));
+            $colRows = $this->db->fetchAll(
+                "SELECT id, college_code, name, geopolitical_zone, state FROM neco_unity_colleges WHERE id IN ({$ph})",
+                $choiceIds
+            );
+            foreach ($colRows as $cr) {
+                $choiceDetails[(string)$cr['geopolitical_zone']] = $cr;
+            }
+        }
+
         $history = $this->db->fetchAll(
             'SELECT id, previous_status, new_status, actor_type, remarks, metadata, created_at
              FROM neco_status_history
@@ -797,8 +1986,11 @@ class NecoNceeController
             ['cid' => (string)$row['id']]
         );
 
+        $formattedApp = $this->formatCandidateRow($row);
+        $formattedApp['choice_details'] = $choiceDetails;
+
         Response::success([
-            'application' => $this->formatCandidateRow($row),
+            'application' => $formattedApp,
             'status_history' => $history,
         ], 'NECO application retrieved.');
     }
@@ -1128,7 +2320,7 @@ class NecoNceeController
 
         $batch = $this->db->fetchOne('SELECT * FROM neco_registration_batches WHERE id = :id LIMIT 1', ['id' => $batchId]);
         $candidates = $this->db->fetchAll(
-            'SELECT * FROM neco_candidates WHERE batch_id = :bid ORDER BY row_number ASC, created_at ASC',
+            'SELECT * FROM neco_candidates WHERE batch_id = :bid ORDER BY `row_number` ASC, created_at ASC',
             ['bid' => $batchId]
         );
 
@@ -1173,7 +2365,7 @@ class NecoNceeController
         $batch = $this->loadOwnedBatchOrFail((string)$request->param('id', ''), (string)$user['id']);
 
         $candidates = $this->db->fetchAll(
-            'SELECT * FROM neco_candidates WHERE batch_id = :bid AND user_id = :uid ORDER BY row_number ASC, created_at ASC',
+            'SELECT * FROM neco_candidates WHERE batch_id = :bid AND user_id = :uid ORDER BY `row_number` ASC, created_at ASC',
             ['bid' => (string)$batch['id'], 'uid' => (string)$user['id']]
         );
 
@@ -1288,7 +2480,7 @@ class NecoNceeController
                 }
 
                 $maxRowRes = $this->db->fetchOne(
-                    'SELECT COALESCE(MAX(row_number), 0) AS max_row FROM neco_candidates WHERE batch_id = :bid',
+                    'SELECT COALESCE(MAX(`row_number`), 0) AS max_row FROM neco_candidates WHERE batch_id = :bid',
                     ['bid' => (string)$batch['id']]
                 );
                 $nextRow = (int)($maxRowRes['max_row'] ?? 0);
@@ -1375,7 +2567,7 @@ class NecoNceeController
         $updatedBatch = $this->db->fetchOne('SELECT * FROM neco_registration_batches WHERE id = :id LIMIT 1', ['id' => (string)$batch['id']]);
         $placeholders = implode(',', array_fill(0, count($createdIds), '?'));
         $addedRows = !empty($createdIds)
-            ? $this->db->fetchAll("SELECT * FROM neco_candidates WHERE id IN ({$placeholders}) ORDER BY row_number ASC", $createdIds)
+            ? $this->db->fetchAll("SELECT * FROM neco_candidates WHERE id IN ({$placeholders}) ORDER BY `row_number` ASC", $createdIds)
             : [];
 
         Response::success([
@@ -1397,7 +2589,7 @@ class NecoNceeController
         $rows = $this->db->fetchAll(
             'SELECT * FROM neco_candidates
              WHERE batch_id = :bid AND user_id = :uid
-             ORDER BY row_number ASC, created_at ASC',
+             ORDER BY `row_number` ASC, created_at ASC',
             ['bid' => (string)$batch['id'], 'uid' => (string)$user['id']]
         );
 
@@ -1823,7 +3015,7 @@ class NecoNceeController
         $this->db->execute(
             'INSERT INTO neco_candidates (
                 id, application_reference, batch_id, user_id, school_profile_id, session_id,
-                service_key, registration_type, row_number,
+                service_key, registration_type, `row_number`,
                 surname, first_name, middle_name, gender, date_of_birth,
                 nin_encrypted, nin_last4, nin_hash,
                 state_of_origin, lga_of_origin, primary_school_name, contact_address,

@@ -3537,4 +3537,173 @@ export interface ManualCostsOverviewResponse {
   provider_price_audit: ProviderPriceAuditResponse;
 }
 
+// ============================================================================
+// NECO NCEE Registration Module (Phase 2 — Individual Registration)
+// ============================================================================
+
+export type NecoGeopoliticalZone = 'NC' | 'NE' | 'NW' | 'SE' | 'SS' | 'SW';
+
+export interface NecoExamSessionItem {
+  id: string;
+  session_code: string;
+  exam_year: number;
+  title: string;
+  age_cutoff_date?: string | null;
+  registration_opens_at?: string | null;
+  registration_closes_at?: string | null;
+  late_registration_closes_at?: string | null;
+  exam_date?: string | null;
+  official_neco_fee?: number | null;
+  individual_selling_price?: number | null;
+  bulk_selling_price_per_candidate?: number | null;
+  sla_hours?: number | null;
+  status: 'draft' | 'open' | 'late_open' | 'closed' | 'archived' | string;
+}
+
+export interface NecoExamCentreItem {
+  id: string;
+  session_id: string;
+  centre_code: string;
+  centre_name: string;
+  country: string;
+  state: string;
+  lga: string;
+  max_capacity?: number | null;
+  hambak_committed_count?: number;
+  portal_status: string;
+  is_active: boolean | number;
+}
+
+export interface NecoUnityCollegeItem {
+  id: string;
+  college_code: string;
+  name: string;
+  geopolitical_zone: NecoGeopoliticalZone;
+  state: string;
+  gender_policy?: string;
+  is_active: boolean | number;
+}
+
+export interface NecoConfigResponse {
+  success: boolean;
+  services: Array<{
+    id: string;
+    service_key: string;
+    name: string;
+    description?: string;
+    selling_price: number;
+    fulfilment_mode: 'internal_manual' | string;
+    provider_id: 'hambak_manual' | string;
+    sla_hours?: number | null;
+    is_active: boolean | number;
+  }>;
+  sessions: NecoExamSessionItem[];
+  unity_colleges: NecoUnityCollegeItem[];
+  exam_centres: NecoExamCentreItem[];
+  pricing: {
+    service_key: string;
+    individual_price: number;
+    currency: string;
+    sla_target_hours: number;
+  };
+  disclosures: {
+    manual_processing: boolean;
+    manual_notice: string;
+    timeline_notice: string;
+  };
+  fulfilment_policy: {
+    fulfilment_mode: 'internal_manual' | string;
+    provider_id: 'hambak_manual' | string;
+    external_api_allowed: boolean;
+    geopolitical_zones: NecoGeopoliticalZone[];
+  };
+}
+
+export interface NecoSchoolChoiceInput {
+  geopolitical_zone: NecoGeopoliticalZone;
+  state: string;
+  college_id: string;
+}
+
+export interface NecoCandidateApplication {
+  id: string;
+  application_reference: string;
+  idempotency_key?: string | null;
+  batch_id?: string | null;
+  user_id: string;
+  session_id: string;
+  session_code?: string;
+  session_title?: string;
+  exam_year?: number;
+  service_key: string;
+  registration_type: 'individual' | 'school_bulk' | string;
+  surname: string;
+  first_name: string;
+  middle_name?: string | null;
+  gender: 'M' | 'F';
+  date_of_birth: string;
+  nin_masked?: string | null;
+  nin_last4?: string | null;
+  state_of_origin: string;
+  lga_of_origin: string;
+  residence_state?: string;
+  residence_lga?: string;
+  primary_school_name?: string;
+  contact_address?: string | null;
+  guardian_name?: string | null;
+  guardian_phone?: string | null;
+  guardian_email?: string | null;
+  disability_status: string;
+  exam_country: string;
+  exam_state: string;
+  exam_lga: string;
+  exam_neighbourhood?: string;
+  exam_centre_id?: string | null;
+  centre_name?: string | null;
+  centre_code?: string | null;
+  choice_nc_college_id?: string | null;
+  choice_ne_college_id?: string | null;
+  choice_nw_college_id?: string | null;
+  choice_se_college_id?: string | null;
+  choice_ss_college_id?: string | null;
+  choice_sw_college_id?: string | null;
+  choice_details?: Record<string, NecoUnityCollegeItem>;
+  passport_document_ref?: string | null;
+  passport_url?: string | null;
+  declaration_accepted: boolean;
+  declaration_accepted_at?: string | null;
+  fulfilment_mode: 'internal_manual' | string;
+  provider_id: 'hambak_manual' | string;
+  validation_status: string;
+  payment_status: 'unpaid' | 'paid' | 'refunded' | string;
+  unit_price: number;
+  application_status: string;
+  submitted_at?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface NecoStatusHistoryItem {
+  id: string;
+  previous_status?: string | null;
+  new_status: string;
+  actor_type: string;
+  remarks?: string | null;
+  metadata?: Record<string, any> | null;
+  created_at: string;
+}
+
+export interface NecoPassportUploadResult {
+  id: string;
+  document_ref: string;
+  original_name: string;
+  mime_type: string;
+  file_size: number;
+  width: number;
+  height: number;
+  sha256_hash: string;
+  file_url: string;
+}
+
+
 

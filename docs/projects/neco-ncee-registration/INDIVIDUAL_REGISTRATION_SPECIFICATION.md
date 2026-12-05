@@ -33,29 +33,26 @@ Customer fills structured sections matching official NECO NCEE rules:
    - UI enforces **6 separate zone pickers** (`North-Central`, `North-East`, `North-West`, `South-East`, `South-South`, `South-West`).
    - Server verifies all 6 foreign keys exist in `neco_unity_colleges`, `is_active = 1`, and each `choice_*_college_id` belongs strictly to its matching `geopolitical_zone`.
 
-### Step 2: Passport Photograph Upload
-- Customer uploads candidate passport via `POST /api/neco/upload-passport` before final checkout.
+### Step 2: Passport Photograph Upload *(Implemented in Phase 2)*
+- Customer uploads candidate passport via `POST /api/neco/passport/upload` (alias `POST /api/neco/upload-passport`) and previews securely via `GET /api/neco/passport/:id` before final submission.
 - **Rules Checked Before Acceptance:**
-  - Extension & MIME: `jpg`, `jpeg`, or `png` only (`finfo` + GD decode verification).
-  - File size: `>= 10 KB` and `< 1 MB` (`<= 1,024,000` bytes, enforced strictly per NECO portal rule).
+  - Extension & MIME: `jpg`, `jpeg`, or `png` only (`finfo` + `getimagesize`/GD verification).
+  - File size: `< 1 MB` (`<= 1,024,000` bytes, enforced strictly per NECO portal rule).
   - Dimensions: Minimum `150x150` px, maximum `2500x2500` px; portrait/square aspect guidance.
-  - Background Advisory: Explicit confirmation checkbox/advisory for **plain white background, unblurred, both ears visible, no glasses/headwear obstruction** (optional automated edge-pixel whiteness heuristic warning — advisory only so valid dark-skinned portraits are never falsely rejected).
+  - Background Advisory: Explicit confirmation checkbox/advisory for **plain white background, unblurred, both ears visible, no glasses/headwear obstruction** (advisory guidance so valid portraits are never falsely rejected).
 - Stored in `PRIVATE_STORAGE_ROOT/neco_uploads/...` and registered in `uploaded_documents` (`document_type = 'neco_passport'`).
 
-### Step 3: Review, Consent, Transaction PIN & Idempotent Payment
-- Displays full candidate preview, exact retail fee from `neco_exam_sessions.individual_selling_price`, SLA turnaround (`estimated_completion_text` / `sla_hours`), and NECO post-submission edit restriction disclaimer.
-- Requires:
-  - Explicit verification accuracy consent checkbox
-  - `TransactionPinModal` PIN input
-  - Deterministic client `idempotency_key` (`useIdempotentOperation`).
-- Server executes single MySQL transaction:
-  1. Replay check on `(user_id, idempotency_key)`
-  2. Re-validate all candidate fields, 6-zone colleges, and `<1MB` passport file existence on disk
-  3. Lock `neco_exam_centres` row (`FOR UPDATE`), verify `hambak_committed_count + 1 <= max_capacity` and `portal_status <> 'full_locked'`, increment `hambak_committed_count`
-  4. Lock `wallets` row (`FOR UPDATE`), verify balance, execute `WalletService::debit()`
-  5. Create `neco_registration_batches` (`registration_type = 'individual'`, `status = 'pending'`), `neco_candidates` (`payment_status = 'paid'`, `fulfilment_status = 'pending'`), `neco_batch_payments`, `neco_batch_payment_items`, and `neco_status_history`
-  6. Link `uploaded_documents` (`application_domain = 'neco_ncee'`, `application_id = batch_id`)
-  7. Commit & dispatch `CustomerNotificationDispatcher` (`neco_batch_submitted`) + `FootprintService`.
+### Step 3: Phase 2 Unpaid Confirmation vs. Phase 3 Wallet Payment
+- **Phase 2 Scope (Verified):** Customers save/resume drafts (`mode: 'partial_draft'`, `PUT /api/neco/applications/:id`) and submit confirmed unpaid individual applications (`mode: 'submit'` or `POST /api/neco/applications/:id/submit`) with explicit declaration acceptance, deterministic `idempotency_key`, configurable service-price display, and `24 hours` HAMBAK MANUAL disclosure (`application_status = 'pending'`, `payment_status = 'unpaid'`, zero wallet debit).
+- **Phase 3 Target (Deferred Pending Owner Approval):** Review, Consent, Transaction PIN (`TransactionPinModal`) & Atomic Wallet Debit:
+  - Requires `PinSecurityService` PIN verification + deterministic `idempotency_key` (`useIdempotentOperation`).
+  - Server executes single MySQL transaction:
+    1. Replay check on `(user_id, idempotency_key)`
+    2. Re-validate all candidate fields, 6-zone colleges, and `<1MB` passport file existence on disk
+    3. Lock `neco_exam_centres` row (`FOR UPDATE`), verify `hambak_committed_count + 1 <= max_capacity` and `portal_status <> 'full_locked'`, increment `hambak_committed_count`
+    4. Lock `wallets` row (`FOR UPDATE`), verify balance, execute `WalletService::debit()`
+    5. Create/update `neco_registration_batches`, `neco_candidates` (`payment_status = 'paid'`), `neco_batch_payments`, `neco_batch_payment_items`, and `neco_status_history`
+    6. Link `uploaded_documents` (`application_domain = 'neco_ncee'`) and dispatch `CustomerNotificationDispatcher` (`neco_batch_submitted`) + `FootprintService`.
 
 ---
 

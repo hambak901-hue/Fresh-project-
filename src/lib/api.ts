@@ -6423,7 +6423,131 @@ export const api = {
       method: 'POST',
     });
   },
+
+  // ===========================================================================
+  // NECO NCEE Registration (Phase 2 — Individual Customer Registration)
+  // ===========================================================================
+
+  async getNecoConfig(params?: {
+    session_id?: string;
+    state?: string;
+  }): Promise<import('../types').NecoConfigResponse> {
+    const qs = new URLSearchParams();
+    if (params?.session_id) qs.set('session_id', params.session_id);
+    if (params?.state) qs.set('state', params.state);
+    const suffix = qs.toString();
+    return request(`/api/neco/config${suffix ? `?${suffix}` : ''}`);
+  },
+
+  async listNecoSessions(status?: string): Promise<{
+    success: boolean;
+    sessions: import('../types').NecoExamSessionItem[];
+  }> {
+    return request(`/api/neco/sessions${status ? `?status=${encodeURIComponent(status)}` : ''}`);
+  },
+
+  async uploadNecoPassport(file: File): Promise<{
+    success: boolean;
+    message: string;
+    passport: import('../types').NecoPassportUploadResult;
+  }> {
+    const formData = new FormData();
+    formData.append('passport', file);
+    return request('/api/neco/passport/upload', {
+      method: 'POST',
+      body: formData,
+      timeoutMs: 60000,
+    });
+  },
+
+  async fetchNecoPassportBlobUrl(docIdOrUrl: string): Promise<{ blobUrl: string; contentType: string }> {
+    const trimmed = String(docIdOrUrl || '').trim();
+    const target = trimmed.startsWith('/api/') ? trimmed : `/api/neco/passport/${encodeURIComponent(trimmed)}`;
+    return api.fetchProtectedBlobUrl(target);
+  },
+
+  async createIndividualNecoApplication(
+    payload: {
+      mode?: 'draft' | 'partial_draft' | 'submit';
+      session_id: string;
+      idempotency_key?: string;
+      [key: string]: any;
+    },
+    idempotencyKey?: string
+  ): Promise<{
+    success: boolean;
+    message: string;
+    application: import('../types').NecoCandidateApplication;
+    idempotent_replay?: boolean;
+  }> {
+    const idemp = withIdempotency(idempotencyKey || payload.idempotency_key);
+    return request('/api/neco/applications/individual', {
+      method: 'POST',
+      headers: idemp.headers,
+      body: JSON.stringify({
+        ...payload,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
+    });
+  },
+
+  async updateIndividualNecoApplication(
+    idOrRef: string,
+    payload: Record<string, any>
+  ): Promise<{
+    success: boolean;
+    message: string;
+    application: import('../types').NecoCandidateApplication;
+  }> {
+    return request(`/api/neco/applications/${encodeURIComponent(idOrRef)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async submitIndividualNecoApplication(
+    idOrRef: string,
+    payload: Record<string, any>,
+    idempotencyKey?: string
+  ): Promise<{
+    success: boolean;
+    message: string;
+    application: import('../types').NecoCandidateApplication;
+    idempotent_replay?: boolean;
+  }> {
+    const idemp = withIdempotency(idempotencyKey || payload.idempotency_key);
+    return request(`/api/neco/applications/${encodeURIComponent(idOrRef)}/submit`, {
+      method: 'POST',
+      headers: idemp.headers,
+      body: JSON.stringify({
+        ...payload,
+        ...(idemp.key ? { idempotency_key: idemp.key } : {}),
+      }),
+    });
+  },
+
+  async listIndividualNecoApplications(params?: {
+    session_id?: string;
+  }): Promise<{
+    success: boolean;
+    total: number;
+    applications: import('../types').NecoCandidateApplication[];
+  }> {
+    const qs = new URLSearchParams();
+    qs.set('registration_type', 'individual');
+    if (params?.session_id) qs.set('session_id', params.session_id);
+    return request(`/api/neco/applications?${qs.toString()}`);
+  },
+
+  async getIndividualNecoApplication(idOrRef: string): Promise<{
+    success: boolean;
+    application: import('../types').NecoCandidateApplication;
+    status_history: import('../types').NecoStatusHistoryItem[];
+  }> {
+    return request(`/api/neco/applications/${encodeURIComponent(idOrRef)}`);
+  },
 };
+
 
 
 

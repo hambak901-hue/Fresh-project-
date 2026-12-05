@@ -73,6 +73,7 @@ import { SupportPage } from './SupportPage';
 import { CustomerKycPage } from './CustomerKycPage';
 import { ReferralCentrePage } from './ReferralCentrePage';
 import { PrintingServicesPage } from './PrintingServicesPage';
+import { NecoNceeIndividualSection } from './neco/NecoNceeIndividualSection';
 
 interface CustomerDashboardProps {
   onOpenFundModal: () => void;
@@ -91,6 +92,7 @@ interface CustomerDashboardProps {
 export type CustomerPageKey =
   | 'overview'
   | 'nin'
+  | 'neco_ncee'
   | 'telecom'
   | 'printing'
   | 'wallet'
@@ -146,6 +148,9 @@ export function CustomerDashboard({
       dashboard: 'overview',
       overview: 'overview',
       nin: 'nin',
+      neco: 'neco_ncee',
+      neco_ncee: 'neco_ncee',
+      'neco-ncee': 'neco_ncee',
       telecom: 'telecom',
       printing: 'printing',
       wallet: 'wallet',
@@ -172,6 +177,7 @@ export function CustomerDashboard({
       items: [
         { id: 'overview', label: 'Dashboard Overview', icon: LayoutDashboard },
         { id: 'nin', label: 'NIN & Identity Services', icon: ShieldCheck, badge: 'Official' },
+        { id: 'neco_ncee', label: 'NECO NCEE Registration', icon: GraduationCap, badge: 'NCEE' },
         { id: 'telecom', label: 'Telecom & VTU Services', icon: Smartphone },
         { id: 'printing', label: 'Printing & Document Services', icon: Printer, badge: 'Print' },
         { id: 'wallet', label: 'My Wallet', icon: Wallet },
@@ -262,6 +268,9 @@ export function CustomerDashboard({
       if ((h.includes('printing') || s.includes('printing_order')) && allowedPageIds.has('printing')) {
         return 'printing';
       }
+      if ((h.includes('neco-ncee') || h.includes('neco_ncee') || s.includes('service=neco_ncee')) && allowedPageIds.has('neco_ncee')) {
+        return 'neco_ncee';
+      }
       if ((h.includes('#nin') || s.includes('service=')) && allowedPageIds.has('nin')) {
         return 'nin';
       }
@@ -308,6 +317,8 @@ export function CustomerDashboard({
       const s = typeof window !== 'undefined' ? window.location.search.toLowerCase() : '';
       if ((h.includes('printing') || s.includes('printing_order')) && allowedPageIds.has('printing')) {
         setCurrentPage('printing');
+      } else if ((h.includes('neco-ncee') || h.includes('neco_ncee') || s.includes('service=neco_ncee')) && allowedPageIds.has('neco_ncee')) {
+        setCurrentPage('neco_ncee');
       } else if ((h.includes('#nin') || s.includes('service=')) && allowedPageIds.has('nin')) {
         setCurrentPage('nin');
       } else {
@@ -326,6 +337,14 @@ export function CustomerDashboard({
     const syncPrintHash = () => {
       const h = window.location.hash || '';
       const s = window.location.search || '';
+      if (
+        (h.toLowerCase().includes('neco-ncee') ||
+          h.toLowerCase().includes('neco_ncee') ||
+          s.toLowerCase().includes('service=neco_ncee')) &&
+        allowedPageIds.has('neco_ncee')
+      ) {
+        setCurrentPage('neco_ncee');
+      }
       if (h.toLowerCase().includes('#nin')) {
         if (allowedPageIds.has('nin')) {
           setCurrentPage('nin');
@@ -430,6 +449,7 @@ export function CustomerDashboard({
   );
   const emailRestrictedTabs = new Set<CustomerPageKey>([
     'nin',
+    'neco_ncee',
     'telecom',
     'printing',
     'wallet',
@@ -942,6 +962,8 @@ export function CustomerDashboard({
               onServiceViewConsumed={() => setInitialNinServiceView(null)}
             />
           )}
+
+          {safeCurrentPage === 'neco_ncee' && <NecoNceeIndividualSection />}
 
           {safeCurrentPage === 'telecom' && <TelecomPage />}
 

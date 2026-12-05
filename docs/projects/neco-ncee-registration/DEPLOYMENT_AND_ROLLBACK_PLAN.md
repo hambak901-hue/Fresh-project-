@@ -14,6 +14,8 @@
    - Create `neco_uploads/` (`passports/`, `imports/`) and `neco_results/` (`photocards/`) with `0750` directories, `0640` files, `.htaccess` (`Require all denied` / `Deny from all`), and `index.php` (HTTP 403).
 4. **Staging Sign-Off Complete:**
    - Phase 7 staging audit signed off against isolated staging DB + isolated `STAGING_PRIVATE_STORAGE_ROOT`.
+5. **Pre-Phase-3 Staging Sync & Synthetic Hygiene Gate:**
+   - Before starting Phase 3, upload the verified `backend/controllers/NecoNceeController.php` hardening fixes and fresh `dist/` bundle to `staging.hambaktech.com.ng` (after backing up existing staging files), remove `api/_tmp_neco_runner.php`, `_tmp_stg_qa.php`, `_tmp_stg_qa2.php`, `_tmp_lint_check.php`, and purge synthetic `NCEE_STG_*` / `stg_neco_*` rows and test PNGs listed in `PHASE_2_STAGING_TEST_REPORT.md` Section 3.
 
 ---
 
@@ -22,9 +24,9 @@
    - Export full production MySQL dump via cPanel phpMyAdmin / `mysqldump` (`--single-transaction`) and verify archive size/readability.
    - Snapshot current `public_html/` & `backend/` release folder.
 2. **Database Migration (Procedure-Free SQL):**
-   - Execute `backend/database/migrations/YYYY_MM_neco_ncee_phase1_upgrade.sql` on production DB.
+   - Execute `backend/database/migrations/2026_12_neco_ncee_phase1_upgrade.sql` followed by `backend/database/migrations/2026_12_neco_ncee_phase2_upgrade.sql` on target DB (`SchemaSync::syncNecoNceePhase2Schema()` keeps schema aligned cleanly).
    - Verify row counts on existing tables (`users`, `wallets`, `wallet_ledger`, `transactions`, `modification_requests`, `enrolment_orders`, `verification_records`, `identity_result_documents`) remain 100% intact.
-   - Verify new `neco_*` & `school_profiles` tables exist and `neco_ncee_individual` / `neco_ncee_bulk` remain **`is_active = 0`** during smoke checks.
+   - Verify new `neco_*` & `school_profiles` tables exist, Phase 2 columns (`exam_neighbourhood`, `residence_state`, `residence_lga`, `declaration_accepted`, `declaration_accepted_at`, `idempotency_key`, `submitted_at`, `uniq_nc_user_idemp`) are present, and `neco_ncee_individual` / `neco_ncee_bulk` remain **`is_active = 0`** during smoke checks.
 3. **Backend & Frontend Artifact Upload:**
    - Deploy updated PHP files (`/backend/controllers/*`, `/backend/services/*`, `/backend/index.php`) and built Vite static assets (`dist/` → `public_html/`).
    - Verify Apache `/.htaccess` rules continue blocking direct HTTP access to `/backend`, `/.env`, `/*.sql`, `/*.md`, `/storage`.

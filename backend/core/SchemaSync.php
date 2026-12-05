@@ -1789,13 +1789,16 @@ class SchemaSync
             $errors[] = 'syncManualCostSchemaAndDefaults => ' . $e->getMessage();
         }
 
-        // Ensure NECO NCEE Registration Project Phase 1 tables, document domain enum & manual-only SKU seeds exist
+        // Ensure NECO NCEE Registration Project Phase 1 & Phase 2 tables, document domain enum & manual-only SKU seeds exist
         try {
             $necoSync = self::syncNecoNceePhase1Schema($db, true);
             $applied = array_merge($applied, $necoSync['applied'] ?? []);
             $errors = array_merge($errors, $necoSync['errors'] ?? []);
+            $necoP2Sync = self::syncNecoNceePhase2Schema($db, true);
+            $applied = array_merge($applied, $necoP2Sync['applied'] ?? []);
+            $errors = array_merge($errors, $necoP2Sync['errors'] ?? []);
         } catch (Throwable $e) {
-            $errors[] = 'syncNecoNceePhase1Schema => ' . $e->getMessage();
+            $errors[] = 'syncNecoNceeSchema => ' . $e->getMessage();
         }
 
         return [
@@ -6415,7 +6418,7 @@ class SchemaSync
                 session_id VARCHAR(36) NOT NULL,
                 service_key VARCHAR(100) NOT NULL DEFAULT "neco_ncee_individual",
                 registration_type ENUM("individual", "school_bulk") NOT NULL DEFAULT "individual",
-                row_number INT UNSIGNED NOT NULL DEFAULT 1,
+                `row_number` INT UNSIGNED NOT NULL DEFAULT 1,
                 surname VARCHAR(100) NOT NULL,
                 first_name VARCHAR(100) NOT NULL,
                 middle_name VARCHAR(100) NULL,
@@ -6647,6 +6650,72 @@ class SchemaSync
             $applied[] = 'seed:neco_ncee_skus';
         } catch (Throwable $e) {
             $errors[] = 'seed:neco_ncee => ' . $e->getMessage();
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Synchronizes NECO NCEE Registration Project (Phase 2) individual registration
+     * schema extensions on neco_candidates in an idempotent, additive, procedure-free way.
+     */
+    public static function syncNecoNceePhase2Schema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        self::syncNecoNceePhase1Schema($db, $force);
+
+        $applied = [];
+        $errors = [];
+
+        $columns = [
+            'exam_neighbourhood' => 'VARCHAR(150) NOT NULL DEFAULT "" AFTER exam_lga',
+            'residence_state' => 'VARCHAR(100) NOT NULL DEFAULT "" AFTER lga_of_origin',
+            'residence_lga' => 'VARCHAR(100) NOT NULL DEFAULT "" AFTER residence_state',
+            'declaration_accepted' => 'TINYINT(1) NOT NULL DEFAULT 0 AFTER passport_document_ref',
+            'declaration_accepted_at' => 'DATETIME NULL AFTER declaration_accepted',
+            'idempotency_key' => 'VARCHAR(120) NULL AFTER application_reference',
+            'submitted_at' => 'DATETIME NULL AFTER application_status',
+        ];
+
+        foreach ($columns as $col => $def) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "neco_candidates" AND COLUMN_NAME = :col',
+                    ['col' => $col]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE neco_candidates ADD COLUMN `{$col}` {$def}");
+                    $applied[] = "col:neco_candidates.{$col}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "col:neco_candidates.{$col} => " . $e->getMessage();
+            }
+        }
+
+        try {
+            $db->execute('ALTER TABLE neco_candidates MODIFY COLUMN primary_school_name VARCHAR(255) NOT NULL DEFAULT "", MODIFY COLUMN contact_address TEXT NULL');
+            $applied[] = 'col:neco_candidates.optional_school_address';
+        } catch (Throwable $e) {
+            $errors[] = 'col:neco_candidates.optional_school_address => ' . $e->getMessage();
+        }
+
+        try {
+            $idx = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.STATISTICS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "neco_candidates" AND INDEX_NAME = "uniq_nc_user_idemp"'
+            );
+            if ((int)($idx['cnt'] ?? 0) === 0) {
+                $db->execute('ALTER TABLE neco_candidates ADD UNIQUE KEY uniq_nc_user_idemp (user_id, idempotency_key)');
+                $applied[] = 'idx:neco_candidates.uniq_nc_user_idemp';
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'idx:neco_candidates.uniq_nc_user_idemp => ' . $e->getMessage();
         }
 
         return ['applied' => $applied, 'errors' => $errors];
