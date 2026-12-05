@@ -123,6 +123,7 @@ import { AdminPrintingManagement } from './AdminPrintingManagement';
 import { PaystackDvaManagement } from './PaystackDvaManagement';
 import { HambakManualDashboard } from './HambakManualDashboard';
 import { ManualProviderCostManagement } from './ManualProviderCostManagement';
+import { NecoAdminFulfilmentSection } from './NecoAdminFulfilmentSection';
 import { ManualFulfilmentSectionKey } from '../../types';
 
 interface SuperAdminDashboardProps {
@@ -161,6 +162,7 @@ export type AdminTabKey =
   | 'hm_rejected_cancelled'
   | 'hm_history'
   | 'hm_staff_workload'
+  | 'neco_admin'
   | 'printing'
   | 'modifications_admin'
   | 'enrolments_admin'
@@ -298,6 +300,7 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     provider_price_audit: 'manual_cost_management',
     hambak_manual: 'hm_overview',
     manual_fulfilment: 'hm_overview',
+    neco_admin: 'neco_admin',
     hm_overview: 'hm_overview',
     hm_queue: 'hm_queue',
     hm_my_assigned: 'hm_my_assigned',
@@ -377,6 +380,7 @@ const CONSOLE_TAB_REQUIRED_PERMS: Record<string, string[]> = {
   services: ['services'],
   manual_cost_management: ['routing_config'],
   hambak_manual: ['manual_fulfilment'],
+  neco_admin: ['manual_fulfilment'],
   printing: ['printing', 'printing_pricing'],
   modifications_admin: ['services'],
   enrolments_admin: ['services'],
@@ -427,7 +431,7 @@ function canUserAccessTab(
   if (!u) return tabId === 'overview';
   const perms = Array.isArray(u.permissions) ? u.permissions : [];
   if (isSuperAdmin || perms.includes('*')) return true;
-  if (tabId === 'hambak_manual') {
+  if (tabId === 'hambak_manual' || tabId === 'neco_admin') {
     return hasManualPermission(u, 'manual_fulfilment.view');
   }
   if (tabId.startsWith('hm_')) {
@@ -1058,6 +1062,7 @@ export function SuperAdminDashboard({
         { id: 'hm_rejected_cancelled', label: 'Rejected / Cancelled Applications', icon: XCircle },
         { id: 'hm_history', label: 'Application History', icon: History },
         { id: 'hm_staff_workload', label: 'Staff Workload', icon: Users },
+        { id: 'neco_admin', label: 'NECO NCEE Fulfilment', icon: GraduationCap, permission: 'manual_fulfilment.view' },
       ],
     },
     {
@@ -1406,6 +1411,10 @@ export function SuperAdminDashboard({
                 }
                 onSelectSection={sec => setActiveTab(`hm_${sec}` as AdminTabKey)}
               />
+            )}
+
+            {safeActiveTab === 'neco_admin' && (
+              <NecoAdminFulfilmentSection currentUser={user} />
             )}
 
             {safeActiveTab === 'printing' && (

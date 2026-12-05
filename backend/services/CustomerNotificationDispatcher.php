@@ -252,6 +252,95 @@ class CustomerNotificationDispatcher
             return null;
         }
 
+        // Strict Phase 6 release gate for NECO NCEE candidate photocards & batch completions
+        if ($domain === 'neco_ncee') {
+            if ($recordId === '') {
+                return 'neco_missing_record_id';
+            }
+            try {
+                if ($isResultEvent) {
+                    $cand = $db->fetchOne(
+                        'SELECT id, user_id, application_status, result_verification_status, result_document_ref
+                         FROM neco_candidates WHERE id = :id LIMIT 1',
+                        ['id' => $recordId]
+                    );
+                    if (!$cand || strtolower((string)$cand['application_status']) !== 'completed' || strtolower((string)$cand['result_verification_status']) !== 'verified') {
+                        return 'neco_candidate_not_completed_or_verified';
+                    }
+                    $docId = trim((string)($payload['document_id'] ?? $cand['result_document_ref'] ?? ''));
+                    if ($docId === '') {
+                        return 'neco_missing_photocard_ref';
+                    }
+                    $doc = $db->fetchOne(
+                        'SELECT id, record_id, verification_status, release_status, retrieval_status
+                         FROM identity_result_documents
+                         WHERE id = :did AND domain = "neco_ncee" AND record_id = :cid LIMIT 1',
+                        ['did' => $docId, 'cid' => $recordId]
+                    );
+                    if (
+                        !$doc
+                        || (string)$doc['retrieval_status'] !== 'ready'
+                        || (string)$doc['verification_status'] !== 'verified'
+                        || (string)$doc['release_status'] !== 'released'
+                    ) {
+                        return 'neco_photocard_not_released';
+                    }
+                    return null;
+                }
+
+                // Completion event: verify full batch completion (or individual candidate completion)
+                $batch = $db->fetchOne(
+                    'SELECT id, status FROM neco_registration_batches WHERE id = :id LIMIT 1',
+                    ['id' => $recordId]
+                );
+                if ($batch) {
+                    if (strtolower((string)$batch['status']) !== 'completed') {
+                        return 'neco_batch_not_completed';
+                    }
+                    $unreleased = $db->fetchOne(
+                        'SELECT COUNT(*) AS cnt
+                         FROM neco_candidates c
+                         LEFT JOIN identity_result_documents d
+                           ON d.id = c.result_document_ref AND d.domain = "neco_ncee" AND d.record_id = c.id
+                         WHERE c.batch_id = :bid
+                           AND c.payment_status = "paid"
+                           AND c.application_status NOT IN ("cancelled", "refunded", "rejected")
+                           AND (
+                               c.application_status <> "completed"
+                               OR d.id IS NULL
+                               OR d.verification_status <> "verified"
+                               OR d.release_status <> "released"
+                           )',
+                        ['bid' => $recordId]
+                    );
+                    if ((int)($unreleased['cnt'] ?? 0) > 0) {
+                        return 'neco_batch_has_unreleased_candidates';
+                    }
+                    return null;
+                }
+
+                // Fallback: single candidate record_id completion
+                $cand = $db->fetchOne(
+                    'SELECT id, application_status, result_verification_status, result_document_ref
+                     FROM neco_candidates WHERE id = :id LIMIT 1',
+                    ['id' => $recordId]
+                );
+                if (!$cand || strtolower((string)$cand['application_status']) !== 'completed') {
+                    return 'neco_candidate_not_completed';
+                }
+                $doc = $db->fetchOne(
+                    'SELECT id FROM identity_result_documents
+                     WHERE id = :did AND domain = "neco_ncee" AND record_id = :cid
+                       AND verification_status = "verified" AND release_status = "released"
+                     LIMIT 1',
+                    ['did' => (string)($cand['result_document_ref'] ?? ''), 'cid' => $recordId]
+                );
+                return $doc ? null : 'neco_photocard_not_released';
+            } catch (Throwable) {
+                return 'neco_release_gate_check_error';
+            }
+        }
+
         $storageDomain = self::normalizeStorageDomain($domain);
         if ($storageDomain === null) {
             return null;

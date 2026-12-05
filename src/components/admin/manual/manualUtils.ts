@@ -9,6 +9,7 @@ export const DOMAIN_OPTIONS: Array<{ key: ManualFulfilmentDomain; label: string 
   { key: 'additional_service', label: 'Clearance & Additional' },
   { key: 'enrolment', label: 'NIN Enrolment' },
   { key: 'verification', label: 'Identity Verification' },
+  { key: 'neco_ncee', label: 'NECO NCEE Registration' },
 ];
 
 export const STATUS_FILTER_OPTIONS: Array<{ value: string; label: string }> = [

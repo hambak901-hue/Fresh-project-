@@ -746,15 +746,23 @@ $router->get('/api/neco/passport/:id', [NecoNceeController::class, 'streamPasspo
 $router->post('/api/neco/applications/individual', [NecoNceeController::class, 'createIndividualApplication']);
 $router->get('/api/neco/applications', [NecoNceeController::class, 'listIndividualApplications']);
 $router->get('/api/neco/applications/:id/document', [NecoNceeController::class, 'streamCandidateDocument']);
+$router->get('/api/neco/applications/:id/quote', [NecoNceeController::class, 'quoteIndividualApplication']);
+$router->post('/api/neco/applications/:id/pay', [NecoNceeController::class, 'payIndividualApplication']);
+$router->post('/api/neco/applications/:id/cancel', [NecoNceeController::class, 'cancelIndividualApplication']);
 $router->get('/api/neco/applications/:id', [NecoNceeController::class, 'getApplication']);
 $router->put('/api/neco/applications/:id', [NecoNceeController::class, 'updateIndividualApplication']);
 $router->post('/api/neco/applications/:id/submit', [NecoNceeController::class, 'submitIndividualApplication']);
 $router->get('/api/neco/candidates/:id/document', [NecoNceeController::class, 'streamCandidateDocument']);
+$router->get('/api/neco/payments', [NecoNceeController::class, 'listPayments']);
+$router->get('/api/neco/payments/:reference', [NecoNceeController::class, 'getPaymentReceipt']);
 $router->get('/api/neco/school-profile', [NecoNceeController::class, 'getSchoolProfile']);
 $router->post('/api/neco/school-profile', [NecoNceeController::class, 'saveSchoolProfile']);
 $router->put('/api/neco/school-profile', [NecoNceeController::class, 'saveSchoolProfile']);
 $router->post('/api/neco/batches', [NecoNceeController::class, 'createBatch']);
 $router->get('/api/neco/batches', [NecoNceeController::class, 'listBatches']);
+$router->post('/api/neco/batches/:id/checkout-quote', [NecoNceeController::class, 'quoteBatchCheckout']);
+$router->post('/api/neco/batches/:id/pay', [NecoNceeController::class, 'payBatchCheckout']);
+$router->post('/api/neco/batches/:id/cancel', [NecoNceeController::class, 'cancelBatchCheckout']);
 $router->get('/api/neco/batches/:id', [NecoNceeController::class, 'getBatch']);
 $router->put('/api/neco/batches/:id', [NecoNceeController::class, 'updateBatch']);
 $router->delete('/api/neco/batches/:id', [NecoNceeController::class, 'deleteBatch']);
@@ -767,6 +775,11 @@ $router->post('/api/neco/batches/:id/passports/upload', [NecoNceeController::cla
 $router->get('/api/neco/batches/:id/passports/unmatched', [NecoNceeController::class, 'listBatchUnmatchedPassports']);
 $router->post('/api/neco/batches/:id/passports/assign', [NecoNceeController::class, 'assignBatchPassport']);
 $router->get('/api/neco/batches/:id/report', [NecoNceeController::class, 'getBatchReport']);
+$router->get('/api/neco/batches/:id/photocards-zip', [NecoNceeController::class, 'downloadBatchPhotocardsZip']);
+$router->get('/api/neco/candidates/:id/photocard', [NecoNceeController::class, 'streamCandidateDocument']);
+$router->post('/api/neco/photocards/download-zip', [NecoNceeController::class, 'downloadMultiPhotocardsZip']);
+$router->get('/api/neco/tracking/overview', [NecoNceeController::class, 'getTrackingOverview']);
+$router->get('/api/neco/notifications', [NecoNceeController::class, 'listNecoNotifications']);
 
 // Admin NECO NCEE Session, Unity College & Exam Centre Configuration
 $router->get('/api/admin/neco/sessions', [NecoNceeController::class, 'adminListSessions']);
@@ -776,6 +789,19 @@ $router->get('/api/admin/neco/unity-colleges', [NecoNceeController::class, 'admi
 $router->post('/api/admin/neco/unity-colleges', [NecoNceeController::class, 'adminSaveUnityCollege']);
 $router->get('/api/admin/neco/exam-centres', [NecoNceeController::class, 'adminListExamCentres']);
 $router->post('/api/admin/neco/exam-centres', [NecoNceeController::class, 'adminSaveExamCentre']);
+
+// Admin NECO NCEE Manual Processing & Fulfilment (Phase 5)
+$router->get('/api/admin/neco/queue', [NecoNceeController::class, 'adminListQueue']);
+$router->get('/api/admin/neco/batches/:id/export-sheet', [NecoNceeController::class, 'adminExportBatchSheet']);
+$router->get('/api/admin/neco/batches/:id/passports-zip', [NecoNceeController::class, 'adminDownloadPassportsZip']);
+$router->post('/api/admin/neco/batches/:id/quota-reference', [NecoNceeController::class, 'adminSaveQuotaReference']);
+$router->post('/api/admin/neco/batches/:id/approve-completion', [NecoNceeController::class, 'adminApproveCompletion']);
+$router->post('/api/admin/neco/batches/:id/reject', [NecoNceeController::class, 'adminRejectBatch']);
+$router->get('/api/admin/neco/batches/:id', [NecoNceeController::class, 'adminGetBatchDetail']);
+$router->post('/api/admin/neco/candidates/:id/status', [NecoNceeController::class, 'adminUpdateCandidateStatus']);
+$router->post('/api/admin/neco/candidates/:id/upload-photocard', [NecoNceeController::class, 'adminUploadCandidatePhotocard']);
+$router->get('/api/admin/neco/candidates/:id/photocard', [NecoNceeController::class, 'adminStreamCandidatePhotocard']);
+$router->post('/api/admin/neco/candidates/:id/verify-photocard', [NecoNceeController::class, 'adminVerifyCandidatePhotocard']);
 
 // Dispatch Request
 $router->dispatch($request);

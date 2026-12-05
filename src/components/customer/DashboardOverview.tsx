@@ -534,7 +534,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   <div className="text-[10px] text-slate-600 dark:text-slate-400 mt-0.5">
                     {needsEmailVerification
                       ? 'Verify your email address to start NECO NCEE candidate registration'
-                      : 'Individual & school bulk NCEE registration, Excel import, passports & 6 Unity choices'}
+                      : 'Individual & school bulk registration, tracking, completion reports & photo cards'}
                   </div>
                 </div>
               </div>

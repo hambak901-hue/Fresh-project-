@@ -21,6 +21,7 @@ import { NecoBatchCandidateModal } from './NecoBatchCandidateModal';
 import { NecoBatchReportModal } from './NecoBatchReportModal';
 import { NecoExcelImportPanel } from './NecoExcelImportPanel';
 import { NecoMultiPassportWorkbench } from './NecoMultiPassportWorkbench';
+import { NecoPaymentCheckoutModal } from './NecoPaymentCheckoutModal';
 import {
   AlertCircle,
   AlertTriangle,
@@ -36,9 +37,12 @@ import {
   Loader2,
   PenLine,
   Plus,
+  Receipt,
   RefreshCw,
+  RotateCcw,
   Search,
   Trash2,
+  Wallet,
   X,
 } from 'lucide-react';
 
@@ -108,6 +112,71 @@ export function NecoSchoolBulkSection() {
   const [page, setPage] = useState(1);
   const [confirmDeleteCandId, setConfirmDeleteCandId] = useState<string | null>(null);
   const [deletingCandId, setDeletingCandId] = useState<string | null>(null);
+
+  // Phase 4 selected-candidate bulk checkout, receipts & safe batch cancellation
+  const [selectedCandIds, setSelectedCandIds] = useState<string[]>([]);
+  const [checkoutModal, setCheckoutModal] = useState<{
+    open: boolean;
+    mode: 'school_bulk' | 'receipt';
+    candidateIds?: string[];
+    paymentReference?: string;
+  }>({ open: false, mode: 'school_bulk' });
+  const [confirmCancelBatch, setConfirmCancelBatch] = useState(false);
+  const [cancellingBatch, setCancellingBatch] = useState(false);
+
+  const eligibleUnpaidIds = useMemo(
+    () =>
+      candidates
+        .filter(
+          (c) =>
+            c.payment_status === 'unpaid' &&
+            c.validation_status === 'valid' &&
+            Boolean(c.passport_document_ref) &&
+            Boolean(c.exam_centre_id)
+        )
+        .map((c) => c.id),
+    [candidates]
+  );
+
+  useEffect(() => {
+    setSelectedCandIds((prev) => prev.filter((id) => eligibleUnpaidIds.includes(id)));
+  }, [eligibleUnpaidIds, activeBatchId]);
+
+  const toggleSelectCandidate = (id: string) => {
+    setSelectedCandIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAllEligible = () => {
+    if (eligibleUnpaidIds.length === 0) return;
+    const allSelected = eligibleUnpaidIds.every((id) => selectedCandIds.includes(id));
+    setSelectedCandIds(allSelected ? [] : [...eligibleUnpaidIds]);
+  };
+
+  const handleCancelPaidBatch = async () => {
+    if (!activeBatch) return;
+    setCancellingBatch(true);
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const res = await api.cancelNecoBatchCheckout(
+        activeBatch.id,
+        'School requested batch self-cancellation prior to staff claim.'
+      );
+      setBannerSuccess(
+        `Batch ${activeBatch.batch_reference} cancelled and ${formatNaira(res.cancellation.refund_amount)} refunded to your wallet (Ref: ${res.cancellation.refund_reference}).`
+      );
+      setConfirmCancelBatch(false);
+      await loadBatchDetails(activeBatch.id);
+      const listRes = await api.listNecoBatches();
+      if (Array.isArray(listRes.batches)) setBatches(listRes.batches);
+    } catch (err: any) {
+      setBannerError(err?.message || 'Unable to cancel this batch.');
+    } finally {
+      setCancellingBatch(false);
+    }
+  };
   const [downloadingCandDocId, setDownloadingCandDocId] = useState<string | null>(null);
 
   // Protected passport lightbox preview
@@ -420,8 +489,8 @@ export function NecoSchoolBulkSection() {
         <div className="flex items-start gap-2.5">
           <Info className="w-4 h-4 shrink-0 mt-0.5 text-blue-700 dark:text-blue-400" />
           <div>
-            <span className="font-bold">Saved Draft Batch — No Payment or Wallet Debit in Phase 3:</span>{' '}
-            Prepare 20, 50, 100, or up to 500 candidates per school batch via manual entry or Excel/CSV import + chunked passport uploads. Bulk checkout is activated in Phase 4.
+            <span className="font-bold">School Bulk Registration &amp; Wallet Checkout:</span>{' '}
+            Prepare 20, 50, 100, or up to 500 candidates per school batch via manual entry or Excel/CSV import + chunked passport uploads. Select ready candidates for atomic wallet checkout with Transaction PIN authorization.
           </div>
         </div>
         <span className="font-mono text-[11px] font-semibold whitespace-nowrap shrink-0 text-blue-800 dark:text-blue-300">
@@ -906,8 +975,76 @@ export function NecoSchoolBulkSection() {
                         {kpi && kpi.unmatched_passports_count > 0 ? ` (${kpi.unmatched_passports_count} Pool)` : ''}
                       </span>
                     </button>
+                    <button
+                      type="button"
+                      disabled={eligibleUnpaidIds.length === 0}
+                      onClick={() =>
+                        setCheckoutModal({
+                          open: true,
+                          mode: 'school_bulk',
+                          candidateIds:
+                            selectedCandIds.length > 0 ? selectedCandIds : eligibleUnpaidIds,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                    >
+                      <Wallet className="w-3.5 h-3.5" />
+                      <span>
+                        {selectedCandIds.length > 0
+                          ? `Pay Selected (${selectedCandIds.length})`
+                          : `Pay Ready (${eligibleUnpaidIds.length})`}
+                      </span>
+                    </button>
                   </>
                 )}
+                {activeBatch.payment_reference && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCheckoutModal({
+                        open: true,
+                        mode: 'receipt',
+                        paymentReference: activeBatch.payment_reference || undefined,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 text-xs font-semibold whitespace-nowrap shrink-0"
+                  >
+                    <Receipt className="w-3.5 h-3.5" />
+                    <span>Payment Receipt</span>
+                  </button>
+                )}
+                {activeBatch.status === 'pending' &&
+                  Boolean(activeBatch.payment_reference) &&
+                  !activeBatch.claimed_by &&
+                  !activeBatch.assigned_to &&
+                  (confirmCancelBatch ? (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={cancellingBatch}
+                        onClick={handleCancelPaidBatch}
+                        className="px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
+                      >
+                        {cancellingBatch ? 'Refunding…' : 'Confirm Batch Refund'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCancelBatch(false)}
+                        className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300"
+                      >
+                        Keep
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmCancelBatch(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-700/60 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold whitespace-nowrap shrink-0"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Cancel &amp; Refund</span>
+                    </button>
+                  ))}
                 <button
                   type="button"
                   onClick={() => setReportModalOpen(true)}
@@ -993,6 +1130,21 @@ export function NecoSchoolBulkSection() {
                 <table className="w-full text-left border-collapse text-xs">
                   <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
                     <tr>
+                      {isDraftBatch && (
+                        <th className="py-2.5 px-3 w-9">
+                          <input
+                            type="checkbox"
+                            aria-label="Select all ready candidates"
+                            disabled={eligibleUnpaidIds.length === 0}
+                            checked={
+                              eligibleUnpaidIds.length > 0 &&
+                              eligibleUnpaidIds.every((id) => selectedCandIds.includes(id))
+                            }
+                            onChange={toggleSelectAllEligible}
+                            className="rounded border-slate-300 dark:border-slate-600 text-emerald-600 focus:ring-emerald-500"
+                          />
+                        </th>
+                      )}
                       <th className="py-2.5 px-3"># / S/N</th>
                       <th className="py-2.5 px-3">Candidate &amp; Ref</th>
                       <th className="py-2.5 px-3">Sex · DOB · NIN</th>
@@ -1015,12 +1167,29 @@ export function NecoSchoolBulkSection() {
                       ].filter(Boolean).length;
                       const resultReady =
                         cand.application_status === 'completed' && Boolean(cand.result_document_ref);
+                      const isSelectable =
+                        cand.payment_status === 'unpaid' &&
+                        cand.validation_status === 'valid' &&
+                        Boolean(cand.passport_document_ref) &&
+                        Boolean(cand.exam_centre_id);
 
                       return (
                         <tr
                           key={cand.id}
                           className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 align-top"
                         >
+                          {isDraftBatch && (
+                            <td className="py-2.5 px-3">
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${cand.surname} ${cand.first_name}`}
+                                disabled={!isSelectable}
+                                checked={selectedCandIds.includes(cand.id)}
+                                onChange={() => toggleSelectCandidate(cand.id)}
+                                className="rounded border-slate-300 dark:border-slate-600 text-emerald-600 focus:ring-emerald-500 disabled:opacity-35"
+                              />
+                            </td>
+                          )}
                           <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400">
                             <div>#{cand.row_number ?? '—'}</div>
                             {cand.serial_no && (
@@ -1284,6 +1453,33 @@ export function NecoSchoolBulkSection() {
             open={reportModalOpen}
             batchId={activeBatch.id}
             onClose={() => setReportModalOpen(false)}
+          />
+
+          <NecoPaymentCheckoutModal
+            isOpen={checkoutModal.open}
+            onClose={() => setCheckoutModal({ open: false, mode: 'school_bulk' })}
+            mode={checkoutModal.mode}
+            targetId={activeBatch.id}
+            targetLabel={`${activeBatch.batch_title || activeBatch.batch_reference} (${activeBatch.batch_reference})`}
+            selectedCandidateIds={checkoutModal.candidateIds}
+            paymentReference={checkoutModal.paymentReference}
+            onPaymentSuccess={async (receipt, meta) => {
+              setSelectedCandIds([]);
+              setBannerSuccess(
+                meta?.wasSplit
+                  ? `Paid ${receipt.candidate_count} candidate(s) (${receipt.payment_reference}). A new committed batch was created for processing; remaining drafts stayed here.`
+                  : `Batch paid (${receipt.payment_reference}) and queued for HAMBAK manual processing.`
+              );
+              try {
+                const listRes = await api.listNecoBatches();
+                if (Array.isArray(listRes.batches)) {
+                  setBatches(listRes.batches);
+                }
+              } catch {
+                // ignore list refresh error
+              }
+              await loadBatchDetails(activeBatch.id);
+            }}
           />
         </>
       )}

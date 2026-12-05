@@ -3,17 +3,45 @@
  * Unified NECO NCEE Registration Hub switching cleanly between:
  *  - Individual Candidate Registration (Phase 2)
  *  - School Bulk Registration (Phase 3 — Draft Batch, Excel/CSV Import & Multi-Passport Upload)
+ *  - Tracking & Downloads (Phase 6 — Individual History, School Batch Dashboard, Photo Cards & Notifications)
  */
 
-import React, { useState } from 'react';
-import { Building2, GraduationCap, ShieldCheck, UserCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Building2, ClipboardList, GraduationCap, ShieldCheck, UserCheck } from 'lucide-react';
 import { NecoNceeIndividualSection } from './NecoNceeIndividualSection';
 import { NecoSchoolBulkSection } from './NecoSchoolBulkSection';
+import { NecoTrackingDashboard } from './NecoTrackingDashboard';
 
-type NecoWorkspaceMode = 'individual' | 'school_bulk';
+type NecoWorkspaceMode = 'individual' | 'school_bulk' | 'tracking';
+
+function parseHashParams(): { tab: NecoWorkspaceMode | null; ref: string | null } {
+  if (typeof window === 'undefined') return { tab: null, ref: null };
+  const hash = window.location.hash || '';
+  const qIdx = hash.indexOf('?');
+  if (qIdx === -1) return { tab: null, ref: null };
+  const params = new URLSearchParams(hash.slice(qIdx + 1));
+  const rawTab = (params.get('tab') || '').toLowerCase();
+  const ref = params.get('ref');
+  if (rawTab === 'tracking' || rawTab === 'school_bulk' || rawTab === 'individual') {
+    return { tab: rawTab, ref };
+  }
+  return { tab: null, ref };
+}
 
 export function NecoNceeHub() {
-  const [mode, setMode] = useState<NecoWorkspaceMode>('individual');
+  const initial = parseHashParams();
+  const [mode, setMode] = useState<NecoWorkspaceMode>(initial.tab || 'individual');
+  const [initialRef, setInitialRef] = useState<string | null>(initial.ref);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const parsed = parseHashParams();
+      if (parsed.tab) setMode(parsed.tab);
+      if (parsed.ref !== null) setInitialRef(parsed.ref);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   return (
     <div className="space-y-4">
@@ -33,7 +61,7 @@ export function NecoNceeHub() {
               </span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-              Federal Unity Colleges entrance registration — single candidate submissions or school bulk cohorts up to 500 students.
+              Federal Unity Colleges entrance registration — single submissions, school cohorts up to 500 students, and secure photo card tracking.
             </p>
           </div>
         </div>
@@ -41,7 +69,7 @@ export function NecoNceeHub() {
         <div
           role="tablist"
           aria-label="NECO Registration Mode"
-          className="inline-flex items-center p-1 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 self-start lg:self-auto"
+          className="inline-flex items-center p-1 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 self-start lg:self-auto overflow-x-auto max-w-full"
         >
           <button
             type="button"
@@ -55,7 +83,7 @@ export function NecoNceeHub() {
             }`}
           >
             <UserCheck className="w-3.5 h-3.5" />
-            <span>Individual Candidate</span>
+            <span>Individual</span>
           </button>
           <button
             type="button"
@@ -69,12 +97,32 @@ export function NecoNceeHub() {
             }`}
           >
             <Building2 className="w-3.5 h-3.5" />
-            <span>School Bulk (Up to 500)</span>
+            <span>School Bulk</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'tracking'}
+            onClick={() => setMode('tracking')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+              mode === 'tracking'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs border border-slate-200/80 dark:border-slate-700'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+            <span>Tracking &amp; Downloads</span>
           </button>
         </div>
       </div>
 
-      {mode === 'individual' ? <NecoNceeIndividualSection /> : <NecoSchoolBulkSection />}
+      {mode === 'individual' ? (
+        <NecoNceeIndividualSection />
+      ) : mode === 'school_bulk' ? (
+        <NecoSchoolBulkSection />
+      ) : (
+        <NecoTrackingDashboard initialRef={initialRef} />
+      )}
     </div>
   );
 }

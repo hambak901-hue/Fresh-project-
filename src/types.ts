@@ -3250,7 +3250,8 @@ export type ManualFulfilmentDomain =
   | 'bvn_modification'
   | 'additional_service'
   | 'enrolment'
-  | 'verification';
+  | 'verification'
+  | 'neco_ncee';
 
 export type ManualFulfilmentQueueKey =
   | 'all_manual'
@@ -3676,6 +3677,11 @@ export interface NecoCandidateApplication {
   provider_id: 'hambak_manual' | string;
   validation_status: string;
   payment_status: 'unpaid' | 'paid' | 'refunded' | string;
+  payment_reference?: string | null;
+  paid_at?: string | null;
+  refund_reference?: string | null;
+  refunded_at?: string | null;
+  cancelled_at?: string | null;
   unit_price: number;
   application_status: string;
   submitted_at?: string | null;
@@ -3770,8 +3776,13 @@ export interface NecoBatchSummary {
   fulfilment_mode: 'internal_manual' | string;
   provider_id: 'hambak_manual' | string;
   sla_due_at?: string | null;
+  payment_reference?: string | null;
   status: string;
+  claimed_by?: string | null;
+  assigned_to?: string | null;
   awaiting_admin_review?: boolean;
+  submitted_at?: string | null;
+  cancelled_at?: string | null;
   created_at: string;
   updated_at?: string;
 }
@@ -3907,6 +3918,525 @@ export interface NecoBatchReportResponse {
   candidates: NecoBatchReportCandidateItem[];
   generated_at: string;
 }
+
+export interface NecoCentreAvailabilityQuote {
+  id: string;
+  centre_code: string | null;
+  centre_name: string;
+  state?: string;
+  lga?: string;
+  portal_status?: string;
+  max_capacity?: number | null;
+  committed_count?: number;
+  remaining_slots: number | null;
+  needed_slots: number;
+  available: boolean;
+  reason?: string | null;
+}
+
+export interface NecoIndividualQuote {
+  registration_type: 'individual';
+  candidate_id: string;
+  application_reference: string;
+  session_id: string;
+  session_title: string;
+  payment_status: string;
+  application_status: string;
+  candidate_count: number;
+  unit_price: number;
+  total_amount: number;
+  currency: string;
+  wallet_balance: number;
+  wallet_status: string;
+  has_sufficient_balance: boolean;
+  shortfall: number;
+  centre: NecoCentreAvailabilityQuote | null;
+  eligible: boolean;
+  can_pay: boolean;
+  issues: string[];
+  fulfilment_mode: 'internal_manual';
+}
+
+export interface NecoIneligibleCandidateQuote {
+  candidate_id: string;
+  application_reference: string;
+  candidate_name: string;
+  issues: string[];
+}
+
+export interface NecoBatchCheckoutQuote {
+  registration_type: 'school_bulk';
+  batch_id: string;
+  batch_reference: string;
+  batch_title?: string | null;
+  total_in_batch: number;
+  selected_count: number;
+  eligible_count: number;
+  eligible_candidate_ids: string[];
+  ineligible_count: number;
+  ineligible_candidates: NecoIneligibleCandidateQuote[];
+  missing_candidate_ids: string[];
+  already_paid_candidate_ids: string[];
+  will_split_batch: boolean;
+  unit_price: number;
+  total_amount: number;
+  currency: string;
+  wallet_balance: number;
+  wallet_status: string;
+  has_sufficient_balance: boolean;
+  shortfall: number;
+  centres: NecoCentreAvailabilityQuote[];
+  all_centres_available: boolean;
+  can_pay: boolean;
+  fulfilment_mode: 'internal_manual';
+}
+
+export interface NecoPaymentReceiptItem {
+  id: string;
+  candidate_id: string;
+  batch_id: string | null;
+  application_reference: string;
+  serial_no: string | null;
+  candidate_name: string;
+  unit_price: number;
+  application_status: string;
+  payment_status: string;
+  refund_status: 'none' | 'refunded';
+  refund_reference: string | null;
+  refunded_at: string | null;
+  exam_centre_code: string | null;
+  exam_centre_name: string | null;
+  exam_state: string | null;
+}
+
+export interface NecoPaymentReceipt {
+  id: string;
+  payment_reference: string;
+  registration_type: 'individual' | 'school_bulk';
+  batch_id: string | null;
+  batch_reference: string | null;
+  batch_title: string | null;
+  batch_status: string | null;
+  source_batch_id: string | null;
+  transaction_id: string | null;
+  candidate_count: number;
+  unit_price?: number;
+  total_amount: number;
+  refunded_amount: number;
+  currency: string;
+  status: 'pending' | 'successful' | 'partially_refunded' | 'refunded' | 'failed';
+  fulfilment_mode?: 'internal_manual';
+  paid_at: string | null;
+  refunded_at: string | null;
+  created_at: string | null;
+  items?: NecoPaymentReceiptItem[];
+  idempotent_replay?: boolean;
+  wallet_balance_after?: number;
+}
+
+export interface NecoCancellationResult {
+  candidate_id?: string;
+  application_reference?: string;
+  batch_id?: string;
+  batch_reference?: string;
+  payment_reference: string;
+  refund_reference: string;
+  refund_amount: number;
+  candidates_refunded?: number;
+  slots_released?: number;
+  wallet_balance_after: number | null;
+  status: 'refunded';
+  already_refunded: boolean;
+  cancelled_at: string;
+}
+
+// --- NECO NCEE Phase 5: Admin Manual Processing & Fulfilment ---
+export interface NecoAdminQueueKpis {
+  total: number;
+  individual_count: number;
+  bulk_count: number;
+  pending_count: number;
+  in_progress_count: number;
+  query_required_count: number;
+  pending_verification_count: number;
+  ready_for_approval_count: number;
+  completed_count: number;
+  rejected_or_refunded_count: number;
+  unassigned_count: number;
+  sla_breached_count: number;
+  total_paid_candidates: number;
+  total_completed_candidates: number;
+}
+
+export interface NecoAdminBatchSummary {
+  id: string;
+  batch_reference: string;
+  user_id: string;
+  school_profile_id: string | null;
+  session_id: string;
+  session_title: string | null;
+  session_code: string | null;
+  exam_year: number | null;
+  service_key: string;
+  registration_type: 'individual' | 'school_bulk';
+  batch_title: string | null;
+  school_name: string | null;
+  school_type: string | null;
+  customer_name: string | null;
+  customer_email: string | null;
+  customer_phone: string | null;
+  primary_candidate_name: string | null;
+  primary_candidate_ref: string | null;
+  candidate_count: number;
+  paid_candidate_count: number;
+  completed_candidate_count: number;
+  failed_or_cancelled_count: number;
+  uploaded_photocard_count: number;
+  pending_verification_count: number;
+  verified_candidate_count: number;
+  query_candidate_count: number;
+  total_amount: number;
+  total_refunded: number;
+  total_portal_cost?: number;
+  total_internal_cost?: number;
+  estimated_margin?: number;
+  fulfilment_mode: string;
+  provider_id: string;
+  routing_snapshot: Record<string, unknown> | null;
+  sla_due_at: string | null;
+  sla_breached: boolean;
+  payment_reference: string | null;
+  fulfilment_reference: string | null;
+  remita_rrr: string | null;
+  neco_quota_reference: string | null;
+  quota_slots_purchased: number | null;
+  status: string;
+  claimed_by: string | null;
+  claimed_at: string | null;
+  assigned_by: string | null;
+  assigned_to: string | null;
+  assigned_staff_name: string | null;
+  assigned_at: string | null;
+  assignment_accepted_at: string | null;
+  awaiting_admin_review: boolean;
+  result_verification_status: 'none' | 'pending_verification' | 'verified' | 'rejected';
+  result_verified_by: string | null;
+  result_verified_at: string | null;
+  result_verification_notes: string | null;
+  completion_approved_by: string | null;
+  completion_approved_at: string | null;
+  clarification_deadline: string | null;
+  requested_corrections: string | null;
+  admin_notes: string | null;
+  document_review_checklist: Record<string, unknown> | null;
+  submitted_at: string | null;
+  completed_at: string | null;
+  cancelled_at: string | null;
+  cancelled_by: string | null;
+  cancellation_reason: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface NecoAdminCandidateChoice {
+  id: string;
+  college_code: string | null;
+  name: string;
+  state: string;
+  gender_policy: string;
+}
+
+export interface NecoAdminResultDocument {
+  id: string;
+  original_name: string;
+  mime_type: string;
+  file_size: number;
+  sha256_hash: string;
+  version_number: number;
+  uploaded_by: string | null;
+  uploaded_by_name: string | null;
+  verification_status: 'pending_verification' | 'verified' | 'rejected' | 'superseded' | string;
+  verified_by: string | null;
+  verified_by_name: string | null;
+  verified_at: string | null;
+  verification_notes: string | null;
+  release_status: 'locked' | 'released' | 'revoked' | string;
+  released_at: string | null;
+  created_at: string | null;
+  can_actor_verify: boolean;
+}
+
+export interface NecoAdminCandidateDetail {
+  id: string;
+  application_reference: string;
+  batch_id: string;
+  row_number: number;
+  surname: string;
+  first_name: string;
+  middle_name: string | null;
+  full_name: string;
+  gender: 'M' | 'F';
+  date_of_birth: string;
+  nin_last4: string | null;
+  state_of_origin: string;
+  lga_of_origin: string;
+  primary_school_name: string;
+  contact_address: string;
+  guardian_name: string | null;
+  guardian_phone: string | null;
+  guardian_email: string | null;
+  disability_status: string;
+  exam_country: string;
+  exam_state: string;
+  exam_lga: string;
+  exam_centre_id: string | null;
+  exam_centre: {
+    id: string;
+    centre_code: string | null;
+    centre_name: string | null;
+    state: string | null;
+    lga: string | null;
+    max_capacity: number | null;
+    hambak_committed_count: number;
+    portal_status: string | null;
+  } | null;
+  choices: Record<'NC' | 'NE' | 'NW' | 'SE' | 'SS' | 'SW', NecoAdminCandidateChoice | null>;
+  passport_document_ref: string | null;
+  passport_url: string | null;
+  result_document_ref: string | null;
+  photocard_url: string | null;
+  result_document: NecoAdminResultDocument | null;
+  payment_reference: string | null;
+  payment_status: 'unpaid' | 'paid' | 'refunded';
+  paid_at: string | null;
+  unit_price: number;
+  portal_cost?: number;
+  internal_cost?: number;
+  validation_status: string;
+  application_status: string;
+  neco_exam_number: string | null;
+  result_verification_status: 'none' | 'pending_verification' | 'verified' | 'rejected';
+  result_verified_by: string | null;
+  result_verified_at: string | null;
+  result_verification_notes: string | null;
+  completion_approved_by: string | null;
+  completion_approved_at: string | null;
+  clarification_note: string | null;
+  refund_reference: string | null;
+  refunded_at: string | null;
+  updated_at: string | null;
+}
+
+export interface NecoAdminBatchDetailResponse {
+  success?: boolean;
+  message?: string;
+  batch: NecoAdminBatchSummary;
+  school: {
+    id: string;
+    school_name: string | null;
+    school_type: string | null;
+    registration_number: string | null;
+    principal_name: string | null;
+    contact_person: string | null;
+    phone_number: string | null;
+    email: string | null;
+    state: string | null;
+    lga: string | null;
+    address: string | null;
+  } | null;
+  candidates: NecoAdminCandidateDetail[];
+  payments: Array<{
+    id: string;
+    payment_reference: string;
+    registration_type: string;
+    candidate_count: number;
+    total_amount: number;
+    refunded_amount: number;
+    portal_cost_total?: number;
+    internal_cost_total?: number;
+    transaction_id: string | null;
+    status: string;
+    paid_at: string | null;
+    refunded_at: string | null;
+    created_at: string | null;
+  }>;
+  notes: Array<{
+    id: string;
+    author_id: string;
+    author_name: string;
+    category: string;
+    content: string;
+    created_at: string;
+  }>;
+  assignment_history: Array<{
+    id: string;
+    action: string;
+    previous_assignee_id: string | null;
+    new_assignee_id: string | null;
+    new_assignee_name: string | null;
+    actor_id: string;
+    actor_name: string;
+    reason: string | null;
+    created_at: string;
+  }>;
+  assignable_staff: Array<{
+    id: string;
+    full_name: string;
+    email: string;
+    role: string;
+  }>;
+  can_view_financial_costs: boolean;
+  is_senior_approver: boolean;
+}
+
+export interface NecoAdminQueueResponse {
+  success?: boolean;
+  orders: NecoAdminBatchSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+  can_view_financial_costs: boolean;
+  is_supervisor: boolean;
+  is_senior_approver: boolean;
+  kpis: NecoAdminQueueKpis;
+}
+
+// =========================================================================
+// NECO NCEE PHASE 6: CUSTOMER & SCHOOL TRACKING, DOCUMENTS & NOTIFICATIONS
+// =========================================================================
+
+export interface NecoTrackingCandidate {
+  id: string;
+  application_reference: string;
+  batch_id: string | null;
+  batch_reference: string | null;
+  row_number: number;
+  registration_type: 'individual' | 'school_bulk' | string;
+  candidate_name: string;
+  surname: string;
+  first_name: string;
+  middle_name: string | null;
+  gender: string;
+  date_of_birth: string;
+  exam_year: number | null;
+  session_title: string | null;
+  exam_state: string;
+  exam_centre_code: string | null;
+  exam_centre_name: string | null;
+  payment_status: string;
+  payment_reference: string | null;
+  paid_at: string | null;
+  unit_price: number;
+  application_status: string;
+  neco_exam_number: string | null;
+  clarification_note: string | null;
+  cancellation_reason: string | null;
+  refund_reference: string | null;
+  submitted_at: string | null;
+  updated_at: string | null;
+  completed_at: string | null;
+  latest_status_update: string;
+  photocard_released: boolean;
+  document_version: number | null;
+  document_mime_type: string | null;
+  document_released_at: string | null;
+  photocard_download_url: string | null;
+  download_count: number;
+  last_downloaded_at: string | null;
+}
+
+export interface NecoTrackingBatchTotals {
+  total_registered: number;
+  paid_candidates: number;
+  unpaid_candidates: number;
+  completed_candidates: number;
+  outstanding_candidates: number;
+  in_progress_candidates: number;
+  query_required_candidates: number;
+  rejected_cancelled_candidates: number;
+  released_photocards_count: number;
+  progress_percent: number;
+  is_partially_completed: boolean;
+  is_fully_completed: boolean;
+  batch_completion_state:
+    | 'empty'
+    | 'closed'
+    | 'draft'
+    | 'in_progress'
+    | 'query_required'
+    | 'partially_completed'
+    | 'completed'
+    | string;
+}
+
+export interface NecoTrackingBatch {
+  id: string;
+  batch_reference: string;
+  batch_title: string | null;
+  exam_year: number | null;
+  session_title: string | null;
+  status: string;
+  payment_reference: string | null;
+  total_amount: number;
+  total_refunded: number;
+  requested_corrections: string | null;
+  submitted_at: string | null;
+  completed_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  totals: NecoTrackingBatchTotals;
+  report_json_url: string;
+  report_csv_url: string;
+  photocards_zip_url: string | null;
+  candidates: NecoTrackingCandidate[];
+}
+
+export interface NecoTrackingOverviewResponse {
+  success?: boolean;
+  summary: {
+    total_candidates: number;
+    individual_count: number;
+    school_batch_count: number;
+    paid_candidates: number;
+    in_progress_candidates: number;
+    query_required_candidates: number;
+    completed_candidates: number;
+    rejected_cancelled_candidates: number;
+    released_photocards_count: number;
+  };
+  school_profile: {
+    id: string;
+    school_name: string;
+    school_type: string;
+    registration_number: string | null;
+    state: string | null;
+    lga: string | null;
+    verification_status: string;
+  } | null;
+  individual_applications: NecoTrackingCandidate[];
+  school_batches: NecoTrackingBatch[];
+}
+
+export interface NecoNotificationItem {
+  id: string;
+  event_type:
+    | 'application_received'
+    | 'payment_confirmed'
+    | 'processing_started'
+    | 'additional_info_required'
+    | 'registration_completed'
+    | 'photocard_available'
+    | 'update'
+    | string;
+  event_key: string | null;
+  title: string;
+  message: string;
+  type: 'info' | 'success' | 'warning' | 'error' | string;
+  action_link: string | null;
+  is_read: boolean;
+  created_at: string | null;
+}
+
 
 
 

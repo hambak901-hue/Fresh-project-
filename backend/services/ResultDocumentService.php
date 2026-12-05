@@ -2165,6 +2165,11 @@ class ResultDocumentService
                     ['docid' => $doc['id'], 'id' => $recordId]
                 );
             }
+        } elseif ($domain === 'neco_ncee') {
+            $db->execute(
+                'UPDATE `neco_candidates` SET result_document_ref = :docid, updated_at = NOW() WHERE id = :id',
+                ['docid' => $doc['id'], 'id' => $recordId]
+            );
         } else {
             $updateSql = "UPDATE `{$table}` SET result_document_id = :docid, result_source = 'admin_uploaded', result_retrieval_status = 'ready', result_retrieval_error = NULL, result_retrieved_at = NOW()";
             $params = ['docid' => $doc['id'], 'id' => $recordId];

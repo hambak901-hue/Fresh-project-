@@ -52,12 +52,16 @@ import {
   Loader2,
   PenLine,
   Plus,
+  Receipt,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   ShieldCheck,
   Upload,
+  Wallet,
 } from 'lucide-react';
+import { NecoPaymentCheckoutModal } from './NecoPaymentCheckoutModal';
 
 type SectionKey = 'A' | 'B' | 'C' | 'D' | 'E';
 
@@ -243,7 +247,36 @@ export function NecoNceeIndividualSection() {
   const [loadingDetail, setLoadingDetail] = useState<boolean>(false);
   const detailBlobRef = useRef<string | null>(null);
 
+  // Phase 4 Wallet Checkout, Receipt & Self-Cancellation state
+  const [checkoutState, setCheckoutState] = useState<{
+    open: boolean;
+    mode: 'individual' | 'receipt';
+    targetId?: string;
+    targetLabel?: string;
+    paymentReference?: string;
+  }>({ open: false, mode: 'individual' });
+  const [confirmCancelAppId, setConfirmCancelAppId] = useState<string | null>(null);
+  const [cancellingAppId, setCancellingAppId] = useState<string | null>(null);
+
   const submitIdemp = useIdempotentOperation('NCEEIND');
+
+  const handleCancelPaidApplication = async (app: NecoCandidateApplication) => {
+    setCancellingAppId(app.id);
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const res = await api.cancelNecoIndividualApplication(app.id, 'Customer requested self-cancellation prior to claim.');
+      setBannerSuccess(
+        `Application ${app.application_reference} cancelled and ${formatNaira(res.cancellation.refund_amount)} refunded to your wallet (Ref: ${res.cancellation.refund_reference}).`
+      );
+      setConfirmCancelAppId(null);
+      await loadApplications();
+    } catch (err: any) {
+      setBannerError(err?.message || 'Unable to cancel this application.');
+    } finally {
+      setCancellingAppId(null);
+    }
+  };
 
   const clearPassportPreview = useCallback(() => {
     if (passportBlobRef.current) {
@@ -1104,21 +1137,87 @@ export function NecoNceeIndividualSection() {
                             {formatNaira(row.unit_price)}
                           </td>
                           <td className="py-3 px-3 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-2">
+                            <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
                               {isDraft && (
                                 <button
                                   type="button"
                                   onClick={() => handleResumeDraft(row)}
-                                  className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-600 text-white font-semibold text-xs inline-flex items-center gap-1 transition-colors"
+                                  className="px-2.5 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-600 text-white font-semibold text-xs inline-flex items-center gap-1 transition-colors"
                                 >
                                   <PenLine className="w-3 h-3" />
                                   <span>Resume Draft</span>
                                 </button>
                               )}
+                              {row.payment_status === 'unpaid' &&
+                                (row.application_status === 'draft' || row.application_status === 'pending') &&
+                                row.validation_status === 'valid' &&
+                                Boolean(row.passport_document_ref) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCheckoutState({
+                                        open: true,
+                                        mode: 'individual',
+                                        targetId: row.id,
+                                        targetLabel: `${row.surname} ${row.first_name} (${row.application_reference})`,
+                                      })
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs inline-flex items-center gap-1 transition-colors"
+                                  >
+                                    <Wallet className="w-3 h-3" />
+                                    <span>Pay Now</span>
+                                  </button>
+                                )}
+                              {row.payment_reference && row.payment_status !== 'unpaid' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCheckoutState({
+                                      open: true,
+                                      mode: 'receipt',
+                                      paymentReference: row.payment_reference || undefined,
+                                    })
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-semibold text-xs inline-flex items-center gap-1 transition-colors"
+                                >
+                                  <Receipt className="w-3 h-3" />
+                                  <span>Receipt</span>
+                                </button>
+                              )}
+                              {row.payment_status === 'paid' && row.application_status === 'pending' && (
+                                confirmCancelAppId === row.id ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={cancellingAppId === row.id}
+                                      onClick={() => handleCancelPaidApplication(row)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs disabled:opacity-50"
+                                    >
+                                      {cancellingAppId === row.id ? 'Refunding…' : 'Confirm Refund'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmCancelAppId(null)}
+                                      className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs"
+                                    >
+                                      Keep
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmCancelAppId(row.id)}
+                                    className="px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-700/60 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-semibold text-xs inline-flex items-center gap-1 transition-colors"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    <span>Cancel</span>
+                                  </button>
+                                )
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleOpenDetails(row)}
-                                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-xs inline-flex items-center gap-1 transition-colors"
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-xs inline-flex items-center gap-1 transition-colors"
                               >
                                 <Eye className="w-3 h-3" />
                                 <span>Details</span>
@@ -1393,6 +1492,23 @@ export function NecoNceeIndividualSection() {
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+            {confirmedApp.payment_status === 'unpaid' && (
+              <button
+                type="button"
+                onClick={() =>
+                  setCheckoutState({
+                    open: true,
+                    mode: 'individual',
+                    targetId: confirmedApp.id,
+                    targetLabel: `${confirmedApp.surname} ${confirmedApp.first_name} (${confirmedApp.application_reference})`,
+                  })
+                }
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Wallet className="w-4 h-4" />
+                <span>Pay {formatNaira(confirmedApp.unit_price)} from Wallet</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -2554,6 +2670,26 @@ export function NecoNceeIndividualSection() {
           </div>
         </div>
       )}
+      <NecoPaymentCheckoutModal
+        isOpen={checkoutState.open}
+        onClose={() => setCheckoutState({ open: false, mode: 'individual' })}
+        mode={checkoutState.mode}
+        targetId={checkoutState.targetId}
+        targetLabel={checkoutState.targetLabel}
+        paymentReference={checkoutState.paymentReference}
+        onPaymentSuccess={(receipt) => {
+          setBannerSuccess(`Payment ${receipt.payment_reference} confirmed! Application queued for HAMBAK manual processing.`);
+          if (confirmedApp && confirmedApp.id === checkoutState.targetId) {
+            setConfirmedApp({
+              ...confirmedApp,
+              payment_status: 'paid',
+              payment_reference: receipt.payment_reference,
+              application_status: 'pending',
+            });
+          }
+          loadApplications();
+        }}
+      />
     </div>
   );
 }

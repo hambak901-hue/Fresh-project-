@@ -44,6 +44,7 @@ class RefundGuardService
         'enrolment_refund',
         'additional_service_refund',
         'printing_refund',
+        'neco_ncee_refund',
     ];
 
     public const NON_REFUNDABLE_ORIGIN_CATEGORIES = [
@@ -60,6 +61,7 @@ class RefundGuardService
         'enrolment_refund',
         'additional_service_refund',
         'printing_refund',
+        'neco_ncee_refund',
     ];
 
     private Database $db;

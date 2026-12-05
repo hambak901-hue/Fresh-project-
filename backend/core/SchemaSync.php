@@ -6786,4 +6786,208 @@ class SchemaSync
 
         return ['applied' => $applied, 'errors' => $errors];
     }
+
+    /**
+     * Synchronizes NECO NCEE Registration Project (Phase 4) wallet checkout,
+     * payment receipt, confidential cost snapshot, and cancellation/refund columns.
+     */
+    public static function syncNecoNceePhase4Schema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        self::syncNecoNceePhase3Schema($db, $force);
+
+        $applied = [];
+        $errors = [];
+
+        $tableColumns = [
+            'neco_candidates' => [
+                'paid_at' => 'DATETIME NULL AFTER payment_status',
+                'portal_cost' => 'DECIMAL(15, 2) NOT NULL DEFAULT 0.00 AFTER unit_price',
+                'internal_cost' => 'DECIMAL(15, 2) NOT NULL DEFAULT 0.00 AFTER portal_cost',
+                'cancelled_at' => 'DATETIME NULL AFTER refunded_at',
+                'cancelled_by' => 'VARCHAR(36) NULL AFTER cancelled_at',
+                'cancellation_reason' => 'TEXT NULL AFTER cancelled_by',
+            ],
+            'neco_batch_payments' => [
+                'registration_type' => 'ENUM("individual", "school_bulk") NOT NULL DEFAULT "school_bulk" AFTER user_id',
+                'source_batch_id' => 'VARCHAR(36) NULL AFTER batch_id',
+                'refunded_amount' => 'DECIMAL(15, 2) NOT NULL DEFAULT 0.00 AFTER total_amount',
+                'refunded_at' => 'DATETIME NULL AFTER paid_at',
+                'operation_fingerprint' => 'VARCHAR(64) NULL AFTER idempotency_key',
+                'metadata' => 'JSON NULL AFTER status',
+            ],
+        ];
+
+        foreach ($tableColumns as $table => $columns) {
+            foreach ($columns as $col => $def) {
+                try {
+                    $exists = $db->fetchOne(
+                        'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl AND COLUMN_NAME = :col',
+                        ['tbl' => $table, 'col' => $col]
+                    );
+                    if ((int)($exists['cnt'] ?? 0) === 0) {
+                        $db->execute("ALTER TABLE `{$table}` ADD COLUMN `{$col}` {$def}");
+                        $applied[] = "col:{$table}.{$col}";
+                    }
+                } catch (Throwable $e) {
+                    $errors[] = "col:{$table}.{$col} => " . $e->getMessage();
+                }
+            }
+        }
+
+        $tableIndexes = [
+            ['table' => 'neco_candidates', 'name' => 'idx_nc_pay_ref', 'clause' => 'ADD INDEX idx_nc_pay_ref (payment_reference)'],
+            ['table' => 'neco_batch_payments', 'name' => 'idx_nbp_user_created', 'clause' => 'ADD INDEX idx_nbp_user_created (user_id, created_at)'],
+            ['table' => 'neco_batch_payment_items', 'name' => 'idx_nbpi_payment', 'clause' => 'ADD INDEX idx_nbpi_payment (payment_id)'],
+        ];
+
+        foreach ($tableIndexes as $item) {
+            try {
+                $idx = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.STATISTICS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl AND INDEX_NAME = :idx',
+                    ['tbl' => $item['table'], 'idx' => $item['name']]
+                );
+                if ((int)($idx['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$item['table']}` {$item['clause']}");
+                    $applied[] = "idx:{$item['table']}.{$item['name']}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "idx:{$item['table']}.{$item['name']} => " . $e->getMessage();
+            }
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Synchronizes NECO NCEE Registration Project (Phase 5) admin manual fulfilment,
+     * Remita RRR / portal quota reference, and candidate verification/approval audit columns.
+     */
+    public static function syncNecoNceePhase5Schema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        self::syncNecoNceePhase4Schema($db, $force);
+
+        $applied = [];
+        $errors = [];
+
+        $tableColumns = [
+            'neco_registration_batches' => [
+                'remita_rrr' => 'VARCHAR(120) NULL AFTER fulfilment_reference',
+                'neco_quota_reference' => 'VARCHAR(120) NULL AFTER remita_rrr',
+                'quota_slots_purchased' => 'INT UNSIGNED NULL DEFAULT NULL AFTER neco_quota_reference',
+            ],
+            'neco_candidates' => [
+                'result_verification_notes' => 'TEXT NULL AFTER result_verified_at',
+                'completion_approved_by' => 'VARCHAR(36) NULL AFTER result_verification_notes',
+                'completion_approved_at' => 'DATETIME NULL AFTER completion_approved_by',
+            ],
+        ];
+
+        foreach ($tableColumns as $table => $columns) {
+            foreach ($columns as $col => $def) {
+                try {
+                    $exists = $db->fetchOne(
+                        'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl AND COLUMN_NAME = :col',
+                        ['tbl' => $table, 'col' => $col]
+                    );
+                    if ((int)($exists['cnt'] ?? 0) === 0) {
+                        $db->execute("ALTER TABLE `{$table}` ADD COLUMN `{$col}` {$def}");
+                        $applied[] = "col:{$table}.{$col}";
+                    }
+                } catch (Throwable $e) {
+                    $errors[] = "col:{$table}.{$col} => " . $e->getMessage();
+                }
+            }
+        }
+
+        $tableIndexes = [
+            ['table' => 'neco_registration_batches', 'name' => 'idx_nrb_remita_rrr', 'clause' => 'ADD INDEX idx_nrb_remita_rrr (remita_rrr)'],
+            ['table' => 'neco_candidates', 'name' => 'idx_nc_verif_status', 'clause' => 'ADD INDEX idx_nc_verif_status (batch_id, result_verification_status)'],
+        ];
+
+        foreach ($tableIndexes as $item) {
+            try {
+                $idx = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.STATISTICS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl AND INDEX_NAME = :idx',
+                    ['tbl' => $item['table'], 'idx' => $item['name']]
+                );
+                if ((int)($idx['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$item['table']}` {$item['clause']}");
+                    $applied[] = "idx:{$item['table']}.{$item['name']}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "idx:{$item['table']}.{$item['name']} => " . $e->getMessage();
+            }
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Synchronizes NECO NCEE Registration Project (Phase 6) document download audit table.
+     */
+    public static function syncNecoNceePhase6Schema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        self::syncNecoNceePhase5Schema($db, $force);
+
+        $applied = [];
+        $errors = [];
+
+        try {
+            $exists = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "neco_document_downloads"'
+            );
+            if ((int)($exists['cnt'] ?? 0) === 0) {
+                $db->execute(
+                    'CREATE TABLE IF NOT EXISTS neco_document_downloads (
+                        id VARCHAR(36) NOT NULL PRIMARY KEY,
+                        user_id VARCHAR(36) NOT NULL,
+                        actor_id VARCHAR(36) NOT NULL,
+                        actor_role VARCHAR(32) NOT NULL DEFAULT "customer",
+                        download_type ENUM("single_photocard", "multi_photocard_zip", "batch_photocard_zip", "batch_report_csv") NOT NULL,
+                        batch_id VARCHAR(36) NULL,
+                        candidate_id VARCHAR(36) NULL,
+                        document_id VARCHAR(36) NULL,
+                        item_count INT UNSIGNED NOT NULL DEFAULT 1,
+                        reference VARCHAR(120) NULL,
+                        sha256_verified TINYINT(1) NOT NULL DEFAULT 0,
+                        ip_address VARCHAR(64) NULL,
+                        user_agent VARCHAR(255) NULL,
+                        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        INDEX idx_ndd_user_created (user_id, created_at),
+                        INDEX idx_ndd_candidate (candidate_id, created_at),
+                        INDEX idx_ndd_batch (batch_id, created_at),
+                        INDEX idx_ndd_actor (actor_id, created_at)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+                );
+                $applied[] = 'table:neco_document_downloads';
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'table:neco_document_downloads => ' . $e->getMessage();
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
 }

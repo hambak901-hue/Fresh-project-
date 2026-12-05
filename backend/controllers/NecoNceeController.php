@@ -29,8 +29,13 @@ use HambakTech\Core\SchemaSync;
 use HambakTech\Core\Security;
 use HambakTech\Services\FootprintService;
 use HambakTech\Services\FulfilmentRouterService;
+use HambakTech\Services\NecoAdminFulfilmentService;
+use HambakTech\Services\NecoCustomerTrackingService;
 use HambakTech\Services\NecoExcelParserService;
+use HambakTech\Services\NecoNotificationService;
+use HambakTech\Services\NecoPaymentService;
 use HambakTech\Services\NecoValidationService;
+use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\ResultDocumentService;
 use PDOException;
 use Throwable;
@@ -53,6 +58,10 @@ class NecoNceeController
     private FulfilmentRouterService $routerService;
     private NecoValidationService $validationService;
     private NecoExcelParserService $excelParser;
+    private NecoPaymentService $paymentService;
+    private NecoAdminFulfilmentService $adminFulfilmentService;
+    private NecoCustomerTrackingService $trackingService;
+    private PinSecurityService $pinService;
 
     public function __construct()
     {
@@ -60,6 +69,10 @@ class NecoNceeController
         $this->routerService = new FulfilmentRouterService($this->db);
         $this->validationService = new NecoValidationService($this->db);
         $this->excelParser = new NecoExcelParserService();
+        $this->paymentService = new NecoPaymentService($this->db);
+        $this->adminFulfilmentService = new NecoAdminFulfilmentService($this->db);
+        $this->trackingService = new NecoCustomerTrackingService($this->db);
+        $this->pinService = new PinSecurityService($this->db);
     }
 
     private function ensureNecoSchema(): void
@@ -67,7 +80,7 @@ class NecoNceeController
         if (self::$schemaEnsured) {
             return;
         }
-        SchemaSync::syncNecoNceePhase3Schema($this->db);
+        SchemaSync::syncNecoNceePhase6Schema($this->db);
         self::$schemaEnsured = true;
     }
 
@@ -400,7 +413,7 @@ class NecoNceeController
         ], $collegeValues);
     }
 
-    private function formatCandidateRow(array $row): array
+    private function formatCandidateRow(array $row, bool $includeInternal = false): array
     {
         unset($row['nin_encrypted'], $row['nin_hash']);
 
@@ -412,6 +425,20 @@ class NecoNceeController
             if (isset($row[$jsonCol]) && is_string($row[$jsonCol])) {
                 $decoded = json_decode($row[$jsonCol], true);
                 $row[$jsonCol] = is_array($decoded) ? $decoded : null;
+            }
+        }
+
+        if (!$includeInternal) {
+            unset($row['portal_cost'], $row['internal_cost']);
+            if (isset($row['routing_snapshot']) && is_array($row['routing_snapshot'])) {
+                $row['routing_snapshot'] = NecoPaymentService::sanitizeRoutingSnapshot($row['routing_snapshot'], false);
+            }
+        } else {
+            if (isset($row['portal_cost'])) {
+                $row['portal_cost'] = (float)$row['portal_cost'];
+            }
+            if (isset($row['internal_cost'])) {
+                $row['internal_cost'] = (float)$row['internal_cost'];
             }
         }
 
@@ -1029,6 +1056,9 @@ class NecoNceeController
 
         if (!$includeInternal) {
             unset($row['total_portal_cost'], $row['total_internal_cost'], $row['admin_notes']);
+            if (isset($row['routing_snapshot']) && is_array($row['routing_snapshot'])) {
+                $row['routing_snapshot'] = NecoPaymentService::sanitizeRoutingSnapshot($row['routing_snapshot'], false);
+            }
         }
 
         $row['awaiting_admin_review'] = !empty($row['awaiting_admin_review']);
@@ -1533,6 +1563,19 @@ class NecoNceeController
         ]);
 
         $saved = $this->db->fetchOne('SELECT * FROM neco_candidates WHERE id = :id LIMIT 1', ['id' => $candidateId]);
+        if ($saved) {
+            $candFullName = trim((string)($saved['surname'] ?? '') . ' ' . (string)($saved['first_name'] ?? '') . ' ' . (string)($saved['middle_name'] ?? ''));
+            NecoNotificationService::notifyApplicationReceived(
+                $this->db,
+                $userId,
+                $candidateId,
+                $appRef,
+                $candFullName !== '' ? $candFullName : 'Candidate',
+                false,
+                1
+            );
+        }
+
         Response::success(
             ['application' => $saved ? $this->formatCandidateRow($saved) : ['id' => $candidateId, 'application_reference' => $appRef]],
             $targetStatus === 'pending'
@@ -3383,11 +3426,14 @@ class NecoNceeController
             Response::error('Passports can only be bulk-uploaded while batch status is draft.', 409, null, 'BATCH_LOCKED');
         }
 
+        $lastErr = error_get_last();
+        $phpTruncatedUploads = is_array($lastErr)
+            && stripos((string)($lastErr['message'] ?? ''), 'allowable file uploads') !== false;
         $files = $this->normalizeUploadedFilesList();
         if (empty($files)) {
             Response::error('Please attach one or more JPG or PNG passport photographs (< 1MB).', 422, ['passports' => 'No image files uploaded.'], 'VALIDATION_ERROR');
         }
-        if (count($files) > self::NECO_MAX_PASSPORT_CHUNK) {
+        if ($phpTruncatedUploads || count($files) > self::NECO_MAX_PASSPORT_CHUNK) {
             Response::error(
                 'Upload at most ' . self::NECO_MAX_PASSPORT_CHUNK . ' passport images per chunk request to preserve server reliability.',
                 422,
@@ -3721,68 +3767,32 @@ class NecoNceeController
             Response::error('Candidate ID or application reference is required.', 400);
         }
 
-        $candidate = $this->db->fetchOne(
-            'SELECT * FROM neco_candidates WHERE id = :id OR application_reference = :ref LIMIT 1',
-            ['id' => $idOrRef, 'ref' => $idOrRef]
-        );
-        if (!$candidate) {
-            Response::notFound('NECO candidate application not found.');
-        }
+        try {
+            $res = $this->trackingService->resolveSinglePhotocardForDownload($user, $idOrRef);
+            $cand = $res['candidate'];
+            $doc = $res['doc'];
 
-        $isOwner = (string)$candidate['user_id'] === (string)$user['id'];
-        $isStaff = Auth::isAdmin($user) && (
-            Auth::hasPermission($user, 'services')
-            || Auth::isManualFulfilmentSupervisor($user)
-            || Auth::hasPermission($user, 'manual_fulfilment.view')
-        );
-        if (!$isOwner && !$isStaff) {
-            Response::forbidden('Access denied. You do not own this NECO candidate record.');
-        }
-
-        $appStatus = strtolower((string)($candidate['application_status'] ?? 'draft'));
-        $resultRef = trim((string)($candidate['result_document_ref'] ?? ''));
-
-        if ($appStatus !== 'completed' || $resultRef === '') {
-            Response::error(
-                'Official NECO NCEE result document is not released yet (application must be completed and verified).',
-                403,
-                ['application_status' => $appStatus],
-                'DOCUMENT_NOT_RELEASED'
+            $this->trackingService->recordDownloadActivity(
+                $user,
+                (string)$cand['user_id'],
+                'single_photocard',
+                [
+                    'batch_id' => !empty($cand['batch_id']) ? (string)$cand['batch_id'] : null,
+                    'candidate_id' => (string)$cand['id'],
+                    'document_id' => (string)$doc['id'],
+                    'item_count' => 1,
+                    'reference' => (string)$cand['application_reference'],
+                    'sha256_verified' => !empty($res['sha256_verified']),
+                ]
             );
-        }
 
-        // Check identity_result_documents first (Phase 6B release gate)
-        $resDoc = $this->db->fetchOne(
-            'SELECT * FROM identity_result_documents WHERE id = :id AND domain = "neco_ncee" LIMIT 1',
-            ['id' => $resultRef]
-        );
-        if ($resDoc) {
-            if (isset($resDoc['release_status']) && (string)$resDoc['release_status'] !== 'released') {
-                Response::error('Document has not passed release verification yet.', 403, null, 'DOCUMENT_NOT_RELEASED');
-            }
-            $resolved = ResultDocumentService::resolveStoredFilePath($resDoc);
-            if ($resolved === null) {
-                Response::notFound('Released result document file missing from private storage.');
-            }
-            $safeFilename = ResultDocumentService::sanitizePdfFilename(
-                (string)$candidate['application_reference'] . '_' . (string)$candidate['surname']
-            );
-            ResultDocumentService::streamUploadedFile($resDoc, $resolved['path'], 'attachment');
+            header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+            header('Pragma: no-cache');
+            header('X-Content-Type-Options: nosniff');
+            ResultDocumentService::streamUploadedFile($doc, $res['path'], 'attachment');
+        } catch (Throwable $e) {
+            $this->handleTrackingException($e, 'NecoStreamCandidateDocument');
         }
-
-        // Fallback check on uploaded_documents (must belong to owner or be explicitly linked result document)
-        $upDoc = $this->db->fetchOne(
-            'SELECT * FROM uploaded_documents WHERE id = :id AND user_id = :uid LIMIT 1',
-            ['id' => $resultRef, 'uid' => (string)$candidate['user_id']]
-        );
-        if (!$upDoc) {
-            Response::notFound('Released candidate document record not found.');
-        }
-        $resolved = ResultDocumentService::resolveStoredFilePath($upDoc);
-        if ($resolved === null) {
-            Response::notFound('Candidate document file missing from private storage.');
-        }
-        ResultDocumentService::streamUploadedFile($upDoc, $resolved['path'], 'attachment');
     }
 
     /**
@@ -3828,10 +3838,40 @@ class NecoNceeController
             ['bid' => $batchId, 'uid' => $userId]
         );
 
+        $releasedDocMap = [];
+        $candIds = array_values(array_filter(array_map(fn($c) => (string)($c['id'] ?? ''), $candidates)));
+        if (!empty($candIds)) {
+            $ph = [];
+            $dp = ['uid' => $userId];
+            foreach ($candIds as $idx => $cid) {
+                $k = 'rc_' . $idx;
+                $ph[] = ':' . $k;
+                $dp[$k] = $cid;
+            }
+            $docRows = $this->db->fetchAll(
+                'SELECT id, record_id FROM identity_result_documents
+                 WHERE domain = "neco_ncee" AND user_id = :uid AND record_id IN (' . implode(',', $ph) . ')
+                   AND retrieval_status = "ready" AND verification_status = "verified" AND release_status = "released"',
+                $dp
+            );
+            foreach ($docRows as $dr) {
+                $releasedDocMap[(string)$dr['record_id']] = (string)$dr['id'];
+            }
+        }
+
         $kpi = $this->computeBatchKpis($batchId, $candidates, $batch);
+        $completionTotals = NecoCustomerTrackingService::computeActualBatchTotals($candidates, $releasedDocMap);
+
         $reportRows = [];
         foreach ($candidates as $c) {
             $safeRow = $this->formatCandidateRow($c);
+            $cid = (string)$c['id'];
+            $isReleased = (
+                strtolower((string)$safeRow['application_status']) === 'completed'
+                && !empty($safeRow['result_document_ref'])
+                && isset($releasedDocMap[$cid])
+                && $releasedDocMap[$cid] === (string)$safeRow['result_document_ref']
+            );
             $reportRows[] = [
                 'row_number' => $safeRow['row_number'],
                 'serial_no' => $safeRow['serial_no'] ?? null,
@@ -3860,7 +3900,8 @@ class NecoNceeController
                 'unit_price' => $safeRow['unit_price'],
                 'application_status' => $safeRow['application_status'],
                 'neco_exam_number' => $safeRow['neco_exam_number'] ?? '',
-                'result_available' => ($safeRow['application_status'] === 'completed' && !empty($safeRow['result_document_ref'])),
+                'result_available' => $isReleased,
+                'photocard_released' => $isReleased ? 'Yes' : 'No',
             ];
         }
 
@@ -3876,7 +3917,7 @@ class NecoNceeController
                 'Primary School', 'Exam Centre Code', 'Exam Centre Name',
                 'NC Choice', 'NE Choice', 'NW Choice', 'SE Choice', 'SS Choice', 'SW Choice',
                 'Passport Status', 'Validation Status', 'Payment Status', 'Unit Price (NGN)',
-                'Application Status', 'NECO Exam Number',
+                'Application Status', 'NECO Exam Number', 'Photocard Released',
             ];
             fputcsv($fh, $headers);
             foreach ($reportRows as $r) {
@@ -3907,6 +3948,7 @@ class NecoNceeController
                     number_format((float)$r['unit_price'], 2, '.', ''),
                     $r['application_status'],
                     $r['neco_exam_number'],
+                    $r['photocard_released'],
                 ];
                 fputcsv($fh, array_map(fn($val) => NecoValidationService::csvSafeCell($val), $cells));
             }
@@ -3914,23 +3956,41 @@ class NecoNceeController
             $csv = stream_get_contents($fh) ?: '';
             fclose($fh);
 
+            $this->trackingService->recordDownloadActivity(
+                $user,
+                $userId,
+                'batch_report_csv',
+                [
+                    'batch_id' => $batchId,
+                    'item_count' => count($reportRows),
+                    'reference' => (string)$batch['batch_reference'],
+                    'sha256_verified' => true,
+                ]
+            );
+
             $safeBatchRef = preg_replace('/[^A-Za-z0-9_-]/', '_', (string)$batch['batch_reference']) ?: 'batch';
             while (ob_get_level() > 0) {
                 ob_end_clean();
             }
             header('Content-Type: text/csv; charset=utf-8');
             header("Content-Disposition: attachment; filename=\"neco_school_report_{$safeBatchRef}.csv\"");
-            header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+            header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
             header('X-Content-Type-Options: nosniff');
             header('Content-Length: ' . strlen($csv));
             echo $csv;
             exit;
         }
 
+        $formattedBatch = $this->formatBatchRow($batch, false);
+        if (!empty($completionTotals['is_partially_completed']) && strtolower((string)($formattedBatch['status'] ?? '')) === 'completed') {
+            $formattedBatch['status'] = 'processing';
+        }
+
         Response::success([
             'school_profile' => $schoolProfile ?: null,
-            'batch' => $this->formatBatchRow($batch, false),
+            'batch' => $formattedBatch,
             'summary' => $kpi,
+            'completion_totals' => $completionTotals,
             'candidates' => $reportRows,
             'generated_at' => gmdate('c'),
         ], 'NECO school batch report generated.');
@@ -4728,5 +4788,814 @@ class NecoNceeController
         }
         return $matched;
     }
+
+    // =========================================================================
+    // PHASE 4 — ATOMIC WALLET CHECKOUT, RECEIPTS & SAFE SELF-CANCELLATION
+    // =========================================================================
+
+    private function handlePaymentException(Throwable $e, string $context): never
+    {
+        $decoded = NecoPaymentService::decodeFailure($e);
+        if ($decoded !== null) {
+            Response::error(
+                (string)($decoded['message'] ?? 'Payment operation could not be completed.'),
+                (int)($decoded['status'] ?? 422),
+                $decoded['data'] ?? null,
+                (string)($decoded['code'] ?? 'NECO_PAYMENT_ERROR')
+            );
+        }
+        Security::logPrivateError($context, $e);
+        Response::error('An unexpected error occurred while processing your NECO payment request. Please retry safely.', 500, null, 'SERVER_ERROR');
+    }
+
+    /**
+     * GET /api/neco/applications/:id/quote
+     * Returns server-computed individual checkout quote, wallet balance, shortfall, and centre availability.
+     */
+    public function quoteIndividualApplication(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $idOrRef = trim((string)$request->param('id', ''));
+        $cand = $this->db->fetchOne(
+            'SELECT * FROM neco_candidates WHERE id = :id OR application_reference = :ref LIMIT 1',
+            ['id' => $idOrRef, 'ref' => $idOrRef]
+        );
+        if (!$cand) {
+            Response::notFound('NECO application not found.');
+        }
+        if ((string)$cand['user_id'] !== $userId) {
+            Response::forbidden('Access denied. You do not own this NECO application.');
+        }
+        if ((string)$cand['registration_type'] !== 'individual') {
+            Response::error('Only individual applications can be quoted here.', 422);
+        }
+
+        $session = $this->loadSessionOrFail((string)$cand['session_id'], false);
+        [$route] = $this->resolveManualNecoRoute('neco_ncee_individual');
+
+        try {
+            $quote = $this->paymentService->quoteIndividual($cand, $session, $route, $userId);
+            Response::success(['quote' => $quote], 'NECO individual checkout quote calculated.');
+        } catch (Throwable $e) {
+            $this->handlePaymentException($e, 'NecoQuoteIndividual');
+        }
+    }
+
+    /**
+     * POST /api/neco/applications/:id/pay
+     * Atomic wallet checkout for an individual NECO NCEE candidate.
+     */
+    public function payIndividualApplication(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $idOrRef = trim((string)$request->param('id', ''));
+        $cand = $this->db->fetchOne(
+            'SELECT * FROM neco_candidates WHERE id = :id OR application_reference = :ref LIMIT 1',
+            ['id' => $idOrRef, 'ref' => $idOrRef]
+        );
+        if (!$cand) {
+            Response::notFound('NECO application not found.');
+        }
+        if ((string)$cand['user_id'] !== $userId) {
+            Response::forbidden('Access denied. You do not own this NECO application.');
+        }
+        if ((string)$cand['registration_type'] !== 'individual') {
+            Response::error('Use batch checkout to pay for school bulk candidates.', 422);
+        }
+
+        $input = $request->getBody();
+        $idempotencyKey = $this->sanitizeIdempotencyKey(
+            (string)($request->header('X-Idempotency-Key') ?? ($input['idempotency_key'] ?? ''))
+        );
+        if ($idempotencyKey === null) {
+            Response::error(
+                'A valid idempotency key is required for NECO wallet checkout.',
+                422,
+                ['idempotency_key' => 'Provide X-Idempotency-Key header or idempotency_key field (8-120 chars).'],
+                'IDEMPOTENCY_KEY_REQUIRED'
+            );
+        }
+
+        // Enforce Transaction PIN server-side before debit
+        $this->pinService->requireValidPin($user, $input, 'neco_ncee_registration', 'neco_ncee_individual');
+
+        $session = $this->loadSessionOrFail((string)$cand['session_id'], true);
+        [$route, $routingMeta] = $this->resolveManualNecoRoute('neco_ncee_individual');
+        $slaDueAt = $this->computeSlaDueAt($route, $session);
+
+        try {
+            $result = $this->paymentService->payIndividual(
+                $cand,
+                $session,
+                $route,
+                $routingMeta,
+                $userId,
+                $idempotencyKey,
+                $slaDueAt
+            );
+
+            $updatedCand = $this->db->fetchOne('SELECT * FROM neco_candidates WHERE id = :id LIMIT 1', ['id' => (string)$cand['id']]);
+
+            if (empty($result['idempotent_replay'])) {
+                FootprintService::record([
+                    'category' => 'financial',
+                    'action' => 'NECO_INDIVIDUAL_PAID',
+                    'user' => $user,
+                    'service_type' => 'neco_ncee_individual',
+                    'reference' => (string)$result['receipt']['payment_reference'],
+                    'provider' => 'hambak_manual',
+                    'status' => 'successful',
+                    'amount' => (float)$result['receipt']['total_amount'],
+                    'metadata' => [
+                        'payment_id' => (string)$result['receipt']['id'],
+                        'application_reference' => (string)$cand['application_reference'],
+                        'candidate_id' => (string)$cand['id'],
+                    ],
+                ]);
+                NecoNotificationService::notifyPaymentConfirmed(
+                    $this->db,
+                    $userId,
+                    (string)$result['receipt']['payment_reference'],
+                    (string)$cand['application_reference'],
+                    (float)$result['receipt']['total_amount'],
+                    1,
+                    false
+                );
+            }
+
+            Response::success(
+                [
+                    'payment' => $result['receipt'],
+                    'application' => $updatedCand ? $this->formatCandidateRow($updatedCand) : null,
+                    'wallet_balance_after' => $result['wallet_balance_after'],
+                    'idempotent_replay' => $result['idempotent_replay'],
+                ],
+                $result['idempotent_replay']
+                    ? 'NECO NCEE payment receipt retrieved (idempotent replay).'
+                    : 'NECO NCEE individual registration paid and queued for HAMBAK manual processing.'
+            );
+        } catch (Throwable $e) {
+            $this->handlePaymentException($e, 'NecoPayIndividual');
+        }
+    }
+
+    /**
+     * POST /api/neco/applications/:id/cancel
+     * Safe self-cancellation & atomic wallet refund ONLY for paid, unclaimed, unassigned pending individual applications.
+     */
+    public function cancelIndividualApplication(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $idOrRef = trim((string)$request->param('id', ''));
+        $cand = $this->db->fetchOne(
+            'SELECT id, user_id FROM neco_candidates WHERE id = :id OR application_reference = :ref LIMIT 1',
+            ['id' => $idOrRef, 'ref' => $idOrRef]
+        );
+        if (!$cand) {
+            Response::notFound('NECO application not found.');
+        }
+        if ((string)$cand['user_id'] !== $userId) {
+            Response::forbidden('Access denied. You do not own this NECO application.');
+        }
+
+        $input = $request->getBody();
+        $reason = (string)($input['reason'] ?? $input['cancellation_reason'] ?? '');
+
+        try {
+            $cancelResult = $this->paymentService->cancelIndividual((string)$cand['id'], $userId, $reason);
+
+            FootprintService::record([
+                'category' => 'financial',
+                'action' => 'NECO_INDIVIDUAL_CANCELLED_REFUNDED',
+                'user' => $user,
+                'service_type' => 'neco_ncee_individual',
+                'reference' => (string)$cancelResult['refund_reference'],
+                'provider' => 'hambak_manual',
+                'status' => 'refunded',
+                'amount' => (float)$cancelResult['refund_amount'],
+                'metadata' => [
+                    'candidate_id' => (string)$cand['id'],
+                    'payment_reference' => (string)$cancelResult['payment_reference'],
+                    'refund_reference' => (string)$cancelResult['refund_reference'],
+                ],
+            ]);
+
+            $updatedCand = $this->db->fetchOne('SELECT * FROM neco_candidates WHERE id = :id LIMIT 1', ['id' => (string)$cand['id']]);
+            Response::success(
+                [
+                    'cancellation' => $cancelResult,
+                    'application' => $updatedCand ? $this->formatCandidateRow($updatedCand) : null,
+                ],
+                'NECO NCEE application cancelled and refunded to your wallet.'
+            );
+        } catch (Throwable $e) {
+            $this->handlePaymentException($e, 'NecoCancelIndividual');
+        }
+    }
+
+    /**
+     * POST /api/neco/batches/:id/checkout-quote
+     * Computes exact server-side total, eligibility breakdown, wallet shortfall, and centre availability
+     * for selected candidate_ids (or all eligible unpaid candidates if omitted).
+     */
+    public function quoteBatchCheckout(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $batch = $this->loadOwnedBatchOrFail((string)$request->param('id', ''), $userId);
+        $session = $this->loadSessionOrFail((string)$batch['session_id'], false);
+        [$route] = $this->resolveManualNecoRoute('neco_ncee_bulk');
+
+        $input = $request->getBody();
+        $candidateIds = isset($input['candidate_ids']) && is_array($input['candidate_ids'])
+            ? $input['candidate_ids']
+            : null;
+
+        try {
+            $quote = $this->paymentService->quoteBatch($batch, $session, $route, $userId, $candidateIds);
+            Response::success(['quote' => $quote], 'NECO school bulk checkout quote calculated.');
+        } catch (Throwable $e) {
+            $this->handlePaymentException($e, 'NecoQuoteBatch');
+        }
+    }
+
+    /**
+     * POST /api/neco/batches/:id/pay
+     * Atomic wallet checkout for selected (or all eligible) candidates in a school bulk batch.
+     */
+    public function payBatchCheckout(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $batch = $this->loadOwnedBatchOrFail((string)$request->param('id', ''), $userId);
+        $input = $request->getBody();
+
+        $idempotencyKey = $this->sanitizeIdempotencyKey(
+            (string)($request->header('X-Idempotency-Key') ?? ($input['idempotency_key'] ?? ''))
+        );
+        if ($idempotencyKey === null) {
+            Response::error(
+                'A valid idempotency key is required for NECO batch wallet checkout.',
+                422,
+                ['idempotency_key' => 'Provide X-Idempotency-Key header or idempotency_key field (8-120 chars).'],
+                'IDEMPOTENCY_KEY_REQUIRED'
+            );
+        }
+
+        // Enforce Transaction PIN server-side before debit
+        $this->pinService->requireValidPin($user, $input, 'neco_ncee_registration', 'neco_ncee_bulk');
+
+        $session = $this->loadSessionOrFail((string)$batch['session_id'], true);
+        [$route, $routingMeta] = $this->resolveManualNecoRoute('neco_ncee_bulk');
+        $slaDueAt = $this->computeSlaDueAt($route, $session);
+
+        $candidateIds = isset($input['candidate_ids']) && is_array($input['candidate_ids'])
+            ? $input['candidate_ids']
+            : null;
+
+        try {
+            $result = $this->paymentService->payBatch(
+                $batch,
+                $session,
+                $route,
+                $routingMeta,
+                $userId,
+                $idempotencyKey,
+                $candidateIds,
+                $slaDueAt
+            );
+
+            $committedBatch = $this->db->fetchOne('SELECT * FROM neco_registration_batches WHERE id = :id LIMIT 1', ['id' => $result['committed_batch_id']]);
+            $sourceBatch = $result['was_split']
+                ? $this->db->fetchOne('SELECT * FROM neco_registration_batches WHERE id = :id LIMIT 1', ['id' => $result['source_batch_id']])
+                : $committedBatch;
+
+            if (empty($result['idempotent_replay'])) {
+                FootprintService::record([
+                    'category' => 'financial',
+                    'action' => 'NECO_BULK_BATCH_PAID',
+                    'user' => $user,
+                    'service_type' => 'neco_ncee_bulk',
+                    'reference' => (string)$result['receipt']['payment_reference'],
+                    'provider' => 'hambak_manual',
+                    'status' => 'successful',
+                    'amount' => (float)$result['receipt']['total_amount'],
+                    'metadata' => [
+                        'payment_id' => (string)$result['receipt']['id'],
+                        'committed_batch_id' => $result['committed_batch_id'],
+                        'source_batch_id' => $result['source_batch_id'],
+                        'was_split' => $result['was_split'],
+                        'candidate_count' => $result['receipt']['candidate_count'],
+                    ],
+                ]);
+                $orderRef = $committedBatch ? (string)$committedBatch['batch_reference'] : (string)$batch['batch_reference'];
+                NecoNotificationService::notifyPaymentConfirmed(
+                    $this->db,
+                    $userId,
+                    (string)$result['receipt']['payment_reference'],
+                    $orderRef,
+                    (float)$result['receipt']['total_amount'],
+                    max(1, (int)($result['receipt']['candidate_count'] ?? 1)),
+                    true
+                );
+            }
+
+            Response::success(
+                [
+                    'payment' => $result['receipt'],
+                    'committed_batch' => $committedBatch ? $this->formatBatchRow($committedBatch) : null,
+                    'source_batch' => $sourceBatch ? $this->formatBatchRow($sourceBatch) : null,
+                    'was_split' => $result['was_split'],
+                    'wallet_balance_after' => $result['wallet_balance_after'],
+                    'idempotent_replay' => $result['idempotent_replay'],
+                ],
+                $result['idempotent_replay']
+                    ? 'NECO batch payment receipt retrieved (idempotent replay).'
+                    : ($result['was_split']
+                        ? 'Selected candidates paid and moved into a new committed batch for HAMBAK manual processing.'
+                        : 'NECO school batch paid and queued for HAMBAK manual processing.')
+            );
+        } catch (Throwable $e) {
+            $this->handlePaymentException($e, 'NecoPayBatch');
+        }
+    }
+
+    /**
+     * POST /api/neco/batches/:id/cancel
+     * Safe self-cancellation & atomic refund ONLY for paid, unclaimed, unassigned pending batches.
+     */
+    public function cancelBatchCheckout(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $batch = $this->loadOwnedBatchOrFail((string)$request->param('id', ''), $userId);
+        $input = $request->getBody();
+        $reason = (string)($input['reason'] ?? $input['cancellation_reason'] ?? '');
+
+        try {
+            $cancelResult = $this->paymentService->cancelBatch((string)$batch['id'], $userId, $reason);
+
+            FootprintService::record([
+                'category' => 'financial',
+                'action' => 'NECO_BULK_BATCH_CANCELLED_REFUNDED',
+                'user' => $user,
+                'service_type' => 'neco_ncee_bulk',
+                'reference' => (string)$cancelResult['refund_reference'],
+                'provider' => 'hambak_manual',
+                'status' => 'refunded',
+                'amount' => (float)$cancelResult['refund_amount'],
+                'metadata' => [
+                    'batch_id' => (string)$batch['id'],
+                    'payment_reference' => (string)$cancelResult['payment_reference'],
+                    'refund_reference' => (string)$cancelResult['refund_reference'],
+                    'candidates_refunded' => $cancelResult['candidates_refunded'],
+                ],
+            ]);
+
+            $updatedBatch = $this->db->fetchOne('SELECT * FROM neco_registration_batches WHERE id = :id LIMIT 1', ['id' => (string)$batch['id']]);
+            Response::success(
+                [
+                    'cancellation' => $cancelResult,
+                    'batch' => $updatedBatch ? $this->formatBatchRow($updatedBatch) : null,
+                ],
+                'NECO batch cancelled and refunded to your wallet.'
+            );
+        } catch (Throwable $e) {
+            $this->handlePaymentException($e, 'NecoCancelBatch');
+        }
+    }
+
+    /**
+     * GET /api/neco/payments
+     * Lists the authenticated user's NECO NCEE payment receipts (confidential internal costs stripped).
+     */
+    public function listPayments(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $limit = (int)($request->query('limit', 50));
+        $payments = $this->paymentService->listUserPayments((string)$user['id'], $limit);
+        Response::success(['payments' => $payments], 'NECO payment history loaded.');
+    }
+
+    /**
+     * GET /api/neco/payments/:reference
+     * Returns a single itemized payment receipt strictly owned by the authenticated user.
+     */
+    public function getPaymentReceipt(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $ref = trim((string)$request->param('reference', ''));
+        $row = $this->db->fetchOne(
+            'SELECT * FROM neco_batch_payments WHERE payment_reference = :ref OR id = :id LIMIT 1',
+            ['ref' => $ref, 'id' => $ref]
+        );
+        if (!$row) {
+            Response::notFound('NECO payment receipt not found.');
+        }
+        if ((string)$row['user_id'] !== $userId) {
+            Response::forbidden('Access denied. You do not own this NECO payment receipt.');
+        }
+
+        $receipt = $this->paymentService->buildCustomerReceipt($row);
+        Response::success(['payment' => $receipt], 'NECO payment receipt loaded.');
+    }
+
+    // =========================================================================
+    // PHASE 5 — ADMIN MANUAL PROCESSING & FULFILMENT
+    // =========================================================================
+
+    private function handleAdminFulfilmentException(Throwable $e, string $tag): never
+    {
+        $info = NecoAdminFulfilmentService::decodeServiceException($e);
+        if ($info['status'] >= 500) {
+            error_log("[{$tag}] " . $e->getMessage());
+            Response::error('An internal error occurred while processing the NECO fulfilment request.', 500, null, $info['code']);
+        }
+        Response::error(
+            $info['message'],
+            $info['status'],
+            !empty($info['meta']) ? $info['meta'] : null,
+            $info['code']
+        );
+    }
+
+    /**
+     * GET /api/admin/neco/queue
+     */
+    public function adminListQueue(Request $request): void
+    {
+        $actor = Auth::requirePermission($request, 'manual_fulfilment.view');
+        $this->ensureNecoSchema();
+        try {
+            $data = $this->adminFulfilmentService->listQueue($actor, [
+                'registration_type' => $request->query('registration_type', 'all'),
+                'status' => $request->query('status', 'all'),
+                'verification_status' => $request->query('verification_status', 'all'),
+                'assignee' => $request->query('assignee', 'all'),
+                'session_id' => $request->query('session_id', ''),
+                'search' => $request->query('search', ''),
+                'limit' => $request->query('limit', 50),
+                'offset' => $request->query('offset', 0),
+            ]);
+            Response::success($data, 'NECO NCEE fulfilment queue loaded.');
+        } catch (Throwable $e) {
+            $this->handleAdminFulfilmentException($e, 'NecoAdminQueue');
+        }
+    }
+
+    /**
+     * GET /api/admin/neco/batches/:id
+     */
+    public function adminGetBatchDetail(Request $request): void
+    {
+        $actor = Auth::requirePermission($request, 'manual_fulfilment.view');
+        $this->ensureNecoSchema();
+        try {
+            $id = trim((string)$request->param('id', ''));
+            $detail = $this->adminFulfilmentService->getBatchDetail($actor, $id);
+            Response::success($detail, 'NECO NCEE batch detail loaded.');
+        } catch (Throwable $e) {
+            $this->handleAdminFulfilmentException($e, 'NecoAdminBatchDetail');
+        }
+    }
+
+    /**
+     * POST /api/admin/neco/batches/:id/quota-reference
+     */
+    public function adminSaveQuotaReference(Request $request): void
+    {
+        $actor = Auth::requirePermission($request, 'manual_fulfilment.process');
+        $this->ensureNecoSchema();
+        try {
+            $id = trim((string)$request->param('id', ''));
+            $body = $request->all();
+            $detail = $this->adminFulfilmentService->saveQuotaReference($actor, $id, is_array($body) ? $body : []);
+            Response::success($detail, 'NECO portal quota reference saved.');
+        } catch (Throwable $e) {
+            $this->handleAdminFulfilmentException($e, 'NecoAdminQuotaRef');
+        }
+    }
+
+    /**
+     * GET /api/admin/neco/batches/:id/export-sheet
+     */
+    public function adminExportBatchSheet(Request $request): void
+    {
+        $actor = Auth::requirePermission($request, 'manual_fulfilment.process');
+        $this->ensureNecoSchema();
+        try {
+            $id = trim((string)$request->param('id', ''));
+            $export = $this->adminFulfilmentService->buildOperatorCsvExport($actor, $id);
+            if (ob_get_level() > 0) {
+                @ob_end_clean();
+            }
+            header('Content-Type: text/csv; charset=UTF-8');
+            header('Content-Disposition: attachment; filename="' . $export['filename'] . '"');
+            header('X-Content-Type-Options: nosniff');
+            header('Cache-Control: no-store, no-cache, must-revalidate, private');
+            header('Content-Length: ' . strlen($export['csv']));
+            echo $export['csv'];
+            exit;
+        } catch (Throwable $e) {
+            $this->handleAdminFulfilmentException($e, 'NecoAdminExportSheet');
+        }
+    }
+
+    /**
+     * GET /api/admin/neco/batches/:id/passports-zip
+     */
+    public function adminDownloadPassportsZip(Request $request): void
+    {
+        $actor = Auth::requirePermission($request, 'manual_fulfilment.process');
+        $this->ensureNecoSchema();
+        $zipPath = null;
+        try {
+            $id = trim((string)$request->param('id', ''));
+            $archive = $this->adminFulfilmentService->buildPassportsZip($actor, $id);
+            $zipPath = $archive['path'];
+            if (!is_file($zipPath)) {
+                Response::error('Generated passports archive could not be found.', 500);
+            }
+            if (ob_get_level() > 0) {
+                @ob_end_clean();
+            }
+            header('Content-Type: application/zip');
+            header('Content-Disposition: attachment; filename="' . $archive['filename'] . '"');
+            header('X-Content-Type-Options: nosniff');
+            header('Cache-Control: no-store, no-cache, must-revalidate, private');
+            header('Content-Length: ' . (string)filesize($zipPath));
+            readfile($zipPath);
+            @unlink($zipPath);
+            exit;
+        } catch (Throwable $e) {
+            if ($zipPath && is_file($zipPath)) {
+                @unlink($zipPath);
+            }
+            $this->handleAdminFulfilmentException($e, 'NecoAdminPassportsZip');
+        }
+    }
+
+    /**
+     * POST /api/admin/neco/candidates/:id/status
+     */
+    public function adminUpdateCandidateStatus(Request $request): void
+    {
+        $actor = Auth::requireAnyPermission($request, ['manual_fulfilment.process', 'manual_fulfilment.query']);
+        $this->ensureNecoSchema();
+        try {
+            $id = trim((string)$request->param('id', ''));
+            $body = $request->all();
+            $detail = $this->adminFulfilmentService->updateCandidateStatus($actor, $id, is_array($body) ? $body : []);
+            Response::success($detail, 'Candidate status updated.');
+        } catch (Throwable $e) {
+            $this->handleAdminFulfilmentException($e, 'NecoAdminCandStatus');
+        }
+    }
+
+    /**
+     * POST /api/admin/neco/candidates/:id/upload-photocard
+     */
+    public function adminUploadCandidatePhotocard(Request $request): void
+    {
+        $actor = Auth::requirePermission($request, 'manual_fulfilment.upload_result');
+        $this->ensureNecoSchema();
+        try {
+            $id = trim((string)$request->param('id', ''));
+            $file = $_FILES['file'] ?? $_FILES['photocard'] ?? $_FILES['document'] ?? [];
+            $examNo = isset($_POST['neco_exam_number']) ? (string)$_POST['neco_exam_number'] : null;
+            $note = isset($_POST['note']) ? (string)$_POST['note'] : null;
+            $result = $this->adminFulfilmentService->uploadCandidatePhotocard($actor, $id, is_array($file) ? $file : [], $examNo, $note);
+            Response::success($result, 'Candidate photo card uploaded and queued for independent verification.');
+        } catch (Throwable $e) {
+            $this->handleAdminFulfilmentException($e, 'NecoAdminUploadPhotocard');
+        }
+    }
+
+    /**
+     * GET /api/admin/neco/candidates/:id/photocard
+     */
+    public function adminStreamCandidatePhotocard(Request $request): void
+    {
+        $actor = Auth::requirePermission($request, 'manual_fulfilment.view');
+        $this->ensureNecoSchema();
+        try {
+            $id = trim((string)$request->param('id', ''));
+            $disposition = strtolower(trim((string)$request->query('download', '0'))) === '1' ? 'attachment' : 'inline';
+            $file = $this->adminFulfilmentService->getCandidatePhotocardForStaff($actor, $id);
+            ResultDocumentService::streamUploadedFile($file['doc'], $file['path'], $disposition);
+        } catch (Throwable $e) {
+            $this->handleAdminFulfilmentException($e, 'NecoAdminStreamPhotocard');
+        }
+    }
+
+    /**
+     * POST /api/admin/neco/candidates/:id/verify-photocard
+     */
+    public function adminVerifyCandidatePhotocard(Request $request): void
+    {
+        $actor = Auth::requirePermission($request, 'manual_fulfilment.verify_result');
+        $this->ensureNecoSchema();
+        try {
+            $id = trim((string)$request->param('id', ''));
+            $body = $request->all();
+            $decision = (string)($body['decision'] ?? '');
+            $notes = (string)($body['notes'] ?? $body['verification_notes'] ?? '');
+            $detail = $this->adminFulfilmentService->verifyCandidatePhotocard($actor, $id, $decision, $notes);
+            $msg = strtolower(trim($decision)) === 'verify'
+                ? 'Candidate photo card verified and ready for senior release approval.'
+                : 'Candidate photo card rejected; re-upload requested.';
+            Response::success($detail, $msg);
+        } catch (Throwable $e) {
+            $this->handleAdminFulfilmentException($e, 'NecoAdminVerifyPhotocard');
+        }
+    }
+
+    /**
+     * POST /api/admin/neco/batches/:id/approve-completion
+     */
+    public function adminApproveCompletion(Request $request): void
+    {
+        $actor = Auth::requirePermission($request, 'manual_fulfilment.approve');
+        $this->ensureNecoSchema();
+        try {
+            $id = trim((string)$request->param('id', ''));
+            $body = $request->all();
+            $candidateId = isset($body['candidate_id']) ? (string)$body['candidate_id'] : null;
+            $notes = (string)($body['notes'] ?? '');
+            $result = $this->adminFulfilmentService->approveCompletion($actor, $id, $candidateId, $notes);
+            $msg = !empty($result['approval']['batch_completed'])
+                ? 'NECO batch approved, completed, and photo cards released.'
+                : 'Candidate milestone approved and photo card released.';
+            Response::success($result, $msg);
+        } catch (Throwable $e) {
+            $this->handleAdminFulfilmentException($e, 'NecoAdminApproveCompletion');
+        }
+    }
+
+    /**
+     * POST /api/admin/neco/batches/:id/reject
+     */
+    public function adminRejectBatch(Request $request): void
+    {
+        $actor = Auth::requirePermission($request, 'manual_fulfilment.reject');
+        $this->ensureNecoSchema();
+        try {
+            $id = trim((string)$request->param('id', ''));
+            $body = $request->all();
+            $reason = (string)($body['reason'] ?? '');
+            $result = $this->adminFulfilmentService->rejectAndRefundBatch($actor, $id, $reason);
+            Response::success($result, 'NECO batch rejected and refunded to customer wallet.');
+        } catch (Throwable $e) {
+            $this->handleAdminFulfilmentException($e, 'NecoAdminRejectBatch');
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PHASE 6: CUSTOMER & SCHOOL TRACKING, SECURE ZIP DOWNLOADS & NOTIFICATIONS
+    // -------------------------------------------------------------------------
+
+    private function handleTrackingException(Throwable $e, string $context): never
+    {
+        $decoded = NecoCustomerTrackingService::decodeException($e);
+        if ($decoded['status'] >= 500) {
+            Security::logPrivateError($context, $e);
+        }
+        Response::error($decoded['message'], $decoded['status'], !empty($decoded['meta']) ? $decoded['meta'] : null, $decoded['code']);
+    }
+
+    private function streamZipAndCleanup(array $zipResult, array $actor): void
+    {
+        $zipPath = (string)$zipResult['path'];
+        try {
+            if (!is_file($zipPath) || (@filesize($zipPath) ?: 0) <= 0) {
+                Response::error('Failed to prepare photo cards archive.', 500, null, 'ZIP_MISSING');
+            }
+
+            $this->trackingService->recordDownloadActivity(
+                $actor,
+                (string)$actor['id'],
+                (string)$zipResult['download_type'],
+                [
+                    'batch_id' => $zipResult['batch_id'] ?? null,
+                    'item_count' => (int)($zipResult['item_count'] ?? 1),
+                    'reference' => (string)($zipResult['reference'] ?? ''),
+                    'sha256_verified' => true,
+                ]
+            );
+
+            $safeName = preg_replace('/[^A-Za-z0-9._-]/', '_', (string)$zipResult['filename']) ?: 'neco_photocards.zip';
+            $size = (int)filesize($zipPath);
+            while (ob_get_level() > 0) {
+                ob_end_clean();
+            }
+            header('Content-Type: application/zip');
+            header("Content-Disposition: attachment; filename=\"{$safeName}\"");
+            header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+            header('Pragma: no-cache');
+            header('X-Content-Type-Options: nosniff');
+            header('Content-Length: ' . $size);
+            readfile($zipPath);
+        } finally {
+            if ($zipPath !== '' && is_file($zipPath)) {
+                @unlink($zipPath);
+            }
+        }
+        exit;
+    }
+
+    /**
+     * GET /api/neco/tracking/overview
+     * Unified customer individual & school bulk tracking history (strictly owned records, zero cost leaks).
+     */
+    public function getTrackingOverview(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        $this->ensureNecoSchema();
+        try {
+            $overview = $this->trackingService->getTrackingOverview($user);
+            Response::success($overview, 'NECO tracking overview retrieved.');
+        } catch (Throwable $e) {
+            $this->handleTrackingException($e, 'NecoGetTrackingOverview');
+        }
+    }
+
+    /**
+     * GET /api/neco/notifications
+     * Strictly owned NECO lifecycle notification history.
+     */
+    public function listNecoNotifications(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        $this->ensureNecoSchema();
+        try {
+            $limit = (int)$request->query('limit', 40);
+            $items = $this->trackingService->listUserNecoNotifications($user, $limit);
+            Response::success(['notifications' => $items, 'count' => count($items)], 'NECO notifications retrieved.');
+        } catch (Throwable $e) {
+            $this->handleTrackingException($e, 'NecoListNotifications');
+        }
+    }
+
+    /**
+     * GET /api/neco/batches/:id/photocards-zip
+     * Streams a ZIP archive containing only verified & released photo cards for an owned batch.
+     */
+    public function downloadBatchPhotocardsZip(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        $this->ensureNecoSchema();
+        $batchIdOrRef = trim((string)$request->param('id', ''));
+        if ($batchIdOrRef === '') {
+            Response::error('Batch ID or reference is required.', 400);
+        }
+        try {
+            $zipResult = $this->trackingService->buildReleasedPhotocardsZip($user, $batchIdOrRef, []);
+            $this->streamZipAndCleanup($zipResult, $user);
+        } catch (Throwable $e) {
+            $this->handleTrackingException($e, 'NecoDownloadBatchPhotocardsZip');
+        }
+    }
+
+    /**
+     * POST /api/neco/photocards/download-zip
+     * Streams a ZIP archive for multiple selected owned candidates (individual or within a batch).
+     */
+    public function downloadMultiPhotocardsZip(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        $this->ensureNecoSchema();
+        $body = $request->getBody();
+        $candidateIds = is_array($body['candidate_ids'] ?? null) ? $body['candidate_ids'] : [];
+        $batchId = isset($body['batch_id']) && trim((string)$body['batch_id']) !== ''
+            ? trim((string)$body['batch_id'])
+            : null;
+        try {
+            $zipResult = $this->trackingService->buildReleasedPhotocardsZip($user, $batchId, $candidateIds);
+            $this->streamZipAndCleanup($zipResult, $user);
+        } catch (Throwable $e) {
+            $this->handleTrackingException($e, 'NecoDownloadMultiPhotocardsZip');
+        }
+    }
 }
+
 

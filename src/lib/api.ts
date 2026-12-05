@@ -6815,4 +6815,348 @@ export const api = {
       `neco_school_report_${safeRef}.csv`
     );
   },
+
+  // --- NECO NCEE Phase 4: Wallet Checkout, Receipts & Self-Cancellation ---
+  async quoteNecoIndividualApplication(
+    idOrRef: string
+  ): Promise<{ success: boolean; quote: import('../types').NecoIndividualQuote }> {
+    return request(`/api/neco/applications/${encodeURIComponent(idOrRef)}/quote`);
+  },
+
+  async payNecoIndividualApplication(
+    idOrRef: string,
+    payload: { transaction_pin: string; idempotency_key: string }
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    payment: import('../types').NecoPaymentReceipt;
+    application: import('../types').NecoCandidateApplication | null;
+    wallet_balance_after: number | null;
+    idempotent_replay?: boolean;
+  }> {
+    return request(`/api/neco/applications/${encodeURIComponent(idOrRef)}/pay`, {
+      method: 'POST',
+      headers: {
+        'X-Idempotency-Key': payload.idempotency_key,
+      },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async cancelNecoIndividualApplication(
+    idOrRef: string,
+    reason?: string
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    cancellation: import('../types').NecoCancellationResult;
+    application: import('../types').NecoCandidateApplication | null;
+  }> {
+    return request(`/api/neco/applications/${encodeURIComponent(idOrRef)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || '' }),
+    });
+  },
+
+  async quoteNecoBatchCheckout(
+    batchIdOrRef: string,
+    candidateIds?: string[]
+  ): Promise<{ success: boolean; quote: import('../types').NecoBatchCheckoutQuote }> {
+    return request(`/api/neco/batches/${encodeURIComponent(batchIdOrRef)}/checkout-quote`, {
+      method: 'POST',
+      body: JSON.stringify(
+        candidateIds && candidateIds.length > 0 ? { candidate_ids: candidateIds } : {}
+      ),
+    });
+  },
+
+  async payNecoBatchCheckout(
+    batchIdOrRef: string,
+    payload: { transaction_pin: string; idempotency_key: string; candidate_ids?: string[] }
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    payment: import('../types').NecoPaymentReceipt;
+    committed_batch: import('../types').NecoBatchSummary | null;
+    source_batch: import('../types').NecoBatchSummary | null;
+    was_split: boolean;
+    wallet_balance_after: number | null;
+    idempotent_replay?: boolean;
+  }> {
+    return request(`/api/neco/batches/${encodeURIComponent(batchIdOrRef)}/pay`, {
+      method: 'POST',
+      headers: {
+        'X-Idempotency-Key': payload.idempotency_key,
+      },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async cancelNecoBatchCheckout(
+    batchIdOrRef: string,
+    reason?: string
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    cancellation: import('../types').NecoCancellationResult;
+    batch: import('../types').NecoBatchSummary | null;
+  }> {
+    return request(`/api/neco/batches/${encodeURIComponent(batchIdOrRef)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || '' }),
+    });
+  },
+
+  async listNecoPayments(
+    limit: number = 50
+  ): Promise<{ success: boolean; payments: import('../types').NecoPaymentReceipt[] }> {
+    return request(`/api/neco/payments?limit=${encodeURIComponent(String(limit))}`);
+  },
+
+  async getNecoPaymentReceipt(
+    reference: string
+  ): Promise<{ success: boolean; payment: import('../types').NecoPaymentReceipt }> {
+    return request(`/api/neco/payments/${encodeURIComponent(reference)}`);
+  },
+
+  // --- NECO NCEE Phase 5: Admin Manual Processing & Fulfilment ---
+  async adminListNecoQueue(params: {
+    registration_type?: 'all' | 'individual' | 'school_bulk';
+    status?: string;
+    verification_status?: string;
+    assignee?: string;
+    session_id?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  } = {}): Promise<import('../types').NecoAdminQueueResponse> {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== '') {
+        qs.set(k, String(v));
+      }
+    });
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/admin/neco/queue${suffix}`);
+  },
+
+  async adminGetNecoBatchDetail(
+    batchIdOrRef: string
+  ): Promise<import('../types').NecoAdminBatchDetailResponse> {
+    return request(`/api/admin/neco/batches/${encodeURIComponent(batchIdOrRef)}`);
+  },
+
+  async adminSaveNecoQuotaReference(
+    batchIdOrRef: string,
+    payload: {
+      remita_rrr?: string;
+      neco_quota_reference?: string;
+      quota_slots_purchased?: number | null;
+      mark_processing?: boolean;
+    }
+  ): Promise<import('../types').NecoAdminBatchDetailResponse> {
+    return request(`/api/admin/neco/batches/${encodeURIComponent(batchIdOrRef)}/quota-reference`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async adminDownloadNecoOperatorSheet(batchIdOrRef: string, batchRef?: string): Promise<string> {
+    const safeRef = (batchRef || batchIdOrRef).replace(/[^A-Za-z0-9_-]/g, '_');
+    return api.fetchProtectedDownload(
+      `/api/admin/neco/batches/${encodeURIComponent(batchIdOrRef)}/export-sheet`,
+      `NECO_NCEE_Operator_Sheet_${safeRef}.csv`
+    );
+  },
+
+  async adminDownloadNecoPassportsZip(batchIdOrRef: string, batchRef?: string): Promise<string> {
+    const safeRef = (batchRef || batchIdOrRef).replace(/[^A-Za-z0-9_-]/g, '_');
+    return api.fetchProtectedDownload(
+      `/api/admin/neco/batches/${encodeURIComponent(batchIdOrRef)}/passports-zip`,
+      `NECO_NCEE_Passports_${safeRef}.zip`
+    );
+  },
+
+  async adminUpdateNecoCandidateStatus(
+    candidateIdOrRef: string,
+    payload: {
+      status: 'under_review' | 'processing' | 'query_required';
+      clarification_note?: string;
+      neco_exam_number?: string;
+    }
+  ): Promise<import('../types').NecoAdminBatchDetailResponse> {
+    return request(`/api/admin/neco/candidates/${encodeURIComponent(candidateIdOrRef)}/status`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async adminUploadNecoCandidatePhotocard(
+    candidateIdOrRef: string,
+    file: File,
+    necoExamNumber?: string,
+    note?: string
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    document: {
+      id: string;
+      original_name: string;
+      mime_type: string;
+      file_size: number;
+      sha256_hash: string;
+      version_number: number;
+      verification_status: string;
+      release_status: string;
+    };
+    detail: import('../types').NecoAdminBatchDetailResponse;
+  }> {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (necoExamNumber && necoExamNumber.trim() !== '') {
+      fd.append('neco_exam_number', necoExamNumber.trim());
+    }
+    if (note && note.trim() !== '') {
+      fd.append('note', note.trim());
+    }
+    return request(`/api/admin/neco/candidates/${encodeURIComponent(candidateIdOrRef)}/upload-photocard`, {
+      method: 'POST',
+      body: fd,
+      timeoutMs: 90000,
+    });
+  },
+
+  async adminVerifyNecoCandidatePhotocard(
+    candidateIdOrRef: string,
+    decision: 'verify' | 'reject',
+    notes?: string
+  ): Promise<import('../types').NecoAdminBatchDetailResponse> {
+    return request(`/api/admin/neco/candidates/${encodeURIComponent(candidateIdOrRef)}/verify-photocard`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, notes: notes || '' }),
+    });
+  },
+
+  async adminApproveNecoCompletion(
+    batchIdOrRef: string,
+    payload: { candidate_id?: string; notes?: string } = {}
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    approval: {
+      released_count: number;
+      completed_candidate_count: number;
+      total_active_candidates: number;
+      batch_completed: boolean;
+    };
+    detail: import('../types').NecoAdminBatchDetailResponse;
+  }> {
+    return request(`/api/admin/neco/batches/${encodeURIComponent(batchIdOrRef)}/approve-completion`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async adminRejectNecoBatch(
+    batchIdOrRef: string,
+    reason: string
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    rejection: {
+      batch_id: string;
+      batch_reference: string;
+      payment_reference: string | null;
+      refund_reference: string | null;
+      refund_amount: number;
+      candidates_refunded: number;
+      slots_released: number;
+      reason: string;
+    };
+    detail: import('../types').NecoAdminBatchDetailResponse;
+  }> {
+    return request(`/api/admin/neco/batches/${encodeURIComponent(batchIdOrRef)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  // --- NECO NCEE Phase 6: Customer & School Tracking, Secure Downloads & Notifications ---
+  async getNecoTrackingOverview(): Promise<import('../types').NecoTrackingOverviewResponse> {
+    return request('/api/neco/tracking/overview');
+  },
+
+  async listNecoNotifications(limit = 40): Promise<{
+    success?: boolean;
+    notifications: import('../types').NecoNotificationItem[];
+    count: number;
+  }> {
+    return request(`/api/neco/notifications?limit=${encodeURIComponent(String(limit))}`);
+  },
+
+  async downloadNecoCandidatePhotocard(candidateIdOrRef: string, fallbackFilename?: string): Promise<string> {
+    const safeRef = candidateIdOrRef.replace(/[^A-Za-z0-9_-]/g, '_');
+    return api.fetchProtectedDownload(
+      `/api/neco/candidates/${encodeURIComponent(candidateIdOrRef)}/photocard`,
+      fallbackFilename || `NECO_PhotoCard_${safeRef}.pdf`
+    );
+  },
+
+  async downloadNecoBatchPhotocardsZip(batchIdOrRef: string, batchRef?: string): Promise<string> {
+    const safeRef = (batchRef || batchIdOrRef).replace(/[^A-Za-z0-9_-]/g, '_');
+    return api.fetchProtectedDownload(
+      `/api/neco/batches/${encodeURIComponent(batchIdOrRef)}/photocards-zip`,
+      `NECO_NCEE_PhotoCards_${safeRef}.zip`
+    );
+  },
+
+  async downloadNecoMultiPhotocardsZip(
+    candidateIds: string[],
+    batchId?: string,
+    fallbackFilename?: string
+  ): Promise<string> {
+    const token = getStoredToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    if (token && token !== 'undefined' && token !== 'null') {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const response = await fetch('/api/neco/photocards/download-zip', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        candidate_ids: candidateIds,
+        ...(batchId ? { batch_id: batchId } : {}),
+      }),
+    });
+    if (!response.ok) {
+      let msg = `Failed to download photo cards archive (${response.status})`;
+      try {
+        const errJson = await response.json();
+        if (errJson?.message) msg = errJson.message;
+      } catch {
+      }
+      throw new ApiError(msg, { statusCode: response.status });
+    }
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
+    const filename =
+      match && match[1]
+        ? decodeURIComponent(match[1].replace(/["']/g, '').trim())
+        : fallbackFilename || `NECO_NCEE_PhotoCards_${candidateIds.length}_selected.zip`;
+
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+    return filename;
+  },
 };
+
