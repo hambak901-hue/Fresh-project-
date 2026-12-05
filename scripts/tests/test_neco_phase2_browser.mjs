@@ -207,7 +207,7 @@ async function runDesktopFlow(browser, report) {
     await page.locator('#neco-middlename').fill('Grace');
     await page.locator('#neco-dob').fill('2021-06-15');
     await page.getByText(/Minimum 10 yrs|Min 10 yrs/i).waitFor({ timeout: 5000 });
-    await page.getByRole('button', { name: /^Female$/i }).click();
+    await page.locator('#neco-gender').selectOption('F');
     await page.locator('#neco-origin-state').selectOption('Anambra');
     await page.locator('#neco-origin-lga').selectOption('Awka South');
     await page.locator('#neco-res-state').selectOption('Lagos');
@@ -236,12 +236,8 @@ async function runDesktopFlow(browser, report) {
     await page.locator('#neco-contact-address').fill('25 Adeola Odeku, Victoria Island, Lagos');
     await dismissPwaBanner(page);
     await page.getByRole('button', { name: /^Continue$/i }).click();
-    await page.locator('#neco-choice-zone-0').waitFor({ timeout: 5000 });
-    report.desktop.steps.push('Completed Section C Guardian details');
-
-    // Section D: Test invalid duplicate zone first, verify error blocks Continue, then fill 6 unique zones
-    await page.locator('#neco-choice-zone-0').selectOption('NC');
-    await page.locator('#neco-choice-zone-1').selectOption('NC');
+    await page.locator('#neco-zone-0').selectOption('NC');
+    await page.locator('#neco-zone-1').selectOption('NC');
     await dismissPwaBanner(page);
     await page.getByRole('button', { name: /^Continue$/i }).click();
     await page.locator('[role="alert"]').waitFor({ timeout: 5000 });
@@ -249,7 +245,7 @@ async function runDesktopFlow(browser, report) {
 
     const zones = ['NC', 'NE', 'NW', 'SE', 'SS', 'SW'];
     for (let idx = 0; idx < 6; idx++) {
-      await page.locator(`#neco-choice-zone-${idx}`).selectOption(zones[idx]);
+      await page.locator(`#neco-zone-${idx}`).selectOption(zones[idx]);
       const stOpts = await page.locator(`#neco-choice-state-${idx} option`).evaluateAll((opts) =>
         opts.map((o) => o.value).filter(Boolean)
       );
@@ -257,11 +253,11 @@ async function runDesktopFlow(browser, report) {
       let chosenSchool = null;
       for (const stVal of stOpts) {
         await page.locator(`#neco-choice-state-${idx}`).selectOption(stVal);
-        const colOpts = await page.locator(`#neco-choice-school-${idx} option`).evaluateAll((opts) =>
+        const colOpts = await page.locator(`#neco-choice-college-${idx} option`).evaluateAll((opts) =>
           opts.map((o) => o.value).filter(Boolean)
         );
         if (colOpts.length > 0) {
-          await page.locator(`#neco-choice-school-${idx}`).selectOption(colOpts[0]);
+          await page.locator(`#neco-choice-college-${idx}`).selectOption(colOpts[0]);
           chosenSchool = colOpts[0];
           break;
         }

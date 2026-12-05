@@ -3705,5 +3705,208 @@ export interface NecoPassportUploadResult {
   file_url: string;
 }
 
+// ============================================================================
+// NECO NCEE Registration Module (Phase 3 — School Bulk Registration)
+// ============================================================================
+
+export type NecoSchoolType =
+  | 'private_primary'
+  | 'public_primary'
+  | 'tutorial_centre'
+  | 'registered_agent';
+
+export interface NecoSchoolProfile {
+  id: string;
+  user_id: string;
+  school_name: string;
+  school_type: NecoSchoolType | string;
+  registration_number?: string | null;
+  principal_name?: string | null;
+  contact_person: string;
+  phone_number: string;
+  email: string;
+  country: string;
+  state: string;
+  lga: string;
+  address: string;
+  verification_status: 'unverified' | 'verified' | 'rejected' | string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface NecoBatchKpi {
+  total_candidates: number;
+  valid_count: number;
+  needs_passport_count: number;
+  invalid_count: number;
+  completed_count: number;
+  pending_count: number;
+  processing_count: number;
+  query_required_count: number;
+  unmatched_passports_count: number;
+  duplicate_photo_warnings: number;
+  estimated_total_amount: number;
+}
+
+export interface NecoBatchSummary {
+  id: string;
+  batch_reference: string;
+  user_id: string;
+  school_profile_id: string;
+  school_name?: string;
+  session_id: string;
+  session_code?: string;
+  session_title?: string;
+  exam_year?: number;
+  service_key: string;
+  registration_type: 'school_bulk' | string;
+  batch_title: string;
+  candidate_count: number;
+  paid_candidate_count: number;
+  completed_candidate_count: number;
+  failed_or_cancelled_count: number;
+  total_amount: number;
+  total_refunded: number;
+  fulfilment_mode: 'internal_manual' | string;
+  provider_id: 'hambak_manual' | string;
+  sla_due_at?: string | null;
+  status: string;
+  awaiting_admin_review?: boolean;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface NecoCandidateValidationErrorItem {
+  field: string;
+  message: string;
+}
+
+export interface NecoBatchCandidateItem extends NecoCandidateApplication {
+  row_number?: number;
+  serial_no?: string | null;
+  has_nin?: boolean;
+  passport_filename?: string | null;
+  passport_sha256?: string | null;
+  validation_errors?: Array<NecoCandidateValidationErrorItem | string> | null;
+  neco_exam_number?: string | null;
+  result_document_ref?: string | null;
+}
+
+export interface NecoExcelPreviewRow {
+  excel_row_number: number;
+  serial_no?: string | null;
+  surname: string;
+  first_name: string;
+  middle_name?: string | null;
+  gender: string;
+  date_of_birth: string;
+  nin_masked?: string | null;
+  state_of_origin: string;
+  lga_of_origin: string;
+  primary_school_name: string;
+  exam_centre_id?: string | null;
+  exam_centre_code?: string;
+  passport_filename?: string | null;
+  validation_status: 'valid' | 'needs_passport' | 'invalid' | string;
+  status: 'valid' | 'invalid';
+  errors: Array<NecoCandidateValidationErrorItem | string>;
+}
+
+export interface NecoExcelImportResponse {
+  success: boolean;
+  message?: string;
+  mode: 'preview' | 'commit';
+  format: 'xlsx' | 'csv' | string;
+  total_rows?: number;
+  imported_count?: number;
+  valid_count: number;
+  invalid_count: number;
+  needs_passport_count?: number;
+  auto_matched_passports?: number;
+  rows?: NecoExcelPreviewRow[];
+  batch?: NecoBatchSummary;
+  kpi?: NecoBatchKpi;
+  candidates?: NecoBatchCandidateItem[];
+}
+
+export interface NecoUnmatchedPassportItem {
+  id: string;
+  document_ref: string;
+  original_name: string;
+  mime_type: string;
+  file_size: number;
+  sha256_hash?: string | null;
+  file_url: string;
+  created_at?: string;
+}
+
+export interface NecoBatchPassportUploadResultItem {
+  original_name: string;
+  document_id?: string;
+  file_url?: string;
+  sha256_hash?: string;
+  status: 'matched' | 'unmatched' | 'rejected';
+  match_tier?: number;
+  matched_candidate_id?: string;
+  matched_candidate_ref?: string;
+  matched_candidate_name?: string;
+  duplicate_warning?: string | null;
+  error?: string;
+}
+
+export interface NecoBatchPassportUploadResponse {
+  success: boolean;
+  message?: string;
+  uploaded_count: number;
+  matched_count: number;
+  unmatched_count: number;
+  rejected_count: number;
+  duplicate_warnings: string[];
+  results: NecoBatchPassportUploadResultItem[];
+  unmatched_passports: NecoUnmatchedPassportItem[];
+  kpi: NecoBatchKpi;
+  candidates: NecoBatchCandidateItem[];
+}
+
+export interface NecoBatchReportCandidateItem {
+  row_number: number;
+  serial_no?: string | null;
+  application_reference: string;
+  surname: string;
+  first_name: string;
+  middle_name: string;
+  full_name: string;
+  gender: string;
+  date_of_birth: string;
+  nin_masked: string;
+  state_of_origin: string;
+  lga_of_origin: string;
+  primary_school_name: string;
+  exam_centre_code: string;
+  exam_centre_name: string;
+  choice_nc_code: string;
+  choice_ne_code: string;
+  choice_nw_code: string;
+  choice_se_code: string;
+  choice_ss_code: string;
+  choice_sw_code: string;
+  passport_status: 'uploaded' | 'missing' | string;
+  validation_status: string;
+  payment_status: string;
+  unit_price: number;
+  application_status: string;
+  neco_exam_number: string;
+  result_available: boolean;
+}
+
+export interface NecoBatchReportResponse {
+  success: boolean;
+  school_profile: NecoSchoolProfile | null;
+  batch: NecoBatchSummary;
+  summary: NecoBatchKpi;
+  candidates: NecoBatchReportCandidateItem[];
+  generated_at: string;
+}
+
 
 

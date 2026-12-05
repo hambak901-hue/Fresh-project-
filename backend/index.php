@@ -734,27 +734,39 @@ $router->get('/api/admin/printing/settings', [PrintingController::class, 'adminS
 $router->put('/api/admin/printing/settings', [PrintingController::class, 'adminSettings']);
 
 // -----------------------------------------------------------------------------
-// 10. NECO NCEE REGISTRATION MODULE (PHASE 1 & 2 — INDIVIDUAL REGISTRATION & API)
+// 10. NECO NCEE REGISTRATION MODULE (PHASE 1, 2 & 3 — INDIVIDUAL & SCHOOL BULK)
 // -----------------------------------------------------------------------------
 // Customer / School Configuration, Individual Applications, Passports & Bulk Batches
 $router->get('/api/neco/config', [NecoNceeController::class, 'config']);
 $router->get('/api/neco/sessions', [NecoNceeController::class, 'sessions']);
+$router->get('/api/neco/template', [NecoNceeController::class, 'downloadTemplate']);
 $router->post('/api/neco/passport/upload', [NecoNceeController::class, 'uploadPassport']);
 $router->post('/api/neco/upload-passport', [NecoNceeController::class, 'uploadPassport']);
 $router->get('/api/neco/passport/:id', [NecoNceeController::class, 'streamPassport']);
 $router->post('/api/neco/applications/individual', [NecoNceeController::class, 'createIndividualApplication']);
 $router->get('/api/neco/applications', [NecoNceeController::class, 'listIndividualApplications']);
+$router->get('/api/neco/applications/:id/document', [NecoNceeController::class, 'streamCandidateDocument']);
 $router->get('/api/neco/applications/:id', [NecoNceeController::class, 'getApplication']);
 $router->put('/api/neco/applications/:id', [NecoNceeController::class, 'updateIndividualApplication']);
 $router->post('/api/neco/applications/:id/submit', [NecoNceeController::class, 'submitIndividualApplication']);
+$router->get('/api/neco/candidates/:id/document', [NecoNceeController::class, 'streamCandidateDocument']);
 $router->get('/api/neco/school-profile', [NecoNceeController::class, 'getSchoolProfile']);
 $router->post('/api/neco/school-profile', [NecoNceeController::class, 'saveSchoolProfile']);
 $router->put('/api/neco/school-profile', [NecoNceeController::class, 'saveSchoolProfile']);
 $router->post('/api/neco/batches', [NecoNceeController::class, 'createBatch']);
 $router->get('/api/neco/batches', [NecoNceeController::class, 'listBatches']);
 $router->get('/api/neco/batches/:id', [NecoNceeController::class, 'getBatch']);
+$router->put('/api/neco/batches/:id', [NecoNceeController::class, 'updateBatch']);
+$router->delete('/api/neco/batches/:id', [NecoNceeController::class, 'deleteBatch']);
 $router->post('/api/neco/batches/:id/candidates', [NecoNceeController::class, 'addBatchCandidates']);
 $router->get('/api/neco/batches/:id/candidates', [NecoNceeController::class, 'listBatchCandidates']);
+$router->put('/api/neco/batches/:id/candidates/:candidateId', [NecoNceeController::class, 'updateBatchCandidate']);
+$router->delete('/api/neco/batches/:id/candidates/:candidateId', [NecoNceeController::class, 'deleteBatchCandidate']);
+$router->post('/api/neco/batches/:id/import-excel', [NecoNceeController::class, 'importBatchExcel']);
+$router->post('/api/neco/batches/:id/passports/upload', [NecoNceeController::class, 'uploadBatchPassports']);
+$router->get('/api/neco/batches/:id/passports/unmatched', [NecoNceeController::class, 'listBatchUnmatchedPassports']);
+$router->post('/api/neco/batches/:id/passports/assign', [NecoNceeController::class, 'assignBatchPassport']);
+$router->get('/api/neco/batches/:id/report', [NecoNceeController::class, 'getBatchReport']);
 
 // Admin NECO NCEE Session, Unity College & Exam Centre Configuration
 $router->get('/api/admin/neco/sessions', [NecoNceeController::class, 'adminListSessions']);

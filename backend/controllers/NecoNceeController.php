@@ -29,6 +29,8 @@ use HambakTech\Core\SchemaSync;
 use HambakTech\Core\Security;
 use HambakTech\Services\FootprintService;
 use HambakTech\Services\FulfilmentRouterService;
+use HambakTech\Services\NecoExcelParserService;
+use HambakTech\Services\NecoValidationService;
 use HambakTech\Services\ResultDocumentService;
 use PDOException;
 use Throwable;
@@ -42,16 +44,22 @@ class NecoNceeController
     private const NECO_MAX_PASSPORT_BYTES = 1024000;
     private const NECO_MIN_PASSPORT_DIM = 150;
     private const NECO_MAX_PASSPORT_DIM = 2500;
+    private const NECO_MAX_BATCH_CANDIDATES = 500;
+    private const NECO_MAX_PASSPORT_CHUNK = 20;
 
     private static bool $schemaEnsured = false;
 
     private Database $db;
     private FulfilmentRouterService $routerService;
+    private NecoValidationService $validationService;
+    private NecoExcelParserService $excelParser;
 
     public function __construct()
     {
         $this->db = Database::getInstance();
         $this->routerService = new FulfilmentRouterService($this->db);
+        $this->validationService = new NecoValidationService($this->db);
+        $this->excelParser = new NecoExcelParserService();
     }
 
     private function ensureNecoSchema(): void
@@ -59,7 +67,7 @@ class NecoNceeController
         if (self::$schemaEnsured) {
             return;
         }
-        SchemaSync::syncNecoNceePhase2Schema($this->db);
+        SchemaSync::syncNecoNceePhase3Schema($this->db);
         self::$schemaEnsured = true;
     }
 
@@ -998,7 +1006,7 @@ class NecoNceeController
         ], $collegeValues);
     }
 
-    private function formatBatchRow(array $row): array
+    private function formatBatchRow(array $row, bool $includeInternal = false): array
     {
         foreach (['routing_snapshot', 'document_review_checklist', 'additional_info_history'] as $jsonCol) {
             if (isset($row[$jsonCol]) && is_string($row[$jsonCol])) {
@@ -1017,6 +1025,10 @@ class NecoNceeController
             if (isset($row[$floatCol])) {
                 $row[$floatCol] = (float)$row[$floatCol];
             }
+        }
+
+        if (!$includeInternal) {
+            unset($row['total_portal_cost'], $row['total_internal_cost'], $row['admin_notes']);
         }
 
         $row['awaiting_admin_review'] = !empty($row['awaiting_admin_review']);
@@ -1066,8 +1078,8 @@ class NecoNceeController
         $this->ensureNecoSchema();
 
         $catalogRows = $this->db->fetchAll(
-            'SELECT s.id, s.service_key, s.name, s.description, s.selling_price, s.wholesale_cost,
-                    s.internal_fulfilment_cost, s.fulfilment_mode, s.provider_id, s.sla_hours,
+            'SELECT s.id, s.service_key, s.name, s.description, s.selling_price,
+                    s.fulfilment_mode, s.provider_id, s.sla_hours,
                     s.internal_manual_eligible, s.is_active, c.code AS category_code, c.name AS category_name
              FROM service_catalogue s
              LEFT JOIN service_categories c ON c.id = s.category_id
@@ -2200,8 +2212,8 @@ class NecoNceeController
             if (!is_array($input['candidates'])) {
                 Response::error('candidates must be an array.', 422, ['candidates' => 'Expected array.'], 'VALIDATION_ERROR');
             }
-            if (count($input['candidates']) > 250) {
-                Response::error('A single API call can add at most 250 candidates.', 422, null, 'BATCH_LIMIT_EXCEEDED');
+            if (count($input['candidates']) > self::NECO_MAX_BATCH_CANDIDATES) {
+                Response::error('A single batch can contain at most ' . self::NECO_MAX_BATCH_CANDIDATES . ' candidates.', 422, null, 'BATCH_LIMIT_EXCEEDED');
             }
             foreach (array_values($input['candidates']) as $idx => $candRaw) {
                 if (!is_array($candRaw)) {
@@ -2377,16 +2389,116 @@ class NecoNceeController
             ['bid' => (string)$batch['id']]
         );
 
+        $batch = $this->db->fetchOne('SELECT * FROM neco_registration_batches WHERE id = :id LIMIT 1', ['id' => (string)$batch['id']]);
+        $candidates = $this->db->fetchAll(
+            'SELECT * FROM neco_candidates WHERE batch_id = :bid AND user_id = :uid ORDER BY `row_number` ASC, created_at ASC',
+            ['bid' => (string)$batch['id'], 'uid' => (string)$user['id']]
+        );
+        $kpi = $this->computeBatchKpis((string)$batch['id'], $candidates, $batch);
+
+        $history = $this->db->fetchAll(
+            'SELECT id, candidate_id, application_reference, previous_status, new_status, actor_type, remarks, metadata, created_at
+             FROM neco_status_history
+             WHERE batch_id = :bid AND is_customer_visible = 1
+             ORDER BY created_at ASC',
+            ['bid' => (string)$batch['id']]
+        );
+
         Response::success([
             'batch' => $this->formatBatchRow($batch),
+            'kpi' => $kpi,
             'candidates' => array_map(fn(array $r) => $this->formatCandidateRow($r), $candidates),
             'status_history' => $history,
         ], 'NECO batch details retrieved.');
     }
 
     /**
+     * PUT /api/neco/batches/:id
+     * Updates batch title or target exam session on an owned draft batch.
+     */
+    public function updateBatch(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $batch = $this->loadOwnedBatchOrFail((string)$request->param('id', ''), $userId);
+        if ((string)$batch['status'] !== 'draft') {
+            Response::error('Only draft batches can be updated.', 409, ['status' => $batch['status']], 'BATCH_LOCKED');
+        }
+
+        $input = $request->getBody();
+        $batchTitle = trim((string)($input['batch_title'] ?? (string)($batch['batch_title'] ?? '')));
+        if ($batchTitle === '') {
+            Response::error('batch_title cannot be empty.', 422, ['batch_title' => 'Batch title is required.'], 'VALIDATION_ERROR');
+        }
+        if (NecoValidationService::hasSpreadsheetFormulaPrefix($batchTitle)) {
+            Response::error('Invalid characters in batch_title.', 422, ['batch_title' => 'Disallowed prefix character.'], 'VALIDATION_ERROR');
+        }
+        $batchTitle = mb_substr($batchTitle, 0, 191);
+
+        $this->db->execute(
+            'UPDATE neco_registration_batches SET batch_title = :title WHERE id = :id AND user_id = :uid AND status = "draft"',
+            ['title' => $batchTitle, 'id' => (string)$batch['id'], 'uid' => $userId]
+        );
+
+        $updated = $this->loadOwnedBatchOrFail((string)$batch['id'], $userId);
+        Response::success(['batch' => $this->formatBatchRow($updated)], 'Draft batch updated.');
+    }
+
+    /**
+     * DELETE /api/neco/batches/:id
+     * Deletes an owned draft batch that has zero paid candidates.
+     */
+    public function deleteBatch(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $batch = $this->loadOwnedBatchOrFail((string)$request->param('id', ''), $userId);
+        if ((string)$batch['status'] !== 'draft') {
+            Response::error('Submitted or non-draft batches cannot be deleted.', 409, null, 'BATCH_LOCKED');
+        }
+
+        $paidRow = $this->db->fetchOne(
+            'SELECT COUNT(*) AS cnt FROM neco_candidates WHERE batch_id = :bid AND payment_status = "paid"',
+            ['bid' => (string)$batch['id']]
+        );
+        if ((int)($paidRow['cnt'] ?? 0) > 0) {
+            Response::error('Cannot delete a batch containing paid candidates.', 409, null, 'BATCH_LOCKED');
+        }
+
+        $batchId = (string)$batch['id'];
+        $this->db->withTransaction(function () use ($batchId, $userId): void {
+            $candRows = $this->db->fetchAll(
+                'SELECT id FROM neco_candidates WHERE batch_id = :bid AND user_id = :uid',
+                ['bid' => $batchId, 'uid' => $userId]
+            );
+            $candIds = array_map(fn($r) => (string)$r['id'], $candRows);
+            if (!empty($candIds)) {
+                $ph = implode(',', array_fill(0, count($candIds), '?'));
+                $params = array_merge($candIds, [$userId]);
+                $this->db->execute(
+                    "UPDATE uploaded_documents SET application_domain = NULL, application_id = NULL, linked_at = NULL WHERE application_id IN ({$ph}) AND user_id = ?",
+                    $params
+                );
+            }
+            $this->db->execute(
+                'UPDATE uploaded_documents SET application_domain = NULL, application_id = NULL, linked_at = NULL WHERE application_domain = "neco_batch_pool" AND application_id = :bid AND user_id = :uid',
+                ['bid' => $batchId, 'uid' => $userId]
+            );
+            $this->db->execute('DELETE FROM neco_status_history WHERE batch_id = :bid', ['bid' => $batchId]);
+            $this->db->execute('DELETE FROM neco_candidates WHERE batch_id = :bid AND user_id = :uid', ['bid' => $batchId, 'uid' => $userId]);
+            $this->db->execute('DELETE FROM neco_registration_batches WHERE id = :bid AND user_id = :uid', ['bid' => $batchId, 'uid' => $userId]);
+        });
+
+        Response::success(['deleted_batch_id' => $batchId], 'Draft batch deleted.');
+    }
+
+    /**
      * POST /api/neco/batches/:id/candidates
-     * Adds one or multiple independent candidate rows to an owned draft batch.
+     * Adds one or multiple independent candidate rows to an owned draft batch (up to 500 candidates total).
      */
     public function addBatchCandidates(Request $request): void
     {
@@ -2409,6 +2521,7 @@ class NecoNceeController
         [$route, $routingMeta] = $this->resolveManualNecoRoute('neco_ncee_bulk');
 
         $input = $request->getBody();
+        $strictNeco = !empty($input['strict_validation']);
         $rawList = [];
         if (isset($input['candidates'])) {
             if (!is_array($input['candidates']) || empty($input['candidates'])) {
@@ -2419,39 +2532,132 @@ class NecoNceeController
             $rawList = [$input];
         }
 
-        if (count($rawList) > 250) {
-            Response::error('Maximum 250 candidates can be added per request.', 422, null, 'BATCH_LIMIT_EXCEEDED');
+        if (count($rawList) > self::NECO_MAX_BATCH_CANDIDATES) {
+            Response::error(
+                'Maximum ' . self::NECO_MAX_BATCH_CANDIDATES . ' candidates can be added per request.',
+                422,
+                null,
+                'BATCH_LIMIT_EXCEEDED'
+            );
         }
+
+        $existingCountRow = $this->db->fetchOne(
+            'SELECT COUNT(*) AS cnt FROM neco_candidates WHERE batch_id = :bid',
+            ['bid' => (string)$batch['id']]
+        );
+        $existingCount = (int)($existingCountRow['cnt'] ?? 0);
+        if (($existingCount + count($rawList)) > self::NECO_MAX_BATCH_CANDIDATES) {
+            Response::error(
+                sprintf(
+                    'Batch candidate limit (%d) would be exceeded (current: %d, incoming: %d). Split remaining rows into another cohort batch.',
+                    self::NECO_MAX_BATCH_CANDIDATES,
+                    $existingCount,
+                    count($rawList)
+                ),
+                422,
+                null,
+                'BATCH_LIMIT_EXCEEDED'
+            );
+        }
+
+        $schoolProfile = !empty($batch['school_profile_id'])
+            ? $this->db->fetchOne('SELECT * FROM school_profiles WHERE id = :id LIMIT 1', ['id' => (string)$batch['school_profile_id']])
+            : null;
+        $defaults = $schoolProfile ? [
+            'primary_school_name' => (string)($schoolProfile['school_name'] ?? ''),
+            'exam_country' => (string)($schoolProfile['country'] ?? 'Nigeria'),
+            'exam_state' => (string)($schoolProfile['state'] ?? ''),
+            'exam_lga' => (string)($schoolProfile['lga'] ?? ''),
+            'contact_address' => (string)($schoolProfile['address'] ?? ''),
+        ] : [];
 
         $preparedList = [];
         $seenRequestedRefs = [];
-        foreach ($rawList as $idx => $candRaw) {
-            if (!is_array($candRaw)) {
-                Response::error("Candidate at index {$idx} must be an object.", 422, null, 'VALIDATION_ERROR');
-            }
-            $prepared = $this->validateAndPrepareCandidate($candRaw, (string)$session['id'], $idx);
-            $requestedRef = isset($candRaw['application_reference']) ? trim((string)$candRaw['application_reference']) : '';
-            if ($requestedRef !== '') {
-                $upperRef = strtoupper($requestedRef);
-                if (isset($seenRequestedRefs[$upperRef])) {
+
+        if ($strictNeco) {
+            $valContext = $this->validationService->buildSessionValidationContext($session, (string)$batch['id'], $defaults);
+            $seenBatchNins = [];
+            foreach ($rawList as $idx => $candRaw) {
+                if (!is_array($candRaw)) {
+                    Response::error("Candidate at index {$idx} must be an object.", 422, null, 'VALIDATION_ERROR');
+                }
+                $evaluated = $this->validationService->validateBulkCandidate($candRaw, $valContext, $seenBatchNins);
+                if (!empty($evaluated['errors_map'])) {
                     Response::error(
-                        "Duplicate application_reference '{$upperRef}' within the same batch request.",
-                        409,
-                        ["candidates.{$idx}.application_reference" => 'Duplicate reference in request.'],
-                        'DUPLICATE_REFERENCE'
+                        'Candidate validation failed. Please review highlighted fields.',
+                        422,
+                        $evaluated['errors_map'],
+                        'VALIDATION_ERROR'
                     );
                 }
-                $seenRequestedRefs[$upperRef] = true;
+                $requestedRef = isset($candRaw['application_reference']) ? trim((string)$candRaw['application_reference']) : '';
+                if ($requestedRef !== '') {
+                    $upperRef = strtoupper($requestedRef);
+                    if (isset($seenRequestedRefs[$upperRef])) {
+                        Response::error("Duplicate application_reference '{$upperRef}' in request.", 409, null, 'DUPLICATE_REFERENCE');
+                    }
+                    $seenRequestedRefs[$upperRef] = true;
+                }
+                $evaluated['_resolved_ref'] = $this->sanitizeReference(
+                    $requestedRef !== '' ? $requestedRef : null,
+                    'NCEE-CAND',
+                    'neco_candidates',
+                    'application_reference'
+                );
+                $seenRequestedRefs[$evaluated['_resolved_ref']] = true;
+                $preparedList[] = $evaluated;
             }
-            $prepared['_resolved_ref'] = $this->sanitizeReference(
-                $requestedRef !== '' ? $requestedRef : null,
-                'NCEE-CAND',
-                'neco_candidates',
-                'application_reference'
-            );
-            $seenRequestedRefs[$prepared['_resolved_ref']] = true;
-            $preparedList[] = $prepared;
+        } else {
+            foreach ($rawList as $idx => $candRaw) {
+                if (!is_array($candRaw)) {
+                    Response::error("Candidate at index {$idx} must be an object.", 422, null, 'VALIDATION_ERROR');
+                }
+                $prepared = $this->validateAndPrepareCandidate($candRaw, (string)$session['id'], $idx);
+                $prepared['serial_no'] = isset($candRaw['serial_no']) && trim((string)$candRaw['serial_no']) !== ''
+                    ? mb_substr(trim((string)$candRaw['serial_no']), 0, 40)
+                    : null;
+                $prepared['residence_state'] = mb_substr(NecoValidationService::normalizeNigeriaState((string)($candRaw['residence_state'] ?? '')), 0, 100);
+                $prepared['residence_lga'] = mb_substr(trim((string)($candRaw['residence_lga'] ?? '')), 0, 100);
+                $prepared['exam_neighbourhood'] = mb_substr(trim((string)($candRaw['exam_neighbourhood'] ?? '')), 0, 150);
+                $prepared['passport_filename'] = isset($candRaw['passport_filename']) && trim((string)$candRaw['passport_filename']) !== ''
+                    ? mb_substr(basename(str_replace('\\', '/', trim((string)$candRaw['passport_filename']))), 0, 255)
+                    : null;
+                $prepared['passport_sha256'] = null;
+                $requestedRef = isset($candRaw['application_reference']) ? trim((string)$candRaw['application_reference']) : '';
+                if ($requestedRef !== '') {
+                    $upperRef = strtoupper($requestedRef);
+                    if (isset($seenRequestedRefs[$upperRef])) {
+                        Response::error(
+                            "Duplicate application_reference '{$upperRef}' within the same batch request.",
+                            409,
+                            ["candidates.{$idx}.application_reference" => 'Duplicate reference in request.'],
+                            'DUPLICATE_REFERENCE'
+                        );
+                    }
+                    $seenRequestedRefs[$upperRef] = true;
+                }
+                $prepared['_resolved_ref'] = $this->sanitizeReference(
+                    $requestedRef !== '' ? $requestedRef : null,
+                    'NCEE-CAND',
+                    'neco_candidates',
+                    'application_reference'
+                );
+                $seenRequestedRefs[$prepared['_resolved_ref']] = true;
+                $preparedList[] = $prepared;
+            }
         }
+
+        // Verify ownership for any explicitly supplied passport_document_ref
+        foreach ($preparedList as &$pItem) {
+            if (!empty($pItem['passport_document_ref'])) {
+                $doc = $this->verifyOwnedPassportDocument($userId, (string)$pItem['passport_document_ref']);
+                $pItem['passport_sha256'] = $doc['sha256_hash'] ?? null;
+                if (empty($pItem['passport_filename']) && !empty($doc['original_name'])) {
+                    $pItem['passport_filename'] = mb_substr((string)$doc['original_name'], 0, 255);
+                }
+            }
+        }
+        unset($pItem);
 
         $unitPrice = $session['bulk_selling_price_per_candidate'] !== null
             ? round((float)$session['bulk_selling_price_per_candidate'], 2)
@@ -2502,28 +2708,24 @@ class NecoNceeController
                         (string)$routingMeta['routing_snapshot_json'],
                         $unitPrice
                     );
+                    if (!empty($cand['passport_document_ref'])) {
+                        $this->db->execute(
+                            'UPDATE uploaded_documents
+                             SET application_domain = "neco_ncee", application_id = :aid, linked_at = COALESCE(linked_at, NOW())
+                             WHERE id = :did AND user_id = :uid',
+                            ['aid' => $candId, 'did' => (string)$cand['passport_document_ref'], 'uid' => $userId]
+                        );
+                    }
                     $createdIds[] = $candId;
                 }
+
+                $this->recomputeBatchFinancialTotals((string)$batch['id'], $unitPrice, $unitInternalCost);
 
                 $countRow = $this->db->fetchOne(
                     'SELECT COUNT(*) AS cnt FROM neco_candidates WHERE batch_id = :bid',
                     ['bid' => (string)$batch['id']]
                 );
                 $totalCount = (int)($countRow['cnt'] ?? 0);
-
-                $this->db->execute(
-                    'UPDATE neco_registration_batches
-                     SET candidate_count = :cnt,
-                         total_amount = :tot_amt,
-                         total_internal_cost = :tot_cost
-                     WHERE id = :id',
-                    [
-                        'cnt' => $totalCount,
-                        'tot_amt' => round($unitPrice * $totalCount, 2),
-                        'tot_cost' => round($unitInternalCost * $totalCount, 2),
-                        'id' => (string)$batch['id'],
-                    ]
-                );
 
                 $this->appendStatusHistory(
                     (string)$batch['id'],
@@ -2569,9 +2771,11 @@ class NecoNceeController
         $addedRows = !empty($createdIds)
             ? $this->db->fetchAll("SELECT * FROM neco_candidates WHERE id IN ({$placeholders}) ORDER BY `row_number` ASC", $createdIds)
             : [];
+        $kpi = $this->computeBatchKpis((string)$batch['id']);
 
         Response::success([
             'batch' => $updatedBatch ? $this->formatBatchRow($updatedBatch) : null,
+            'kpi' => $kpi,
             'added_candidates' => array_map(fn(array $r) => $this->formatCandidateRow($r), $addedRows),
             'added_count' => count($addedRows),
         ], 'Candidates added to NECO registration batch.', 201);
@@ -2592,13 +2796,1144 @@ class NecoNceeController
              ORDER BY `row_number` ASC, created_at ASC',
             ['bid' => (string)$batch['id'], 'uid' => (string)$user['id']]
         );
+        $kpi = $this->computeBatchKpis((string)$batch['id'], $rows, $batch);
 
         Response::success([
             'batch_id' => (string)$batch['id'],
             'batch_reference' => (string)$batch['batch_reference'],
+            'kpi' => $kpi,
             'candidates' => array_map(fn(array $r) => $this->formatCandidateRow($r), $rows),
             'total' => count($rows),
         ], 'Batch candidates retrieved.');
+    }
+
+    /**
+     * PUT /api/neco/batches/:id/candidates/:candidateId
+     * Inline edit of a candidate row inside an owned draft batch (full NECO validation re-evaluated).
+     */
+    public function updateBatchCandidate(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $batch = $this->loadOwnedBatchOrFail((string)$request->param('id', ''), $userId);
+        if ((string)$batch['status'] !== 'draft') {
+            Response::error('Candidates can only be modified while the batch is in draft status.', 409, null, 'BATCH_LOCKED');
+        }
+
+        $candId = trim((string)$request->param('candidateId', ''));
+        $existing = $this->db->fetchOne(
+            'SELECT * FROM neco_candidates WHERE (id = :cid OR application_reference = :cref) AND batch_id = :bid LIMIT 1',
+            ['cid' => $candId, 'cref' => $candId, 'bid' => (string)$batch['id']]
+        );
+        if (!$existing) {
+            Response::notFound('Batch candidate record not found.');
+        }
+        if ((string)$existing['user_id'] !== $userId) {
+            Response::forbidden('Access denied. You do not own this candidate record.');
+        }
+        if ((string)$existing['payment_status'] !== 'unpaid' || (string)$existing['application_status'] !== 'draft') {
+            Response::error('Paid or submitted candidate rows cannot be edited here.', 409, null, 'CANDIDATE_LOCKED');
+        }
+
+        $session = $this->loadSessionOrFail((string)$batch['session_id'], true);
+        [$route] = $this->resolveManualNecoRoute('neco_ncee_bulk');
+        $input = $request->getBody();
+
+        $merged = array_merge($existing, $input);
+        $valContext = $this->validationService->buildSessionValidationContext($session, (string)$batch['id']);
+        $seenBatchNins = [];
+        $evaluated = $this->validationService->validateBulkCandidate(
+            $merged,
+            $valContext,
+            $seenBatchNins,
+            (string)$existing['id'],
+            $existing
+        );
+
+        $passportRef = $evaluated['passport_document_ref'];
+        $passportSha = $evaluated['passport_sha256'];
+        if (!empty($passportRef) && $passportRef !== ($existing['passport_document_ref'] ?? '')) {
+            $doc = $this->verifyOwnedPassportDocument($userId, (string)$passportRef, (string)$existing['id']);
+            $passportSha = $doc['sha256_hash'] ?? null;
+        }
+
+        $rejectInvalid = !empty($input['reject_on_error']);
+        if ($rejectInvalid && !empty($evaluated['errors_map'])) {
+            Response::error('Candidate validation failed.', 422, $evaluated['errors_map'], 'VALIDATION_ERROR');
+        }
+
+        $unitPrice = $session['bulk_selling_price_per_candidate'] !== null
+            ? round((float)$session['bulk_selling_price_per_candidate'], 2)
+            : round((float)($route['selling_price'] ?? 0.0), 2);
+        $unitInternalCost = (float)($session['internal_fulfilment_cost_per_candidate'] ?? $route['internal_fulfilment_cost'] ?? 0.0);
+
+        $this->db->withTransaction(function () use ($existing, $batch, $userId, $evaluated, $passportRef, $passportSha, $unitPrice, $unitInternalCost): void {
+            $this->db->execute(
+                'UPDATE neco_candidates SET
+                    serial_no = :serial_no,
+                    surname = :surname,
+                    first_name = :first_name,
+                    middle_name = :middle_name,
+                    gender = :gender,
+                    date_of_birth = :date_of_birth,
+                    nin_encrypted = :nin_encrypted,
+                    nin_last4 = :nin_last4,
+                    nin_hash = :nin_hash,
+                    state_of_origin = :state_of_origin,
+                    lga_of_origin = :lga_of_origin,
+                    residence_state = :res_state,
+                    residence_lga = :res_lga,
+                    primary_school_name = :primary_school_name,
+                    contact_address = :contact_address,
+                    guardian_name = :guardian_name,
+                    guardian_phone = :guardian_phone,
+                    guardian_email = :guardian_email,
+                    disability_status = :disability_status,
+                    exam_country = :exam_country,
+                    exam_state = :exam_state,
+                    exam_lga = :exam_lga,
+                    exam_neighbourhood = :exam_nb,
+                    exam_centre_id = :exam_centre_id,
+                    choice_nc_college_id = :choice_nc,
+                    choice_ne_college_id = :choice_ne,
+                    choice_nw_college_id = :choice_nw,
+                    choice_se_college_id = :choice_se,
+                    choice_ss_college_id = :choice_ss,
+                    choice_sw_college_id = :choice_sw,
+                    passport_document_ref = :passport_ref,
+                    passport_filename = :passport_filename,
+                    passport_sha256 = :passport_sha256,
+                    validation_status = :validation_status,
+                    validation_errors = :validation_errors,
+                    unit_price = :unit_price
+                 WHERE id = :id AND batch_id = :bid AND user_id = :uid AND payment_status = "unpaid"',
+                [
+                    'serial_no' => $evaluated['serial_no'],
+                    'surname' => $evaluated['surname'],
+                    'first_name' => $evaluated['first_name'],
+                    'middle_name' => $evaluated['middle_name'],
+                    'gender' => $evaluated['gender'],
+                    'date_of_birth' => $evaluated['date_of_birth'],
+                    'nin_encrypted' => $evaluated['nin_encrypted'],
+                    'nin_last4' => $evaluated['nin_last4'],
+                    'nin_hash' => $evaluated['nin_hash'],
+                    'state_of_origin' => $evaluated['state_of_origin'],
+                    'lga_of_origin' => $evaluated['lga_of_origin'],
+                    'res_state' => $evaluated['residence_state'],
+                    'res_lga' => $evaluated['residence_lga'],
+                    'primary_school_name' => $evaluated['primary_school_name'],
+                    'contact_address' => $evaluated['contact_address'],
+                    'guardian_name' => $evaluated['guardian_name'],
+                    'guardian_phone' => $evaluated['guardian_phone'],
+                    'guardian_email' => $evaluated['guardian_email'],
+                    'disability_status' => $evaluated['disability_status'],
+                    'exam_country' => $evaluated['exam_country'],
+                    'exam_state' => $evaluated['exam_state'],
+                    'exam_lga' => $evaluated['exam_lga'],
+                    'exam_nb' => $evaluated['exam_neighbourhood'],
+                    'exam_centre_id' => $evaluated['exam_centre_id'],
+                    'choice_nc' => $evaluated['choice_nc_college_id'],
+                    'choice_ne' => $evaluated['choice_ne_college_id'],
+                    'choice_nw' => $evaluated['choice_nw_college_id'],
+                    'choice_se' => $evaluated['choice_se_college_id'],
+                    'choice_ss' => $evaluated['choice_ss_college_id'],
+                    'choice_sw' => $evaluated['choice_sw_college_id'],
+                    'passport_ref' => $passportRef,
+                    'passport_filename' => $evaluated['passport_filename'],
+                    'passport_sha256' => $passportSha,
+                    'validation_status' => $evaluated['validation_status'],
+                    'validation_errors' => $evaluated['validation_errors_json'],
+                    'unit_price' => $unitPrice,
+                    'id' => (string)$existing['id'],
+                    'bid' => (string)$batch['id'],
+                    'uid' => $userId,
+                ]
+            );
+
+            if (!empty($passportRef) && $passportRef !== ($existing['passport_document_ref'] ?? '')) {
+                if (!empty($existing['passport_document_ref'])) {
+                    $this->db->execute(
+                        'UPDATE uploaded_documents SET application_domain = "neco_batch_pool", application_id = :bid WHERE id = :old_did AND user_id = :uid',
+                        ['bid' => (string)$batch['id'], 'old_did' => (string)$existing['passport_document_ref'], 'uid' => $userId]
+                    );
+                }
+                $this->db->execute(
+                    'UPDATE uploaded_documents SET application_domain = "neco_ncee", application_id = :cid, linked_at = COALESCE(linked_at, NOW()) WHERE id = :did AND user_id = :uid',
+                    ['cid' => (string)$existing['id'], 'did' => (string)$passportRef, 'uid' => $userId]
+                );
+            }
+
+            $this->recomputeBatchFinancialTotals((string)$batch['id'], $unitPrice, $unitInternalCost);
+        });
+
+        $updated = $this->db->fetchOne('SELECT * FROM neco_candidates WHERE id = :id LIMIT 1', ['id' => (string)$existing['id']]);
+        $updatedBatch = $this->loadOwnedBatchOrFail((string)$batch['id'], $userId);
+        $kpi = $this->computeBatchKpis((string)$batch['id']);
+
+        Response::success([
+            'candidate' => $updated ? $this->formatCandidateRow($updated) : null,
+            'batch' => $this->formatBatchRow($updatedBatch),
+            'kpi' => $kpi,
+        ], 'Candidate record updated.');
+    }
+
+    /**
+     * DELETE /api/neco/batches/:id/candidates/:candidateId
+     * Deletes an unpaid draft candidate row inside an owned draft batch and recomputes totals.
+     */
+    public function deleteBatchCandidate(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $batch = $this->loadOwnedBatchOrFail((string)$request->param('id', ''), $userId);
+        if ((string)$batch['status'] !== 'draft') {
+            Response::error('Candidates can only be removed while batch status is draft.', 409, null, 'BATCH_LOCKED');
+        }
+
+        $candId = trim((string)$request->param('candidateId', ''));
+        $existing = $this->db->fetchOne(
+            'SELECT * FROM neco_candidates WHERE (id = :cid OR application_reference = :cref) AND batch_id = :bid LIMIT 1',
+            ['cid' => $candId, 'cref' => $candId, 'bid' => (string)$batch['id']]
+        );
+        if (!$existing) {
+            Response::notFound('Candidate record not found in this batch.');
+        }
+        if ((string)$existing['user_id'] !== $userId) {
+            Response::forbidden('Access denied. You do not own this candidate record.');
+        }
+        if ((string)$existing['payment_status'] !== 'unpaid' || (string)$existing['application_status'] !== 'draft') {
+            Response::error('Paid or submitted candidate rows cannot be deleted.', 409, null, 'CANDIDATE_LOCKED');
+        }
+
+        $session = $this->loadSessionOrFail((string)$batch['session_id'], false);
+        [$route] = $this->resolveManualNecoRoute('neco_ncee_bulk');
+        $unitPrice = $session['bulk_selling_price_per_candidate'] !== null
+            ? round((float)$session['bulk_selling_price_per_candidate'], 2)
+            : round((float)($route['selling_price'] ?? 0.0), 2);
+        $unitInternalCost = (float)($session['internal_fulfilment_cost_per_candidate'] ?? $route['internal_fulfilment_cost'] ?? 0.0);
+
+        $targetCandId = (string)$existing['id'];
+        $this->db->withTransaction(function () use ($targetCandId, $existing, $batch, $userId, $unitPrice, $unitInternalCost): void {
+            if (!empty($existing['passport_document_ref'])) {
+                $this->db->execute(
+                    'UPDATE uploaded_documents
+                     SET application_domain = "neco_batch_pool", application_id = :bid
+                     WHERE id = :did AND user_id = :uid AND application_id = :cid',
+                    [
+                        'bid' => (string)$batch['id'],
+                        'did' => (string)$existing['passport_document_ref'],
+                        'uid' => $userId,
+                        'cid' => $targetCandId,
+                    ]
+                );
+            }
+            $this->db->execute('DELETE FROM neco_status_history WHERE candidate_id = :cid', ['cid' => $targetCandId]);
+            $this->db->execute('DELETE FROM neco_candidates WHERE id = :cid AND batch_id = :bid AND user_id = :uid', ['cid' => $targetCandId, 'bid' => (string)$batch['id'], 'uid' => $userId]);
+            $this->recomputeBatchFinancialTotals((string)$batch['id'], $unitPrice, $unitInternalCost);
+        });
+
+        $updatedBatch = $this->loadOwnedBatchOrFail((string)$batch['id'], $userId);
+        $kpi = $this->computeBatchKpis((string)$batch['id']);
+
+        Response::success([
+            'deleted_candidate_id' => $targetCandId,
+            'batch' => $this->formatBatchRow($updatedBatch),
+            'kpi' => $kpi,
+        ], 'Candidate removed from draft batch.');
+    }
+
+    /**
+     * GET /api/neco/template
+     * Streams official .xlsx or .csv bulk candidate import template (no paid/external deps).
+     */
+    public function downloadTemplate(Request $request): void
+    {
+        Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $format = strtolower(trim((string)$request->query('format', 'xlsx')));
+        if (!in_array($format, ['xlsx', 'csv'], true)) {
+            Response::error('Invalid template format. Supported formats: xlsx, csv.', 422, ['format' => 'Use xlsx or csv.'], 'VALIDATION_ERROR');
+        }
+
+        if ($format === 'csv') {
+            $csv = $this->excelParser->buildTemplateCsv();
+            while (ob_get_level() > 0) {
+                ob_end_clean();
+            }
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="neco_ncee_bulk_template.csv"');
+            header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+            header('X-Content-Type-Options: nosniff');
+            header('Content-Length: ' . strlen($csv));
+            echo $csv;
+            exit;
+        }
+
+        $sessionId = trim((string)$request->query('session_id', ''));
+        $session = null;
+        if ($sessionId !== '') {
+            $session = $this->loadSessionOrFail($sessionId, false);
+        } else {
+            $session = $this->db->fetchOne(
+                'SELECT * FROM neco_exam_sessions WHERE status IN ("open", "late_open") ORDER BY exam_year DESC, created_at DESC LIMIT 1'
+            );
+            if (!$session) {
+                $session = $this->db->fetchOne(
+                    'SELECT * FROM neco_exam_sessions WHERE status <> "archived" ORDER BY exam_year DESC, created_at DESC LIMIT 1'
+                );
+            }
+            $session = $session ?: ['id' => '', 'session_code' => 'UNCONFIGURED', 'title' => 'NECO NCEE Session', 'age_cutoff_date' => ''];
+        }
+
+        $centres = !empty($session['id'])
+            ? $this->db->fetchAll(
+                'SELECT centre_code, centre_name, state, lga, portal_status, is_active
+                 FROM neco_exam_centres WHERE session_id = :sid ORDER BY state ASC, centre_name ASC',
+                ['sid' => (string)$session['id']]
+            )
+            : [];
+        $colleges = $this->db->fetchAll(
+            'SELECT id, college_code, name, geopolitical_zone, state, gender_policy, is_active
+             FROM neco_unity_colleges ORDER BY geopolitical_zone ASC, name ASC'
+        );
+
+        try {
+            $xlsxBinary = $this->excelParser->buildTemplateXlsx($session, $centres, $colleges);
+        } catch (Throwable $e) {
+            Security::logPrivateError('NecoNceeController::downloadTemplate', $e);
+            Response::error('Unable to build Excel template right now. Please try CSV format.', 500);
+        }
+
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="neco_ncee_bulk_template.xlsx"');
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Length: ' . strlen($xlsxBinary));
+        echo $xlsxBinary;
+        exit;
+    }
+
+    /**
+     * POST /api/neco/batches/:id/import-excel
+     * Parses .xlsx/.csv via pure-PHP NecoExcelParserService, runs dry-run preview (mode=preview)
+     * or commits valid/needs_passport/invalid rows (mode=commit) into neco_candidates cleanly.
+     */
+    public function importBatchExcel(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $batch = $this->loadOwnedBatchOrFail((string)$request->param('id', ''), $userId);
+        if ((string)$batch['status'] !== 'draft') {
+            Response::error('Excel/CSV import is only permitted while batch status is draft.', 409, null, 'BATCH_LOCKED');
+        }
+
+        $mode = strtolower(trim((string)($_POST['mode'] ?? $request->query('mode', 'preview'))));
+        if (!in_array($mode, ['preview', 'commit'], true)) {
+            Response::error('mode must be preview or commit.', 422, ['mode' => 'Expected preview or commit.'], 'VALIDATION_ERROR');
+        }
+
+        $file = $_FILES['file'] ?? ($_FILES['spreadsheet'] ?? null);
+        if (!$file || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            Response::error('Please upload a valid .xlsx or .csv candidate spreadsheet.', 422, ['file' => 'Spreadsheet file is required.'], 'VALIDATION_ERROR');
+        }
+
+        try {
+            $parsed = $this->excelParser->parseUploadedSpreadsheet($file);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422, ['file' => $e->getMessage()], 'INVALID_SPREADSHEET');
+        } catch (Throwable $e) {
+            Security::logPrivateError('NecoNceeController::importBatchExcel', $e, ['user_id' => $userId]);
+            Response::error('Failed to process uploaded spreadsheet.', 500);
+        }
+
+        if (empty($parsed['rows'])) {
+            Response::error('Spreadsheet contains zero candidate data rows.', 422, ['file' => 'No candidate rows found below header.'], 'VALIDATION_ERROR');
+        }
+
+        $existingCountRow = $this->db->fetchOne(
+            'SELECT COUNT(*) AS cnt FROM neco_candidates WHERE batch_id = :bid',
+            ['bid' => (string)$batch['id']]
+        );
+        $existingCount = (int)($existingCountRow['cnt'] ?? 0);
+        if (($existingCount + count($parsed['rows'])) > self::NECO_MAX_BATCH_CANDIDATES) {
+            Response::error(
+                sprintf(
+                    'Batch candidate limit (%d) would be exceeded (current: %d, spreadsheet rows: %d).',
+                    self::NECO_MAX_BATCH_CANDIDATES,
+                    $existingCount,
+                    count($parsed['rows'])
+                ),
+                422,
+                null,
+                'BATCH_LIMIT_EXCEEDED'
+            );
+        }
+
+        $session = $this->loadSessionOrFail((string)$batch['session_id'], true);
+        [$route, $routingMeta] = $this->resolveManualNecoRoute('neco_ncee_bulk');
+
+        $schoolProfile = !empty($batch['school_profile_id'])
+            ? $this->db->fetchOne('SELECT * FROM school_profiles WHERE id = :id LIMIT 1', ['id' => (string)$batch['school_profile_id']])
+            : null;
+        $defaults = $schoolProfile ? [
+            'primary_school_name' => (string)($schoolProfile['school_name'] ?? ''),
+            'exam_country' => (string)($schoolProfile['country'] ?? 'Nigeria'),
+            'exam_state' => (string)($schoolProfile['state'] ?? ''),
+            'exam_lga' => (string)($schoolProfile['lga'] ?? ''),
+            'contact_address' => (string)($schoolProfile['address'] ?? ''),
+        ] : [];
+
+        $valContext = $this->validationService->buildSessionValidationContext($session, (string)$batch['id'], $defaults);
+        $seenBatchNins = [];
+
+        $previewRows = [];
+        $evaluatedRows = [];
+        $biodataValidCount = 0;
+        $invalidCount = 0;
+
+        foreach ($parsed['rows'] as $entry) {
+            $excelRowNo = (int)$entry['excel_row_number'];
+            $rowAssoc = (array)$entry['data'];
+
+            // Guard against blank optional NIN vs pre-existing formula check inside validator
+            $evaluated = $this->validationService->validateBulkCandidate($rowAssoc, $valContext, $seenBatchNins);
+            $hasErrors = !empty($evaluated['errors_map']);
+            if ($hasErrors) {
+                $invalidCount++;
+            } else {
+                $biodataValidCount++;
+            }
+
+            $evaluated['_excel_row_number'] = $excelRowNo;
+            $evaluatedRows[] = $evaluated;
+
+            $previewRows[] = [
+                'excel_row_number' => $excelRowNo,
+                'serial_no' => $evaluated['serial_no'],
+                'surname' => $evaluated['surname'],
+                'first_name' => $evaluated['first_name'],
+                'middle_name' => $evaluated['middle_name'],
+                'gender' => $evaluated['gender'],
+                'date_of_birth' => $evaluated['date_of_birth'],
+                'nin_masked' => !empty($evaluated['nin_last4']) ? '*******' . $evaluated['nin_last4'] : null,
+                'state_of_origin' => $evaluated['state_of_origin'],
+                'lga_of_origin' => $evaluated['lga_of_origin'],
+                'primary_school_name' => $evaluated['primary_school_name'],
+                'exam_centre_id' => $evaluated['exam_centre_id'],
+                'exam_centre_code' => $rowAssoc['exam_centre_code'] ?? '',
+                'passport_filename' => $evaluated['passport_filename'],
+                'validation_status' => $evaluated['validation_status'],
+                'status' => $hasErrors ? 'invalid' : 'valid',
+                'errors' => $evaluated['validation_errors'],
+            ];
+        }
+
+        if ($mode === 'preview') {
+            Response::success([
+                'mode' => 'preview',
+                'format' => $parsed['format'],
+                'total_rows' => count($previewRows),
+                'valid_count' => $biodataValidCount,
+                'invalid_count' => $invalidCount,
+                'needs_passport_count' => $biodataValidCount,
+                'rows' => $previewRows,
+            ], 'Spreadsheet parsed and validated (dry-run preview).');
+        }
+
+        $unitPrice = $session['bulk_selling_price_per_candidate'] !== null
+            ? round((float)$session['bulk_selling_price_per_candidate'], 2)
+            : round((float)($route['selling_price'] ?? 0.0), 2);
+        $unitInternalCost = (float)($session['internal_fulfilment_cost_per_candidate'] ?? $route['internal_fulfilment_cost'] ?? 0.0);
+
+        $committedIds = [];
+        try {
+            $this->db->withTransaction(function () use (
+                $batch,
+                $userId,
+                $session,
+                $route,
+                $routingMeta,
+                $evaluatedRows,
+                $unitPrice,
+                $unitInternalCost,
+                &$committedIds
+            ): void {
+                $locked = $this->db->fetchOne(
+                    'SELECT id, status, school_profile_id FROM neco_registration_batches WHERE id = :id FOR UPDATE',
+                    ['id' => (string)$batch['id']]
+                );
+                if (!$locked || (string)$locked['status'] !== 'draft') {
+                    throw new \RuntimeException('BATCH_LOCKED');
+                }
+
+                $maxRowRes = $this->db->fetchOne(
+                    'SELECT COALESCE(MAX(`row_number`), 0) AS max_row FROM neco_candidates WHERE batch_id = :bid',
+                    ['bid' => (string)$batch['id']]
+                );
+                $nextRow = (int)($maxRowRes['max_row'] ?? 0);
+
+                foreach ($evaluatedRows as $cand) {
+                    $nextRow++;
+                    $candId = Security::generateUuid();
+                    $appRef = $this->sanitizeReference(null, 'NCEE-CAND', 'neco_candidates', 'application_reference');
+                    $this->insertBatchCandidateRow(
+                        $candId,
+                        $appRef,
+                        (string)$batch['id'],
+                        $userId,
+                        $locked['school_profile_id'] ? (string)$locked['school_profile_id'] : null,
+                        (string)$session['id'],
+                        (string)$route['service_key'],
+                        $nextRow,
+                        $cand,
+                        (string)$routingMeta['routing_snapshot_json'],
+                        $unitPrice
+                    );
+                    $committedIds[] = $candId;
+                }
+
+                $this->recomputeBatchFinancialTotals((string)$batch['id'], $unitPrice, $unitInternalCost);
+
+                $this->appendStatusHistory(
+                    (string)$batch['id'],
+                    null,
+                    (string)$batch['batch_reference'],
+                    'draft',
+                    'draft',
+                    'customer',
+                    $userId,
+                    sprintf('Imported %d candidate row(s) via %s spreadsheet.', count($committedIds), strtoupper($parsed['format'] ?? 'EXCEL')),
+                    ['imported_count' => count($committedIds)],
+                    true
+                );
+            });
+        } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'BATCH_LOCKED') {
+                Response::error('Batch is no longer in draft status.', 409, null, 'BATCH_LOCKED');
+            }
+            throw $e;
+        }
+
+        // Auto-match any already-uploaded unmatched batch pool passports right away
+        $autoMatchedNow = $this->attemptPoolAutoMatchForBatch((string)$batch['id'], $userId);
+
+        FootprintService::record([
+            'category' => 'service',
+            'action' => 'NECO_BATCH_EXCEL_IMPORTED',
+            'user' => $user,
+            'service_type' => (string)$route['service_key'],
+            'reference' => (string)$batch['batch_reference'],
+            'provider' => 'hambak_manual',
+            'status' => 'successful',
+            'metadata' => [
+                'batch_id' => $batch['id'],
+                'format' => $parsed['format'],
+                'imported_count' => count($committedIds),
+                'valid_biodata_count' => $biodataValidCount,
+                'invalid_count' => $invalidCount,
+                'auto_matched_passports' => $autoMatchedNow,
+            ],
+            'ip_address' => $request->getIp(),
+            'user_agent' => $request->getUserAgent(),
+        ]);
+
+        $updatedBatch = $this->loadOwnedBatchOrFail((string)$batch['id'], $userId);
+        $candidates = $this->db->fetchAll(
+            'SELECT * FROM neco_candidates WHERE batch_id = :bid AND user_id = :uid ORDER BY `row_number` ASC, created_at ASC',
+            ['bid' => (string)$batch['id'], 'uid' => $userId]
+        );
+        $kpi = $this->computeBatchKpis((string)$batch['id'], $candidates, $updatedBatch);
+
+        Response::success([
+            'mode' => 'commit',
+            'format' => $parsed['format'],
+            'imported_count' => count($committedIds),
+            'valid_count' => $biodataValidCount,
+            'invalid_count' => $invalidCount,
+            'auto_matched_passports' => $autoMatchedNow,
+            'batch' => $this->formatBatchRow($updatedBatch),
+            'kpi' => $kpi,
+            'candidates' => array_map(fn(array $r) => $this->formatCandidateRow($r), $candidates),
+        ], sprintf('Imported %d candidate row(s) into draft batch.', count($committedIds)), 201);
+    }
+
+    /**
+     * POST /api/neco/batches/:id/passports/upload
+     * Chunked multi-passport upload (<= 20 files/request, <1MB JPG/PNG >=150x150, GD verified)
+     * with 4-tier auto-matching and SHA-256 duplicate photo detection.
+     */
+    public function uploadBatchPassports(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $batch = $this->loadOwnedBatchOrFail((string)$request->param('id', ''), $userId);
+        if ((string)$batch['status'] !== 'draft') {
+            Response::error('Passports can only be bulk-uploaded while batch status is draft.', 409, null, 'BATCH_LOCKED');
+        }
+
+        $files = $this->normalizeUploadedFilesList();
+        if (empty($files)) {
+            Response::error('Please attach one or more JPG or PNG passport photographs (< 1MB).', 422, ['passports' => 'No image files uploaded.'], 'VALIDATION_ERROR');
+        }
+        if (count($files) > self::NECO_MAX_PASSPORT_CHUNK) {
+            Response::error(
+                'Upload at most ' . self::NECO_MAX_PASSPORT_CHUNK . ' passport images per chunk request to preserve server reliability.',
+                422,
+                ['passports' => 'Chunk limit exceeded.'],
+                'CHUNK_LIMIT_EXCEEDED'
+            );
+        }
+
+        $batchId = (string)$batch['id'];
+        $candidates = $this->db->fetchAll(
+            'SELECT * FROM neco_candidates WHERE batch_id = :bid AND user_id = :uid ORDER BY `row_number` ASC, created_at ASC',
+            ['bid' => $batchId, 'uid' => $userId]
+        );
+
+        $results = [];
+        $uploadedCount = 0;
+        $matchedCount = 0;
+        $unmatchedCount = 0;
+        $rejectedCount = 0;
+        $duplicateWarnings = [];
+
+        foreach ($files as $file) {
+            $rawOriginalName = basename(str_replace(["\0", '\\'], '/', (string)($file['name'] ?? 'passport.jpg')));
+            if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                $rejectedCount++;
+                $results[] = [
+                    'original_name' => $rawOriginalName,
+                    'status' => 'rejected',
+                    'error' => 'Upload transfer failed or incomplete.',
+                ];
+                continue;
+            }
+
+            $tmpPath = (string)($file['tmp_name'] ?? '');
+            $imgInfo = ($tmpPath !== '' && is_file($tmpPath) && !is_link($tmpPath)) ? @getimagesize($tmpPath) : false;
+            if (!is_array($imgInfo)) {
+                $rejectedCount++;
+                $results[] = [
+                    'original_name' => $rawOriginalName,
+                    'status' => 'rejected',
+                    'error' => 'Not a valid JPG or PNG image file.',
+                ];
+                continue;
+            }
+            $w = (int)($imgInfo[0] ?? 0);
+            $h = (int)($imgInfo[1] ?? 0);
+            if ($w < self::NECO_MIN_PASSPORT_DIM || $h < self::NECO_MIN_PASSPORT_DIM || $w > self::NECO_MAX_PASSPORT_DIM || $h > self::NECO_MAX_PASSPORT_DIM) {
+                $rejectedCount++;
+                $results[] = [
+                    'original_name' => $rawOriginalName,
+                    'status' => 'rejected',
+                    'error' => sprintf('Dimensions (%dx%d) must be between 150x150 and 2500x2500 px.', $w, $h),
+                ];
+                continue;
+            }
+
+            // Redact raw 11-digit NIN filename before storing DB metadata (while still matching in memory below)
+            $sanitizedFile = $file;
+            $stemRaw = (string)pathinfo($rawOriginalName, PATHINFO_FILENAME);
+            $extRaw = strtolower((string)pathinfo($rawOriginalName, PATHINFO_EXTENSION));
+            if (preg_match('/^\d{11}$/', $stemRaw)) {
+                $sanitizedFile['name'] = 'nin_*******' . substr($stemRaw, -4) . ($extRaw !== '' ? '.' . $extRaw : '.jpg');
+            }
+
+            try {
+                $stored = ResultDocumentService::storeUploadedDocument($this->db, $sanitizedFile, $userId, [
+                    'document_type' => 'neco_passport',
+                    'application_domain' => 'neco_batch_pool',
+                    'application_id' => $batchId,
+                    'subdir' => 'neco_uploads',
+                    'prefix' => 'neco_pass',
+                    'file_url_prefix' => '/api/neco/passport/',
+                    'max_bytes' => self::NECO_MAX_PASSPORT_BYTES,
+                    'allowed_exts' => ['jpg', 'jpeg', 'png'],
+                ]);
+            } catch (Throwable $e) {
+                $rejectedCount++;
+                $results[] = [
+                    'original_name' => $rawOriginalName,
+                    'status' => 'rejected',
+                    'error' => $e instanceof \InvalidArgumentException ? $e->getMessage() : 'Failed to store passport image safely.',
+                ];
+                continue;
+            }
+
+            $uploadedCount++;
+            $docId = (string)$stored['id'];
+            $sha256 = (string)$stored['sha256_hash'];
+
+            // Run 4-tier auto-matching against current batch candidates
+            $match = $this->findMatchingCandidateForPassport($rawOriginalName, $candidates);
+            if ($match !== null) {
+                $cand = $match['candidate'];
+                $candId = (string)$cand['id'];
+                $tier = $match['tier'];
+
+                $dupCand = $this->findDuplicateShaCandidate($candidates, $sha256, $candId);
+                $dupWarning = null;
+                if ($dupCand !== null) {
+                    $dupWarning = sprintf(
+                        'Duplicate passport file detected: shares identical image checksum with candidate %s %s (%s).',
+                        $dupCand['surname'],
+                        $dupCand['first_name'],
+                        $dupCand['application_reference']
+                    );
+                    $duplicateWarnings[] = $dupWarning;
+                }
+
+                $newValStatus = $this->computeValidationStatusWithPassport($cand);
+                $this->db->withTransaction(function () use ($candId, $docId, $sha256, $newValStatus, $userId): void {
+                    $this->db->execute(
+                        'UPDATE neco_candidates
+                         SET passport_document_ref = :did,
+                             passport_sha256 = :sha,
+                             validation_status = :vstatus
+                         WHERE id = :cid AND user_id = :uid AND payment_status = "unpaid"',
+                        [
+                            'did' => $docId,
+                             'sha' => $sha256,
+                            'vstatus' => $newValStatus,
+                            'cid' => $candId,
+                            'uid' => $userId,
+                        ]
+                    );
+                    $this->db->execute(
+                        'UPDATE uploaded_documents
+                         SET application_domain = "neco_ncee", application_id = :cid, linked_at = NOW()
+                         WHERE id = :did AND user_id = :uid',
+                        ['cid' => $candId, 'did' => $docId, 'uid' => $userId]
+                    );
+                });
+
+                // Update local cache so later files in the same chunk don't overwrite the same candidate
+                foreach ($candidates as &$cRef) {
+                    if ((string)$cRef['id'] === $candId) {
+                        $cRef['passport_document_ref'] = $docId;
+                        $cRef['passport_sha256'] = $sha256;
+                        $cRef['validation_status'] = $newValStatus;
+                    }
+                }
+                unset($cRef);
+
+                $matchedCount++;
+                $results[] = [
+                    'original_name' => $sanitizedFile['name'],
+                    'document_id' => $docId,
+                    'file_url' => $stored['file_url'],
+                    'sha256_hash' => $sha256,
+                    'status' => 'matched',
+                    'match_tier' => $tier,
+                    'matched_candidate_id' => $candId,
+                    'matched_candidate_ref' => (string)$cand['application_reference'],
+                    'matched_candidate_name' => trim((string)$cand['surname'] . ' ' . (string)$cand['first_name']),
+                    'duplicate_warning' => $dupWarning,
+                ];
+            } else {
+                $unmatchedCount++;
+                $results[] = [
+                    'original_name' => $sanitizedFile['name'],
+                    'document_id' => $docId,
+                    'file_url' => $stored['file_url'],
+                    'sha256_hash' => $sha256,
+                    'status' => 'unmatched',
+                ];
+            }
+        }
+
+        $refreshedCandidates = $this->db->fetchAll(
+            'SELECT * FROM neco_candidates WHERE batch_id = :bid AND user_id = :uid ORDER BY `row_number` ASC, created_at ASC',
+            ['bid' => $batchId, 'uid' => $userId]
+        );
+        $kpi = $this->computeBatchKpis($batchId, $refreshedCandidates, $batch);
+        $unmatchedDocs = $this->fetchUnmatchedPoolPassports($batchId, $userId);
+
+        Response::success([
+            'uploaded_count' => $uploadedCount,
+            'matched_count' => $matchedCount,
+            'unmatched_count' => $unmatchedCount,
+            'rejected_count' => $rejectedCount,
+            'duplicate_warnings' => array_values(array_unique($duplicateWarnings)),
+            'results' => $results,
+            'unmatched_passports' => $unmatchedDocs,
+            'kpi' => $kpi,
+            'candidates' => array_map(fn(array $r) => $this->formatCandidateRow($r), $refreshedCandidates),
+        ], sprintf('Processed %d passport file(s): %d matched, %d unmatched, %d rejected.', count($files), $matchedCount, $unmatchedCount, $rejectedCount), 201);
+    }
+
+    /**
+     * GET /api/neco/batches/:id/passports/unmatched
+     */
+    public function listBatchUnmatchedPassports(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $batch = $this->loadOwnedBatchOrFail((string)$request->param('id', ''), $userId);
+        $unmatched = $this->fetchUnmatchedPoolPassports((string)$batch['id'], $userId);
+
+        Response::success([
+            'batch_id' => (string)$batch['id'],
+            'unmatched_passports' => $unmatched,
+            'total' => count($unmatched),
+        ], 'Unmatched batch passports retrieved.');
+    }
+
+    /**
+     * POST /api/neco/batches/:id/passports/assign
+     * Manually links an uploaded batch passport photograph to a candidate inside the draft batch.
+     */
+    public function assignBatchPassport(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $batch = $this->loadOwnedBatchOrFail((string)$request->param('id', ''), $userId);
+        if ((string)$batch['status'] !== 'draft') {
+            Response::error('Passport assignment is only permitted on draft batches.', 409, null, 'BATCH_LOCKED');
+        }
+
+        $input = $request->getBody();
+        $candidateId = trim((string)($input['candidate_id'] ?? ''));
+        $documentId = trim((string)($input['document_id'] ?? ''));
+        if ($candidateId === '' || $documentId === '') {
+            Response::error('candidate_id and document_id are required.', 422, ['candidate_id' => 'Required.', 'document_id' => 'Required.'], 'VALIDATION_ERROR');
+        }
+
+        $batchId = (string)$batch['id'];
+        $candidate = $this->db->fetchOne(
+            'SELECT * FROM neco_candidates WHERE (id = :cid OR application_reference = :cref) AND batch_id = :bid LIMIT 1',
+            ['cid' => $candidateId, 'cref' => $candidateId, 'bid' => $batchId]
+        );
+        if (!$candidate) {
+            Response::notFound('Candidate not found in this batch.');
+        }
+        if ((string)$candidate['user_id'] !== $userId) {
+            Response::forbidden('Access denied. You do not own this candidate record.');
+        }
+        if ((string)$candidate['payment_status'] !== 'unpaid') {
+            Response::error('Cannot reassign passport on a paid candidate here.', 409, null, 'CANDIDATE_LOCKED');
+        }
+
+        $doc = $this->db->fetchOne(
+            'SELECT * FROM uploaded_documents WHERE id = :did AND document_type = "neco_passport" LIMIT 1',
+            ['did' => $documentId]
+        );
+        if (!$doc) {
+            Response::notFound('Passport document not found.');
+        }
+        if ((string)$doc['user_id'] !== $userId) {
+            Response::forbidden('Access denied. You do not own this passport document.');
+        }
+
+        // Prevent linking a passport actively held by another candidate
+        $appDomain = (string)($doc['application_domain'] ?? '');
+        $appId = (string)($doc['application_id'] ?? '');
+        if ($appDomain === 'neco_ncee' && $appId !== '' && $appId !== (string)$candidate['id']) {
+            $holder = $this->db->fetchOne('SELECT id FROM neco_candidates WHERE id = :cid LIMIT 1', ['cid' => $appId]);
+            if ($holder) {
+                Response::error('Passport is already assigned to another candidate.', 409, ['document_id' => 'Already assigned.'], 'PASSPORT_ALREADY_ASSIGNED');
+            }
+        }
+        if ($appDomain === 'neco_batch_pool' && $appId !== '' && $appId !== $batchId) {
+            Response::forbidden('Passport belongs to a different batch.');
+        }
+
+        if (ResultDocumentService::resolveStoredFilePath($doc) === null) {
+            Response::error('Passport file missing or failed integrity check.', 422, null, 'VALIDATION_ERROR');
+        }
+
+        $realCandId = (string)$candidate['id'];
+        $sha256 = (string)($doc['sha256_hash'] ?? '');
+        $newValStatus = $this->computeValidationStatusWithPassport($candidate);
+
+        $this->db->withTransaction(function () use ($realCandId, $candidate, $batchId, $documentId, $sha256, $newValStatus, $userId): void {
+            if (!empty($candidate['passport_document_ref']) && (string)$candidate['passport_document_ref'] !== $documentId) {
+                $this->db->execute(
+                    'UPDATE uploaded_documents SET application_domain = "neco_batch_pool", application_id = :bid WHERE id = :old_did AND user_id = :uid',
+                    ['bid' => $batchId, 'old_did' => (string)$candidate['passport_document_ref'], 'uid' => $userId]
+                );
+            }
+            $this->db->execute(
+                'UPDATE neco_candidates
+                 SET passport_document_ref = :did, passport_sha256 = :sha, validation_status = :vstatus
+                 WHERE id = :cid AND user_id = :uid',
+                ['did' => $documentId, 'sha' => $sha256, 'vstatus' => $newValStatus, 'cid' => $realCandId, 'uid' => $userId]
+            );
+            $this->db->execute(
+                'UPDATE uploaded_documents
+                 SET application_domain = "neco_ncee", application_id = :cid, linked_at = NOW()
+                 WHERE id = :did AND user_id = :uid',
+                ['cid' => $realCandId, 'did' => $documentId, 'uid' => $userId]
+            );
+        });
+
+        $siblings = $this->db->fetchAll(
+            'SELECT * FROM neco_candidates WHERE batch_id = :bid AND user_id = :uid ORDER BY `row_number` ASC',
+            ['bid' => $batchId, 'uid' => $userId]
+        );
+        $dupCand = $sha256 !== '' ? $this->findDuplicateShaCandidate($siblings, $sha256, $realCandId) : null;
+        $updatedCand = $this->db->fetchOne('SELECT * FROM neco_candidates WHERE id = :cid LIMIT 1', ['cid' => $realCandId]);
+        $kpi = $this->computeBatchKpis($batchId, $siblings, $batch);
+        $unmatched = $this->fetchUnmatchedPoolPassports($batchId, $userId);
+
+        Response::success([
+            'candidate' => $updatedCand ? $this->formatCandidateRow($updatedCand) : null,
+            'duplicate_warning' => $dupCand ? sprintf(
+                'Duplicate photo alert: %s %s (%s) uses the same passport image.',
+                $dupCand['surname'],
+                $dupCand['first_name'],
+                $dupCand['application_reference']
+            ) : null,
+            'unmatched_passports' => $unmatched,
+            'kpi' => $kpi,
+        ], 'Passport photograph assigned to candidate.');
+    }
+
+    /**
+     * GET /api/neco/candidates/:id/document (and /api/neco/applications/:id/document)
+     * Strictly gated official candidate Photo Card / Result Document download.
+     * Denies cross-user access (403) and unreleased/uncompleted candidates (403).
+     */
+    public function streamCandidateDocument(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        $this->ensureNecoSchema();
+
+        $idOrRef = trim((string)$request->param('id', ''));
+        if ($idOrRef === '') {
+            Response::error('Candidate ID or application reference is required.', 400);
+        }
+
+        $candidate = $this->db->fetchOne(
+            'SELECT * FROM neco_candidates WHERE id = :id OR application_reference = :ref LIMIT 1',
+            ['id' => $idOrRef, 'ref' => $idOrRef]
+        );
+        if (!$candidate) {
+            Response::notFound('NECO candidate application not found.');
+        }
+
+        $isOwner = (string)$candidate['user_id'] === (string)$user['id'];
+        $isStaff = Auth::isAdmin($user) && (
+            Auth::hasPermission($user, 'services')
+            || Auth::isManualFulfilmentSupervisor($user)
+            || Auth::hasPermission($user, 'manual_fulfilment.view')
+        );
+        if (!$isOwner && !$isStaff) {
+            Response::forbidden('Access denied. You do not own this NECO candidate record.');
+        }
+
+        $appStatus = strtolower((string)($candidate['application_status'] ?? 'draft'));
+        $resultRef = trim((string)($candidate['result_document_ref'] ?? ''));
+
+        if ($appStatus !== 'completed' || $resultRef === '') {
+            Response::error(
+                'Official NECO NCEE result document is not released yet (application must be completed and verified).',
+                403,
+                ['application_status' => $appStatus],
+                'DOCUMENT_NOT_RELEASED'
+            );
+        }
+
+        // Check identity_result_documents first (Phase 6B release gate)
+        $resDoc = $this->db->fetchOne(
+            'SELECT * FROM identity_result_documents WHERE id = :id AND domain = "neco_ncee" LIMIT 1',
+            ['id' => $resultRef]
+        );
+        if ($resDoc) {
+            if (isset($resDoc['release_status']) && (string)$resDoc['release_status'] !== 'released') {
+                Response::error('Document has not passed release verification yet.', 403, null, 'DOCUMENT_NOT_RELEASED');
+            }
+            $resolved = ResultDocumentService::resolveStoredFilePath($resDoc);
+            if ($resolved === null) {
+                Response::notFound('Released result document file missing from private storage.');
+            }
+            $safeFilename = ResultDocumentService::sanitizePdfFilename(
+                (string)$candidate['application_reference'] . '_' . (string)$candidate['surname']
+            );
+            ResultDocumentService::streamUploadedFile($resDoc, $resolved['path'], 'attachment');
+        }
+
+        // Fallback check on uploaded_documents (must belong to owner or be explicitly linked result document)
+        $upDoc = $this->db->fetchOne(
+            'SELECT * FROM uploaded_documents WHERE id = :id AND user_id = :uid LIMIT 1',
+            ['id' => $resultRef, 'uid' => (string)$candidate['user_id']]
+        );
+        if (!$upDoc) {
+            Response::notFound('Released candidate document record not found.');
+        }
+        $resolved = ResultDocumentService::resolveStoredFilePath($upDoc);
+        if ($resolved === null) {
+            Response::notFound('Candidate document file missing from private storage.');
+        }
+        ResultDocumentService::streamUploadedFile($upDoc, $resolved['path'], 'attachment');
+    }
+
+    /**
+     * GET /api/neco/batches/:id/report
+     * Returns School Bulk Registration Summary Report (JSON or formula-safe CSV).
+     * Strictly omits internal fulfilment costs, portal costs, and admin notes.
+     */
+    public function getBatchReport(Request $request): void
+    {
+        $user = Auth::requireVerifiedEmail($request);
+        $this->ensureNecoSchema();
+
+        $userId = (string)$user['id'];
+        $batch = $this->loadOwnedBatchOrFail((string)$request->param('id', ''), $userId);
+        $batchId = (string)$batch['id'];
+
+        $schoolProfile = !empty($batch['school_profile_id'])
+            ? $this->db->fetchOne(
+                'SELECT id, school_name, school_type, registration_number, principal_name, contact_person, phone_number, email, country, state, lga, address, verification_status
+                 FROM school_profiles WHERE id = :id AND user_id = :uid LIMIT 1',
+                ['id' => (string)$batch['school_profile_id'], 'uid' => $userId]
+            )
+            : null;
+
+        $candidates = $this->db->fetchAll(
+            'SELECT c.*, ec.centre_code, ec.centre_name,
+                    nc_col.college_code AS choice_nc_code, nc_col.name AS choice_nc_name,
+                    ne_col.college_code AS choice_ne_code, ne_col.name AS choice_ne_name,
+                    nw_col.college_code AS choice_nw_code, nw_col.name AS choice_nw_name,
+                    se_col.college_code AS choice_se_code, se_col.name AS choice_se_name,
+                    ss_col.college_code AS choice_ss_code, ss_col.name AS choice_ss_name,
+                    sw_col.college_code AS choice_sw_code, sw_col.name AS choice_sw_name
+             FROM neco_candidates c
+             LEFT JOIN neco_exam_centres ec ON ec.id = c.exam_centre_id
+             LEFT JOIN neco_unity_colleges nc_col ON nc_col.id = c.choice_nc_college_id
+             LEFT JOIN neco_unity_colleges ne_col ON ne_col.id = c.choice_ne_college_id
+             LEFT JOIN neco_unity_colleges nw_col ON nw_col.id = c.choice_nw_college_id
+             LEFT JOIN neco_unity_colleges se_col ON se_col.id = c.choice_se_college_id
+             LEFT JOIN neco_unity_colleges ss_col ON ss_col.id = c.choice_ss_college_id
+             LEFT JOIN neco_unity_colleges sw_col ON sw_col.id = c.choice_sw_college_id
+             WHERE c.batch_id = :bid AND c.user_id = :uid
+             ORDER BY c.`row_number` ASC, c.created_at ASC',
+            ['bid' => $batchId, 'uid' => $userId]
+        );
+
+        $kpi = $this->computeBatchKpis($batchId, $candidates, $batch);
+        $reportRows = [];
+        foreach ($candidates as $c) {
+            $safeRow = $this->formatCandidateRow($c);
+            $reportRows[] = [
+                'row_number' => $safeRow['row_number'],
+                'serial_no' => $safeRow['serial_no'] ?? null,
+                'application_reference' => $safeRow['application_reference'],
+                'surname' => $safeRow['surname'],
+                'first_name' => $safeRow['first_name'],
+                'middle_name' => $safeRow['middle_name'] ?? '',
+                'full_name' => trim(($safeRow['surname'] ?? '') . ' ' . ($safeRow['first_name'] ?? '') . ' ' . ($safeRow['middle_name'] ?? '')),
+                'gender' => $safeRow['gender'],
+                'date_of_birth' => $safeRow['date_of_birth'],
+                'nin_masked' => $safeRow['nin_masked'] ?? '',
+                'state_of_origin' => $safeRow['state_of_origin'],
+                'lga_of_origin' => $safeRow['lga_of_origin'],
+                'primary_school_name' => $safeRow['primary_school_name'] ?? '',
+                'exam_centre_code' => $c['centre_code'] ?? '',
+                'exam_centre_name' => $c['centre_name'] ?? '',
+                'choice_nc_code' => $c['choice_nc_code'] ?? ($c['choice_nc_name'] ?? ''),
+                'choice_ne_code' => $c['choice_ne_code'] ?? ($c['choice_ne_name'] ?? ''),
+                'choice_nw_code' => $c['choice_nw_code'] ?? ($c['choice_nw_name'] ?? ''),
+                'choice_se_code' => $c['choice_se_code'] ?? ($c['choice_se_name'] ?? ''),
+                'choice_ss_code' => $c['choice_ss_code'] ?? ($c['choice_ss_name'] ?? ''),
+                'choice_sw_code' => $c['choice_sw_code'] ?? ($c['choice_sw_name'] ?? ''),
+                'passport_status' => !empty($safeRow['passport_document_ref']) ? 'uploaded' : 'missing',
+                'validation_status' => $safeRow['validation_status'],
+                'payment_status' => $safeRow['payment_status'],
+                'unit_price' => $safeRow['unit_price'],
+                'application_status' => $safeRow['application_status'],
+                'neco_exam_number' => $safeRow['neco_exam_number'] ?? '',
+                'result_available' => ($safeRow['application_status'] === 'completed' && !empty($safeRow['result_document_ref'])),
+            ];
+        }
+
+        $format = strtolower(trim((string)$request->query('format', 'json')));
+        if ($format === 'csv') {
+            $fh = fopen('php://temp', 'r+');
+            if ($fh === false) {
+                Response::error('Failed to generate CSV report.', 500);
+            }
+            $headers = [
+                'Row #', 'Serial No', 'Application Ref', 'Surname', 'First Name', 'Middle Name',
+                'Gender', 'Date of Birth', 'NIN (Masked)', 'State of Origin', 'LGA of Origin',
+                'Primary School', 'Exam Centre Code', 'Exam Centre Name',
+                'NC Choice', 'NE Choice', 'NW Choice', 'SE Choice', 'SS Choice', 'SW Choice',
+                'Passport Status', 'Validation Status', 'Payment Status', 'Unit Price (NGN)',
+                'Application Status', 'NECO Exam Number',
+            ];
+            fputcsv($fh, $headers);
+            foreach ($reportRows as $r) {
+                $cells = [
+                    $r['row_number'],
+                    $r['serial_no'] ?? '',
+                    $r['application_reference'],
+                    $r['surname'],
+                    $r['first_name'],
+                    $r['middle_name'],
+                    $r['gender'],
+                    $r['date_of_birth'],
+                    $r['nin_masked'],
+                    $r['state_of_origin'],
+                    $r['lga_of_origin'],
+                    $r['primary_school_name'],
+                    $r['exam_centre_code'],
+                    $r['exam_centre_name'],
+                    $r['choice_nc_code'],
+                    $r['choice_ne_code'],
+                    $r['choice_nw_code'],
+                    $r['choice_se_code'],
+                    $r['choice_ss_code'],
+                    $r['choice_sw_code'],
+                    $r['passport_status'],
+                    $r['validation_status'],
+                    $r['payment_status'],
+                    number_format((float)$r['unit_price'], 2, '.', ''),
+                    $r['application_status'],
+                    $r['neco_exam_number'],
+                ];
+                fputcsv($fh, array_map(fn($val) => NecoValidationService::csvSafeCell($val), $cells));
+            }
+            rewind($fh);
+            $csv = stream_get_contents($fh) ?: '';
+            fclose($fh);
+
+            $safeBatchRef = preg_replace('/[^A-Za-z0-9_-]/', '_', (string)$batch['batch_reference']) ?: 'batch';
+            while (ob_get_level() > 0) {
+                ob_end_clean();
+            }
+            header('Content-Type: text/csv; charset=utf-8');
+            header("Content-Disposition: attachment; filename=\"neco_school_report_{$safeBatchRef}.csv\"");
+            header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+            header('X-Content-Type-Options: nosniff');
+            header('Content-Length: ' . strlen($csv));
+            echo $csv;
+            exit;
+        }
+
+        Response::success([
+            'school_profile' => $schoolProfile ?: null,
+            'batch' => $this->formatBatchRow($batch, false),
+            'summary' => $kpi,
+            'candidates' => $reportRows,
+            'generated_at' => gmdate('c'),
+        ], 'NECO school batch report generated.');
     }
 
     // -------------------------------------------------------------------------
@@ -3015,27 +4350,31 @@ class NecoNceeController
         $this->db->execute(
             'INSERT INTO neco_candidates (
                 id, application_reference, batch_id, user_id, school_profile_id, session_id,
-                service_key, registration_type, `row_number`,
+                service_key, registration_type, `row_number`, serial_no,
                 surname, first_name, middle_name, gender, date_of_birth,
                 nin_encrypted, nin_last4, nin_hash,
-                state_of_origin, lga_of_origin, primary_school_name, contact_address,
+                state_of_origin, lga_of_origin, residence_state, residence_lga,
+                primary_school_name, contact_address,
                 guardian_name, guardian_phone, guardian_email, disability_status,
-                exam_country, exam_state, exam_lga, exam_centre_id,
+                exam_country, exam_state, exam_lga, exam_neighbourhood, exam_centre_id,
                 choice_nc_college_id, choice_ne_college_id, choice_nw_college_id,
                 choice_se_college_id, choice_ss_college_id, choice_sw_college_id,
-                passport_document_ref, fulfilment_mode, provider_id, routing_snapshot,
+                passport_document_ref, passport_filename, passport_sha256,
+                fulfilment_mode, provider_id, routing_snapshot,
                 validation_status, validation_errors, payment_status, unit_price, application_status
             ) VALUES (
                 :id, :app_ref, :batch_id, :user_id, :school_id, :session_id,
-                :service_key, "school_bulk", :row_number,
+                :service_key, "school_bulk", :row_number, :serial_no,
                 :surname, :first_name, :middle_name, :gender, :date_of_birth,
                 :nin_encrypted, :nin_last4, :nin_hash,
-                :state_of_origin, :lga_of_origin, :primary_school_name, :contact_address,
+                :state_of_origin, :lga_of_origin, :res_state, :res_lga,
+                :primary_school_name, :contact_address,
                 :guardian_name, :guardian_phone, :guardian_email, :disability_status,
-                :exam_country, :exam_state, :exam_lga, :exam_centre_id,
+                :exam_country, :exam_state, :exam_lga, :exam_nb, :exam_centre_id,
                 :choice_nc, :choice_ne, :choice_nw,
                 :choice_se, :choice_ss, :choice_sw,
-                :passport_ref, "internal_manual", "hambak_manual", :routing_snapshot,
+                :passport_ref, :passport_filename, :passport_sha256,
+                "internal_manual", "hambak_manual", :routing_snapshot,
                 :validation_status, :validation_errors, "unpaid", :unit_price, "draft"
             )',
             [
@@ -3047,6 +4386,7 @@ class NecoNceeController
                 'session_id' => $sessionId,
                 'service_key' => $serviceKey,
                 'row_number' => $rowNumber,
+                'serial_no' => $prepared['serial_no'] ?? null,
                 'surname' => $prepared['surname'],
                 'first_name' => $prepared['first_name'],
                 'middle_name' => $prepared['middle_name'],
@@ -3057,6 +4397,8 @@ class NecoNceeController
                 'nin_hash' => $prepared['nin_hash'],
                 'state_of_origin' => $prepared['state_of_origin'],
                 'lga_of_origin' => $prepared['lga_of_origin'],
+                'res_state' => $prepared['residence_state'] ?? '',
+                'res_lga' => $prepared['residence_lga'] ?? '',
                 'primary_school_name' => $prepared['primary_school_name'],
                 'contact_address' => $prepared['contact_address'],
                 'guardian_name' => $prepared['guardian_name'],
@@ -3066,6 +4408,7 @@ class NecoNceeController
                 'exam_country' => $prepared['exam_country'],
                 'exam_state' => $prepared['exam_state'],
                 'exam_lga' => $prepared['exam_lga'],
+                'exam_nb' => $prepared['exam_neighbourhood'] ?? '',
                 'exam_centre_id' => $prepared['exam_centre_id'],
                 'choice_nc' => $prepared['choice_nc_college_id'],
                 'choice_ne' => $prepared['choice_ne_college_id'],
@@ -3074,6 +4417,8 @@ class NecoNceeController
                 'choice_ss' => $prepared['choice_ss_college_id'],
                 'choice_sw' => $prepared['choice_sw_college_id'],
                 'passport_ref' => $prepared['passport_document_ref'],
+                'passport_filename' => $prepared['passport_filename'] ?? null,
+                'passport_sha256' => $prepared['passport_sha256'] ?? null,
                 'routing_snapshot' => $routingSnapshotJson,
                 'validation_status' => $prepared['validation_status'],
                 'validation_errors' => $prepared['validation_errors_json'],
@@ -3081,4 +4426,307 @@ class NecoNceeController
             ]
         );
     }
+
+    private function recomputeBatchFinancialTotals(string $batchId, float $unitPrice, float $unitInternalCost): void
+    {
+        $row = $this->db->fetchOne(
+            'SELECT COUNT(*) AS cnt, COALESCE(SUM(unit_price), 0) AS sum_price FROM neco_candidates WHERE batch_id = :bid',
+            ['bid' => $batchId]
+        );
+        $cnt = (int)($row['cnt'] ?? 0);
+        $totAmt = $cnt > 0 ? round((float)($row['sum_price'] ?? ($unitPrice * $cnt)), 2) : 0.00;
+        if ($cnt > 0 && $totAmt <= 0.0 && $unitPrice > 0.0) {
+            $totAmt = round($unitPrice * $cnt, 2);
+        }
+
+        $this->db->execute(
+            'UPDATE neco_registration_batches
+             SET candidate_count = :cnt,
+                 total_amount = :tot_amt,
+                 total_internal_cost = :tot_cost
+             WHERE id = :bid',
+            [
+                'cnt' => $cnt,
+                'tot_amt' => $totAmt,
+                'tot_cost' => round($unitInternalCost * $cnt, 2),
+                'bid' => $batchId,
+            ]
+        );
+    }
+
+    private function computeBatchKpis(string $batchId, ?array $candidates = null, ?array $batch = null): array
+    {
+        if ($candidates === null) {
+            $candidates = $this->db->fetchAll(
+                'SELECT id, validation_status, application_status, payment_status, passport_document_ref, passport_sha256, unit_price
+                 FROM neco_candidates WHERE batch_id = :bid',
+                ['bid' => $batchId]
+            );
+        }
+
+        $total = count($candidates);
+        $valid = 0;
+        $needsPassport = 0;
+        $invalid = 0;
+        $completed = 0;
+        $pending = 0;
+        $processing = 0;
+        $queryRequired = 0;
+        $estimatedTotal = 0.0;
+        $shaCounts = [];
+
+        foreach ($candidates as $c) {
+            $vStatus = (string)($c['validation_status'] ?? 'pending');
+            $aStatus = (string)($c['application_status'] ?? 'draft');
+            $hasPassport = !empty($c['passport_document_ref']);
+
+            if ($vStatus === 'invalid') {
+                $invalid++;
+            } elseif ($vStatus === 'valid' || ($vStatus === 'needs_passport' && $hasPassport)) {
+                $valid++;
+            } else {
+                $needsPassport++;
+            }
+
+            if ($aStatus === 'completed') {
+                $completed++;
+            } elseif (in_array($aStatus, ['assigned', 'processing', 'under_review', 'photocard_uploaded', 'verified'], true)) {
+                $processing++;
+            } elseif ($aStatus === 'query_required') {
+                $queryRequired++;
+            } else {
+                $pending++;
+            }
+
+            $estimatedTotal += (float)($c['unit_price'] ?? 0.0);
+            $sha = trim((string)($c['passport_sha256'] ?? ''));
+            if ($sha !== '') {
+                $shaCounts[$sha] = ($shaCounts[$sha] ?? 0) + 1;
+            }
+        }
+
+        $duplicatePhotos = 0;
+        foreach ($shaCounts as $cnt) {
+            if ($cnt > 1) {
+                $duplicatePhotos += $cnt;
+            }
+        }
+
+        $unmatchedRow = $this->db->fetchOne(
+            'SELECT COUNT(*) AS cnt FROM uploaded_documents
+             WHERE document_type = "neco_passport" AND application_domain = "neco_batch_pool" AND application_id = :bid',
+            ['bid' => $batchId]
+        );
+
+        return [
+            'total_candidates' => $total,
+            'valid_count' => $valid,
+            'needs_passport_count' => $needsPassport,
+            'invalid_count' => $invalid,
+            'completed_count' => $completed,
+            'pending_count' => $pending,
+            'processing_count' => $processing,
+            'query_required_count' => $queryRequired,
+            'unmatched_passports_count' => (int)($unmatchedRow['cnt'] ?? 0),
+            'duplicate_photo_warnings' => $duplicatePhotos,
+            'estimated_total_amount' => round($estimatedTotal, 2),
+        ];
+    }
+
+    private function normalizeUploadedFilesList(): array
+    {
+        $raw = $_FILES['passports'] ?? ($_FILES['files'] ?? ($_FILES['passport'] ?? ($_FILES['file'] ?? null)));
+        if (!is_array($raw)) {
+            return [];
+        }
+        if (!is_array($raw['name'] ?? null)) {
+            return [$raw];
+        }
+        $list = [];
+        $count = count($raw['name']);
+        for ($i = 0; $i < $count; $i++) {
+            $list[] = [
+                'name' => $raw['name'][$i] ?? '',
+                'type' => $raw['type'][$i] ?? '',
+                'tmp_name' => $raw['tmp_name'][$i] ?? '',
+                'error' => $raw['error'][$i] ?? UPLOAD_ERR_NO_FILE,
+                'size' => $raw['size'][$i] ?? 0,
+            ];
+        }
+        return $list;
+    }
+
+    private function findMatchingCandidateForPassport(string $originalFilename, array $candidates): ?array
+    {
+        $baseLower = strtolower(basename(str_replace('\\', '/', $originalFilename)));
+        $stem = trim((string)pathinfo($baseLower, PATHINFO_FILENAME));
+
+        // Priority 1: Exact passport_filename match
+        foreach ($candidates as $cand) {
+            if (!empty($cand['passport_document_ref'])) {
+                continue;
+            }
+            $expected = strtolower(trim((string)($cand['passport_filename'] ?? '')));
+            if ($expected !== '' && $expected === $baseLower) {
+                return ['tier' => 1, 'candidate' => $cand];
+            }
+        }
+
+        // Priority 2: serial_no or application_reference match
+        foreach ($candidates as $cand) {
+            if (!empty($cand['passport_document_ref'])) {
+                continue;
+            }
+            $serial = strtolower(trim((string)($cand['serial_no'] ?? '')));
+            $appRef = strtolower(trim((string)($cand['application_reference'] ?? '')));
+            if ($appRef !== '' && ($stem === $appRef || str_starts_with($stem, $appRef . '_') || str_starts_with($stem, $appRef . '-'))) {
+                return ['tier' => 2, 'candidate' => $cand];
+            }
+            if ($serial !== '') {
+                $serialNoZero = ltrim($serial, '0');
+                $stemFirstToken = preg_split('/[_\-\s]+/', $stem)[0] ?? '';
+                $tokenNoZero = ltrim($stemFirstToken, '0');
+                if (
+                    $stem === $serial
+                    || $stemFirstToken === $serial
+                    || ($serialNoZero !== '' && $tokenNoZero === $serialNoZero && preg_match('/^\d+$/', $stemFirstToken))
+                ) {
+                    return ['tier' => 2, 'candidate' => $cand];
+                }
+            }
+        }
+
+        // Priority 3: Strict 11-digit NIN filename match (only matches nin_hash; NIN never kept on disk)
+        if (preg_match('/^\d{11}$/', $stem)) {
+            $targetHash = hash('sha256', $stem);
+            foreach ($candidates as $cand) {
+                if (!empty($cand['passport_document_ref'])) {
+                    continue;
+                }
+                if (!empty($cand['nin_hash']) && hash_equals((string)$cand['nin_hash'], $targetHash)) {
+                    return ['tier' => 3, 'candidate' => $cand];
+                }
+            }
+        }
+
+        // Priority 4: Unambiguous surname_firstname normalized match
+        $normStem = preg_replace('/[^a-z0-9]+/', '_', $stem) ?? '';
+        $normStem = trim($normStem, '_');
+        if ($normStem !== '') {
+            $nameMatches = [];
+            foreach ($candidates as $cand) {
+                if (!empty($cand['passport_document_ref'])) {
+                    continue;
+                }
+                $sn = trim(preg_replace('/[^a-z0-9]+/', '_', strtolower((string)($cand['surname'] ?? ''))) ?? '', '_');
+                $fn = trim(preg_replace('/[^a-z0-9]+/', '_', strtolower((string)($cand['first_name'] ?? ''))) ?? '', '_');
+                if ($sn === '' || $fn === '') {
+                    continue;
+                }
+                $candTokens1 = $sn . '_' . $fn;
+                $candTokens2 = $fn . '_' . $sn;
+                if ($normStem === $candTokens1 || $normStem === $candTokens2) {
+                    $nameMatches[] = $cand;
+                }
+            }
+            if (count($nameMatches) === 1) {
+                return ['tier' => 4, 'candidate' => $nameMatches[0]];
+            }
+        }
+
+        return null;
+    }
+
+    private function findDuplicateShaCandidate(array $candidates, string $sha256, string $excludeCandId): ?array
+    {
+        if ($sha256 === '') {
+            return null;
+        }
+        foreach ($candidates as $c) {
+            if ((string)$c['id'] === $excludeCandId) {
+                continue;
+            }
+            if (!empty($c['passport_sha256']) && hash_equals((string)$c['passport_sha256'], $sha256)) {
+                return $c;
+            }
+        }
+        return null;
+    }
+
+    private function computeValidationStatusWithPassport(array $cand): string
+    {
+        $errs = $cand['validation_errors'] ?? [];
+        if (is_string($errs)) {
+            $errs = json_decode($errs, true) ?: [];
+        }
+        if (is_array($errs) && !empty($errs)) {
+            return 'invalid';
+        }
+        return 'valid';
+    }
+
+    private function fetchUnmatchedPoolPassports(string $batchId, string $userId): array
+    {
+        $rows = $this->db->fetchAll(
+            'SELECT id, original_name, mime_type, file_size, sha256_hash, file_url, created_at
+             FROM uploaded_documents
+             WHERE user_id = :uid
+               AND document_type = "neco_passport"
+               AND application_domain = "neco_batch_pool"
+               AND application_id = :bid
+             ORDER BY created_at DESC',
+            ['uid' => $userId, 'bid' => $batchId]
+        );
+        return array_map(static function (array $r): array {
+            $r['document_ref'] = (string)$r['id'];
+            $r['file_size'] = (int)($r['file_size'] ?? 0);
+            $r['file_url'] = '/api/neco/passport/' . rawurlencode((string)$r['id']);
+            return $r;
+        }, $rows);
+    }
+
+    private function attemptPoolAutoMatchForBatch(string $batchId, string $userId): int
+    {
+        $poolDocs = $this->db->fetchAll(
+            'SELECT id, original_name, sha256_hash FROM uploaded_documents
+             WHERE user_id = :uid AND document_type = "neco_passport" AND application_domain = "neco_batch_pool" AND application_id = :bid',
+            ['uid' => $userId, 'bid' => $batchId]
+        );
+        if (empty($poolDocs)) {
+            return 0;
+        }
+        $candidates = $this->db->fetchAll(
+            'SELECT * FROM neco_candidates WHERE batch_id = :bid AND user_id = :uid ORDER BY `row_number` ASC',
+            ['bid' => $batchId, 'uid' => $userId]
+        );
+        $matched = 0;
+        foreach ($poolDocs as $doc) {
+            $match = $this->findMatchingCandidateForPassport((string)$doc['original_name'], $candidates);
+            if ($match === null) {
+                continue;
+            }
+            $cand = $match['candidate'];
+            $candId = (string)$cand['id'];
+            $docId = (string)$doc['id'];
+            $sha256 = (string)($doc['sha256_hash'] ?? '');
+            $newValStatus = $this->computeValidationStatusWithPassport($cand);
+            $this->db->execute(
+                'UPDATE neco_candidates SET passport_document_ref = :did, passport_sha256 = :sha, validation_status = :vs WHERE id = :cid AND user_id = :uid',
+                ['did' => $docId, 'sha' => $sha256, 'vs' => $newValStatus, 'cid' => $candId, 'uid' => $userId]
+            );
+            $this->db->execute(
+                'UPDATE uploaded_documents SET application_domain = "neco_ncee", application_id = :cid, linked_at = NOW() WHERE id = :did AND user_id = :uid',
+                ['cid' => $candId, 'did' => $docId, 'uid' => $userId]
+            );
+            foreach ($candidates as &$cRef) {
+                if ((string)$cRef['id'] === $candId) {
+                    $cRef['passport_document_ref'] = $docId;
+                }
+            }
+            unset($cRef);
+            $matched++;
+        }
+        return $matched;
+    }
 }
+

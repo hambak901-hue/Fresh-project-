@@ -16,28 +16,33 @@
 
 ## 2. Draft Batch Workspace Lifecycle
 
-### 2.1 Creating & Populating a Draft Batch
-1. School creates a new draft batch (`registration_type = 'school_bulk'`, e.g., `"Primary 6 Cohort A - 2027"`), inheriting active `neco_exam_sessions`.
-2. School can add candidates using **three interchangeable methods** within the same draft batch:
-   - **Method A — Manual Inline Row Form:** Add/edit individual candidates in the interactive table.
-   - **Method B — Excel / CSV Bulk Import:** Download official template, fill locally, upload `.xlsx`/`.csv` with dry-run validation & commit (see `EXCEL_AND_PASSPORT_IMPORT_SPECIFICATION.md`).
-   - **Method C — Combined Workflow:** Import 150 rows via Excel, fix 6 flagged rows inline, and upload all 150 passports in batches of 20–30 files.
+### 2.1 Creating & Populating a Draft Batch *(Phase 3 Implemented — No Payment)*
+1. School creates a new draft batch (`registration_type = 'school_bulk'`, e.g., `"Primary 6 Cohort A - 2027"`, supporting **20, 50, 100, and up to 500 candidates**), inheriting active `neco_exam_sessions` and school profile defaults.
+2. School can add, edit, or delete unpaid draft candidates using **three interchangeable methods** within the same draft batch:
+   - **Method A — Manual Inline / Modal Row Form:** Add/edit/remove individual candidates (`NecoBatchCandidateModal`) via `POST /api/neco/batches/:id/candidates`, `PUT /api/neco/batches/:id/candidates/:candidateId`, and `DELETE /api/neco/batches/:id/candidates/:candidateId`.
+   - **Method B — Excel / CSV Bulk Import:** Download `.xlsx`/`.csv` template (`GET /api/neco/template`), upload with dry-run preview & commit (`POST /api/neco/batches/:id/import-excel`, `mode=preview|commit`) via `NecoExcelImportPanel` (see `EXCEL_AND_PASSPORT_IMPORT_SPECIFICATION.md`).
+   - **Method C — Combined Workflow:** Import rows via Excel, fix any flagged rows inline, and upload all `<1MB` passports in 10-file frontend chunks (`<= 20` backend cap) via `NecoMultiPassportWorkbench` + Visual Passport Assigner (`/api/neco/batches/:id/passports/upload`, `/unmatched`, `/assign`).
 3. **Batch Summary KPI Strip (Live in Draft):**
-   - `Total Rows` | `Ready to Pay (Valid + Passport)` | `Needs Fix` | `Missing Passport` | `Estimated Cost`.
+   - `Total Rows` | `Ready (Valid + Passport)` | `Needs Fix` | `Missing Passport` | `Unmatched Photos` | `Duplicate Photo Alerts` | `Estimated Total`.
+4. **Result Document Gate & School Report (Phase 3 Implemented):**
+   - Candidate result documents (`GET /api/neco/candidates/:id/document`) strictly enforce ownership + `application_status = 'completed'` + `release_status = 'released'` (HTTP `403` otherwise).
+   - School Summary Report (`GET /api/neco/batches/:id/report?format=json|csv`, `NecoBatchReportModal`) provides printable summary & formula-safe CSV export omitting internal costs and admin notes.
 
 ### 2.2 Candidate Validation States
 Every candidate row evaluates continuously via `NecoValidationService`:
-- `valid`: All required fields pass (Sept 10+ DOB, valid 11-digit NIN without duplicate in session, valid State/LGA, active open centre with capacity, 6 unique geopolitical Unity Colleges) AND valid `<1MB` passport linked.
+- `valid`: All required fields pass (Sept 10+ DOB, valid 11-digit NIN format/uniqueness if provided or session-required, valid State/LGA, active open centre with capacity, 6 unique geopolitical Unity Colleges) AND valid `<1MB` passport linked (`passport_document_ref`).
 - `needs_passport`: Biodata/choices pass validation, awaiting `<1MB` passport match.
-- `invalid`: One or more field/eligibility/duplicate errors stored in `validation_errors` JSON array with exact column & message (e.g., `"Row 14: Candidate DOB 2018-04-12 will be 9 years old in Sept 2027 (minimum 10 years required)."`).
+- `invalid`: One or more field/eligibility/duplicate/formula-prefix errors stored in `validation_errors` JSON array with exact column & message (e.g., `"Candidate DOB 2018-04-12 will be 9 years old by 2027-09-30 (minimum 10 years required)."`).
 
 ---
 
-## 3. Selected-Candidate & Partial Batch Payment Architecture
-Schools frequently have some students pay fees earlier than others or have a few rows awaiting passport photos. The system must NOT force all-or-nothing payment:
+## 3. Selected-Candidate & Partial Batch Payment Architecture *(Deferred to Phase 4)*
+> **Phase 3 Strict Boundary:** Phase 3 implements the complete School Bulk Draft, Excel Import, Multi-Passport Matching, KPI Strip, Gated Result Document Download, and School Summary Reporting **with zero wallet deductions, zero Paystack/Flutterwave calls, and zero checkout buttons**. Payment checkout below activates exclusively in Phase 4.
+
+Schools frequently have some students pay fees earlier than others or have a few rows awaiting passport photos. Phase 4 will NOT force all-or-nothing payment:
 
 1. **Candidate Selection:** Inside the draft batch UI, coordinator selects checkboxes for any subset of `valid` (`payment_status = 'unpaid'`) candidates (`1..N`, with quick-select `"Select All Ready Candidates (M)"`).
-2. **Clean Batch-Split Submission Rule (Recommended Design):**
+2. **Clean Batch-Split Submission Rule (Phase 4 Design):**
    - Suppose Draft Batch `#DRAFT-001` holds `100` candidates: `85` are `valid` and selected for payment, `15` are `needs_passport` / `invalid`.
    - Upon PIN confirmation + atomic wallet debit for the `85` selected candidates:
      - Server creates a **committed submitted batch** (`NECO-2027-000142`, `status = 'pending'`, `total_candidates = 85`, `paid_candidates = 85`) in `neco_registration_batches`.

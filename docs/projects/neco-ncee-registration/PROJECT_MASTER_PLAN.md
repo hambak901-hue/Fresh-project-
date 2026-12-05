@@ -3,7 +3,7 @@
 **Project:** HAMBAK TECH & SERVICES — NECO National Common Entrance Examination (NCEE) Registration  
 **Architecture:** Existing React 19 / TypeScript / Vite SPA → Existing PHP 8.1+ REST API (`/backend`) → MySQL 8.0+ / MariaDB 10.11+ (InnoDB) on cPanel Shared Hosting  
 **Fulfilment Mode:** 100% Manual Fulfilment via Official NECO Portal (`https://ncee.neco.gov.ng/`) using existing HAMBAK MANUAL (`internal_manual` / `hambak_manual`) infrastructure  
-**Status:** Phase 1 Accepted | Phase 2 Individual Registration Verified (Static `5/5`, Live API `14/14`, Desktop & Mobile Chromium E2E, `npm run build`) — Pending SFTP Sync of Hardening Fixes, Synthetic Cleanup (Blocked on Staging Credentials) & Explicit Owner Approval for Phase 3  
+**Status:** Phase 1 & Phase 2 Accepted (Staging Synced, Re-Verified `14/14` + Desktop/Mobile Browser QA & Synthetic Cleanup Complete) | **Phase 3 School Bulk Registration (No Payment)** Implemented & Verified Locally in `/app/applet` — Pending Phase 3 Staging Migration & Live PHP Runtime QA  
 
 ---
 
@@ -67,38 +67,24 @@
 
 ---
 
-### Phase 3 — Individual Registration, School Profiles & Bulk Workspace API
-- **Objective:** Implement customer/agent/school REST endpoints for individual registration, school profile setup, manual bulk batch drafting, Excel import dry-run & commit, bulk multi-passport upload & matching, partial/full batch payment via WalletService, and customer self-service status/clarification/cancellation/download.
-- **Scope:** `NecoNceeController.php` + routes in `backend/index.php` + atomic `WalletService` / `PinSecurityService` / `RefundGuardService` integration.
-- **Required Implementation:**
-  - Reference endpoints: active sessions, centres (with live remaining quota), 6-zone Unity Colleges, template download.
-  - Individual submission & draft save; school profile CRUD; bulk batch CRUD; Excel preview + commit; chunked passport upload + filename/serial matching.
-  - Individual & bulk selected-candidate wallet payment (`SELECT ... FOR UPDATE`, transaction PIN, `idempotency_key`, centre slot lock).
-  - Clarification response (`submit-info`), customer self-cancel (`pending` & unclaimed only), photocard PDF download & batch ZIP download.
-- **Files & DB Components:** `/backend/controllers/NecoNceeController.php`, `/backend/index.php`, `wallets`, `wallet_ledger`, `transactions`, `uploaded_documents`, `neco_*` tables.
-- **Dependencies:** Phase 2 validation/parsing/document services.
-- **Security Rules:** `Auth::requireVerifiedEmail()`, `PinSecurityService::requireValidPin()`, `idempotency_key` replay protection, server-side pricing resolution only, strict `user_id` ownership checks (zero IDOR), transaction-wrapped `FOR UPDATE` balance & centre-slot locking.
-- **Testing Requirements:** Staging API tests for single submit, partial batch payment (`M of N` selected candidates), concurrent duplicate submit idempotency test, insufficient balance rollback, self-cancel atomic refund (`REFUND_{payment_reference}`), IDOR cross-user access denial (HTTP 403/404).
-- **Deployment Requirements:** Deploy controller + routes to staging behind `neco_ncee` inactive catalog toggle or staging feature flag.
-- **Completion Criteria:** Full customer/school API suite passes security & financial regression checks on staging.
-- **Rollback Plan:** Remove `/api/neco/*` routes from `backend/index.php` and revert controller file.
+### Phase 3 — School Bulk Registration Workspace (No Payment — Implemented in `/app/applet`)
+- **Objective:** Deliver complete customer/school bulk draft registration for **20, 50, 100, and up to 500 candidates** per cohort batch (`NECO_NCEE_REGISTRATION` / `neco_ncee_bulk`, locked to `internal_manual` / `hambak_manual`) with zero wallet debit or payment endpoints.
+- **Scope:** Additive Phase 3 SQL (`2026_12_neco_ncee_phase3_upgrade.sql` / `_rollback.sql`), `SchemaSync::syncNecoNceePhase3Schema()`, `NecoValidationService`, pure-PHP hardened `NecoExcelParserService`, `NecoNceeController` Phase 3 endpoints + `backend/index.php` routes, and modular React School Bulk UI (`NecoNceeHub`, `NecoSchoolBulkSection`, `NecoBatchCandidateModal`, `NecoExcelImportPanel`, `NecoMultiPassportWorkbench`, `NecoBatchReportModal`).
+- **Required Implementation (Implemented):**
+  - School Profile CRUD (`/api/neco/school-profile`), Draft Batch CRUD (`/api/neco/batches*`), Manual Candidate CRUD (`/api/neco/batches/:id/candidates*`), up to `500` candidates/batch.
+  - Pure-PHP `.xlsx` (2-sheet OpenXML with Text `@` formatting) & `.csv` template generator (`GET /api/neco/template`) and hardened parser (`POST /api/neco/batches/:id/import-excel`, `mode=preview|commit`) with anti-zip-bomb (`<=25MB`, `<=50:1`), anti-XXE (`LIBXML_NONET`, `<!DOCTYPE`/`<!ENTITY` block), macro/vbaProject block, and formula-injection guards.
+  - Chunked multi-passport uploader (`POST /api/neco/batches/:id/passports/upload`, `<=20` backend / `10` frontend chunk size, `<1MB`, `150x150`–`2500x2500`, GD validated, immediate UUID storage) with 4-tier auto-matching, SHA-256 duplicate photo alerts, and Visual Passport Assigner (`/api/neco/batches/:id/passports/unmatched`, `/assign`).
+  - Strictly gated candidate result document download (`GET /api/neco/candidates/:id/document`) and formula-safe School Summary Report (`GET /api/neco/batches/:id/report?format=json|csv`) omitting internal costs & admin notes.
+- **Files & DB Components:** `2026_12_neco_ncee_phase3_*.sql`, `SchemaSync.php`, `NecoValidationService.php`, `NecoExcelParserService.php`, `NecoNceeController.php`, `DashboardConfigService.php`, `backend/index.php`, `src/types.ts`, `src/lib/api.ts`, `src/components/customer/neco/*`, `CustomerDashboard.tsx`, `DashboardOverview.tsx`.
+- **Security & Governance Boundaries:** Strict `user_id` ownership isolation, AES-256-CBC NIN encryption with masked display only, zero client-side price authority, and strict **NO-PAYMENT** guard (zero `WalletService::debit()`, zero Paystack/Flutterwave calls). Live PHP/MySQL execution awaits Phase 3 staging deploy authorization.
 
 ---
 
-### Phase 4 — Customer & School Portal Frontend
-- **Objective:** Build React/TypeScript customer and school workspace inside existing `CustomerDashboard.tsx` and `role_dashboard_configs` (`neco_ncee` module).
-- **Scope:** Individual registration wizard, School profile & bulk registration manager, Excel import & passport matching workbench, batch payment selector, candidate tracker, photocard downloader & printable school report.
-- **Required Implementation:**
-  - `src/components/customer/neco/NecoNceeHub.tsx` + subcomponents (Individual Form, School Bulk Workspace, Excel Import Wizard, Multi-Passport Matcher, Candidate Status & Photo Card Drawer, Printable School Registration Report).
-  - `DashboardConfigService.php`: add `'neco_ncee'` portal module (default `status: 'coming_soon'` or gated until Phase 8).
-  - `CustomerDashboard.tsx`: integrate `'neco_ncee'` nav tab & routing; reuse `TransactionPinModal` and `useIdempotentOperation`.
-- **Files & DB Components:** `/src/components/customer/neco/*`, `/src/components/customer/CustomerDashboard.tsx`, `/src/types.ts`, `/backend/services/DashboardConfigService.php`.
-- **Dependencies:** Phase 3 API endpoints live on staging.
-- **Security Rules:** Zero client-side trust of totals/eligibility; inline validation matching NECO rules; strict PIN prompt before debit; formula-safe CSV/report exports; authenticated blob download for Photo Cards.
-- **Testing Requirements:** TypeScript build (`npm run build`), lint (`npm run lint`), responsive desktop/mobile browser verification on staging (individual flow, 50-row Excel upload, 20-passport multi-upload, partial batch checkout).
-- **Deployment Requirements:** Build SPA bundle to staging `dist/` without activating production catalog.
-- **Completion Criteria:** Clean TypeScript compile, lint pass, and staging UI verification for Customer, Student, and Agent portals.
-- **Rollback Plan:** Toggle `neco_ncee` module `visible=false`/`status=coming_soon` in `role_dashboard_configs` or restore prior SPA build bundle.
+### Phase 4 — Individual & Selected-Candidate Bulk Payment / Wallet Checkout (Pending Phase 3 Staging Sign-Off)
+- **Objective:** Implement atomic wallet checkout (`SELECT ... FOR UPDATE`, Transaction PIN verification via `PinSecurityService`, `idempotency_key` enforcement, `neco_batch_payments` + `neco_batch_payment_items`, and `neco_exam_centres` slot locking) for verified individual applications and selected `valid` bulk batch candidates (`M of N` clean batch-split rule).
+- **Dependencies:** Phase 3 School Bulk live staging QA and explicit owner authorization.
+- **Security Rules:** Zero client-side trust of totals/eligibility; atomic transaction wrapping balance debit, centre slot reservation, and ledger entries; `RefundGuardService` single-refund readiness.
+- **Rollback Plan:** Disable checkout endpoints and hide `neco_ncee` in `role_dashboard_configs` without mutating settled `wallet_ledger` entries.
 
 ---
 

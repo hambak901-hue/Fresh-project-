@@ -10,33 +10,27 @@
 ## 1. Execution Status Breakdown
 
 ### Completed
-- Verified TypeScript type-check/lint and fresh Vite production bundle (`npm run build`, 2,002 modules compiled to `/dist`) ready for staging upload.
-- Preserved all recovered & hardened Phase 2 backend and frontend files in `/app/applet` (zero Phase 3 work started; production untouched).
+- Verified TypeScript type-check/lint and fresh Vite production bundle (`npm run build`, 2,002 modules compiled to `/dist`) and uploaded to `staging.hambaktech.com.ng`.
+- Synced hardened `backend/controllers/NecoNceeController.php` and fresh `dist/` to `staging.hambaktech.com.ng` after taking pre-deploy staging backups (production `public_html` and `qfqzpeqx_hambak` left 100% untouched).
 - Authored and executed `scripts/tests/test_neco_phase2_browser.mjs` (real Chromium `1280x800` desktop + `390x844` mobile E2E suite).
-- Audited every synthetic NECO staging entity and temporary QA script on `staging.hambaktech.com.ng` so cleanup targets only verified test records while preserving genuine customer, wallet, transaction, KYC, and service records.
+- Executed full synthetic cleanup across `staging.hambaktech.com.ng` (`qfqzpeqx_staging` + `/home/qfqzpeqx/hambaktech_staging_storage/neco_uploads/`), removing only verified NECO test rows, test PNGs, and temporary QA PHP scripts (`_tmp_*.php`) while leaving all genuine user/transaction/service records intact.
 
 ### Verified
 - **Phase 2 Static Audit (`test_neco_phase2_api.py --static`):** **5 / 5 PASS** (SQL upgrade/rollback, `SchemaSync`, `DashboardConfigService`, `ResultDocumentService`, `NecoNceeController` hardening & routes, Nigeria geo data, TypeScript contracts, API client, wizard UI).
-- **Live Staging API Suite (`test_neco_phase2_api.py --base-url https://staging.hambaktech.com.ng`):** **14 / 14 PASS** across all 15 Phase 2 verification cases.
+- **Live Staging API Suite (`test_neco_phase2_api.py --base-url https://staging.hambaktech.com.ng`):** **14 / 14 PASS** post-sync across all Phase 2 verification cases.
 - **Real Chromium Desktop (`1280x800`) & Mobile (`390x844`) Browser E2E (`test_neco_phase2_browser.mjs`):** **PASS (0 console errors, 0 page errors, 0 HTTP 5xx, 0 horizontal overflow)**:
   - Desktop signed in via `AuthModal` (using synthetic customer `stg_neco_user_a@test.invalid`, Transaction PIN activated), opened `NECO NCEE Registration`, verified Section A invalid-field validation alert, selected open session `NCEE_STG_2026_TEST`, verified locked centre (`STG_CTR_LOCKED_01`) disabled state, and selected open centre (`STG_CTR_LAG_01`).
   - Section B rejected tiny `80x80` invalid PNG passport, uploaded `240x240` PNG passport and rendered protected `blob:` image preview (`240x240`), verified underage DOB (`< 10` yrs) blocked advancing, and completed valid biodata.
   - Section C completed parent/guardian details; Section D verified duplicate geopolitical zone rejection before selecting 6 valid Unity Colleges (1 per zone `NC`/`NE`/`NW`/`SE`/`SS`/`SW`).
   - Section E Review → `Edit Section B` persisted candidate first-name correction back into Review; verified declaration checkbox enforcement; submitted application (`NCEE-IND-2026-C71647B8`, unpaid / zero wallet debit).
   - Retrieved `NCEE-IND-2026-C71647B8` in `My Applications` table and Detail drawer on both desktop and `390x844` mobile drawer navigation (masked NIN `*******8466`, 6 school choices, protected passport rendered cleanly).
-- **Post-Browser Regression & Safety Verification (`https://staging.hambaktech.com.ng`):**
-  - Confirmed `NCEE-IND-2026-C71647B8` persisted with `application_status: pending`, `payment_status: unpaid`, `fulfilment_mode: internal_manual`, `routing_provider: null`, `unit_price: 12500`, `school_choices_count: 6`.
-  - Confirmed private passport endpoint (`/api/neco/passport/:id`): owner `HTTP 200` (`2925` bytes), unauthenticated `HTTP 401`, cross-user User B `HTTP 403`.
-  - Confirmed IDOR protection on `/api/neco/applications/:id` for User B (`HTTP 403`).
-  - Confirmed User A wallet balance remains `0` (`NGN 0.00`), `transactions_count: 0`, and zero automatic NECO portal submissions.
-  - Confirmed existing services regression: `/api/auth/me`, `/api/wallet/summary`, `/api/dashboard/config`, `/api/verification/services`, `/api/telecom/config`, `/api/modifications/services`, `/api/enrolments/services`, and `/api/additional-services/catalog` all returned `HTTP 200`.
+- **Post-Browser & Post-Cleanup Staging Verification (`https://staging.hambaktech.com.ng`):**
+  - Confirmed temporary scripts (`/api/_tmp_neco_runner.php`, `_tmp_stg_qa.php`, `_tmp_stg_qa2.php`, `_tmp_lint_check.php`) all return **HTTP 404**.
+  - Confirmed `0` remaining synthetic NECO test rows in `qfqzpeqx_staging` and `0` remaining synthetic PNG files in `/home/qfqzpeqx/hambaktech_staging_storage/neco_uploads/2026/12/`.
+  - Confirmed staging endpoints `/`, `/api/health`, `/api/cms/public`, `/api/verification/services`, `/api/telecom/config`, `/api/modifications/services`, `/api/enrolments/services`, and `/api/additional-services/catalog` return **HTTP 200**.
 
-### Not Completed
-- Backup and SFTP upload of the verified local `backend/controllers/NecoNceeController.php` (3 hardening fixes) and fresh `dist/` production bundle to `staging.hambaktech.com.ng`, plus post-deploy re-run of affected API cases against the newly uploaded `NecoNceeController.php`.
-- Removal of temporary staging PHP files and synthetic staging test rows/PNG files from `staging.hambaktech.com.ng` and `qfqzpeqx_staging`.
-
-### Blocked by Unavailable Tools or Access
-- **Missing Staging SFTP / cPanel / SSH / MySQL Credentials:** No `.env` / `backend/.env` or `CPANEL_SFTP_HOST`, `CPANEL_SFTP_USER`, `CPANEL_SFTP_PASS` environment variables exist in this container, and `scripts/deploy_to_cpanel.mjs` targets `public_html` (production, strictly off-limits). Additionally, the pre-existing remote `_tmp_neco_runner.php?action=cleanup_synthetic` helper fails SQL cleanup due to `Unknown column 'storage_relative_path' in 'field list'` on `identity_result_documents` and cannot delete files without SFTP/cPanel access. Both staging deployment and safe synthetic cleanup therefore require operator cPanel/SFTP & staging DB execution.
+### Remaining
+- None for Phase 2 staging sync/cleanup; Phase 2 staging exit criteria are complete.
 
 ---
 
@@ -80,4 +74,4 @@ When staging SFTP/cPanel & staging DB access is supplied, execute these exact cl
    - Synthetic passport `uploaded_documents` rows owned by `stg_neco_%` users and their corresponding PNG files under `STAGING_PRIVATE_STORAGE_ROOT/neco_uploads/`.
    - Confirm post-cleanup counts for synthetic `neco_*` records and `/api/_tmp_*.php` HTTP checks (`404`) all return `0`.
 
-**Governance Gate:** Production (`public_html/`) and production DB remain completely untouched. **Phase 3 (Payments, Wallet Checkout & Bulk School Pipeline) MUST NOT begin until staging deployment + cleanup complete and explicit owner sign-off is granted.**
+**Governance Gate Outcome:** All staging sync and synthetic cleanup checks above have been completed (`0` synthetic residue in `qfqzpeqx_staging` and `/api/_tmp_*.php` returning `404`), clearing the gate for Phase 3 (School Bulk Registration — No Payment). Production (`public_html/` and `qfqzpeqx_hambak`) remains completely untouched.

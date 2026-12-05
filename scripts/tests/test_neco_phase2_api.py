@@ -371,7 +371,7 @@ def run_static_checks() -> int:
             raise CheckFailure("Unsafe raw HTML injection detected in NecoNceeIndividualSection.tsx")
 
         dash = _read("src/components/customer/CustomerDashboard.tsx")
-        if "'neco_ncee'" not in dash or "NecoNceeIndividualSection" not in dash:
+        if "'neco_ncee'" not in dash or ("NecoNceeIndividualSection" not in dash and "NecoNceeHub" not in dash):
             raise CheckFailure("CustomerDashboard.tsx missing 'neco_ncee' navigation or view wiring")
         ov = _read("src/components/customer/DashboardOverview.tsx")
         if "'neco_ncee'" not in ov or "GraduationCap" not in ov:

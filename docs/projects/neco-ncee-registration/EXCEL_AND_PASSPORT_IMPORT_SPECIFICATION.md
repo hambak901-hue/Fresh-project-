@@ -4,30 +4,34 @@
 
 ---
 
-## 1. Downloadable Import Template (`GET /api/neco/template`)
-- Offered in both **`.xlsx`** (generated cleanly in PHP via `ZipArchive` OpenXML worksheet + data validation hints/reference sheet of official State/LGA/Centre Codes & 6-zone Unity College Codes) and **`.csv`** fallback.
-- **Exact Required Columns (Row 1 Header):**
-  1. `serial_no` (Optional row reference used for passport auto-matching, e.g., `001`, `002`)
+## 1. Downloadable Import Template (`GET /api/neco/template?format=xlsx|csv`) — *Implemented in `NecoExcelParserService`*
+- Offered in both **`.xlsx`** (generated cleanly in pure PHP via `ZipArchive` OpenXML worksheet — `Sheet 1: Candidates_Import` with Text `@` formatting on leading-zero columns & 500 pre-formatted rows + `Sheet 2: Reference_Codes` with live session metadata, active Exam Centres, 6-zone Unity Colleges, and official Nigeria states) and **`.csv`** fallback.
+- **Exact Implemented Columns (Row 1 Header — 25 columns in `NecoExcelParserService::TEMPLATE_COLUMNS`):**
+  1. `serial_no` (Optional school row reference used for passport auto-matching, e.g., `001`, `002`)
   2. `surname` (Required)
   3. `first_name` (Required)
   4. `middle_name` (Optional)
   5. `gender` (`M` or `F` / `Male` or `Female`)
-  6. `date_of_birth` (`YYYY-MM-DD`, ISO normalized; accepts common Excel date serials cleanly)
+  6. `date_of_birth` (`YYYY-MM-DD`, ISO normalized; accepts common Excel date serials & `DD/MM/YYYY`)
   7. `nin` (11-digit string; Excel template formats column as Text `@` so leading zeros are never stripped)
   8. `state_of_origin`
   9. `lga_of_origin`
-  10. `primary_school_name`
-  11. `contact_address`
-  12. `parent_phone`
-  13. `disability_status` (`None` default)
-  14. `exam_centre_code` (or exact `centre_name` within `exam_state`/`exam_lga`)
-  15. `choice_nc_code` (North-Central Unity College code)
-  16. `choice_ne_code` (North-East Unity College code)
-  17. `choice_nw_code` (North-West Unity College code)
-  18. `choice_se_code` (South-East Unity College code)
-  19. `choice_ss_code` (South-South Unity College code)
-  20. `choice_sw_code` (South-West Unity College code)
-  21. `passport_filename` (Optional exact filename e.g. `001_adebayo_tunde.jpg` for instant auto-linking)
+  10. `residence_state`
+  11. `residence_lga`
+  12. `primary_school_name`
+  13. `contact_address`
+  14. `parent_phone`
+  15. `guardian_name`
+  16. `guardian_email`
+  17. `disability_status` (`None` default)
+  18. `exam_centre_code` (or exact `centre_name` in active session)
+  19. `choice_nc_code` (North-Central Unity College code)
+  20. `choice_ne_code` (North-East Unity College code)
+  21. `choice_nw_code` (North-West Unity College code)
+  22. `choice_se_code` (South-East Unity College code)
+  23. `choice_ss_code` (South-South Unity College code)
+  24. `choice_sw_code` (South-West Unity College code)
+  25. `passport_filename` (Optional exact filename e.g. `001_adebayo_tunde.jpg` for instant auto-linking)
 
 ---
 

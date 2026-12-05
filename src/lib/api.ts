@@ -6546,9 +6546,273 @@ export const api = {
   }> {
     return request(`/api/neco/applications/${encodeURIComponent(idOrRef)}`);
   },
+
+  // ===========================================================================
+  // NECO NCEE Registration (Phase 3 — School Bulk Registration, No Payment)
+  // ===========================================================================
+
+  async fetchProtectedDownload(url: string, fallbackFilename: string): Promise<string> {
+    const token = getStoredToken();
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    if (token && token !== 'undefined' && token !== 'null') {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const response = await fetch(url, { method: 'GET', headers });
+    if (!response.ok) {
+      let msg = `Failed to download file (${response.status})`;
+      try {
+        const errJson = await response.json();
+        if (errJson?.message) msg = errJson.message;
+      } catch {
+      }
+      throw new ApiError(msg, { statusCode: response.status });
+    }
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
+    const filename = match && match[1]
+      ? decodeURIComponent(match[1].replace(/["']/g, '').trim())
+      : fallbackFilename;
+
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+    return filename;
+  },
+
+  async downloadNecoTemplate(format: 'xlsx' | 'csv' = 'xlsx', sessionId?: string): Promise<string> {
+    const qs = new URLSearchParams({ format });
+    if (sessionId) qs.set('session_id', sessionId);
+    const ext = format === 'csv' ? 'csv' : 'xlsx';
+    return api.fetchProtectedDownload(
+      `/api/neco/template?${qs.toString()}`,
+      `neco_ncee_bulk_template.${ext}`
+    );
+  },
+
+  async getNecoSchoolProfile(): Promise<{
+    success: boolean;
+    school_profile: import('../types').NecoSchoolProfile | null;
+  }> {
+    return request('/api/neco/school-profile');
+  },
+
+  async saveNecoSchoolProfile(payload: {
+    school_name: string;
+    school_type: string;
+    registration_number?: string;
+    principal_name?: string;
+    contact_person: string;
+    phone_number: string;
+    email: string;
+    country?: string;
+    state: string;
+    lga: string;
+    address: string;
+  }): Promise<{
+    success: boolean;
+    message: string;
+    school_profile: import('../types').NecoSchoolProfile;
+  }> {
+    return request('/api/neco/school-profile', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listNecoBatches(): Promise<{
+    success: boolean;
+    batches: import('../types').NecoBatchSummary[];
+  }> {
+    return request('/api/neco/batches');
+  },
+
+  async createNecoBatch(payload: {
+    session_id: string;
+    batch_title?: string;
+    school_profile_id?: string;
+  }): Promise<{
+    success: boolean;
+    message: string;
+    batch: import('../types').NecoBatchSummary;
+    candidates: import('../types').NecoBatchCandidateItem[];
+  }> {
+    return request('/api/neco/batches', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateNecoBatch(
+    batchIdOrRef: string,
+    payload: { batch_title: string }
+  ): Promise<{
+    success: boolean;
+    message: string;
+    batch: import('../types').NecoBatchSummary;
+  }> {
+    return request(`/api/neco/batches/${encodeURIComponent(batchIdOrRef)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteNecoBatch(batchIdOrRef: string): Promise<{
+    success: boolean;
+    message: string;
+    deleted_batch_id: string;
+  }> {
+    return request(`/api/neco/batches/${encodeURIComponent(batchIdOrRef)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getNecoBatch(batchIdOrRef: string): Promise<{
+    success: boolean;
+    batch: import('../types').NecoBatchSummary;
+    kpi: import('../types').NecoBatchKpi;
+    candidates: import('../types').NecoBatchCandidateItem[];
+    status_history: import('../types').NecoStatusHistoryItem[];
+  }> {
+    return request(`/api/neco/batches/${encodeURIComponent(batchIdOrRef)}`);
+  },
+
+  async addNecoBatchCandidates(
+    batchIdOrRef: string,
+    payload: {
+      candidates?: Array<Record<string, any>>;
+      strict_validation?: boolean;
+      [key: string]: any;
+    }
+  ): Promise<{
+    success: boolean;
+    message: string;
+    batch: import('../types').NecoBatchSummary;
+    kpi: import('../types').NecoBatchKpi;
+    added_candidates: import('../types').NecoBatchCandidateItem[];
+    added_count: number;
+  }> {
+    return request(`/api/neco/batches/${encodeURIComponent(batchIdOrRef)}/candidates`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateNecoBatchCandidate(
+    batchIdOrRef: string,
+    candidateIdOrRef: string,
+    payload: Record<string, any>
+  ): Promise<{
+    success: boolean;
+    message: string;
+    candidate: import('../types').NecoBatchCandidateItem;
+    batch: import('../types').NecoBatchSummary;
+    kpi: import('../types').NecoBatchKpi;
+  }> {
+    return request(
+      `/api/neco/batches/${encodeURIComponent(batchIdOrRef)}/candidates/${encodeURIComponent(candidateIdOrRef)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  async deleteNecoBatchCandidate(
+    batchIdOrRef: string,
+    candidateIdOrRef: string
+  ): Promise<{
+    success: boolean;
+    message: string;
+    deleted_candidate_id: string;
+    batch: import('../types').NecoBatchSummary;
+    kpi: import('../types').NecoBatchKpi;
+  }> {
+    return request(
+      `/api/neco/batches/${encodeURIComponent(batchIdOrRef)}/candidates/${encodeURIComponent(candidateIdOrRef)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  async importNecoBatchExcel(
+    batchIdOrRef: string,
+    file: File,
+    mode: 'preview' | 'commit'
+  ): Promise<import('../types').NecoExcelImportResponse> {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('mode', mode);
+    return request(`/api/neco/batches/${encodeURIComponent(batchIdOrRef)}/import-excel`, {
+      method: 'POST',
+      body: fd,
+      timeoutMs: 90000,
+    });
+  },
+
+  async uploadNecoBatchPassports(
+    batchIdOrRef: string,
+    files: File[]
+  ): Promise<import('../types').NecoBatchPassportUploadResponse> {
+    const fd = new FormData();
+    files.forEach((f) => fd.append('passports[]', f));
+    return request(`/api/neco/batches/${encodeURIComponent(batchIdOrRef)}/passports/upload`, {
+      method: 'POST',
+      body: fd,
+      timeoutMs: 90000,
+    });
+  },
+
+  async listNecoBatchUnmatchedPassports(batchIdOrRef: string): Promise<{
+    success: boolean;
+    batch_id: string;
+    unmatched_passports: import('../types').NecoUnmatchedPassportItem[];
+    total: number;
+  }> {
+    return request(`/api/neco/batches/${encodeURIComponent(batchIdOrRef)}/passports/unmatched`);
+  },
+
+  async assignNecoBatchPassport(
+    batchIdOrRef: string,
+    candidateId: string,
+    documentId: string
+  ): Promise<{
+    success: boolean;
+    message: string;
+    candidate: import('../types').NecoBatchCandidateItem;
+    duplicate_warning?: string | null;
+    unmatched_passports: import('../types').NecoUnmatchedPassportItem[];
+    kpi: import('../types').NecoBatchKpi;
+  }> {
+    return request(`/api/neco/batches/${encodeURIComponent(batchIdOrRef)}/passports/assign`, {
+      method: 'POST',
+      body: JSON.stringify({ candidate_id: candidateId, document_id: documentId }),
+    });
+  },
+
+  async downloadNecoCandidateDocument(candidateIdOrRef: string, fallbackFilename?: string): Promise<string> {
+    const safeName = fallbackFilename || `neco_ncee_document_${candidateIdOrRef}.pdf`;
+    return api.fetchProtectedDownload(
+      `/api/neco/candidates/${encodeURIComponent(candidateIdOrRef)}/document`,
+      safeName
+    );
+  },
+
+  async getNecoBatchReport(batchIdOrRef: string): Promise<import('../types').NecoBatchReportResponse> {
+    return request(`/api/neco/batches/${encodeURIComponent(batchIdOrRef)}/report?format=json`);
+  },
+
+  async downloadNecoBatchReportCsv(batchIdOrRef: string, batchRef?: string): Promise<string> {
+    const safeRef = (batchRef || batchIdOrRef).replace(/[^A-Za-z0-9_-]/g, '_');
+    return api.fetchProtectedDownload(
+      `/api/neco/batches/${encodeURIComponent(batchIdOrRef)}/report?format=csv`,
+      `neco_school_report_${safeRef}.csv`
+    );
+  },
 };
-
-
-
-
-

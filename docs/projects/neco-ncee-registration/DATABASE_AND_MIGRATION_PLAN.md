@@ -72,7 +72,21 @@ Existing tables (`modification_requests`, `enrolment_orders`, `verification_reco
 
 ---
 
-## 4. Rollback Guarantees
+## 4. Phase 3 School Bulk Additive Migration *(Implemented in `/app/applet`)*
+- **Upgrade:** `/backend/database/migrations/2026_12_neco_ncee_phase3_upgrade.sql`
+- **Rollback:** `/backend/database/migrations/2026_12_neco_ncee_phase3_rollback.sql`
+- **Runtime Schema Sync:** `SchemaSync::syncNecoNceePhase3Schema()` in `/backend/core/SchemaSync.php`
+- **Additive Columns & Indexes on `neco_candidates` (100% Procedure-Free `INFORMATION_SCHEMA` `PREPARE/EXECUTE`):**
+  - `serial_no VARCHAR(40) NULL AFTER `row_number``
+  - `passport_filename VARCHAR(255) NULL AFTER passport_document_ref`
+  - `passport_sha256 VARCHAR(64) NULL AFTER passport_filename`
+  - `idx_nc_batch_pfile (batch_id, passport_filename)`
+  - `idx_nc_batch_psha (batch_id, passport_sha256)`
+
+---
+
+## 5. Rollback Guarantees
 - `/backend/database/migrations/2026_12_neco_ncee_phase1_rollback.sql` is 100% procedure-free and guards financial integrity by aborting (`SIGNAL SQLSTATE '45000'`) if `neco_batch_payments` contains `successful`, `partially_refunded`, or `refunded` rows.
-- Drops the 9 Phase 1 tables in reverse foreign-key order, shrinks `identity_result_documents.domain` ENUM back only when zero `'neco_ncee'` rows exist, and removes NECO catalog SKUs + empty `education_exams` category.
+- `/backend/database/migrations/2026_12_neco_ncee_phase3_rollback.sql` is 100% procedure-free and aborts via `CHECK (ok = 1)` guard if `neco_candidates` has any paid `school_bulk` rows before dropping `idx_nc_batch_psha`, `idx_nc_batch_pfile`, `passport_sha256`, `passport_filename`, and `serial_no`.
+- Drops the 9 Phase 1 tables in reverse foreign-key order only on full Phase 1 teardown, shrinks `identity_result_documents.domain` ENUM back only when zero `'neco_ncee'` rows exist, and removes NECO catalog SKUs + empty `education_exams` category.
 - Existing `users`, `wallets`, `wallet_ledger`, `transactions`, `modification_requests`, `enrolment_orders`, `verification_records`, and Phase 6B document rows are untouched.

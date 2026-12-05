@@ -73,7 +73,7 @@ import { SupportPage } from './SupportPage';
 import { CustomerKycPage } from './CustomerKycPage';
 import { ReferralCentrePage } from './ReferralCentrePage';
 import { PrintingServicesPage } from './PrintingServicesPage';
-import { NecoNceeIndividualSection } from './neco/NecoNceeIndividualSection';
+import { NecoNceeHub } from './neco/NecoNceeHub';
 
 interface CustomerDashboardProps {
   onOpenFundModal: () => void;
@@ -963,7 +963,7 @@ export function CustomerDashboard({
             />
           )}
 
-          {safeCurrentPage === 'neco_ncee' && <NecoNceeIndividualSection />}
+          {safeCurrentPage === 'neco_ncee' && <NecoNceeHub />}
 
           {safeCurrentPage === 'telecom' && <TelecomPage />}
 
