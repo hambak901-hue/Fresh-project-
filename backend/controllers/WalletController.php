@@ -144,6 +144,10 @@ class WalletController
     public function summary(Request $request): void
     {
         $user = Auth::requireAuth($request);
+        try {
+            $this->reconcileUserPendingPaystack((string)$user['id']);
+        } catch (Throwable) {
+        }
         $summary = $this->walletService->getSummary($user['id']);
         $policy = $this->getWalletPolicy();
         $wCfg = $policy['wallet'];
@@ -499,21 +503,30 @@ class WalletController
             }
 
             if ($upStatus === 'successful') {
-                $amount = (float)($verifyRes['amount'] ?? 0);
-                $feeAmount = max(0.0, (float)($verifyRes['fee'] ?? 0));
-                $currency = strtoupper(trim((string)($verifyRes['currency'] ?? 'NGN')));
+                $rawTxData = is_array($verifyRes['raw'] ?? null) ? $verifyRes['raw'] : [];
+                if (empty($rawTxData)) {
+                    $rawTxData = [
+                        'id' => $verifyRes['id'] ?? null,
+                        'reference' => $reference,
+                        'status' => 'success',
+                        'amount' => (int)round(((float)($verifyRes['amount'] ?? 0)) * 100),
+                        'requested_amount' => (int)round(((float)($verifyRes['requested_amount'] ?? ($verifyRes['amount'] ?? 0))) * 100),
+                        'fees' => !empty($verifyRes['fee_confirmed']) ? (int)round(((float)($verifyRes['fee'] ?? 0)) * 100) : null,
+                        'currency' => $verifyRes['currency'] ?? 'NGN',
+                        'channel' => $verifyRes['channel'] ?? 'card',
+                        'paid_at' => $verifyRes['paid_at'] ?? null,
+                        'customer' => ['email' => $verifyRes['customer_email'] ?? ($user['email'] ?? '')],
+                        'authorization' => $verifyRes['authorization'] ?? [],
+                        'metadata' => $verifyRes['metadata'] ?? [],
+                    ];
+                }
 
+                $currency = strtoupper(trim((string)($rawTxData['currency'] ?? ($verifyRes['currency'] ?? 'NGN'))));
                 if ($currency !== 'NGN') {
                     throw new RuntimeException("Invalid payment currency: {$currency}. Only NGN is supported.");
                 }
-                if ($amount <= 0) {
-                    throw new RuntimeException('Verified payment amount is invalid.');
-                }
-                if ($record && $amount < (float)$record['amount']) {
-                    throw new RuntimeException("Underpayment detected: Expected ₦{$record['amount']}, but received ₦{$amount}.");
-                }
                 if (!$record && !$isSuperAdmin) {
-                    $upEmail = strtolower(trim((string)($verifyRes['customer_email'] ?? '')));
+                    $upEmail = strtolower(trim((string)($verifyRes['customer_email'] ?? ($rawTxData['customer']['email'] ?? ''))));
                     $actorEmail = strtolower(trim((string)($user['email'] ?? '')));
                     if ($upEmail === '' || $actorEmail === '' || $upEmail !== $actorEmail) {
                         Response::error('Unauthorized: Upstream payment customer email does not match your account.', 403);
@@ -521,45 +534,7 @@ class WalletController
                     }
                 }
 
-                // 3. Synchronize against concurrent webhook/verify calls via row lock
-                $settlement = $this->db->withTransaction(function (Database $db) use ($targetUserId, $reference, $record, $amount, $feeAmount, $gateway, $verifyRes) {
-                    if ($record) {
-                        $locked = $db->fetchOne(
-                            'SELECT id, status FROM payment_records WHERE id = :id FOR UPDATE',
-                            ['id' => $record['id']]
-                        );
-                        if ($locked && $locked['status'] === 'successful') {
-                            return ['already_settled' => true];
-                        }
-                    }
-
-                    $txResult = $this->walletService->credit(
-                        $targetUserId,
-                        $amount,
-                        'funding',
-                        $reference,
-                        'Automated deposit via ' . ucfirst($gateway),
-                        $gateway,
-                        [
-                            'provider_raw' => $verifyRes['raw'] ?? null,
-                            'channel' => $verifyRes['channel'] ?? 'card',
-                            'gateway_fee' => $feeAmount,
-                        ]
-                    );
-
-                    if ($record) {
-                        $db->execute(
-                            'UPDATE payment_records SET status = "successful", fee = :fee, paid_at = NOW(), raw_response = :raw WHERE id = :id',
-                            [
-                                'fee' => $feeAmount,
-                                'raw' => json_encode($verifyRes['raw'] ?? $verifyRes),
-                                'id' => $record['id'],
-                            ]
-                        );
-                    }
-
-                    return ['already_settled' => false, 'txResult' => $txResult];
-                });
+                $settlement = $this->settlePaystackCheckout($rawTxData, 'customer_verify', $user['id'], true, $targetUserId);
 
                 if (!empty($settlement['already_settled'])) {
                     $summary = $this->walletService->getSummary($targetUserId);
@@ -573,80 +548,19 @@ class WalletController
                     return;
                 }
 
-                $txResult = $settlement['txResult'];
-                $ownerUser = ($targetUserId === $user['id'])
-                    ? $user
-                    : ($this->db->fetchOne('SELECT id, email, full_name FROM users WHERE id = :uid LIMIT 1', ['uid' => $targetUserId]) ?: $user);
-
-                // Best-effort accounting ledger synchronization
-                try {
-                    (new AccountingService($this->db))->syncWebsiteTransactions();
-                } catch (Throwable) {
-                }
-
-                // Customer notification (best-effort)
-                try {
-                    $this->db->execute(
-                        'INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
-                         VALUES (:id, :uid, "Wallet Credited", :msg, "success", 0, NOW())',
-                        [
-                            'id' => Security::generateUuid(),
-                            'uid' => $targetUserId,
-                            'msg' => '₦' . number_format($amount, 2) . " has been credited to your wallet via {$gateway} (Ref: {$reference}).",
-                        ]
-                    );
-                } catch (Throwable) {
-                }
-
-                FootprintService::record([
-                    'user_id' => $targetUserId,
-                    'user_email' => $ownerUser['email'] ?? null,
-                    'user_name' => $ownerUser['full_name'] ?? null,
-                    'category' => 'wallet',
-                    'action' => 'WALLET_FUND_SUCCESSFUL',
-                    'service_type' => 'wallet_funding',
-                    'reference' => $reference,
-                    'provider' => $gateway,
-                    'status' => 'successful',
-                    'amount' => $amount,
-                    'metadata' => ['balance_after' => $txResult['balance_after'] ?? null, 'verified_by' => $user['id']],
-                ]);
-
-                // Send automated wallet credit receipt email from notification@hambaktech.com.ng
-                try {
-                    $mailer = new MailService();
-                    $safeName = htmlspecialchars((string)($ownerUser['full_name'] ?? 'Valued Customer'), ENT_QUOTES, 'UTF-8');
-                    $amtFmt = '₦' . number_format($amount, 2);
-                    $balFmt = '₦' . number_format((float)($txResult['balance_after'] ?? 0), 2);
-                    $gwLabel = ucfirst($gateway);
-                    $html = "<div style='font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;'>"
-                        . "<h2 style='margin:0 0 12px;color:#059669;'>Wallet Credited: {$amtFmt}</h2>"
-                        . "<p style='color:#334155;'>Hello <strong>{$safeName}</strong>,</p>"
-                        . "<p style='color:#334155;'>Your wallet deposit of <strong>{$amtFmt}</strong> via <strong>{$gwLabel}</strong> has been confirmed.</p>"
-                        . "<div style='background:#f8fafc;border:1px solid #e2e8f0;padding:12px;border-radius:8px;margin:14px 0;font-size:13px;color:#334155;'>"
-                        . "<div><strong>Reference:</strong> <code>{$reference}</code></div>"
-                        . "<div><strong>New Balance:</strong> {$balFmt}</div></div>"
-                        . "<p style='color:#64748b;font-size:12px;'>This is an automated receipt from HAMBAKTECH Notifications. Reply if you need assistance.</p></div>";
-                    $mailer->send(
-                        (string)$ownerUser['email'],
-                        (string)($ownerUser['full_name'] ?? 'Customer'),
-                        "Wallet Funding Confirmation ({$amtFmt}) — HAMBAKTECH",
-                        $html,
-                        null,
-                        MailService::NOTIFICATION_OPTIONS + ['audit_action' => 'WALLET_CREDIT_RECEIPT_EMAIL']
-                    );
-                } catch (Throwable) {
-                }
-
+                $txResult = $settlement['tx'] ?? [];
                 Response::success([
                     'settled' => true,
                     'status' => 'successful',
-                    'amount' => $amount,
-                    'balance' => $txResult['balance_after'],
+                    'amount' => $settlement['amount'] ?? 0.0,
+                    'balance' => $txResult['balance_after'] ?? null,
                     'transaction' => $txResult,
                 ], 'Payment verified and wallet credited successfully!');
             } elseif (in_array($upStatus, ['pending', 'ongoing', 'processing', 'queued', 'abandoned', ''], true)) {
                 // Gateway has NOT rejected payment — user may still be completing checkout or bank transfer!
+                if ($record && ($record['status'] ?? '') !== 'successful') {
+                    $this->touchPendingPaystackVerifyTimestamp((string)$record['id'], $record['raw_response'] ?? null);
+                }
                 Response::success([
                     'settled' => false,
                     'pending' => true,
@@ -967,6 +881,31 @@ class WalletController
                 'UPDATE payment_records SET status = "failed", raw_response = :raw WHERE reference = :ref AND status != "successful"',
                 ['raw' => Security::sanitizeProviderLogPayload($data, 12000), 'ref' => $reference]
             );
+            $failedRow = $this->db->fetchOne('SELECT user_id, amount FROM payment_records WHERE reference = :ref LIMIT 1', ['ref' => $reference]);
+            $failMsg = trim((string)($data['gateway_response'] ?? ($data['message'] ?? 'Paystack checkout charge failed')));
+            FootprintService::record([
+                'user_id' => $failedRow['user_id'] ?? null,
+                'category' => 'wallet',
+                'action' => 'WALLET_FUND_FAILED',
+                'service_type' => 'wallet_funding',
+                'reference' => $reference,
+                'provider' => 'paystack',
+                'status' => 'failed',
+                'amount' => $failedRow ? (float)$failedRow['amount'] : round(((float)($data['amount'] ?? 0)) / 100, 2),
+                'error_message' => $failMsg,
+                'metadata' => ['webhook_event' => $event],
+            ]);
+            $this->recordPaystackDvaAuditLog(
+                !empty($failedRow['user_id']) ? ['id' => $failedRow['user_id']] : null,
+                'PAYSTACK_CHECKOUT_FAILED',
+                [
+                    'target_user_id' => $failedRow['user_id'] ?? null,
+                    'paystack_reference' => $reference,
+                    'event' => $event,
+                    'reason' => $failMsg,
+                ],
+                $clientIp
+            );
             Response::success(['status' => 'processed_checkout_failed', 'reference' => $reference]);
             return;
         }
@@ -997,7 +936,6 @@ class WalletController
             $txStatus = strtolower(trim((string)($data['status'] ?? 'success')));
             $amountInKobo = (float)($data['amount'] ?? 0);
             $amount = round($amountInKobo / 100, 2);
-            $feeAmount = max(0.0, round(((float)($data['fees'] ?? 0)) / 100, 2));
             $currency = strtoupper(trim((string)($data['currency'] ?? 'NGN')));
 
             if ($txStatus !== 'success' || $reference === '' || $amount <= 0 || $currency !== 'NGN') {
@@ -1011,78 +949,566 @@ class WalletController
                 return;
             }
 
-            // Standard Paystack Merchant Checkout settlement (preserved & separate from DVA)
-            $email = strtolower(trim((string)($data['customer']['email'] ?? '')));
-            $recordMatch = $this->db->fetchOne('SELECT user_id FROM payment_records WHERE reference = :ref LIMIT 1', ['ref' => $reference]);
-            $user = null;
-            if ($recordMatch && !empty($recordMatch['user_id'])) {
-                $user = ['id' => $recordMatch['user_id']];
-            } elseif ($email !== '') {
-                $user = $this->db->fetchOne('SELECT id FROM users WHERE LOWER(email) = :email LIMIT 1', ['email' => $email]);
-            }
-
-            if ($user) {
-                $settledRes = $this->db->withTransaction(function (Database $db) use ($user, $reference, $amount, $feeAmount, $event, $data) {
-                    $record = $db->fetchOne(
-                        'SELECT id, status, amount FROM payment_records WHERE reference = :ref FOR UPDATE',
-                        ['ref' => $reference]
+            // Standard Paystack Merchant Checkout settlement (atomic, idempotent, customer-fee safe)
+            try {
+                $checkoutRes = $this->settlePaystackCheckout($data, $event, null, true);
+                if (!empty($checkoutRes['already_settled'])) {
+                    $this->recordPaystackDvaAuditLog(
+                        !empty($checkoutRes['user_id']) ? ['id' => $checkoutRes['user_id']] : null,
+                        'PAYSTACK_CHECKOUT_DUPLICATE_WEBHOOK',
+                        ['paystack_reference' => $reference, 'event' => $event],
+                        $clientIp
                     );
-                    if ($record && $record['status'] === 'successful') {
-                        return ['already_settled' => true];
-                    }
-                    if ($record && $amount < (float)$record['amount']) {
-                        throw new RuntimeException('Paystack webhook underpayment rejected.');
-                    }
-
-                    $tx = $this->walletService->credit(
-                        $user['id'],
-                        $amount,
-                        'funding',
-                        $reference,
-                        'Paystack Webhook Automated Settlement',
-                        'paystack',
-                        [
-                            'funding_method' => 'paystack_checkout',
-                            'webhook_event' => $event,
-                            'channel' => $data['channel'] ?? 'card',
-                            'gateway_fee' => $feeAmount,
-                        ]
-                    );
-
-                    if ($record) {
-                        $db->execute(
-                            'UPDATE payment_records SET status = "successful", fee = :fee, paid_at = NOW(), raw_response = :raw WHERE id = :id',
-                            ['fee' => $feeAmount, 'raw' => json_encode($data), 'id' => $record['id']]
-                        );
-                    }
-                    return ['already_settled' => false, 'tx' => $tx];
-                });
-
-                if (empty($settledRes['already_settled'])) {
-                    try {
-                        (new AccountingService($this->db))->syncWebsiteTransactions();
-                    } catch (Throwable) {
-                    }
-                    try {
-                        $uRow = $this->db->fetchOne('SELECT email, full_name FROM users WHERE id = :uid LIMIT 1', ['uid' => $user['id']]);
-                        if ($uRow && !empty($uRow['email'])) {
-                            $mailer = new MailService();
-                            $amtFmt = '₦' . number_format($amount, 2);
-                            $balFmt = '₦' . number_format((float)($settledRes['tx']['balance_after'] ?? 0), 2);
-                            $safeName = htmlspecialchars((string)($uRow['full_name'] ?: 'Customer'), ENT_QUOTES, 'UTF-8');
-                            $html = "<div style='font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;'>"
-                                . "<h2 style='margin:0 0 12px;color:#059669;'>Wallet Credited: {$amtFmt}</h2>"
-                                . "<p style='color:#334155;'>Hello <strong>{$safeName}</strong>,</p>"
-                                . "<p style='color:#334155;'>Your Paystack wallet deposit of <strong>{$amtFmt}</strong> (Ref: <code>{$reference}</code>) has been confirmed. New Balance: <strong>{$balFmt}</strong>.</p></div>";
-                            $mailer->send((string)$uRow['email'], (string)($uRow['full_name'] ?: 'Customer'), "Wallet Funding Confirmed ({$amtFmt}) — HAMBAKTECH", $html, null, MailService::NOTIFICATION_OPTIONS + ['audit_action' => 'PAYSTACK_WEBHOOK_CREDIT_EMAIL']);
-                        }
-                    } catch (Throwable) {
-                    }
+                    Response::success(['status' => 'already_settled', 'reference' => $reference]);
+                    return;
                 }
+                if (($checkoutRes['status'] ?? '') === 'unmatched_user') {
+                    $this->recordPaystackDvaAuditLog(
+                        null,
+                        'PAYSTACK_CHECKOUT_UNMATCHED_USER',
+                        ['paystack_reference' => $reference, 'event' => $event, 'amount' => $amount],
+                        $clientIp
+                    );
+                    Response::success(['status' => 'ignored_unmatched_user', 'reference' => $reference]);
+                    return;
+                }
+                Response::success([
+                    'status' => 'settled',
+                    'event' => $event,
+                    'reference' => $reference,
+                    'amount' => $checkoutRes['amount'] ?? $amount,
+                ]);
+                return;
+            } catch (Throwable $e) {
+                Security::logPrivateError('PaystackCheckoutWebhookError', $e, ['reference' => $reference, 'event' => $event]);
+                $this->recordPaystackDvaAuditLog(
+                    null,
+                    'PAYSTACK_CHECKOUT_WEBHOOK_REJECTED',
+                    ['paystack_reference' => $reference, 'event' => $event, 'reason' => $e->getMessage()],
+                    $clientIp
+                );
+                Response::success(['status' => 'rejected_validation', 'reference' => $reference, 'reason' => $e->getMessage()]);
+                return;
             }
         }
 
         Response::success(['status' => 'processed', 'event' => $event]);
+    }
+
+    /**
+     * Resolves exact wallet credit amount vs customer-borne Paystack checkout surcharge.
+     * Prevents over-crediting when Paystack passes checkout fees to the customer
+     * (i.e. paid amount = requested_amount + paystack_fee).
+     */
+    private function resolveCheckoutSettlementAmounts(float $paidAmount, float $requestedAmount, float $feeAmount, ?array $record): array
+    {
+        $paidAmount = round($paidAmount, 2);
+        $requestedAmount = round($requestedAmount, 2);
+        $feeAmount = max(0.0, round($feeAmount, 2));
+        $recordAmount = $record ? round((float)($record['amount'] ?? 0), 2) : 0.0;
+
+        if ($paidAmount <= 0) {
+            throw new RuntimeException('Verified payment amount is invalid.');
+        }
+        if ($recordAmount > 0 && ($paidAmount + 0.01) < $recordAmount) {
+            throw new RuntimeException("Underpayment detected: Expected ₦{$recordAmount}, but received ₦{$paidAmount}.");
+        }
+
+        $isCustomerSurcharge = false;
+        if ($requestedAmount > 0 && $paidAmount > ($requestedAmount + 0.009)) {
+            $matchesRecordPrincipal = ($recordAmount > 0 && abs($requestedAmount - $recordAmount) <= 0.01);
+            $matchesFeeDelta = ($feeAmount > 0 && abs(($paidAmount - $requestedAmount) - $feeAmount) <= 0.15);
+            if ($matchesRecordPrincipal || $matchesFeeDelta) {
+                $isCustomerSurcharge = true;
+            }
+        }
+
+        if ($isCustomerSurcharge) {
+            $creditAmount = $recordAmount > 0 ? $recordAmount : $requestedAmount;
+            $surcharge = round(max(0.0, $paidAmount - $creditAmount), 2);
+            $feeBearer = 'customer';
+            $customerBorneFee = $surcharge;
+            $merchantBorneFee = max(0.0, round($feeAmount - $customerBorneFee, 2));
+        } else {
+            $creditAmount = $paidAmount;
+            $feeBearer = 'merchant';
+            $customerBorneFee = 0.0;
+            $merchantBorneFee = $feeAmount;
+        }
+
+        $netSettlementAmount = round(max(0.0, $paidAmount - $feeAmount), 2);
+
+        return [
+            'credit_amount' => round($creditAmount, 2),
+            'gross_amount' => $paidAmount,
+            'requested_amount' => $requestedAmount > 0 ? $requestedAmount : $creditAmount,
+            'paystack_fee' => $feeAmount,
+            'fee_bearer' => $feeBearer,
+            'customer_borne_fee' => $customerBorneFee,
+            'merchant_borne_fee' => $merchantBorneFee,
+            'net_settlement_amount' => $netSettlementAmount,
+        ];
+    }
+
+    /**
+     * Atomically and idempotently settles a verified Paystack Checkout payment into the customer's wallet.
+     * Shared across customer verification, Paystack webhooks, auto-reconcile, and admin reconciliation.
+     */
+    private function settlePaystackCheckout(array $psData, string $sourceEvent, ?string $actorUserId = null, bool $sendEmail = true, ?string $preferredUserId = null): array
+    {
+        $reference = trim((string)($psData['reference'] ?? ''));
+        $txStatus = strtolower(trim((string)($psData['status'] ?? '')));
+        $paidAmount = round(((float)($psData['amount'] ?? 0)) / 100, 2);
+        $requestedAmount = (isset($psData['requested_amount']) && is_numeric($psData['requested_amount']))
+            ? round(((float)$psData['requested_amount']) / 100, 2)
+            : $paidAmount;
+        $feeConfirmed = array_key_exists('fees', $psData) && $psData['fees'] !== null && is_numeric($psData['fees']);
+        $feeAmount = $feeConfirmed ? max(0.0, round(((float)$psData['fees']) / 100, 2)) : 0.0;
+        $currency = strtoupper(trim((string)($psData['currency'] ?? 'NGN')));
+        $channel = strtolower(trim((string)($psData['channel'] ?? 'card'))) ?: 'card';
+
+        if ($reference === '' || $txStatus !== 'success' || $paidAmount <= 0 || $currency !== 'NGN') {
+            return ['settled' => false, 'already_settled' => false, 'status' => 'invalid_payload', 'reference' => $reference];
+        }
+
+        if ($this->classifyPaystackChargeIsDva($psData, $reference)) {
+            return $this->settlePaystackDvaCharge($psData, $sourceEvent, $actorUserId);
+        }
+
+        $recordPre = $this->db->fetchOne('SELECT id, user_id, amount, status FROM payment_records WHERE reference = :ref LIMIT 1', ['ref' => $reference]);
+        $targetUserId = '';
+        if ($recordPre && !empty($recordPre['user_id'])) {
+            $targetUserId = (string)$recordPre['user_id'];
+        } elseif (!empty($preferredUserId)) {
+            $targetUserId = (string)$preferredUserId;
+        } else {
+            $email = strtolower(trim((string)($psData['customer']['email'] ?? '')));
+            if ($email !== '') {
+                $uMatch = $this->db->fetchOne('SELECT id FROM users WHERE LOWER(email) = :email LIMIT 1', ['email' => $email]);
+                if ($uMatch && !empty($uMatch['id'])) {
+                    $targetUserId = (string)$uMatch['id'];
+                }
+            }
+        }
+
+        if ($targetUserId === '') {
+            return ['settled' => false, 'already_settled' => false, 'status' => 'unmatched_user', 'reference' => $reference];
+        }
+
+        $amounts = $this->resolveCheckoutSettlementAmounts($paidAmount, $requestedAmount, $feeAmount, $recordPre ?: null);
+        $creditAmount = $amounts['credit_amount'];
+        $idempotencyKey = 'paystack_fund:' . $reference;
+        $paidAtMysql = null;
+        if (!empty($psData['paid_at'])) {
+            $ts = strtotime((string)$psData['paid_at']);
+            if ($ts !== false && $ts > 0) {
+                $paidAtMysql = gmdate('Y-m-d H:i:s', $ts);
+            }
+        }
+        $sanitizedRaw = Security::sanitizeProviderLogPayload($psData, 12000);
+
+        $settlement = $this->db->withTransaction(function (Database $db) use (
+            $targetUserId, $reference, $idempotencyKey, $amounts, $creditAmount, $feeAmount, $feeConfirmed,
+            $channel, $sourceEvent, $psData, $paidAtMysql, $sanitizedRaw
+        ) {
+            $lockedPr = $db->fetchOne(
+                'SELECT id, user_id, status, amount, paid_at FROM payment_records WHERE reference = :ref FOR UPDATE',
+                ['ref' => $reference]
+            );
+            $lockedTx = $db->fetchOne(
+                'SELECT id, user_id, status, balance_after FROM transactions WHERE reference = :ref OR idempotency_key = :ikey LIMIT 1 FOR UPDATE',
+                ['ref' => $reference, 'ikey' => $idempotencyKey]
+            );
+
+            if (($lockedPr && $lockedPr['status'] === 'successful') || ($lockedTx && $lockedTx['status'] === 'successful')) {
+                if ($lockedPr && $lockedPr['status'] !== 'successful') {
+                    $db->execute(
+                        'UPDATE payment_records SET status = "successful", amount = :amt, fee = :fee, paid_at = COALESCE(paid_at, :pat, NOW()), raw_response = COALESCE(:raw, raw_response) WHERE id = :id',
+                        [
+                            'amt' => $creditAmount,
+                            'fee' => $feeAmount,
+                            'pat' => $paidAtMysql,
+                            'raw' => $sanitizedRaw,
+                            'id' => $lockedPr['id'],
+                        ]
+                    );
+                }
+                return [
+                    'already_settled' => true,
+                    'user_id' => $targetUserId,
+                    'balance_after' => $lockedTx ? (float)$lockedTx['balance_after'] : null,
+                ];
+            }
+
+            // Re-check underpayment against locked payment_records row inside transaction
+            if ($lockedPr && (float)$lockedPr['amount'] > 0 && ($amounts['gross_amount'] + 0.01) < (float)$lockedPr['amount']) {
+                throw new RuntimeException("Underpayment detected: Expected ₦{$lockedPr['amount']}, but received ₦{$amounts['gross_amount']}.");
+            }
+
+            $tx = $this->walletService->credit(
+                $targetUserId,
+                $creditAmount,
+                'funding',
+                $reference,
+                $sourceEvent === 'customer_verify' ? 'Automated deposit via Paystack' : 'Paystack Automated Settlement',
+                'paystack',
+                [
+                    'funding_method' => 'paystack_checkout',
+                    'source_event' => $sourceEvent,
+                    'channel' => $channel,
+                    'paystack_transaction_id' => isset($psData['id']) ? (int)$psData['id'] : null,
+                    'gross_amount' => $amounts['gross_amount'],
+                    'requested_amount' => $amounts['requested_amount'],
+                    'paystack_fee' => $feeAmount,
+                    'gateway_fee' => $feeAmount,
+                    'fee_bearer' => $amounts['fee_bearer'],
+                    'customer_borne_fee' => $amounts['customer_borne_fee'],
+                    'merchant_borne_fee' => $amounts['merchant_borne_fee'],
+                    'net_settlement_amount' => $amounts['net_settlement_amount'],
+                    'net_credit_amount' => $creditAmount,
+                    'fee_confirmed' => $feeConfirmed,
+                    'provider_raw' => $psData,
+                ],
+                $idempotencyKey
+            );
+
+            if (!empty($tx['duplicate'])) {
+                return [
+                    'already_settled' => true,
+                    'user_id' => $targetUserId,
+                    'balance_after' => (float)($tx['balance_after'] ?? 0),
+                ];
+            }
+
+            if ($lockedPr) {
+                $db->execute(
+                    'UPDATE payment_records SET status = "successful", amount = :amt, fee = :fee, paid_at = COALESCE(paid_at, :pat, NOW()), raw_response = :raw WHERE id = :id',
+                    [
+                        'amt' => $creditAmount,
+                        'fee' => $feeAmount,
+                        'pat' => $paidAtMysql,
+                        'raw' => $sanitizedRaw,
+                        'id' => $lockedPr['id'],
+                    ]
+                );
+            } else {
+                $db->execute(
+                    'INSERT INTO payment_records (id, user_id, gateway, reference, amount, fee, status, paid_at, raw_response, created_at)
+                     VALUES (:id, :uid, "paystack", :ref, :amt, :fee, "successful", COALESCE(:pat, NOW()), :raw, NOW())
+                     ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), status = "successful", amount = VALUES(amount), fee = VALUES(fee), paid_at = COALESCE(paid_at, VALUES(paid_at)), raw_response = VALUES(raw_response)',
+                    [
+                        'id' => Security::generateUuid(),
+                        'uid' => $targetUserId,
+                        'ref' => $reference,
+                        'amt' => $creditAmount,
+                        'fee' => $feeAmount,
+                        'pat' => $paidAtMysql,
+                        'raw' => $sanitizedRaw,
+                    ]
+                );
+            }
+
+            return ['already_settled' => false, 'user_id' => $targetUserId, 'tx' => $tx];
+        });
+
+        if (!empty($settlement['already_settled'])) {
+            return [
+                'settled' => true,
+                'already_settled' => true,
+                'status' => 'already_settled',
+                'reference' => $reference,
+                'user_id' => $targetUserId,
+                'amount' => $creditAmount,
+                'balance_after' => $settlement['balance_after'] ?? null,
+            ];
+        }
+
+        $tx = $settlement['tx'];
+        $ownerUser = $this->db->fetchOne('SELECT id, email, full_name FROM users WHERE id = :uid LIMIT 1', ['uid' => $targetUserId]) ?: ['id' => $targetUserId];
+
+        try {
+            (new AccountingService($this->db))->syncWebsiteTransactions();
+        } catch (Throwable) {
+        }
+
+        try {
+            $this->db->execute(
+                'INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
+                 VALUES (:id, :uid, "Wallet Credited", :msg, "success", 0, NOW())',
+                [
+                    'id' => Security::generateUuid(),
+                    'uid' => $targetUserId,
+                    'msg' => '₦' . number_format($creditAmount, 2) . " has been credited to your wallet via Paystack (Ref: {$reference}).",
+                ]
+            );
+        } catch (Throwable) {
+        }
+
+        FootprintService::record([
+            'user_id' => $targetUserId,
+            'user_email' => $ownerUser['email'] ?? null,
+            'user_name' => $ownerUser['full_name'] ?? null,
+            'category' => 'wallet',
+            'action' => 'WALLET_FUND_SUCCESSFUL',
+            'service_type' => 'wallet_funding',
+            'reference' => $reference,
+            'provider' => 'paystack',
+            'status' => 'successful',
+            'amount' => $creditAmount,
+            'metadata' => [
+                'balance_after' => $tx['balance_after'] ?? null,
+                'source_event' => $sourceEvent,
+                'channel' => $channel,
+                'gross_amount' => $amounts['gross_amount'],
+                'fee_bearer' => $amounts['fee_bearer'],
+                'customer_borne_fee' => $amounts['customer_borne_fee'],
+                'merchant_borne_fee' => $amounts['merchant_borne_fee'],
+                'verified_by' => $actorUserId,
+            ],
+        ]);
+
+        $this->recordPaystackDvaAuditLog(
+            $ownerUser,
+            'PAYSTACK_CHECKOUT_SETTLED',
+            [
+                'target_user_id' => $targetUserId,
+                'paystack_reference' => $reference,
+                'source_event' => $sourceEvent,
+                'channel' => $channel,
+                'credit_amount' => $creditAmount,
+                'gross_amount' => $amounts['gross_amount'],
+                'paystack_fee' => $feeAmount,
+                'fee_bearer' => $amounts['fee_bearer'],
+                'actor_user_id' => $actorUserId,
+            ]
+        );
+
+        if ($sendEmail && !empty($ownerUser['email'])) {
+            try {
+                $mailer = new MailService();
+                $safeName = htmlspecialchars((string)($ownerUser['full_name'] ?: 'Valued Customer'), ENT_QUOTES, 'UTF-8');
+                $amtFmt = '₦' . number_format($creditAmount, 2);
+                $balFmt = '₦' . number_format((float)($tx['balance_after'] ?? 0), 2);
+                $feeNote = $amounts['customer_borne_fee'] > 0
+                    ? '<div><strong>Total Paid (incl. gateway fee):</strong> ₦' . number_format($amounts['gross_amount'], 2) . '</div>'
+                    : '';
+                $html = "<div style='font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;'>"
+                    . "<h2 style='margin:0 0 12px;color:#059669;'>Wallet Credited: {$amtFmt}</h2>"
+                    . "<p style='color:#334155;'>Hello <strong>{$safeName}</strong>,</p>"
+                    . "<p style='color:#334155;'>Your wallet deposit of <strong>{$amtFmt}</strong> via <strong>Paystack</strong> has been confirmed.</p>"
+                    . "<div style='background:#f8fafc;border:1px solid #e2e8f0;padding:12px;border-radius:8px;margin:14px 0;font-size:13px;color:#334155;'>"
+                    . "<div><strong>Reference:</strong> <code>{$reference}</code></div>"
+                    . $feeNote
+                    . "<div><strong>New Balance:</strong> {$balFmt}</div></div>"
+                    . "<p style='color:#64748b;font-size:12px;'>This is an automated receipt from HAMBAKTECH Notifications. Reply if you need assistance.</p></div>";
+                $mailer->send(
+                    (string)$ownerUser['email'],
+                    (string)($ownerUser['full_name'] ?: 'Customer'),
+                    "Wallet Funding Confirmation ({$amtFmt}) — HAMBAKTECH",
+                    $html,
+                    null,
+                    MailService::NOTIFICATION_OPTIONS + ['audit_action' => 'WALLET_CREDIT_RECEIPT_EMAIL']
+                );
+            } catch (Throwable) {
+            }
+        }
+
+        return [
+            'settled' => true,
+            'already_settled' => false,
+            'status' => 'settled',
+            'reference' => $reference,
+            'user_id' => $targetUserId,
+            'amount' => $creditAmount,
+            'balance_after' => (float)($tx['balance_after'] ?? 0),
+            'amounts' => $amounts,
+            'tx' => $tx,
+        ];
+    }
+
+    private function touchPendingPaystackVerifyTimestamp(string $recordId, mixed $existingRaw): void
+    {
+        try {
+            $decoded = is_string($existingRaw) ? json_decode($existingRaw, true) : (is_array($existingRaw) ? $existingRaw : []);
+            if (!is_array($decoded)) {
+                $decoded = [];
+            }
+            $decoded['_last_verify_ts'] = time();
+            $this->db->execute(
+                'UPDATE payment_records SET raw_response = :raw WHERE id = :id AND status != "successful"',
+                ['raw' => json_encode($decoded), 'id' => $recordId]
+            );
+        } catch (Throwable) {
+        }
+    }
+
+    /**
+     * Bounded, cooldown-throttled auto-reconciliation of a user's recent pending Paystack deposits
+     * when opening wallet summary. Prevents stuck deposits even if a webhook is delayed.
+     */
+    private function reconcileUserPendingPaystack(string $userId): void
+    {
+        if (!$this->paystack->hasSecretKey()) {
+            return;
+        }
+        $pendingRows = $this->db->fetchAll(
+            'SELECT id, reference, status, raw_response, created_at
+             FROM payment_records
+             WHERE user_id = :uid
+               AND gateway = "paystack"
+               AND (
+                    (status = "pending" AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY))
+                    OR (status = "abandoned" AND created_at >= DATE_SUB(NOW(), INTERVAL 6 HOUR))
+               )
+             ORDER BY created_at DESC
+             LIMIT 3',
+            ['uid' => $userId]
+        );
+        if (empty($pendingRows)) {
+            return;
+        }
+
+        $now = time();
+        foreach ($pendingRows as $pr) {
+            $raw = is_string($pr['raw_response'] ?? null) ? json_decode((string)$pr['raw_response'], true) : [];
+            $lastTs = is_array($raw) ? (int)($raw['_last_verify_ts'] ?? 0) : 0;
+            if ($lastTs > ($now - 45)) {
+                continue;
+            }
+            $ref = trim((string)($pr['reference'] ?? ''));
+            if ($ref === '') {
+                continue;
+            }
+            try {
+                $verify = $this->paystack->verifyPayment($ref);
+                $vStatus = strtolower(trim((string)($verify['status'] ?? '')));
+                if ($vStatus === 'successful' && is_array($verify['raw'] ?? null)) {
+                    $this->settlePaystackCheckout($verify['raw'], 'auto_summary_reconcile', $userId, true, $userId);
+                } elseif (in_array($vStatus, ['failed', 'reversed', 'cancelled', 'error'], true)) {
+                    $this->db->execute(
+                        'UPDATE payment_records SET status = "failed", raw_response = :raw WHERE id = :id AND status != "successful"',
+                        ['raw' => Security::sanitizeProviderLogPayload($verify['raw'] ?? $verify, 12000), 'id' => $pr['id']]
+                    );
+                } else {
+                    $createdTs = !empty($pr['created_at']) ? (strtotime((string)$pr['created_at']) ?: $now) : $now;
+                    if ($vStatus === 'abandoned' && ($now - $createdTs) > 86400) {
+                        $this->db->execute(
+                            'UPDATE payment_records SET status = "abandoned", raw_response = :raw WHERE id = :id AND status = "pending"',
+                            ['raw' => Security::sanitizeProviderLogPayload($verify['raw'] ?? $verify, 12000), 'id' => $pr['id']]
+                        );
+                    } else {
+                        $this->touchPendingPaystackVerifyTimestamp((string)$pr['id'], $pr['raw_response'] ?? null);
+                    }
+                }
+            } catch (Throwable) {
+                $this->touchPendingPaystackVerifyTimestamp((string)$pr['id'], $pr['raw_response'] ?? null);
+            }
+        }
+    }
+
+    /**
+     * POST /api/admin/wallet/paystack/reconcile
+     * Reconciles confirmed Paystack API transactions & pending payment_records idempotently.
+     */
+    public function adminReconcilePaystack(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'wallet');
+        if (!$this->paystack->hasSecretKey()) {
+            Response::error('Paystack secret key is not configured.', 400);
+            return;
+        }
+
+        $singleRef = trim((string)$request->input('reference', ''));
+        $perPage = min(100, max(10, (int)$request->input('per_page', 50)));
+        $page = max(1, (int)$request->input('page', 1));
+        $sendEmail = filter_var($request->input('send_email', true), FILTER_VALIDATE_BOOLEAN);
+
+        $results = [
+            'settled' => [],
+            'already_settled' => [],
+            'skipped_legacy_preledger' => [],
+            'unmatched' => [],
+            'errors' => [],
+        ];
+
+        if ($singleRef !== '') {
+            try {
+                $verify = $this->paystack->verifyPayment($singleRef);
+                if (strtolower((string)($verify['status'] ?? '')) !== 'successful' || empty($verify['raw'])) {
+                    Response::error('Paystack does not report this transaction as successful (' . ($verify['status'] ?? 'pending') . ').', 400);
+                    return;
+                }
+                $res = $this->settlePaystackCheckout($verify['raw'], 'admin_reconcile', $admin['id'], $sendEmail);
+                $this->recordPaystackDvaAuditLog($admin, 'PAYSTACK_ADMIN_RECONCILE_SINGLE', ['reference' => $singleRef, 'result_status' => $res['status'] ?? 'processed'], $request->getIp());
+                Response::success($res, 'Paystack transaction reconciled (' . ($res['status'] ?? 'processed') . ').');
+                return;
+            } catch (Throwable $e) {
+                Response::error($e->getMessage(), 400);
+                return;
+            }
+        }
+
+        $list = $this->paystack->listTransactions([
+            'status' => 'success',
+            'perPage' => $perPage,
+            'page' => $page,
+        ]);
+        if (empty($list['ok'])) {
+            Response::error('Failed to fetch transactions from Paystack: ' . ($list['message'] ?? 'Unknown error'), 502);
+            return;
+        }
+
+        foreach (($list['transactions'] ?? []) as $txRow) {
+            if (!is_array($txRow)) {
+                continue;
+            }
+            $ref = trim((string)($txRow['reference'] ?? ''));
+            if ($ref === '') {
+                continue;
+            }
+            // Protect pre-Nov-11 legacy WAL-PAYSTACK-* transactions already reflected in starting balances
+            if (str_starts_with($ref, 'WAL-PAYSTACK-')) {
+                $paidAtStr = (string)($txRow['paid_at'] ?? ($txRow['created_at'] ?? ''));
+                $paidTs = $paidAtStr !== '' ? (strtotime($paidAtStr) ?: 0) : 0;
+                if ($paidTs > 0 && $paidTs < strtotime('2026-11-11T00:00:00Z')) {
+                    $results['skipped_legacy_preledger'][] = $ref;
+                    continue;
+                }
+            }
+            try {
+                $res = $this->settlePaystackCheckout($txRow, 'admin_reconcile_sweep', $admin['id'], $sendEmail);
+                $st = (string)($res['status'] ?? '');
+                if ($st === 'already_settled' || !empty($res['already_settled'])) {
+                    $results['already_settled'][] = $ref;
+                } elseif (in_array($st, ['settled', ''], true) && empty($res['already_settled'])) {
+                    $results['settled'][] = [
+                        'reference' => $ref,
+                        'amount' => $res['amount'] ?? ($res['net_credit'] ?? null),
+                        'user_id' => $res['user_id'] ?? null,
+                    ];
+                } elseif (str_starts_with($st, 'under_review_') || $st === 'unmatched_user') {
+                    $results['unmatched'][] = ['reference' => $ref, 'status' => $st];
+                }
+            } catch (Throwable $e) {
+                $results['errors'][] = ['reference' => $ref, 'error' => $e->getMessage()];
+            }
+        }
+
+        $this->recordPaystackDvaAuditLog(
+            $admin,
+            'PAYSTACK_ADMIN_RECONCILE_SWEEP',
+            [
+                'page' => $page,
+                'per_page' => $perPage,
+                'settled_count' => count($results['settled']),
+                'already_settled_count' => count($results['already_settled']),
+                'unmatched_count' => count($results['unmatched']),
+                'error_count' => count($results['errors']),
+            ],
+            $request->getIp()
+        );
+
+        Response::success($results, 'Paystack reconciliation sweep completed.');
     }
 
     /**
@@ -2230,7 +2656,8 @@ class WalletController
                             'fee_confirmed' => true,
                             'resolved_by_superadmin' => $superAdmin['id'],
                             'evidence_note' => $reason,
-                        ]
+                        ],
+                        'paystack_dva:' . $reference
                     );
                     if (!empty($tx['duplicate'])) {
                         return ['already_settled' => true];
@@ -4135,9 +4562,10 @@ class WalletController
                 return ['already_settled' => true];
             }
 
+            $dvaIdempKey = 'paystack_dva:' . $reference;
             $dupTx = $db->fetchOne(
-                'SELECT id, status FROM transactions WHERE reference = :ref FOR UPDATE',
-                ['ref' => $reference]
+                'SELECT id, status FROM transactions WHERE reference = :ref OR idempotency_key = :ikey LIMIT 1 FOR UPDATE',
+                ['ref' => $reference, 'ikey' => $dvaIdempKey]
             );
             if ($dupTx && $dupTx['status'] === 'successful') {
                 return ['already_settled' => true];
@@ -4175,7 +4603,8 @@ class WalletController
                     'dedicated_bank_name' => $bankLabel,
                     'sender_bank' => $senderBank,
                     'sender_account_name' => $senderName,
-                ]
+                ],
+                $dvaIdempKey
             );
 
             if (!empty($tx['duplicate'])) {

@@ -17,6 +17,11 @@
     RewriteCond %{HTTP:Authorization} ^(.*)
     RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]
 
+    # Ensure Paystack Webhook Signature Header is preserved across FastCGI / LiteSpeed
+    SetEnvIf X-Paystack-Signature "(.*)" HTTP_X_PAYSTACK_SIGNATURE=$1
+    RewriteCond %{HTTP:X-Paystack-Signature} ^(.*)
+    RewriteRule .* - [e=HTTP_X_PAYSTACK_SIGNATURE:%1]
+
     # Allow direct access to existing files/folders
     RewriteCond %{REQUEST_FILENAME} -f [OR]
     RewriteCond %{REQUEST_FILENAME} -d

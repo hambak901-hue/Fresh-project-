@@ -795,7 +795,9 @@ class AccountingService
                                 $customerBorneFee = (is_array($metaArr) && isset($metaArr['customer_borne_fee']))
                                     ? round((float)$metaArr['customer_borne_fee'], 2)
                                     : $actualFee;
-                                $fee = 0.0;
+                                $fee = (is_array($metaArr) && isset($metaArr['merchant_borne_fee']))
+                                    ? round((float)$metaArr['merchant_borne_fee'], 2)
+                                    : 0.0;
                             } else {
                                 $customerBorneFee = 0.0;
                                 $fee = $actualFee;

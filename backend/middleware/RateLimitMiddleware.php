@@ -208,6 +208,8 @@ class RateLimitMiddleware
 
         // Dedicated higher-throughput tier for authenticated external provider/gateway webhooks
         $webhookPaths = [
+            '/api/webhooks',
+            '/api/webhooks/paystack',
             '/api/wallet/paystack/webhook',
             '/api/wallet/flutterwave/webhook',
             '/api/modifications/webhook',

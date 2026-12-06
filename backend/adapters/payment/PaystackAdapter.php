@@ -547,14 +547,20 @@ class PaystackAdapter implements PaymentGatewayInterface
 
         $data = $parsed['data'];
         $nairaAmount = round(((float)($data['amount'] ?? 0)) / 100, 2);
+        $requestedNaira = (isset($data['requested_amount']) && is_numeric($data['requested_amount']))
+            ? round(((float)$data['requested_amount']) / 100, 2)
+            : $nairaAmount;
         $feeConfirmed = array_key_exists('fees', $data) && $data['fees'] !== null && is_numeric($data['fees']);
-        $feeNaira = $feeConfirmed ? max(0.0, round(((float)$data['fees']) / 100, 2)) : 0.00;
-        $isSuccess = (strtolower((string)($data['status'] ?? '')) === 'success');
+        $feeNaira = $feeConfirmed ? max(0.0, round(((float)$data['fees']) / 100, 2)) : 0.0;
+        $rawTxStatus = strtolower((string)($data['status'] ?? 'failed'));
+        $isSuccess = ($rawTxStatus === 'success');
 
         return [
             'id' => isset($data['id']) ? (int)$data['id'] : null,
-            'status' => $isSuccess ? 'successful' : strtolower((string)($data['status'] ?? 'failed')),
+            'status' => $isSuccess ? 'successful' : $rawTxStatus,
+            'tx_status' => $rawTxStatus,
             'amount' => $nairaAmount,
+            'requested_amount' => $requestedNaira,
             'fee' => $feeNaira,
             'fee_confirmed' => $feeConfirmed,
             'currency' => strtoupper((string)($data['currency'] ?? 'NGN')),
@@ -567,6 +573,32 @@ class PaystackAdapter implements PaymentGatewayInterface
             'metadata' => is_array($data['metadata'] ?? null) ? $data['metadata'] : [],
             'gateway_response' => $data['gateway_response'] ?? 'Approved',
             'raw' => $data,
+        ];
+    }
+
+    /**
+     * List recent Paystack transactions for admin reconciliation sweeps (GET /transaction).
+     */
+    public function listTransactions(array $params = []): array
+    {
+        $query = array_filter([
+            'perPage' => isset($params['perPage']) ? min(100, max(1, (int)$params['perPage'])) : 50,
+            'page' => isset($params['page']) ? max(1, (int)$params['page']) : 1,
+            'status' => isset($params['status']) && $params['status'] !== '' ? trim((string)$params['status']) : null,
+            'from' => isset($params['from']) && $params['from'] !== '' ? trim((string)$params['from']) : null,
+            'to' => isset($params['to']) && $params['to'] !== '' ? trim((string)$params['to']) : null,
+        ], static fn($v) => $v !== null && $v !== '');
+
+        $qs = http_build_query($query);
+        $res = $this->apiRequest('GET', '/transaction' . ($qs !== '' ? '?' . $qs : ''), null, 'PAYSTACK_TX_LIST');
+        $raw = is_array($res['raw'] ?? null) ? $res['raw'] : [];
+
+        return [
+            'ok' => $res['ok'],
+            'status_code' => $res['status_code'],
+            'message' => $res['message'],
+            'transactions' => is_array($res['data']) ? $res['data'] : [],
+            'meta' => is_array($raw['meta'] ?? null) ? $raw['meta'] : null,
         ];
     }
 

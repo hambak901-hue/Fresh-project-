@@ -1,7 +1,7 @@
 # Security Summary
 
-**Reviewed Files**: 52 (Phase 5 & Phase 6 backend configs, controllers, services, database schema/migrations, auth/security core, protected provider adapters, and React frontend dashboard/upload modules)
-**Issues Resolved**: 8
+**Reviewed Files**: 58 (Phase 5, Phase 6 & Paystack Production Payment Audit: backend configs, controllers, services, database schema/migrations, auth/security core, protected provider adapters, and React frontend dashboard/upload modules)
+**Issues Resolved**: 10
 
 ### Issues Resolved
 | Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
@@ -13,6 +13,8 @@
 | Pending Non-Manual Result Release & Raw PDF Exposure | `backend/services/ResultDocumentService.php` & `backend/controllers/VerificationController.php` | 2098–2117 & 694–788, 1852–1986, 2383–2492 | `isCustomerResultReleased()` previously returned `true` for any non-manual record regardless of pending/failed/rejected state, and verification API responses could still carry raw `pdf_base64`, `pdf_url`, and external document URLs in customer JSON payloads. | High | Fixed | Restricted non-manual release to terminal verified states (`completed`, `verified`, `successful`) with verification gating; scrubbed all raw `pdf_base64`/`pdf_url`/`*_base64`/`*_url` fields from customer verification JSON; and persisted provider verification PDFs into private storage served via controlled `/api/verification/record/{id}/pdf?download=1` links. |
 | Academy Passport Byte Validation & Symlink Guard | `backend/controllers/AcademyController.php` | 410–500 | `uploadPassport` relied on header/mime parsing without magic-byte + GD image verification or script rejection, stored uploads in a directory without an explicit PHP deny guard, and `servePassport` lacked symlink rejection checks. | High | Fixed | Routed passport uploads through `ResultDocumentService::validateSupportingDocumentFile()` (magic-byte, `finfo`, script-signature, double-extension, and GD pixel decoding checks), added `0750`/Apache deny `.htaccess` + `index.php` directory protection, and enforced `!is_link()` symlink guards in `servePassport`. |
 | Admin Specimen & Logo Upload Hardening | `backend/controllers/AdminController.php` | 4151–4225 & 7496–7565 | `uploadSlipSpecimen` trusted base64 data-URI headers without `finfo`/GD verification, and `uploadLogo` accepted arbitrary URL schemes (potentially `javascript:`/`data:`) or raw SVG/file bytes without content sanitization or directory PHP execution blocks. | High | Fixed | Added `finfo` + `@getimagesizefromstring` validation on specimen/logo raster uploads, `%PDF-` signature validation, SVG active-tag/event-handler blocking, strict `http(s)` or single-leading-slash relative path URL validation, and `0750`/`.htaccess` hardening in upload directories. |
+| Paystack Webhook Route Mismatch & Pending Deposit Loss | `backend/index.php`, `backend/middleware/RateLimitMiddleware.php`, `backend/.htaccess`, `backend/controllers/WalletController.php` | 128–150, 210–218, 15–24, 144–1580 | Paystack Dashboard webhooks posted to `POST /api/webhooks`, returning HTTP `404` because only `/api/wallet/paystack/webhook` was registered, leaving confirmed Paystack checkout and DVA deposits stuck as `pending` with no customer auto-reconcile fallback. | Critical | Fixed | Registered `/api/webhooks` and `/api/webhooks/paystack` on `WalletController::paystackWebhook`, added them to `RateLimitMiddleware::$webhookPaths`, forwarded `X-Paystack-Signature` in `backend/.htaccess`, added bounded 45s-throttled pending reconciliation in `WalletController::summary()`, and added `POST /api/admin/wallet/paystack/reconcile`. |
+| Customer-Borne Paystack Checkout Surcharge Over-Credit | `backend/controllers/WalletController.php`, `backend/adapters/payment/PaystackAdapter.php`, `backend/services/AccountingService.php` | 1090–1450, 548–570, 791–804 | When Paystack passed checkout fees to the customer (`amount = requested_amount + fee`), `verifyFunding()` and `paystackWebhook()` credited the full gross `amount` instead of the requested deposit principal, over-crediting wallets by the Paystack fee. | High | Fixed | Exposed `requested_amount` in `PaystackAdapter::verifyPayment()`, enforced `WalletController::resolveCheckoutSettlementAmounts()` inside shared `settlePaystackCheckout()` with deterministic `paystack_fund:{reference}` / `paystack_dva:{reference}` idempotency keys, and preserved customer-borne vs merchant-borne fee metadata in `AccountingService`. |
 
 ### Safeguards Verified
 | Area | File | How It's Protected |
@@ -143,4 +145,24 @@ Enforced magic-byte/`finfo`/GD image validation, script signature rejection, str
 |---|---|---|
 | 1 | Spoofed image bytes reach `AcademyController::uploadPassport` or `AdminController::uploadSlipSpecimen` / `uploadLogo`. | `finfo_buffer` + `@getimagesizefromstring` (or active-tag SVG inspection) fails validation. |
 | 2 | Controller rejects payload immediately with HTTP `422` before writing to disk or updating branding rows. | **Handled Safely (HTTP 422; no unsafe file written)** |
+
+### Paystack Webhook Routing, Replay Idempotency & Surcharge Settlement
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Webhook Endpoint Mismatch & Surcharge Over-Credit Vulnerability |
+| Impact | Critical |
+| Affected File | `backend/index.php`, `backend/controllers/WalletController.php`, `backend/adapters/payment/PaystackAdapter.php`, `backend/middleware/RateLimitMiddleware.php`, `backend/.htaccess`, `backend/services/AccountingService.php` |
+| Test Scenario | Send unsigned, invalid-signature, and valid HMAC-SHA512 signed Paystack `charge.success` payloads (including replay of settled checkout/DVA references and customer-borne surcharge checkout payload `requested_amount = 70000`, `fees = 1066`, `amount = 71066`) to `POST /api/webhooks` and `POST /api/wallet/paystack/webhook`. |
+
+#### How It Was Fixed
+Mapped `POST /api/webhooks` and `POST /api/webhooks/paystack` alongside `/api/wallet/paystack/webhook`, preserved `X-Paystack-Signature` in `.htaccess`, unified checkout settlement in `WalletController::settlePaystackCheckout()` with `resolveCheckoutSettlementAmounts()` and `paystack_fund:`/`paystack_dva:` idempotency keys, and added throttled auto-reconciliation on wallet summary reads plus an admin reconciliation sweep endpoint.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | `POST /api/webhooks` arrives without or with an invalid `X-Paystack-Signature`. | `PaystackAdapter::validateWebhookSignature()` returns `false`; `AdminAuditService::recordSecurityEvent()` logs `PAYSTACK_WEBHOOK_INVALID_SIGNATURE`; responds **HTTP 401**. |
+| 2 | Valid HMAC-SHA512 signed `charge.success` with customer-borne fee (`amount = 71066`, `requested_amount = 70000`, `fees = 1066`) is verified. | `resolveCheckoutSettlementAmounts()` resolves `credit_amount = 700.00`, `gross_amount = 710.66`, `fee_bearer = customer`, `customer_borne_fee = 10.66`, `merchant_borne_fee = 0.00`, preventing over-credit. |
+| 3 | Signed duplicate replay arrives for already-settled checkout (`PAY_98D0AA9BE56B`) or DVA (`090405261127131043940212516984`). | Locked `payment_records`/`transactions`/`paystack_dva_settlements` + `WalletService::credit()` idempotency check short-circuits and logs `PAYSTACK_*_DUPLICATE_WEBHOOK`, returning **HTTP 200** (`already_settled`) with **0.00 balance change**. |
 

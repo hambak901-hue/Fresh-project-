@@ -128,6 +128,8 @@ $router->post('/api/wallet/fund/verify', [WalletController::class, 'verifyFundin
 $router->post('/api/wallet/paystack/verify', [WalletController::class, 'verifyFunding']);
 $router->post('/api/wallet/flutterwave/verify', [WalletController::class, 'verifyFunding']);
 $router->post('/api/wallet/paystack/webhook', [WalletController::class, 'paystackWebhook']);
+$router->post('/api/webhooks', [WalletController::class, 'paystackWebhook']);
+$router->post('/api/webhooks/paystack', [WalletController::class, 'paystackWebhook']);
 $router->post('/api/wallet/flutterwave/webhook', [WalletController::class, 'flutterwaveWebhook']);
 $router->post('/api/wallet/manual-funding', [WalletController::class, 'manualFunding']);
 $router->get('/api/wallet/receipt/:filename', [WalletController::class, 'getReceipt']);
@@ -147,6 +149,7 @@ $router->post('/api/admin/wallet/paystack/dva-requery', [WalletController::class
 $router->post('/api/admin/wallet/paystack/dva-action', [WalletController::class, 'adminDvaAction']);
 $router->post('/api/admin/wallet/paystack/dva-resolve-settlement', [WalletController::class, 'adminResolveDvaSettlement']);
 $router->post('/api/admin/wallet/paystack/dva-settings', [WalletController::class, 'adminSaveDvaSettings']);
+$router->post('/api/admin/wallet/paystack/reconcile', [WalletController::class, 'adminReconcilePaystack']);
 
 // -----------------------------------------------------------------------------
 // 5. IDENTITY VERIFICATION (NIN & BVN)
