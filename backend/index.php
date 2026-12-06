@@ -379,6 +379,13 @@ $router->post('/api/admin/services/catalog', [AdminController::class, 'createCat
 $router->put('/api/admin/services/catalog/:key', [AdminController::class, 'updateCatalogService']);
 $router->delete('/api/admin/services/catalog/:key', [AdminController::class, 'deleteCatalogService']);
 
+// Financial Loss Prevention & Pricing Safeguard Governance
+$router->get('/api/admin/pricing/safeguard/overview', [AdminController::class, 'pricingSafeguardOverview']);
+$router->post('/api/admin/pricing/safeguard/airtime', [AdminController::class, 'updateAirtimeSafeguardConfig']);
+$router->post('/api/admin/pricing/safeguard/exceptions', [AdminController::class, 'approvePricingException']);
+$router->post('/api/admin/pricing/safeguard/exceptions/:id/revoke', [AdminController::class, 'revokePricingException']);
+$router->post('/api/admin/pricing/safeguard/verify-cost', [AdminController::class, 'verifyServiceCost']);
+
 // Unified Service Routing & Fulfilment Configuration + HAMBAK MANUAL Queue (Phase 3)
 $router->get('/api/admin/routing/services', [HambakManualController::class, 'routingServices']);
 $router->put('/api/admin/routing/services/:key', [HambakManualController::class, 'updateServiceRouting']);
@@ -681,6 +688,14 @@ $router->post('/api/admin/accounting/inventory/movements', [AccountingController
 $router->get('/api/admin/accounting/reconciliations', [AccountingController::class, 'listReconciliations']);
 $router->get('/api/admin/accounting/reconciliations/preview', [AccountingController::class, 'previewReconciliation']);
 $router->get('/api/admin/accounting/reconciliation-diagnostics', [AccountingController::class, 'reconciliationDiagnostics']);
+$router->get('/api/admin/accounting/reconciliation/full', [AccountingController::class, 'fullReconciliation']);
+$router->get('/api/admin/accounting/reconciliation/validate', [AccountingController::class, 'validateIntegrity']);
+$router->get('/api/admin/accounting/adjustments', [AccountingController::class, 'listAdjustments']);
+$router->get('/api/admin/accounting/adjustments/:id/logs', [AccountingController::class, 'adjustmentAuditLogs']);
+$router->post('/api/admin/accounting/adjustments', [AccountingController::class, 'createAdjustment']);
+$router->post('/api/admin/accounting/adjustments/:id/approve', [AccountingController::class, 'approveAdjustment']);
+$router->post('/api/admin/accounting/adjustments/:id/reject', [AccountingController::class, 'rejectAdjustment']);
+$router->post('/api/admin/accounting/adjustments/:id/void', [AccountingController::class, 'voidAdjustment']);
 $router->post('/api/admin/accounting/reconciliations', [AccountingController::class, 'submitReconciliation']);
 $router->post('/api/admin/accounting/reconciliations/:id/approve', [AccountingController::class, 'approveReconciliation']);
 $router->get('/api/admin/accounting/ledger', [AccountingController::class, 'ledger']);
@@ -694,6 +709,16 @@ $router->get('/api/admin/accounting/config', [AccountingController::class, 'getC
 $router->put('/api/admin/accounting/config', [AccountingController::class, 'updateConfig']);
 $router->post('/api/admin/accounting/config', [AccountingController::class, 'updateConfig']);
 $router->put('/api/admin/accounting/accounts/:code', [AccountingController::class, 'updateAccount']);
+$router->get('/api/admin/accounting/bi/executive', [AccountingController::class, 'biExecutive']);
+$router->get('/api/admin/accounting/bi/services', [AccountingController::class, 'biServices']);
+$router->get('/api/admin/accounting/bi/services/:domain/transactions', [AccountingController::class, 'biServiceTransactions']);
+$router->get('/api/admin/accounting/bi/providers', [AccountingController::class, 'biProviders']);
+$router->get('/api/admin/accounting/bi/alerts', [AccountingController::class, 'biListAlerts']);
+$router->post('/api/admin/accounting/bi/alerts/scan', [AccountingController::class, 'biRunAlertScan']);
+$router->post('/api/admin/accounting/bi/alerts/:id/update', [AccountingController::class, 'biUpdateAlert']);
+$router->get('/api/admin/accounting/bi/reports/:period', [AccountingController::class, 'biPeriodicReport']);
+$router->post('/api/admin/accounting/bi/reports/:period/send', [AccountingController::class, 'biSendPeriodicReport']);
+$router->get('/api/admin/accounting/bi/export', [AccountingController::class, 'biExport']);
 
 
 // -----------------------------------------------------------------------------

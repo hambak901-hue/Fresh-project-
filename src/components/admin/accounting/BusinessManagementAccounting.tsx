@@ -13,6 +13,8 @@ import {
   Settings,
   RefreshCw,
   Calendar,
+  ClipboardCheck,
+  LineChart,
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { api } from '../../../lib/api';
@@ -34,6 +36,8 @@ import {
   DailyEmailReportView,
   AccountingConfigView,
 } from './AccountingControlViews';
+import { AccountingAuditReconciliationView } from './AccountingAuditReconciliationView';
+import { AccountingBiDashboardView } from './AccountingBiDashboardView';
 
 export type AccountingModuleKey =
   | 'overview'
@@ -46,7 +50,9 @@ export type AccountingModuleKey =
   | 'ledger'
   | 'analytics'
   | 'daily_report'
-  | 'config';
+  | 'config'
+  | 'audit_adjustments'
+  | 'bi_reports';
 
 interface BusinessManagementAccountingProps {
   activeModule: AccountingModuleKey;
@@ -70,6 +76,8 @@ const MODULE_TABS: Array<{
   { key: 'analytics', label: '9. Business Analytics', icon: BarChart2, perms: ['accounting', 'reports'] },
   { key: 'daily_report', label: '10. Daily Email Report', icon: Mail, perms: ['accounting', 'accounting_config'] },
   { key: 'config', label: '11. Config & Permissions', icon: Settings, perms: ['accounting', 'accounting_config'] },
+  { key: 'audit_adjustments', label: '12. Audit & Adjustments', icon: ClipboardCheck, perms: ['accounting', 'accounting_reconcile', 'reports'] },
+  { key: 'bi_reports', label: '13. BI, Reports & Alerts', icon: LineChart, perms: ['accounting', 'accounting_reconcile', 'reports'] },
 ];
 
 export const BusinessManagementAccounting: React.FC<BusinessManagementAccountingProps> = ({
@@ -98,7 +106,7 @@ export const BusinessManagementAccounting: React.FC<BusinessManagementAccounting
     ? activeModule
     : visibleTabs[0]?.key || 'overview';
 
-  const applyPreset = (preset: 'today' | 'yesterday' | 'month' | '30d') => {
+  const applyPreset = (preset: 'today' | 'yesterday' | '7d' | '30d' | 'month' | 'prev_month' | 'year') => {
     const today = getLagosDateString(0);
     if (preset === 'today') {
       setDateFrom(today);
@@ -107,8 +115,24 @@ export const BusinessManagementAccounting: React.FC<BusinessManagementAccounting
       const y = getLagosDateString(-1);
       setDateFrom(y);
       setDateTo(y);
+    } else if (preset === '7d') {
+      setDateFrom(getLagosDateString(-6));
+      setDateTo(today);
     } else if (preset === 'month') {
       setDateFrom(getLagosMonthStartString());
+      setDateTo(today);
+    } else if (preset === 'prev_month') {
+      const [yStr, mStr] = today.split('-');
+      const y = Number(yStr);
+      const m = Number(mStr);
+      const prevYear = m === 1 ? y - 1 : y;
+      const prevMonth = m === 1 ? 12 : m - 1;
+      const lastDay = new Date(Date.UTC(prevYear, prevMonth, 0)).getUTCDate();
+      const mm = String(prevMonth).padStart(2, '0');
+      setDateFrom(`${prevYear}-${mm}-01`);
+      setDateTo(`${prevYear}-${mm}-${String(lastDay).padStart(2, '0')}`);
+    } else if (preset === 'year') {
+      setDateFrom(`${today.slice(0, 4)}-01-01`);
       setDateTo(today);
     } else {
       setDateFrom(getLagosDateString(-29));
@@ -128,7 +152,7 @@ export const BusinessManagementAccounting: React.FC<BusinessManagementAccounting
     }
   };
 
-  const showDateToolbar = !['liabilities', 'inventory', 'daily_report', 'config'].includes(effectiveModule);
+  const showDateToolbar = !['liabilities', 'inventory', 'daily_report', 'config', 'audit_adjustments'].includes(effectiveModule);
 
   return (
     <div className="space-y-5">
@@ -151,8 +175,11 @@ export const BusinessManagementAccounting: React.FC<BusinessManagementAccounting
                   {[
                     { id: 'today', label: 'Today' },
                     { id: 'yesterday', label: 'Yesterday' },
-                    { id: 'month', label: 'This Month' },
+                    { id: '7d', label: '7 Days' },
                     { id: '30d', label: '30 Days' },
+                    { id: 'month', label: 'This Month' },
+                    { id: 'prev_month', label: 'Prev Month' },
+                    { id: 'year', label: 'This Year' },
                   ].map(p => (
                     <button
                       key={p.id}
@@ -296,6 +323,25 @@ export const BusinessManagementAccounting: React.FC<BusinessManagementAccounting
           refreshKey={refreshKey}
           isSuperAdmin={isSuperAdmin}
           onDataChanged={() => setRefreshKey(k => k + 1)}
+        />
+      )}
+
+      {effectiveModule === 'audit_adjustments' && (
+        <AccountingAuditReconciliationView
+          refreshKey={refreshKey}
+          canAdjust={canAdjust || canConfigure}
+          onDataChanged={() => setRefreshKey(k => k + 1)}
+        />
+      )}
+
+      {effectiveModule === 'bi_reports' && (
+        <AccountingBiDashboardView
+          dateFrom={dateFrom}
+          dateTo={dateTo}
+          refreshKey={refreshKey}
+          canManageAlerts={hasAnyPerm(['accounting', 'accounting_reconcile'])}
+          canSendReports={canConfigure}
+          onOpenReconciliation={() => onSelectModule('audit_adjustments')}
         />
       )}
     </div>

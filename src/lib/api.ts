@@ -6425,6 +6425,264 @@ export const api = {
   },
 
   // ===========================================================================
+  // Financial Loss Prevention & Pricing Safeguard Governance (Admin Only)
+  // ===========================================================================
+
+  async getPricingSafeguardOverview(): Promise<any> {
+    return request('/api/admin/pricing/safeguard/overview');
+  },
+
+  async updateAirtimeSafeguardConfig(payload: {
+    customer_discount_percent: number;
+    provider_wholesale_discount_percent: number;
+    evidence_note?: string;
+  }): Promise<any> {
+    return request('/api/admin/pricing/safeguard/airtime', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async approvePricingException(payload: {
+    service_domain: string;
+    service_key: string;
+    service_name?: string;
+    approved_selling_price?: number | null;
+    approved_discount_percent?: number | null;
+    max_expected_loss_per_txn: number;
+    reason: string;
+    expires_at?: string | null;
+  }): Promise<any> {
+    return request('/api/admin/pricing/safeguard/exceptions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async revokePricingException(id: string, reason: string): Promise<any> {
+    return request(`/api/admin/pricing/safeguard/exceptions/${encodeURIComponent(id)}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async verifyServiceCost(payload: {
+    service_domain: string;
+    service_key: string;
+    selling_price?: number | null;
+    provider_cost?: number | null;
+    internal_fulfilment_cost?: number | null;
+    evidence_note: string;
+  }): Promise<any> {
+    return request('/api/admin/pricing/safeguard/verify-cost', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // ===========================================================================
+  // Accounting Repair, Full Reconciliation (A–J) & Controlled Adjustments
+  // ===========================================================================
+
+  async getFullAccountingReconciliation(): Promise<any> {
+    return request('/api/admin/accounting/reconciliation/full');
+  },
+
+  async validateAccountingIntegrity(): Promise<any> {
+    return request('/api/admin/accounting/reconciliation/validate');
+  },
+
+  async listAccountingAdjustments(params?: {
+    status?: string;
+    adjustment_type?: string;
+    original_reference?: string;
+  }): Promise<any> {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.adjustment_type) qs.set('adjustment_type', params.adjustment_type);
+    if (params?.original_reference) qs.set('original_reference', params.original_reference);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/admin/accounting/adjustments${suffix}`);
+  },
+
+  async getAccountingAdjustmentLogs(id: string): Promise<any> {
+    return request(`/api/admin/accounting/adjustments/${encodeURIComponent(id)}/logs`);
+  },
+
+  async createAccountingAdjustment(payload: {
+    original_reference: string;
+    original_entry_id?: string | null;
+    adjustment_type: string;
+    account_affected: string;
+    user_id?: string | null;
+    original_amount: number;
+    corrected_amount: number;
+    external_provider_cost?: number | null;
+    internal_fulfilment_cost?: number | null;
+    other_direct_cost?: number | null;
+    discrepancy_classification?: string;
+    reason: string;
+    supporting_evidence: string;
+    idempotency_key?: string;
+  }): Promise<any> {
+    return request('/api/admin/accounting/adjustments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async approveAccountingAdjustment(id: string, note: string): Promise<any> {
+    return request(`/api/admin/accounting/adjustments/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    });
+  },
+
+  async rejectAccountingAdjustment(id: string, reason: string): Promise<any> {
+    return request(`/api/admin/accounting/adjustments/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async voidAccountingAdjustment(id: string, reason: string): Promise<any> {
+    return request(`/api/admin/accounting/adjustments/${encodeURIComponent(id)}/void`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  // ===========================================================================
+  // Accounting Business Intelligence, Shortage Alerts, Periodic Reports & Exports
+  // ===========================================================================
+
+  async getAccountingBiExecutive(dateFrom?: string, dateTo?: string): Promise<any> {
+    const qs = new URLSearchParams();
+    if (dateFrom) qs.set('date_from', dateFrom);
+    if (dateTo) qs.set('date_to', dateTo);
+    const suffix = qs.toString();
+    return request(`/api/admin/accounting/bi/executive${suffix ? `?${suffix}` : ''}`);
+  },
+
+  async getAccountingBiServices(dateFrom?: string, dateTo?: string, service?: string): Promise<any> {
+    const qs = new URLSearchParams();
+    if (dateFrom) qs.set('date_from', dateFrom);
+    if (dateTo) qs.set('date_to', dateTo);
+    if (service) qs.set('service', service);
+    const suffix = qs.toString();
+    return request(`/api/admin/accounting/bi/services${suffix ? `?${suffix}` : ''}`);
+  },
+
+  async getAccountingBiServiceTransactions(
+    domain: string,
+    params?: { date_from?: string; date_to?: string; page?: number; limit?: number; search?: string }
+  ): Promise<any> {
+    const qs = new URLSearchParams();
+    if (params?.date_from) qs.set('date_from', params.date_from);
+    if (params?.date_to) qs.set('date_to', params.date_to);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.search) qs.set('search', params.search);
+    const suffix = qs.toString();
+    return request(
+      `/api/admin/accounting/bi/services/${encodeURIComponent(domain)}/transactions${suffix ? `?${suffix}` : ''}`
+    );
+  },
+
+  async getAccountingBiProviders(dateFrom?: string, dateTo?: string): Promise<any> {
+    const qs = new URLSearchParams();
+    if (dateFrom) qs.set('date_from', dateFrom);
+    if (dateTo) qs.set('date_to', dateTo);
+    const suffix = qs.toString();
+    return request(`/api/admin/accounting/bi/providers${suffix ? `?${suffix}` : ''}`);
+  },
+
+  async listAccountingBiAlerts(params?: { status?: string; severity?: string }): Promise<any> {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.severity) qs.set('severity', params.severity);
+    const suffix = qs.toString();
+    return request(`/api/admin/accounting/bi/alerts${suffix ? `?${suffix}` : ''}`);
+  },
+
+  async runAccountingBiAlertScan(persist = true): Promise<any> {
+    return request('/api/admin/accounting/bi/alerts/scan', {
+      method: 'POST',
+      body: JSON.stringify({ persist }),
+    });
+  },
+
+  async updateAccountingBiAlert(
+    id: string,
+    payload: {
+      status?: string;
+      assigned_to?: string;
+      assigned_to_name?: string;
+      investigation_notes?: string;
+      resolution_note?: string;
+    }
+  ): Promise<any> {
+    return request(`/api/admin/accounting/bi/alerts/${encodeURIComponent(id)}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getAccountingBiPeriodicReport(
+    period: 'daily' | 'weekly' | 'monthly' | 'yearly',
+    date?: string
+  ): Promise<any> {
+    const qs = new URLSearchParams();
+    if (date) qs.set('date', date);
+    const suffix = qs.toString();
+    return request(`/api/admin/accounting/bi/reports/${encodeURIComponent(period)}${suffix ? `?${suffix}` : ''}`);
+  },
+
+  async sendAccountingBiPeriodicReport(
+    period: 'daily' | 'weekly' | 'monthly' | 'yearly',
+    payload?: { force?: boolean; date?: string }
+  ): Promise<any> {
+    return request(`/api/admin/accounting/bi/reports/${encodeURIComponent(period)}/send`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  },
+
+  async downloadAccountingBiExport(
+    dataset: 'executive' | 'services' | 'providers' | 'alerts' | 'expenses',
+    format: 'csv' | 'xls',
+    dateFrom?: string,
+    dateTo?: string
+  ): Promise<void> {
+    const qs = new URLSearchParams({ dataset, format });
+    if (dateFrom) qs.set('date_from', dateFrom);
+    if (dateTo) qs.set('date_to', dateTo);
+    const token = getStoredToken();
+    const res = await fetch(`/api/admin/accounting/bi/export?${qs.toString()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      let msg = `Failed to export ${dataset} (${format.toUpperCase()}).`;
+      try {
+        const err = await res.json();
+        if (err?.message) msg = err.message;
+      } catch {
+        // ignore JSON parse failure on non-JSON error body
+      }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `hambak-${dataset}-${dateFrom || new Date().toISOString().slice(0, 10)}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  // ===========================================================================
   // NECO NCEE Registration (Phase 2 — Individual Customer Registration)
   // ===========================================================================
 

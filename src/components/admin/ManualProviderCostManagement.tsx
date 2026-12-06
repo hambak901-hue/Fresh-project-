@@ -43,7 +43,9 @@ import {
   ProviderPriceAuditSummary,
 } from '../../types';
 
-type SubTabKey = 'costs' | 'provider_audit' | 'audit';
+import { PricingSafeguardPanel } from './PricingSafeguardPanel';
+
+type SubTabKey = 'safeguard' | 'costs' | 'provider_audit' | 'audit';
 type RouteFilterKey = 'all' | 'priority' | 'internal_manual' | 'external' | 'instant_locked';
 
 const PRIORITY_KEY_SET = new Set([
@@ -625,7 +627,21 @@ export function ManualProviderCostManagement() {
           <History className="w-3.5 h-3.5" />
           <span>Cost Audit Trail ({auditLogs.length})</span>
         </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('safeguard')}
+          className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition ${
+            subTab === 'safeguard'
+              ? 'bg-emerald-700 text-white shadow-sm'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+          }`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>Loss Prevention &amp; Safeguard</span>
+        </button>
       </div>
+
+      {subTab === 'safeguard' && <PricingSafeguardPanel />}
 
       {/* =================================================================== */}
       {/* TAB 1: HAMBAK MANUAL INTERNAL COSTS & MARGIN MATRIX                 */}

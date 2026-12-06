@@ -112,6 +112,37 @@ class HambakManualController
         $actor = Auth::requirePermission($request, 'routing_config');
         $key = trim((string)($params['key'] ?? ''));
         $body = $request->getBody();
+        if (is_array($body) && !empty($body['fulfilment_mode'])) {
+            $targetMode = strtolower(trim((string)$body['fulfilment_mode']));
+            $isTargetExternal = !in_array($targetMode, ['internal_manual', 'hambak_manual', 'manual'], true);
+            if ($isTargetExternal && $key !== '') {
+                $svcRow = $this->db->fetchOne(
+                    'SELECT service_key, name, selling_price, wholesale_cost, is_active FROM service_catalogue WHERE service_key = ? LIMIT 1',
+                    [$key]
+                );
+                if ($svcRow && !empty($svcRow['is_active'])) {
+                    $sell = round((float)$svcRow['selling_price'], 2);
+                    $wc = round((float)$svcRow['wholesale_cost'], 2);
+                    if ($wc > 0 && $sell < $wc) {
+                        $sg = new \HambakTech\Services\PricingSafeguardService($this->db);
+                        if ($sg->findActiveException('service_catalogue', $key, $sell, round($wc - $sell, 2)) === null) {
+                            Response::error(
+                                sprintf(
+                                    'Cannot switch %s to external provider routing (%s): selling price ₦%.2f is below external wholesale cost ₦%.2f (loss ₦%.2f). Adjust selling price or approve a promotional subsidy exception first.',
+                                    $key,
+                                    $targetMode,
+                                    $sell,
+                                    $wc,
+                                    round($wc - $sell, 2)
+                                ),
+                                409
+                            );
+                            return;
+                        }
+                    }
+                }
+            }
+        }
 
         $res = $this->routerService->updateServiceRouting(
             $key,

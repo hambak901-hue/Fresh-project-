@@ -1094,6 +1094,21 @@ class AdditionalServicesController
         $persistedCost = $isManualRoute ? (float)$orderMeta['internal_fulfilment_cost'] : $expectedWholesale;
         $initialProfit = max(0.0, round($customerPrice - $persistedCost, 2));
 
+        $pricingSafeguard = new \HambakTech\Services\PricingSafeguardService($this->db);
+        $sgEval = $pricingSafeguard->enforceOrRespond([
+            'service_domain' => 'service_catalogue',
+            'service_key' => (string)$serviceKey,
+            'service_name' => (string)($serviceRow['name'] ?? $serviceKey),
+            'provider_id' => $providerId,
+            'fulfilment_mode' => $isManualRoute ? 'internal_manual' : (string)($orderMeta['fulfilment_mode'] ?? 'provider_async'),
+            'is_active' => true,
+            'customer_price' => (float)$customerPrice,
+            'provider_cost' => (float)$expectedWholesale,
+            'internal_fulfilment_cost' => (float)($orderMeta['internal_fulfilment_cost'] ?? $serviceRow['internal_fulfilment_cost'] ?? 0),
+            'user_id' => (string)$user['id'],
+            'include_referral_commission' => true,
+        ]);
+
         try {
             $debitResult = $this->db->withTransaction(function (Database $db) use (
                 $user,

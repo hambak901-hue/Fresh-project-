@@ -6990,4 +6990,301 @@ class SchemaSync
 
         return ['applied' => $applied, 'errors' => $errors];
     }
+
+    /**
+     * Synchronizes Financial Loss Prevention & Pricing Safeguard additive tables.
+     * Procedure-free, idempotent, zero destructive operations.
+     */
+    public static function syncPricingSafeguardSchema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        $applied = [];
+        $errors = [];
+
+        $tables = [
+            'pricing_subsidy_exceptions' => 'CREATE TABLE IF NOT EXISTS pricing_subsidy_exceptions (
+                id VARCHAR(36) NOT NULL PRIMARY KEY,
+                service_domain VARCHAR(40) NOT NULL,
+                service_key VARCHAR(120) NOT NULL,
+                service_name VARCHAR(180) NULL,
+                approved_selling_price DECIMAL(15,2) NULL,
+                approved_discount_percent DECIMAL(6,2) NULL,
+                max_expected_loss_per_txn DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+                reason TEXT NOT NULL,
+                status ENUM("active", "revoked", "expired") NOT NULL DEFAULT "active",
+                approved_by VARCHAR(64) NOT NULL,
+                approved_by_name VARCHAR(160) NULL,
+                approved_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                expires_at DATETIME NULL,
+                revoked_by VARCHAR(64) NULL,
+                revoked_at DATETIME NULL,
+                revoke_reason VARCHAR(500) NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_pse_domain_key_status (service_domain, service_key, status),
+                INDEX idx_pse_status_expires (status, expires_at),
+                INDEX idx_pse_approved_by (approved_by, approved_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+            'pricing_exception_usage_logs' => 'CREATE TABLE IF NOT EXISTS pricing_exception_usage_logs (
+                id VARCHAR(36) NOT NULL PRIMARY KEY,
+                exception_id VARCHAR(36) NOT NULL,
+                admin_id VARCHAR(64) NOT NULL,
+                service_domain VARCHAR(40) NOT NULL,
+                service_key VARCHAR(120) NOT NULL,
+                service_name VARCHAR(180) NULL,
+                transaction_reference VARCHAR(120) NOT NULL,
+                user_id VARCHAR(64) NOT NULL,
+                approved_selling_price DECIMAL(15,2) NOT NULL,
+                expected_cost DECIMAL(15,2) NOT NULL,
+                fees_and_commission DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+                expected_loss DECIMAL(15,2) NOT NULL,
+                reason TEXT NOT NULL,
+                approved_at DATETIME NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_peul_exception (exception_id, created_at),
+                INDEX idx_peul_service (service_domain, service_key, created_at),
+                INDEX idx_peul_txn_ref (transaction_reference),
+                INDEX idx_peul_admin (admin_id, created_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+            'pricing_cost_verifications' => 'CREATE TABLE IF NOT EXISTS pricing_cost_verifications (
+                id VARCHAR(36) NOT NULL PRIMARY KEY,
+                service_domain VARCHAR(40) NOT NULL,
+                service_key VARCHAR(120) NOT NULL,
+                provider_id VARCHAR(64) NULL,
+                verified_provider_cost DECIMAL(15,2) NULL,
+                verified_internal_cost DECIMAL(15,2) NULL,
+                verified_selling_price DECIMAL(15,2) NULL,
+                evidence_note VARCHAR(500) NULL,
+                verified_by VARCHAR(64) NOT NULL,
+                verified_by_name VARCHAR(160) NULL,
+                verified_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_pcv_domain_key (service_domain, service_key),
+                INDEX idx_pcv_verified_at (verified_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+        ];
+
+        foreach ($tables as $tbl => $ddl) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                    [$tbl]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute($ddl);
+                    $applied[] = 'table:' . $tbl;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'table:' . $tbl . ' => ' . $e->getMessage();
+            }
+        }
+
+        // Seed verified 0.00% airtime wholesale discount only if absent (never invent a provider discount)
+        try {
+            $row = $db->fetchOne(
+                "SELECT setting_key FROM system_settings WHERE setting_key = 'airtime_wholesale_discount_percent' LIMIT 1"
+            );
+            if (!$row) {
+                $db->execute(
+                    "INSERT IGNORE INTO system_settings (setting_key, setting_value, updated_at)
+                     VALUES ('airtime_wholesale_discount_percent', '0.00', NOW())"
+                );
+                $applied[] = 'setting:airtime_wholesale_discount_percent=0.00';
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'setting:airtime_wholesale_discount_percent => ' . $e->getMessage();
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Synchronizes Controlled Accounting Adjustments & Reconciliation Audit tables (Prompt 2).
+     * Procedure-free, idempotent, zero destructive operations.
+     */
+    public static function syncAccountingReconciliationSchema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        $applied = [];
+        $errors = [];
+
+        $tables = [
+            'accounting_adjustments' => 'CREATE TABLE IF NOT EXISTS accounting_adjustments (
+                id VARCHAR(36) NOT NULL PRIMARY KEY,
+                adjustment_reference VARCHAR(64) NOT NULL,
+                idempotency_key VARCHAR(128) NULL,
+                original_reference VARCHAR(140) NOT NULL,
+                original_entry_id VARCHAR(64) NULL,
+                adjustment_type ENUM(
+                    "refund_correction",
+                    "cost_separation",
+                    "wallet_reconciliation",
+                    "revenue_correction",
+                    "provider_cost_correction",
+                    "fee_correction",
+                    "expense_correction",
+                    "opening_balance_note"
+                ) NOT NULL,
+                account_affected VARCHAR(100) NOT NULL,
+                user_id VARCHAR(64) NULL,
+                original_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+                corrected_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+                delta_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+                external_provider_cost DECIMAL(15,2) NULL,
+                internal_fulfilment_cost DECIMAL(15,2) NULL,
+                other_direct_cost DECIMAL(15,2) NULL,
+                discrepancy_classification VARCHAR(64) NULL,
+                reason TEXT NOT NULL,
+                supporting_evidence TEXT NOT NULL,
+                approval_status ENUM("pending", "approved", "rejected", "voided") NOT NULL DEFAULT "pending",
+                created_by VARCHAR(64) NOT NULL,
+                created_by_name VARCHAR(160) NULL,
+                approved_by VARCHAR(64) NULL,
+                approved_by_name VARCHAR(160) NULL,
+                approved_at DATETIME NULL,
+                approval_note VARCHAR(500) NULL,
+                posted_accounting_entry_id VARCHAR(64) NULL,
+                metadata JSON NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_aa_adj_ref (adjustment_reference),
+                UNIQUE KEY uq_aa_idempotency (idempotency_key),
+                INDEX idx_aa_orig_ref (original_reference),
+                INDEX idx_aa_status_created (approval_status, created_at),
+                INDEX idx_aa_type (adjustment_type),
+                INDEX idx_aa_user (user_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+            'accounting_adjustment_audit_logs' => 'CREATE TABLE IF NOT EXISTS accounting_adjustment_audit_logs (
+                id VARCHAR(36) NOT NULL PRIMARY KEY,
+                adjustment_id VARCHAR(36) NOT NULL,
+                adjustment_reference VARCHAR(64) NOT NULL,
+                action ENUM("created", "approved", "posted", "rejected", "voided") NOT NULL,
+                actor_id VARCHAR(64) NOT NULL,
+                actor_name VARCHAR(160) NULL,
+                actor_role VARCHAR(40) NULL,
+                ip_address VARCHAR(64) NULL,
+                note VARCHAR(500) NULL,
+                before_snapshot JSON NULL,
+                after_snapshot JSON NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_aaal_adj_created (adjustment_id, created_at),
+                INDEX idx_aaal_actor (actor_id, created_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+        ];
+
+        foreach ($tables as $tbl => $ddl) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                    [$tbl]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute($ddl);
+                    $applied[] = 'table:' . $tbl;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'table:' . $tbl . ' => ' . $e->getMessage();
+            }
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Synchronizes Business Intelligence Financial Alerts & Periodic Email Report Logs (Prompt 3).
+     * Procedure-free, idempotent, zero destructive operations.
+     */
+    public static function syncAccountingBiAndAlertsSchema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        $applied = [];
+        $errors = [];
+
+        $tables = [
+            'financial_alerts' => 'CREATE TABLE IF NOT EXISTS financial_alerts (
+                id VARCHAR(36) NOT NULL PRIMARY KEY,
+                dedupe_key VARCHAR(160) NOT NULL,
+                alert_type VARCHAR(64) NOT NULL,
+                severity ENUM("critical", "high", "medium", "info") NOT NULL DEFAULT "medium",
+                title VARCHAR(200) NOT NULL,
+                explanation TEXT NOT NULL,
+                transaction_reference VARCHAR(140) NULL,
+                service_domain VARCHAR(64) NULL,
+                provider_id VARCHAR(64) NULL,
+                expected_amount DECIMAL(15,2) NULL,
+                recorded_amount DECIMAL(15,2) NULL,
+                difference_amount DECIMAL(15,2) NULL,
+                status ENUM("open", "acknowledged", "investigating", "resolved", "dismissed") NOT NULL DEFAULT "open",
+                assigned_to VARCHAR(64) NULL,
+                assigned_to_name VARCHAR(160) NULL,
+                acknowledged_by VARCHAR(64) NULL,
+                acknowledged_at DATETIME NULL,
+                investigation_notes TEXT NULL,
+                resolved_by VARCHAR(64) NULL,
+                resolved_at DATETIME NULL,
+                resolution_note VARCHAR(500) NULL,
+                first_detected_at DATETIME NOT NULL,
+                last_detected_at DATETIME NOT NULL,
+                detection_count INT UNSIGNED NOT NULL DEFAULT 1,
+                email_notified_at DATETIME NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_fa_dedupe_status (dedupe_key, status),
+                INDEX idx_fa_severity_status (severity, status, last_detected_at),
+                INDEX idx_fa_type (alert_type),
+                INDEX idx_fa_ref (transaction_reference)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+            'accounting_periodic_report_logs' => 'CREATE TABLE IF NOT EXISTS accounting_periodic_report_logs (
+                id VARCHAR(36) NOT NULL PRIMARY KEY,
+                report_key VARCHAR(80) NOT NULL,
+                period_type ENUM("daily", "weekly", "monthly", "yearly") NOT NULL,
+                period_start DATE NOT NULL,
+                period_end DATE NOT NULL,
+                timezone VARCHAR(40) NOT NULL DEFAULT "Africa/Lagos",
+                triggered_by VARCHAR(64) NOT NULL DEFAULT "cron",
+                recipients TEXT NULL,
+                status ENUM("sent", "skipped", "failed") NOT NULL DEFAULT "sent",
+                summary_snapshot JSON NULL,
+                error_message VARCHAR(500) NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_aprl_report_key (report_key),
+                INDEX idx_aprl_type_created (period_type, created_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+        ];
+
+        foreach ($tables as $tbl => $ddl) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                    [$tbl]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute($ddl);
+                    $applied[] = 'table:' . $tbl;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'table:' . $tbl . ' => ' . $e->getMessage();
+            }
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
 }
+

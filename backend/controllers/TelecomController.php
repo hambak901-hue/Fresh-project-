@@ -26,6 +26,7 @@ use HambakTech\Services\StatusNormalizationService;
 use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Services\AdminAuditService;
+use HambakTech\Services\PricingSafeguardService;
 use HambakTech\Adapters\Telecom\TelecomAdapterInterface;
 use HambakTech\Adapters\Telecom\UlamaDataAdapter;
 use HambakTech\Adapters\Telecom\VtpassAdapter;
@@ -36,6 +37,15 @@ class TelecomController
     private WalletService $walletService;
     private TelecomAdapterInterface $adapter;
     private string $activeProviderId;
+    private ?PricingSafeguardService $pricingSafeguard = null;
+
+    private function safeguard(): PricingSafeguardService
+    {
+        if ($this->pricingSafeguard === null) {
+            $this->pricingSafeguard = new PricingSafeguardService($this->db);
+        }
+        return $this->pricingSafeguard;
+    }
 
     public function __construct()
     {
@@ -358,7 +368,22 @@ class TelecomController
             }
         } catch (Throwable) {
         }
-        return 2.5;
+        return 0.0;
+    }
+
+    public static function readAirtimeWholesaleDiscountPercent(Database $db): float
+    {
+        try {
+            $row = $db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "airtime_wholesale_discount_percent" LIMIT 1');
+            if ($row !== null && $row['setting_value'] !== null && $row['setting_value'] !== '' && is_numeric($row['setting_value'])) {
+                $val = (float)$row['setting_value'];
+                if ($val >= 0 && $val <= 50) {
+                    return round($val, 2);
+                }
+            }
+        } catch (Throwable) {
+        }
+        return 0.0;
     }
 
     public static function readBulkSmsSettings(Database $db): array
@@ -1263,10 +1288,17 @@ class TelecomController
             $sql .= 'ORDER BY network ASC, plan_type ASC, price ASC';
 
             $dataPlans = $this->db->fetchAll($sql, $params);
-            foreach ($dataPlans as &$p) {
+            $blockedPlanIds = $this->safeguard()->getBlockedTelecomPlanIds();
+            $filteredPlans = [];
+            foreach ($dataPlans as $p) {
+                if (isset($blockedPlanIds[(string)$p['id']])) {
+                    continue;
+                }
                 $p['price'] = round((float)$p['price'], 2);
                 $p['enabled'] = (bool)$p['enabled'];
+                $filteredPlans[] = $p;
             }
+            $dataPlans = $filteredPlans;
         }
 
         $categoriesByNetwork = [];
@@ -1415,14 +1447,29 @@ class TelecomController
         }
         $phone = $phoneCheck['formatted_phone'];
 
-        $price = (float)$plan['price'];
-        $wholesaleCost = (float)$plan['wholesale_cost'];
+        $price = round((float)$plan['price'], 2);
+        $wholesaleCost = round((float)$plan['wholesale_cost'], 2);
         if ($price <= 0) {
             Response::error('Data plan selling price is not configured. Contact support.', 422);
             return;
         }
-        $profit = round($price - $wholesaleCost, 2);
         $planLabel = "{$plan['network']} {$plan['size']} ({$plan['plan_type']})";
+
+        // Central pre-debit financial loss prevention check (blocks negative margin unless approved subsidy exception exists)
+        $sgEval = $this->safeguard()->enforceOrRespond([
+            'service_domain' => 'telecom_plan',
+            'service_key' => (string)$plan['id'],
+            'service_name' => $planLabel,
+            'provider_id' => (string)($plan['provider_id'] ?? $this->activeProviderId),
+            'fulfilment_mode' => 'external',
+            'is_active' => (bool)($plan['is_active'] ?? true),
+            'customer_price' => $price,
+            'provider_cost' => $wholesaleCost,
+            'user_id' => (string)$user['id'],
+            'include_referral_commission' => true,
+        ]);
+
+        $profit = round($price - $wholesaleCost, 2);
 
         // Enforce compulsory Transaction PIN before acquiring order lock or debiting wallet
         $this->verifyTransactionPinOrFail($user, $request, 'telecom_data', 'data');
@@ -1452,6 +1499,7 @@ class TelecomController
         if (!$reserved) {
             return;
         }
+        $this->safeguard()->recordExceptionUsage($sgEval, (string)$reserved['reference'], (string)$user['id']);
         $orderId = $reserved['order_id'];
         $reference = $reserved['reference'];
         $debitResult = $reserved['debit'];
@@ -1619,14 +1667,30 @@ class TelecomController
             }
         }
 
-        // Enforce compulsory Transaction PIN before locking or debiting wallet
-        $this->verifyTransactionPinOrFail($user, $request, 'telecom_airtime', 'airtime');
-
         $discountPercent = $this->getAirtimeDiscountPercent();
         $discountedPrice = round($amount * (1 - ($discountPercent / 100)), 2);
         $discountSaved = round($amount - $discountedPrice, 2);
-        $wholesaleDiscountPct = $this->readSettingFloat('airtime_wholesale_discount_percent', 3.0, 0.0, 50.0);
+        // Safe default 0.0% — NEVER assume an unverified provider discount (e.g. UlamaData charges 100%)
+        $wholesaleDiscountPct = self::readAirtimeWholesaleDiscountPercent($this->db);
         $wholesaleCost = round($amount * (1 - ($wholesaleDiscountPct / 100)), 2);
+
+        // Central pre-debit financial loss prevention check
+        $sgEval = $this->safeguard()->enforceOrRespond([
+            'service_domain' => 'airtime',
+            'service_key' => 'airtime:' . $network,
+            'service_name' => "{$network} VTU Airtime (₦{$amount})",
+            'provider_id' => $this->activeProviderId,
+            'fulfilment_mode' => 'external',
+            'is_active' => true,
+            'customer_price' => $discountedPrice,
+            'provider_cost' => $wholesaleCost,
+            'customer_discount_percent' => $discountPercent,
+            'user_id' => (string)$user['id'],
+            'include_referral_commission' => true,
+        ]);
+
+        // Enforce compulsory Transaction PIN before locking or debiting wallet
+        $this->verifyTransactionPinOrFail($user, $request, 'telecom_airtime', 'airtime');
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'airtime', $idempotencyKey !== '' ? $idempotencyKey : ($phone . '|' . round($discountedPrice, 2)));
         $reserved = $this->reserveOrderWithDebit(
@@ -1651,6 +1715,7 @@ class TelecomController
         if (!$reserved) {
             return;
         }
+        $this->safeguard()->recordExceptionUsage($sgEval, (string)$reserved['reference'], (string)$user['id']);
         $orderId = $reserved['order_id'];
         $reference = $reserved['reference'];
         $debitResult = $reserved['debit'];
@@ -2044,6 +2109,18 @@ class TelecomController
         $profit = round($totalPrice - $totalCost, 2);
         $planLabel = "{$quantity}x {$network} ₦" . number_format($faceValue) . " Airtime PINs";
 
+        $sgEval = $this->safeguard()->enforceOrRespond([
+            'service_domain' => 'airtime_pin',
+            'service_key' => (string)$denom['id'],
+            'service_name' => $planLabel,
+            'provider_id' => $this->activeProviderId,
+            'fulfilment_mode' => 'external',
+            'customer_price' => $totalPrice,
+            'provider_cost' => $totalCost,
+            'user_id' => (string)$user['id'],
+            'include_referral_commission' => true,
+        ]);
+
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'airtime_pin', $idempotencyKey !== '' ? $idempotencyKey : ($denom['id'] . '|' . $quantity));
         $reserved = $this->reserveOrderWithDebit(
             $user,
@@ -2374,6 +2451,18 @@ class TelecomController
         $totalCost = round($wholesaleUnit * $quantity, 2);
         $profit = round($totalPrice - $totalCost, 2);
         $planLabel = "{$quantity}x {$network} {$plan['size']} Data PINs";
+
+        $sgEval = $this->safeguard()->enforceOrRespond([
+            'service_domain' => 'data_pin',
+            'service_key' => (string)$plan['id'],
+            'service_name' => $planLabel,
+            'provider_id' => $this->activeProviderId,
+            'fulfilment_mode' => 'external',
+            'customer_price' => $totalPrice,
+            'provider_cost' => $totalCost,
+            'user_id' => (string)$user['id'],
+            'include_referral_commission' => true,
+        ]);
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'data_pin', $idempotencyKey !== '' ? $idempotencyKey : ($plan['id'] . '|' . $quantity));
         $reserved = $this->reserveOrderWithDebit(
@@ -2870,6 +2959,18 @@ class TelecomController
         $planLabel = ($pkg['name'] ?? strtoupper($provider)) . ' Subscription';
         $cableNetwork = strtoupper((string)($pkg['provider'] ?: $provider));
 
+        $sgEval = $this->safeguard()->enforceOrRespond([
+            'service_domain' => 'cable',
+            'service_key' => (string)$pkg['id'],
+            'service_name' => $planLabel,
+            'provider_id' => $this->activeProviderId,
+            'fulfilment_mode' => 'external',
+            'customer_price' => $amount,
+            'provider_cost' => $wholesaleCost,
+            'user_id' => (string)$user['id'],
+            'include_referral_commission' => true,
+        ]);
+
         // Enforce compulsory Transaction PIN before lock & debit
         $this->verifyTransactionPinOrFail($user, $request, 'telecom_bills', 'cable');
 
@@ -3062,7 +3163,7 @@ class TelecomController
         $discoRow = null;
         try {
             $discoRow = $this->db->fetchOne(
-                'SELECT id, code, name, minimum_amount FROM electricity_discos WHERE (id = :id OR code = :code) AND is_active = 1 LIMIT 1',
+                'SELECT id, code, name, minimum_amount, api_discount FROM electricity_discos WHERE (id = :id OR code = :code) AND is_active = 1 LIMIT 1',
                 ['id' => $discoCode, 'code' => $discoCode]
             );
         } catch (Throwable) {
@@ -3083,9 +3184,23 @@ class TelecomController
 
         $this->verifyTransactionPinOrFail($user, $request, 'telecom_bills', 'electricity');
 
-        $commissionPct = $this->readSettingFloat('electricity_commission_percent', 1.5, 0.0, 20.0);
-        $wholesaleCost = round($amount * (1 - ($commissionPct / 100)), 2);
+        $discoApiDisc = isset($discoRow['api_discount']) && is_numeric($discoRow['api_discount'])
+            ? max(0.0, min(20.0, (float)$discoRow['api_discount']))
+            : $this->readSettingFloat('electricity_commission_percent', 0.0, 0.0, 20.0);
+        $wholesaleCost = round($amount * (1 - ($discoApiDisc / 100)), 2);
         $planLabel = strtoupper((string)($discoRow['code'] ?? $discoCode)) . ' Token';
+
+        $sgEval = $this->safeguard()->enforceOrRespond([
+            'service_domain' => 'electricity',
+            'service_key' => (string)($discoRow['id'] ?? $discoCode),
+            'service_name' => $planLabel,
+            'provider_id' => $this->activeProviderId,
+            'fulfilment_mode' => 'external',
+            'customer_price' => $amount,
+            'provider_cost' => $wholesaleCost,
+            'user_id' => (string)$user['id'],
+            'include_referral_commission' => true,
+        ]);
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'electricity', $idempotencyKey !== '' ? $idempotencyKey : ($meterNumber . '|' . round($amount, 2)));
         $reserved = $this->reserveOrderWithDebit(
@@ -3260,6 +3375,18 @@ class TelecomController
         $wholesaleCost = round((float)$exam['wholesale_cost'] * $quantity, 2);
         $profit = round($totalPrice - $wholesaleCost, 2);
         $planLabel = "{$quantity}x {$exam['exam_name']} PINs";
+
+        $sgEval = $this->safeguard()->enforceOrRespond([
+            'service_domain' => 'exam',
+            'service_key' => (string)$exam['id'],
+            'service_name' => $planLabel,
+            'provider_id' => $this->activeProviderId,
+            'fulfilment_mode' => 'external',
+            'customer_price' => $totalPrice,
+            'provider_cost' => $wholesaleCost,
+            'user_id' => (string)$user['id'],
+            'include_referral_commission' => true,
+        ]);
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'exam', $idempotencyKey !== '' ? $idempotencyKey : ($exam['exam_name'] . '|' . $quantity));
         $reserved = $this->reserveOrderWithDebit(
@@ -3442,6 +3569,18 @@ class TelecomController
         $profit = round($totalCost - $wholesaleTotal, 2);
         $recipientPreview = substr(implode(',', $recipients), 0, 100);
         $planLabel = "Bulk SMS ({$units} units)";
+
+        $sgEval = $this->safeguard()->enforceOrRespond([
+            'service_domain' => 'bulksms',
+            'service_key' => 'bulksms:unit',
+            'service_name' => $planLabel,
+            'provider_id' => $this->activeProviderId,
+            'fulfilment_mode' => 'external',
+            'customer_price' => $totalCost,
+            'provider_cost' => $wholesaleTotal,
+            'user_id' => (string)$user['id'],
+            'include_referral_commission' => true,
+        ]);
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'bulksms', $idempotencyKey !== '' ? $idempotencyKey : hash('sha256', $recipientPreview . '|' . $message));
         $reserved = $this->reserveOrderWithDebit(
@@ -4045,9 +4184,20 @@ class TelecomController
         foreach ($rows as &$r) {
             $r['price'] = (float)$r['price'];
             if ($isAdmin) {
-                $r['wholesale_cost'] = (float)$r['wholesale_cost'];
+                $r['wholesale_cost'] = (float)($r['wholesale_cost'] ?? 0);
             } else {
-                unset($r['wholesale_cost']);
+                unset(
+                    $r['wholesale_cost'],
+                    $r['api_discount'],
+                    $r['cost_price'],
+                    $r['provider_cost'],
+                    $r['markup_percent'],
+                    $r['pricing_mode'],
+                    $r['fixed_price'],
+                    $r['admin_price_locked'],
+                    $r['provider_plan_id'],
+                    $r['provider_id']
+                );
             }
             $prov = strtolower($r['provider']);
             if (!isset($grouped[$prov])) {
@@ -4055,6 +4205,7 @@ class TelecomController
             }
             $grouped[$prov][] = $r;
         }
+        unset($r);
 
         Response::success([
             'packages' => $grouped,
@@ -4067,11 +4218,28 @@ class TelecomController
      */
     public function electricityDiscos(Request $request): void
     {
+        $user = Auth::user($request);
+        $isAdmin = $user && in_array($user['role'] ?? '', ['admin', 'superadmin'], true);
+
         $rows = $this->db->fetchAll('SELECT * FROM electricity_discos WHERE is_active = 1 ORDER BY name ASC');
         foreach ($rows as &$r) {
             $r['minimum_amount'] = (float)$r['minimum_amount'];
             $r['min'] = $r['minimum_amount'];
+            if (!$isAdmin) {
+                unset(
+                    $r['api_discount'],
+                    $r['wholesale_cost'],
+                    $r['cost_price'],
+                    $r['provider_cost'],
+                    $r['markup_percent'],
+                    $r['pricing_mode'],
+                    $r['admin_price_locked'],
+                    $r['provider_disco_id'],
+                    $r['provider_id']
+                );
+            }
         }
+        unset($r);
 
         Response::success([
             'discos' => $rows,
@@ -4091,11 +4259,23 @@ class TelecomController
             $r['price'] = (float)$r['price'];
             $r['code'] = strtoupper((string)($r['exam_name'] ?? ''));
             if ($isAdmin) {
-                $r['wholesale_cost'] = (float)$r['wholesale_cost'];
+                $r['wholesale_cost'] = (float)($r['wholesale_cost'] ?? 0);
             } else {
-                unset($r['wholesale_cost']);
+                unset(
+                    $r['wholesale_cost'],
+                    $r['api_discount'],
+                    $r['cost_price'],
+                    $r['provider_cost'],
+                    $r['markup_percent'],
+                    $r['pricing_mode'],
+                    $r['fixed_price'],
+                    $r['admin_price_locked'],
+                    $r['provider_plan_id'],
+                    $r['provider_id']
+                );
             }
         }
+        unset($r);
 
         Response::success([
             'packages' => $rows,
@@ -4870,6 +5050,21 @@ class TelecomController
         }
 
         $computedPrice = $this->computeSellingPrice($wholesale, $mode, $fixedPrice, $markupPercent, $discountPercent, $defaultMarkup);
+        if ($isActive && $wholesale > 0 && $computedPrice < $wholesale) {
+            $loss = round($wholesale - $computedPrice, 2);
+            if ($this->safeguard()->findActiveException('telecom_plan', $id, $computedPrice, $loss) === null) {
+                Response::error(
+                    sprintf(
+                        'Cannot save active selling price ₦%.2f below wholesale cost ₦%.2f (loss ₦%.2f). Approve a promotional subsidy exception first or adjust pricing.',
+                        $computedPrice,
+                        $wholesale,
+                        $loss
+                    ),
+                    409
+                );
+                return;
+            }
+        }
         $locked = ($mode !== 'default_markup') ? 1 : 0;
         $disabledReason = $isActive ? ($wholesale >= 100000.0 ? 'admin_override' : null) : 'admin_disabled';
 

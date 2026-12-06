@@ -514,4 +514,320 @@ class AccountingController
             Response::error($e->getMessage(), 400);
         }
     }
+
+    // =========================================================================
+    // FULL RECONCILIATION (A–J) & CONTROLLED ACCOUNTING ADJUSTMENTS (PROMPT 2)
+    // =========================================================================
+
+    public function fullReconciliation(Request $request): void
+    {
+        $this->authorizeAny($request, ['accounting', 'reports']);
+        try {
+            $recon = new \HambakTech\Services\AccountingReconciliationService();
+            Response::success($recon->runFullReconciliationSuite());
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 500);
+        }
+    }
+
+    public function validateIntegrity(Request $request): void
+    {
+        $this->authorizeAny($request, ['accounting', 'reports']);
+        try {
+            $recon = new \HambakTech\Services\AccountingReconciliationService();
+            Response::success($recon->validateAccountingIntegrity());
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 500);
+        }
+    }
+
+    public function listAdjustments(Request $request): void
+    {
+        $this->authorizeAny($request, ['accounting', 'reports']);
+        try {
+            $recon = new \HambakTech\Services\AccountingReconciliationService();
+            $rows = $recon->listAdjustments([
+                'status' => $request->query('status', ''),
+                'adjustment_type' => $request->query('adjustment_type', ''),
+                'original_reference' => $request->query('original_reference', ''),
+            ]);
+            Response::success(['adjustments' => $rows]);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 500);
+        }
+    }
+
+    public function adjustmentAuditLogs(Request $request, array $params): void
+    {
+        $this->authorizeAny($request, ['accounting', 'reports']);
+        $id = trim((string)($params['id'] ?? $request->param('id', '')));
+        if ($id === '') {
+            Response::error('Adjustment ID is required.', 422);
+            return;
+        }
+        try {
+            $recon = new \HambakTech\Services\AccountingReconciliationService();
+            Response::success(['logs' => $recon->getAdjustmentAuditHistory($id)]);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 500);
+        }
+    }
+
+    public function createAdjustment(Request $request): void
+    {
+        $actor = $this->authorizeConfigWrite($request);
+        try {
+            $payload = $request->getBody();
+            $headerIdemp = trim((string)($request->getHeader('X-Idempotency-Key') ?? ''));
+            if ($headerIdemp !== '' && empty($payload['idempotency_key'])) {
+                $payload['idempotency_key'] = $headerIdemp;
+            }
+            $recon = new \HambakTech\Services\AccountingReconciliationService();
+            $adj = $recon->createAdjustment($payload, $actor, $request->getIp());
+            $status = !empty($adj['idempotent_replay']) ? 200 : 201;
+            Response::success(['adjustment' => $adj], 'Controlled accounting adjustment recorded.', $status);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    public function approveAdjustment(Request $request, array $params): void
+    {
+        $actor = $this->authorizeConfigWrite($request);
+        $id = trim((string)($params['id'] ?? $request->param('id', '')));
+        $note = trim((string)$request->input('note', ''));
+        try {
+            $recon = new \HambakTech\Services\AccountingReconciliationService();
+            $adj = $recon->approveAdjustment($id, $note, $actor, $request->getIp());
+            Response::success(['adjustment' => $adj], 'Accounting adjustment approved and logged.');
+        } catch (\RuntimeException $e) {
+            Response::error($e->getMessage(), 404);
+        } catch (\DomainException $e) {
+            Response::error($e->getMessage(), 409);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    public function rejectAdjustment(Request $request, array $params): void
+    {
+        $actor = $this->authorizeConfigWrite($request);
+        $id = trim((string)($params['id'] ?? $request->param('id', '')));
+        $reason = trim((string)$request->input('reason', ''));
+        try {
+            $recon = new \HambakTech\Services\AccountingReconciliationService();
+            $adj = $recon->rejectAdjustment($id, $reason, $actor, $request->getIp());
+            Response::success(['adjustment' => $adj], 'Accounting adjustment rejected.');
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (\RuntimeException $e) {
+            Response::error($e->getMessage(), 404);
+        } catch (\DomainException $e) {
+            Response::error($e->getMessage(), 409);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    public function voidAdjustment(Request $request, array $params): void
+    {
+        $actor = $this->authorizeConfigWrite($request);
+        $id = trim((string)($params['id'] ?? $request->param('id', '')));
+        $reason = trim((string)$request->input('reason', ''));
+        try {
+            $recon = new \HambakTech\Services\AccountingReconciliationService();
+            $adj = $recon->voidAdjustment($id, $reason, $actor, $request->getIp());
+            Response::success(['adjustment' => $adj], 'Accounting adjustment voided and linked entry reversed.');
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (\RuntimeException $e) {
+            Response::error($e->getMessage(), 404);
+        } catch (\DomainException $e) {
+            Response::error($e->getMessage(), 409);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    // =========================================================================
+    // 13. BUSINESS INTELLIGENCE, SHORTAGE ALERTS, PERIODIC REPORTS & EXPORTS
+    // =========================================================================
+
+    public function biExecutive(Request $request): void
+    {
+        $this->authorizeAny($request, ['accounting', 'reports']);
+        try {
+            $dateFrom = $request->query('date_from') ? (string)$request->query('date_from') : null;
+            $dateTo = $request->query('date_to') ? (string)$request->query('date_to') : null;
+            $bi = new \HambakTech\Services\AccountingBiService($this->db);
+            Response::success($bi->getExecutiveSummary($dateFrom, $dateTo));
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    public function biServices(Request $request): void
+    {
+        $this->authorizeAny($request, ['accounting', 'reports']);
+        try {
+            $dateFrom = $request->query('date_from') ? (string)$request->query('date_from') : null;
+            $dateTo = $request->query('date_to') ? (string)$request->query('date_to') : null;
+            $service = $request->query('service') ? trim((string)$request->query('service')) : null;
+            $bi = new \HambakTech\Services\AccountingBiService($this->db);
+            Response::success($bi->getServiceProfitability($dateFrom, $dateTo, $service));
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    public function biServiceTransactions(Request $request, array $params): void
+    {
+        $this->authorizeAny($request, ['accounting', 'reports']);
+        try {
+            $domain = trim((string)($params['domain'] ?? $request->param('domain', '')));
+            if ($domain === '') {
+                Response::error('Service domain is required.', 422);
+                return;
+            }
+            $dateFrom = $request->query('date_from') ? (string)$request->query('date_from') : null;
+            $dateTo = $request->query('date_to') ? (string)$request->query('date_to') : null;
+            $page = max(1, (int)$request->query('page', 1));
+            $limit = max(1, min(200, (int)$request->query('limit', 50)));
+            $search = trim((string)$request->query('search', ''));
+            $bi = new \HambakTech\Services\AccountingBiService($this->db);
+            Response::success($bi->getServiceTransactionsDrilldown($domain, $dateFrom, $dateTo, $page, $limit, $search));
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    public function biProviders(Request $request): void
+    {
+        $this->authorizeAny($request, ['accounting', 'reports']);
+        try {
+            $dateFrom = $request->query('date_from') ? (string)$request->query('date_from') : null;
+            $dateTo = $request->query('date_to') ? (string)$request->query('date_to') : null;
+            $bi = new \HambakTech\Services\AccountingBiService($this->db);
+            Response::success($bi->getProviderPerformance($dateFrom, $dateTo));
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    public function biListAlerts(Request $request): void
+    {
+        $this->authorizeAny($request, ['accounting', 'accounting_reconcile', 'reports']);
+        try {
+            $bi = new \HambakTech\Services\AccountingBiService($this->db);
+            $alerts = $bi->listAlerts([
+                'status' => $request->query('status') ? (string)$request->query('status') : null,
+                'severity' => $request->query('severity') ? (string)$request->query('severity') : null,
+            ]);
+            Response::success(['alerts' => $alerts, 'count' => count($alerts)]);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    public function biRunAlertScan(Request $request): void
+    {
+        $this->authorizeAny($request, ['accounting', 'accounting_reconcile']);
+        try {
+            $persist = $request->input('persist', true) !== false;
+            $bi = new \HambakTech\Services\AccountingBiService($this->db);
+            $result = $bi->runShortageDetectionScan((bool)$persist);
+            Response::success($result, 'Financial shortage detection scan completed.');
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    public function biUpdateAlert(Request $request, array $params): void
+    {
+        $actor = $this->authorizeAny($request, ['accounting', 'accounting_reconcile']);
+        $id = trim((string)($params['id'] ?? $request->param('id', '')));
+        try {
+            $bi = new \HambakTech\Services\AccountingBiService($this->db);
+            $updated = $bi->updateAlertStatus($id, $request->getBody(), $actor);
+            Response::success(['alert' => $updated], 'Financial alert updated.');
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (\RuntimeException $e) {
+            Response::error($e->getMessage(), 404);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    public function biPeriodicReport(Request $request, array $params): void
+    {
+        $this->authorizeAny($request, ['accounting', 'reports']);
+        $period = strtolower(trim((string)($params['period'] ?? $request->param('period', 'weekly'))));
+        $anchorDate = $request->query('date') ? trim((string)$request->query('date')) : null;
+        if ($anchorDate !== null && $anchorDate !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $anchorDate) !== 1) {
+            Response::error('Invalid date parameter. Expected YYYY-MM-DD.', 422);
+            return;
+        }
+        try {
+            $bi = new \HambakTech\Services\AccountingBiService($this->db);
+            Response::success($bi->buildPeriodicReport($period, $anchorDate ?: null));
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    public function biSendPeriodicReport(Request $request, array $params): void
+    {
+        $actor = $this->authorizeConfigWrite($request);
+        $period = strtolower(trim((string)($params['period'] ?? $request->param('period', 'weekly'))));
+        $force = (bool)$request->input('force', false);
+        $anchorDate = $request->input('date') ? trim((string)$request->input('date')) : null;
+        if ($anchorDate !== null && $anchorDate !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $anchorDate) !== 1) {
+            Response::error('Invalid date parameter. Expected YYYY-MM-DD.', 422);
+            return;
+        }
+        try {
+            $triggeredBy = 'admin:' . (string)($actor['email'] ?? $actor['id'] ?? 'superadmin');
+            $bi = new \HambakTech\Services\AccountingBiService($this->db);
+            $result = $bi->dispatchPeriodicEmailReport($period, $force, $triggeredBy, $anchorDate ?: null);
+            Response::success($result, !empty($result['skipped']) ? 'Report already sent for this period.' : 'Periodic report dispatched.');
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    public function biExport(Request $request): void
+    {
+        $this->authorizeAny($request, ['accounting', 'reports']);
+        try {
+            $dataset = strtolower(trim((string)$request->query('dataset', 'services')));
+            $format = strtolower(trim((string)$request->query('format', 'csv')));
+            if (!in_array($format, ['csv', 'xls'], true)) {
+                Response::error('Invalid export format. Allowed: csv, xls.', 422);
+                return;
+            }
+            $dateFrom = $request->query('date_from') ? (string)$request->query('date_from') : null;
+            $dateTo = $request->query('date_to') ? (string)$request->query('date_to') : null;
+            $bi = new \HambakTech\Services\AccountingBiService($this->db);
+            $export = $bi->buildSafeExport($dataset, $dateFrom, $dateTo, $format);
+
+            $safeFilename = preg_replace('/[^a-zA-Z0-9._-]/', '_', (string)$export['filename']);
+            header('Content-Type: ' . $export['content_type']);
+            header('Content-Disposition: attachment; filename="' . $safeFilename . '"');
+            header('X-Content-Type-Options: nosniff');
+            header('Cache-Control: no-store, no-cache, must-revalidate');
+            echo $export['content'];
+            exit;
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 400);
+        }
+    }
 }

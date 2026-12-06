@@ -8301,4 +8301,95 @@ class AdminController
             'preview' => $previewPayload,
         ], $previewPayload));
     }
+
+    // =========================================================================
+    // FINANCIAL LOSS PREVENTION & PRICING SAFEGUARD GOVERNANCE (PROMPT 1)
+    // =========================================================================
+
+    public function pricingSafeguardOverview(Request $request): void
+    {
+        Auth::requirePermission($request, 'services');
+        $service = new \HambakTech\Services\PricingSafeguardService($this->db);
+        Response::success($service->getPricingGovernanceOverview());
+    }
+
+    public function updateAirtimeSafeguardConfig(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'services');
+        $custDisc = $request->input('customer_discount_percent');
+        $provDisc = $request->input('provider_wholesale_discount_percent');
+        $evidenceNote = trim((string)$request->input('evidence_note', ''));
+
+        if ($custDisc === null || $custDisc === '' || !is_numeric($custDisc) || $provDisc === null || $provDisc === '' || !is_numeric($provDisc)) {
+            Response::error('customer_discount_percent and provider_wholesale_discount_percent are required numeric values.', 422);
+            return;
+        }
+
+        $service = new \HambakTech\Services\PricingSafeguardService($this->db);
+        try {
+            $updated = $service->updateAirtimeConfig((float)$custDisc, (float)$provDisc, $admin, $evidenceNote);
+            Response::success([
+                'airtime' => $updated,
+                'message' => 'Airtime pricing configuration updated and verified.',
+            ]);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (\DomainException $e) {
+            Response::error($e->getMessage(), 409);
+        }
+    }
+
+    public function approvePricingException(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'services');
+        $service = new \HambakTech\Services\PricingSafeguardService($this->db);
+        try {
+            $exception = $service->approveException($request->all(), $admin);
+            Response::success([
+                'exception' => $exception,
+            ], 'Promotional subsidy exception approved and logged.', 201);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        }
+    }
+
+    public function revokePricingException(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'services');
+        $id = trim((string)$request->param('id', ''));
+        $reason = trim((string)$request->input('reason', 'Revoked by administrator'));
+        if ($id === '') {
+            Response::error('Exception ID is required.', 422);
+            return;
+        }
+        $service = new \HambakTech\Services\PricingSafeguardService($this->db);
+        try {
+            $exception = $service->revokeException($id, $reason, $admin);
+            Response::success([
+                'exception' => $exception,
+                'message' => 'Promotional subsidy exception revoked.',
+            ]);
+        } catch (\RuntimeException $e) {
+            Response::error($e->getMessage(), 404);
+        }
+    }
+
+    public function verifyServiceCost(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'services');
+        $service = new \HambakTech\Services\PricingSafeguardService($this->db);
+        try {
+            $result = $service->verifyOrUpdateServicePricing($request->all(), $admin);
+            Response::success([
+                'result' => $result,
+                'message' => 'Service cost verification recorded (historical transactions preserved).',
+            ]);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (\DomainException $e) {
+            Response::error($e->getMessage(), 409);
+        } catch (\RuntimeException $e) {
+            Response::error($e->getMessage(), 404);
+        }
+    }
 }

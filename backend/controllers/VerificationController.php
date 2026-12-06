@@ -1551,6 +1551,21 @@ class VerificationController
             ? json_encode(['status' => 'pending', 'fulfilment_mode' => 'internal_manual', 'manual_timeline' => $initialTimeline], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
             : null;
 
+        $pricingSafeguard = new \HambakTech\Services\PricingSafeguardService($this->db);
+        $sgEval = $pricingSafeguard->enforceOrRespond([
+            'service_domain' => 'service_catalogue',
+            'service_key' => (string)$serviceKey,
+            'service_name' => (string)($service['name'] ?? $serviceKey),
+            'provider_id' => (string)($orderMeta['provider_id'] ?? $usedProvider ?? ''),
+            'fulfilment_mode' => $isManualRoute ? 'internal_manual' : (string)($orderMeta['fulfilment_mode'] ?? 'provider_instant'),
+            'is_active' => true,
+            'customer_price' => (float)$cost,
+            'provider_cost' => (float)($service['wholesale_cost'] ?? $orderMeta['wholesale_cost'] ?? 0),
+            'internal_fulfilment_cost' => (float)($orderMeta['internal_fulfilment_cost'] ?? $service['internal_fulfilment_cost'] ?? 0),
+            'user_id' => (string)$user['id'],
+            'include_referral_commission' => true,
+        ]);
+
         $linkedDocs = [];
         try {
             $txOutcome = $this->db->withTransaction(function (Database $db) use (

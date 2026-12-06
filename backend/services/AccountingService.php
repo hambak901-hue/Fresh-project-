@@ -917,11 +917,39 @@ class AccountingService
                         || ($pOrd && in_array(strtolower((string)($pOrd['status'] ?? '')), ['rejected', 'cancelled', 'refunded'], true));
 
                     if ($hasMatchingRefund) {
-                        $revenue = 0.0;
+                        // DOUBLE-ENTRY REVERSAL FIX (Prompt 2):
+                        // Preserve original gross revenue (+$amount) on the original sale entry because
+                        // the matching verified `customer_refund` credit entry records (-$refundAmount).
+                        // Full refund nets to ₦0.00; partial refund nets to +($amount - $refundAmount).
+                        // NEVER blindly assume zero provider cost on failed/refunded orders: check if an
+                        // actual unreversed external provider debit was recorded.
+                        $revenue = $amount;
                         $cost = 0.0;
                         $costVerified = true;
-                        $costSource = 'refunded_or_failed_order';
-                        $costClassification = 'failed_or_rejected_no_profit';
+                        $costSource = 'refunded_order_revenue_reversed';
+                        $costClassification = 'refunded_order_revenue_reversed';
+                        if ($tOrder) {
+                            $tMetaRef = is_string($tOrder['metadata'] ?? null)
+                                ? json_decode((string)$tOrder['metadata'], true)
+                                : (is_array($tOrder['metadata'] ?? null) ? $tOrder['metadata'] : []);
+                            $tMetaRef = is_array($tMetaRef) ? $tMetaRef : [];
+                            $extRefCost = ProviderCostExtractor::extract(
+                                (string)($tOrder['provider_id'] ?? ''),
+                                $tMetaRef,
+                                (float)($tOrder['cost_price'] ?? 0),
+                                (float)($tOrder['amount'] ?? $amount)
+                            );
+                            if (
+                                !empty($extRefCost['actual_cost_available'])
+                                && (float)($extRefCost['external_provider_cost'] ?? 0) > 0
+                                && empty($tMetaRef['provider_reversed'])
+                            ) {
+                                $cost = round((float)$extRefCost['external_provider_cost'], 2);
+                                $providerRawWalletDelta = !empty($extRefCost['provider_debit']) ? (float)$extRefCost['provider_debit'] : $cost;
+                                $costSource = 'refunded_order_actual_provider_debit_incurred';
+                                $costClassification = 'actual_provider_cost';
+                            }
+                        }
                     } elseif ($tOrder && strtolower((string)($tOrder['status'] ?? '')) === 'successful') {
                         $cost = round((float)($tOrder['cost_price'] ?? 0), 2);
                         $tMeta = is_string($tOrder['metadata'] ?? null) ? json_decode((string)$tOrder['metadata'], true) : (is_array($tOrder['metadata'] ?? null) ? $tOrder['metadata'] : []);
@@ -1154,6 +1182,7 @@ class AccountingService
                 $prevProfit = round((float)($exists['net_profit_impact'] ?? 0), 2);
                 $hasCostSeparation = is_array($prevMeta)
                     && array_key_exists('external_provider_cost', $prevMeta)
+                    && array_key_exists('internal_fulfilment_cost', $prevMeta)
                     && array_key_exists('cost_classification', $prevMeta);
                 $recognitionChanged = ((string)$prevOrderStatus !== (string)$liveOrderStatus)
                     || abs($prevRevenue - round($revenue, 2)) >= 0.01
@@ -1321,6 +1350,7 @@ class AccountingService
                 COALESCE(SUM(CASE WHEN is_reversed = 0 THEN wallet_liability_delta ELSE 0 END), 0) AS net_wallet_liability_delta,
                 COALESCE(SUM(CASE WHEN is_reversed = 0 AND entry_category = "website_service_sale" AND JSON_EXTRACT(metadata, "$.cost_verified") = false THEN revenue_amount ELSE 0 END), 0) AS unverified_cost_revenue,
                 COUNT(CASE WHEN is_reversed = 0 AND entry_category = "website_service_sale" AND JSON_EXTRACT(metadata, "$.cost_verified") = false THEN 1 END) AS unverified_cost_count,
+                COALESCE(SUM(CASE WHEN is_reversed = 0 AND entry_category = "accounting_adjustment" THEN net_profit_impact ELSE 0 END), 0) AS adjustments_net_impact,
                 COALESCE(SUM(CASE WHEN is_reversed = 0 THEN net_profit_impact ELSE 0 END), 0) AS net_profit,
                 COUNT(CASE WHEN is_reversed = 0 THEN 1 END) AS active_entries_count,
                 COUNT(CASE WHEN is_reversed = 0 AND entry_category = "website_service_sale" THEN 1 END) AS website_sales_count,
@@ -1345,8 +1375,9 @@ class AccountingService
         $unverifiedCostRevenue = round((float)($row['unverified_cost_revenue'] ?? 0), 2);
         $unverifiedCostCount = (int)($row['unverified_cost_count'] ?? 0);
         $totalCostsAndExpenses = round($providerCosts + $directCogs + $fees + $opExpenses, 2);
+        $adjustmentsNetImpact = round((float)($row['adjustments_net_impact'] ?? 0), 2);
         // Never report unverified profit for transactions lacking reliable provider cost records
-        $netProfit = round($totalBusinessRevenue - $unverifiedCostRevenue - $totalCostsAndExpenses, 2);
+        $netProfit = round($totalBusinessRevenue - $unverifiedCostRevenue - $totalCostsAndExpenses + $adjustmentsNetImpact, 2);
         $grossMargin = round($totalBusinessRevenue - $unverifiedCostRevenue - $providerCosts - $directCogs, 2);
         $verifiedRevenue = max(0.0, round($totalBusinessRevenue - $unverifiedCostRevenue, 2));
         $profitMarginPct = $verifiedRevenue > 0 ? round(($netProfit / $verifiedRevenue) * 100, 2) : 0.0;
@@ -1434,6 +1465,7 @@ class AccountingService
             'unverified_cost_count' => $unverifiedCostCount,
             'unverified_cost_revenue' => $unverifiedCostRevenue,
             'gross_margin' => $grossMargin,
+            'adjustments_net_impact' => $adjustmentsNetImpact,
             'hambak_margin' => $netProfit,
             'net_profit' => $netProfit,
             'profit_margin_percent' => $profitMarginPct,
