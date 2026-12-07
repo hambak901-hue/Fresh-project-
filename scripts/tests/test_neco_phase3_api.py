@@ -390,16 +390,19 @@ def run_static_checks() -> int:
             if f"function {method}(" not in ctrl:
                 raise CheckFailure(f"NecoNceeController missing Phase 3 method {method}()")
 
+        tracking_svc = _strip_php_comments(_read("backend/services/NecoCustomerTrackingService.php"))
         for token in [
             "NECO_MAX_BATCH_CANDIDATES = 500",
             "NECO_MAX_PASSPORT_CHUNK = 20",
-            "DOCUMENT_NOT_RELEASED",
             "csvSafeCell",
             "unset($row['total_portal_cost'], $row['total_internal_cost'], $row['admin_notes'])",
             "unset($row['nin_encrypted'], $row['nin_hash'])",
         ]:
             if token not in ctrl:
                 raise CheckFailure(f"NecoNceeController missing required token: {token}")
+
+        if "DOCUMENT_NOT_RELEASED" not in ctrl and "DOCUMENT_NOT_RELEASED" not in tracking_svc:
+            raise CheckFailure("DOCUMENT_NOT_RELEASED guard missing in both NecoNceeController and NecoCustomerTrackingService")
 
         for forbidden in ["WalletService::debit", "paystack", "flutterwave"]:
             if forbidden.lower() in ctrl.lower():

@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   Unlock,
@@ -36,6 +37,8 @@ import {
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { hasManualPermission } from '../../lib/manualPermissions';
+import { NecoAdminPhotocardWorkbenchModal } from './NecoAdminPhotocardWorkbenchModal';
+import { NecoCatalogAdminSection } from './NecoCatalogAdminSection';
 import type {
   ManualNoteCategory,
   NecoAdminBatchDetailResponse,
@@ -117,6 +120,8 @@ export const NecoAdminFulfilmentSection: React.FC<NecoAdminFulfilmentSectionProp
   const [detailTab, setDetailTab] = useState<'candidates' | 'notes' | 'history' | 'payments'>('candidates');
   const [expandedCandidateId, setExpandedCandidateId] = useState<string | null>(null);
   const [candidateSearch, setCandidateSearch] = useState<string>('');
+  const [candidatePage, setCandidatePage] = useState<number>(1);
+  const ADMIN_CAND_PAGE_SIZE = 25;
 
   // Inline feedback banner (replaces window.alert)
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -178,6 +183,9 @@ export const NecoAdminFulfilmentSection: React.FC<NecoAdminFulfilmentSectionProp
     reason: string;
   } | null>(null);
 
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [adminViewMode, setAdminViewMode] = useState<'queue' | 'catalog'>('queue');
+
   const blobUrlRef = useRef<string | null>(null);
 
   // Permissions
@@ -188,6 +196,11 @@ export const NecoAdminFulfilmentSection: React.FC<NecoAdminFulfilmentSectionProp
   const canUpload = hasManualPermission(currentUser, 'manual_fulfilment.upload_result');
   const canVerify = hasManualPermission(currentUser, 'manual_fulfilment.verify_result');
   const canReject = hasManualPermission(currentUser, 'manual_fulfilment.reject');
+  const canManageCatalog = useMemo(() => {
+    const role = (currentUser?.role || '').toLowerCase();
+    const perms = Array.isArray(currentUser?.permissions) ? currentUser.permissions : [];
+    return role === 'superadmin' || perms.includes('*') || perms.includes('services');
+  }, [currentUser]);
 
   const showToast = useCallback((type: 'success' | 'error', text: string) => {
     setToast({ type, text });
@@ -260,6 +273,7 @@ export const NecoAdminFulfilmentSection: React.FC<NecoAdminFulfilmentSectionProp
     setDetailTab('candidates');
     setExpandedCandidateId(null);
     setCandidateSearch('');
+    setCandidatePage(1);
     loadBatchDetail(batchId);
   };
 
@@ -553,6 +567,14 @@ export const NecoAdminFulfilmentSection: React.FC<NecoAdminFulfilmentSectionProp
     );
   }, [detail, candidateSearch]);
 
+  const totalCandidatePages = Math.max(1, Math.ceil(filteredCandidates.length / ADMIN_CAND_PAGE_SIZE));
+  const safeCandidatePage = Math.min(totalCandidatePages, Math.max(1, candidatePage));
+  const candidateStartIdx = (safeCandidatePage - 1) * ADMIN_CAND_PAGE_SIZE;
+  const pagedFilteredCandidates = useMemo(
+    () => filteredCandidates.slice(candidateStartIdx, candidateStartIdx + ADMIN_CAND_PAGE_SIZE),
+    [filteredCandidates, candidateStartIdx]
+  );
+
   // =========================================================================
   // RENDER: BATCH / INDIVIDUAL WORKSPACE DETAIL
   // =========================================================================
@@ -626,12 +648,22 @@ export const NecoAdminFulfilmentSection: React.FC<NecoAdminFulfilmentSectionProp
                 <button
                   onClick={handleDownloadPassportsZip}
                   disabled={actionBusy === 'zip'}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                 >
                   <Archive className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
                   Passports ZIP
                 </button>
               </>
+            )}
+            {canUpload && batch && !isTerminal && (
+              <button
+                type="button"
+                onClick={() => setWorkbenchOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25 whitespace-nowrap shrink-0"
+              >
+                <Upload className="h-4 w-4" />
+                Bulk Photo Card Workbench
+              </button>
             )}
             {detail?.is_senior_approver && batch && !isTerminal && (
               <button
@@ -962,7 +994,10 @@ export const NecoAdminFulfilmentSection: React.FC<NecoAdminFulfilmentSectionProp
                     <input
                       type="text"
                       value={candidateSearch}
-                      onChange={(e) => setCandidateSearch(e.target.value)}
+                      onChange={(e) => {
+                        setCandidateSearch(e.target.value);
+                        setCandidatePage(1);
+                      }}
                       placeholder="Filter candidate by name, ref, exam no..."
                       className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                     />
@@ -984,7 +1019,7 @@ export const NecoAdminFulfilmentSection: React.FC<NecoAdminFulfilmentSectionProp
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                        {filteredCandidates.map((c) => {
+                        {pagedFilteredCandidates.map((c) => {
                           const expanded = expandedCandidateId === c.id;
                           const candTerminal = TERMINAL_CAND.includes(c.application_status);
                           const rd = c.result_document;
@@ -1229,6 +1264,34 @@ export const NecoAdminFulfilmentSection: React.FC<NecoAdminFulfilmentSectionProp
                       </tbody>
                     </table>
                   </div>
+                  {filteredCandidates.length > ADMIN_CAND_PAGE_SIZE && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-300">
+                      <span className="tabular-nums">
+                        Showing {candidateStartIdx + 1}–{Math.min(candidateStartIdx + ADMIN_CAND_PAGE_SIZE, filteredCandidates.length)} of {filteredCandidates.length} candidates
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCandidatePage((p) => Math.max(1, p - 1))}
+                          disabled={safeCandidatePage <= 1}
+                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1 font-semibold disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          Prev
+                        </button>
+                        <span className="px-2 font-semibold tabular-nums">
+                          Page {safeCandidatePage} / {totalCandidatePages}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCandidatePage((p) => Math.min(totalCandidatePages, p + 1))}
+                          disabled={safeCandidatePage >= totalCandidatePages}
+                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1 font-semibold disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1796,6 +1859,37 @@ export const NecoAdminFulfilmentSection: React.FC<NecoAdminFulfilmentSectionProp
             </form>
           </div>
         )}
+        {/* MODAL: BULK PHOTOCARD UPLOAD & MATCHING WORKBENCH */}
+        {batch && detail && (
+          <NecoAdminPhotocardWorkbenchModal
+            isOpen={workbenchOpen}
+            onClose={() => setWorkbenchOpen(false)}
+            batchReference={batch.batch_reference}
+            candidates={detail.candidates}
+            onBatchDetailUpdated={(updatedDetail) => setDetail(updatedDetail)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // RENDER: CATALOG & PRICING CONFIGURATION (PERMISSION-GATED: 'services')
+  // =========================================================================
+  if (adminViewMode === 'catalog' && canManageCatalog) {
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setAdminViewMode('queue')}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to NECO Fulfilment Queue
+          </button>
+        </div>
+        <NecoCatalogAdminSection />
       </div>
     );
   }
@@ -1816,14 +1910,26 @@ export const NecoAdminFulfilmentSection: React.FC<NecoAdminFulfilmentSectionProp
             Process paid individual and school bulk NECO NCEE applications under HAMBAK MANUAL (<span className="font-mono text-xs">internal_manual</span>) with Maker-Checker verification.
           </p>
         </div>
-        <button
-          onClick={loadQueue}
-          disabled={queueLoading}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-        >
-          <RefreshCw className={`h-4 w-4 ${queueLoading ? 'animate-spin' : ''}`} />
-          Refresh Queue
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {canManageCatalog && (
+            <button
+              type="button"
+              onClick={() => setAdminViewMode('catalog')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+            >
+              <Settings className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              Catalog &amp; Pricing Setup
+            </button>
+          )}
+          <button
+            onClick={loadQueue}
+            disabled={queueLoading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`h-4 w-4 ${queueLoading ? 'animate-spin' : ''}`} />
+            Refresh Queue
+          </button>
+        </div>
       </div>
 
       {/* KPI Strip */}

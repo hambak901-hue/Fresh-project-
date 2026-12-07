@@ -258,6 +258,7 @@ class RateLimitMiddleware
             $path === '/api/wallet/manual-funding' ||
             $path === '/api/customer/manual-funding' ||
             (str_starts_with($path, '/api/printing/orders/') && str_ends_with($path, '/pay')) ||
+            (str_starts_with($path, '/api/neco/') && (str_ends_with($path, '/pay') || str_ends_with($path, '/cancel'))) ||
             str_starts_with($path, '/api/referrals/convert') ||
             $path === '/api/referrals/withdrawals'
         )) {

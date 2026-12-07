@@ -45,6 +45,7 @@ class PinSecurityService
                 'identity_enrolment' => true,
                 'referral_wallet_conversion' => true,
                 'referral_withdrawal' => true,
+                'neco_ncee_registration' => true,
             ],
         ];
 
@@ -212,6 +213,9 @@ class PinSecurityService
             'enrolment',
             'referral_wallet_conversion',
             'referral_withdrawal',
+            'neco_ncee_registration',
+            'neco_ncee_individual',
+            'neco_ncee_bulk',
         ];
         if (!empty($policy['require_pin_activation_for_all_customers']) && (
             in_array($ckLower, $compulsoryCategories, true) ||

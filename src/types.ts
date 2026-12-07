@@ -4437,6 +4437,53 @@ export interface NecoNotificationItem {
   created_at: string | null;
 }
 
+export interface NecoAdminSessionRecord extends NecoExamSessionItem {
+  internal_fulfilment_cost_per_candidate?: number | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface NecoAdminSessionPayload {
+  id?: string;
+  session_code: string;
+  exam_year: number;
+  title: string;
+  age_cutoff_date?: string | null;
+  registration_opens_at?: string | null;
+  registration_closes_at?: string | null;
+  late_registration_closes_at?: string | null;
+  exam_date?: string | null;
+  official_neco_fee?: number | null;
+  individual_selling_price?: number | null;
+  bulk_selling_price_per_candidate?: number | null;
+  internal_fulfilment_cost_per_candidate?: number | null;
+  sla_hours?: number;
+  status: 'draft' | 'open' | 'late_open' | 'closed' | 'archived' | string;
+}
+
+export interface NecoAdminUnityCollegePayload {
+  id?: string;
+  college_code?: string;
+  name: string;
+  geopolitical_zone: NecoGeopoliticalZone;
+  state: string;
+  gender_policy?: 'coed' | 'boys' | 'girls' | string;
+  is_active?: boolean;
+}
+
+export interface NecoAdminExamCentrePayload {
+  session_id: string;
+  centre_code: string;
+  centre_name: string;
+  country?: string;
+  state: string;
+  lga: string;
+  max_capacity?: number | null;
+  portal_status: 'open' | 'nearly_full' | 'full_locked' | 'inactive' | string;
+  is_active?: boolean;
+}
+
+
 
 
 

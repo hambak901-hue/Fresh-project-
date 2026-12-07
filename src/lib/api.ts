@@ -7420,5 +7420,78 @@ export const api = {
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
     return filename;
   },
+
+  // --- NECO NCEE Admin Catalog Configuration (Sessions, Unity Colleges & Exam Centres) ---
+  async adminListNecoSessions(): Promise<{
+    success: boolean;
+    sessions: import('../types').NecoAdminSessionRecord[];
+  }> {
+    return request('/api/admin/neco/sessions');
+  },
+
+  async adminSaveNecoSession(
+    payload: import('../types').NecoAdminSessionPayload,
+    id?: string
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    session: import('../types').NecoAdminSessionRecord;
+  }> {
+    const targetId = (id || payload.id || '').trim();
+    if (targetId) {
+      return request(`/api/admin/neco/sessions/${encodeURIComponent(targetId)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    }
+    return request('/api/admin/neco/sessions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async adminListNecoUnityColleges(): Promise<{
+    success: boolean;
+    unity_colleges: import('../types').NecoUnityCollegeItem[];
+  }> {
+    return request('/api/admin/neco/unity-colleges');
+  },
+
+  async adminSaveNecoUnityCollege(
+    payload: import('../types').NecoAdminUnityCollegePayload
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    unity_college: import('../types').NecoUnityCollegeItem;
+  }> {
+    return request('/api/admin/neco/unity-colleges', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async adminListNecoExamCentres(sessionId?: string): Promise<{
+    success: boolean;
+    exam_centres: import('../types').NecoExamCentreItem[];
+  }> {
+    const qs = sessionId && sessionId.trim() !== ''
+      ? `?session_id=${encodeURIComponent(sessionId.trim())}`
+      : '';
+    return request(`/api/admin/neco/exam-centres${qs}`);
+  },
+
+  async adminSaveNecoExamCentre(
+    payload: import('../types').NecoAdminExamCentrePayload
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    exam_centre: import('../types').NecoExamCentreItem;
+  }> {
+    return request('/api/admin/neco/exam-centres', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 };
+
 

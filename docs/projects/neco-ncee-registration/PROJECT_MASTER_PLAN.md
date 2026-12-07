@@ -3,7 +3,7 @@
 **Project:** HAMBAK TECH & SERVICES — NECO National Common Entrance Examination (NCEE) Registration  
 **Architecture:** Existing React 19 / TypeScript / Vite SPA → Existing PHP 8.1+ REST API (`/backend`) → MySQL 8.0+ / MariaDB 10.11+ (InnoDB) on cPanel Shared Hosting  
 **Fulfilment Mode:** 100% Manual Fulfilment via Official NECO Portal (`https://ncee.neco.gov.ng/`) using existing HAMBAK MANUAL (`internal_manual` / `hambak_manual`) infrastructure  
-**Status:** Phase 1 & Phase 2 Accepted (Staging Synced, Re-Verified `14/14` + Desktop/Mobile Browser QA & Synthetic Cleanup Complete) | **Phase 3 School Bulk Registration (No Payment)** Implemented & Verified Locally in `/app/applet` — Pending Phase 3 Staging Migration & Live PHP Runtime QA  
+**Status:** Phases 1–6 Implemented & Staging-Tested (`qfqzpeqx_staging`) | **Phase 7** Security, Performance & System Audit Fixes Applied & Verified Locally (`23/23` static, `tsc --noEmit` + Vite build, `4/4` headless Chromium viewports) — Pending Staging Live PHP/MySQL Re-Run | **Phase 8 Production Release: STOPPED AT MANDATORY RELEASE GATE (DO NOT DEPLOY)**  
 
 ---
 
@@ -122,29 +122,21 @@
 
 ---
 
-### Phase 7 — Full Security Audit, Load/Bulk Testing & Staging Verification
-- **Objective:** Execute exhaustive end-to-end QA, security penetration tests, financial reconciliation, and bulk load testing (up to 500 candidates in one school batch) on isolated staging environment (`PHP 8.1+` + `MySQL/MariaDB`).
-- **Scope:** Full validation (no new features except bug/security fixes discovered during audit).
-- **Required Implementation & Tests:**
-  - End-to-end individual lifecycle + school 200–500 candidate bulk lifecycle.
-  - Concurrency tests: double-submit payment, simultaneous centre slot race at `249 -> 250` boundary, double refund attempt.
-  - File upload tests: PHP webshell disguised as `.jpg`, `<svg>` XSS, polyglot PDF, >1MB passport, zip-bomb `.xlsx`, XXE `.xlsx`, Excel `=cmd|...` formula injection.
-  - Wallet & ledger audit: balance equation `sum(CREDIT) - sum(DEBIT) == wallet.balance`, partial batch refunds, accounting profit tracking (`selling_price - neco_portal_cost - internal_fee`).
-  - Browser verification across Customer, Agent, Staff, Manager, Admin, Superadmin views.
-- **Files & DB Components:** Staging test harness scripts (`/scripts/tests/*` non-production), staging verification report.
-- **Dependencies:** Phases 1–6 feature-complete on staging.
-- **Security Rules:** Staging must use an isolated DB copy, isolated `STAGING_PRIVATE_STORAGE_ROOT`, and non-production Paystack/SMTP test keys (`no shared /home/.env production secrets`).
-- **Completion Criteria:** 100% pass across functional, RBAC, upload security, financial ledger, and bulk performance tests; zero high/critical findings open.
-- **Rollback Plan:** Fix-forward on staging or halt promotion to Phase 8.
+### Phase 7 — Full Security Audit, Load/Bulk Testing & Staging Verification *(Audit Fixes Applied — Pending Live Staging PHP/MySQL Sync)*
+- **Objective:** Execute exhaustive end-to-end QA, security audits, financial reconciliation, and bulk load optimization (up to 500 candidates in one school batch) across Phases 0–6.
+- **Scope:** Full validation and defect remediation strictly within NECO scope (see `PHASE_7_SECURITY_PERFORMANCE_REPORT.md`).
+- **Hardening & Optimization Applied:**
+  - `NecoExcelParserService.php`: Post-decompression `strlen` byte/ratio checks (`assertActualEntryBytes`), 2 MB workbook metadata XML guard, and `5,000` raw `<row>` node ceiling.
+  - `PinSecurityService.php` & `RateLimitMiddleware.php`: Compulsory Transaction PIN enforcement (`neco_ncee_registration`, `neco_ncee_individual`, `neco_ncee_bulk`) and fail-closed `transactional_write` rate limiting on NECO `/pay` and `/cancel` routes.
+  - `NecoNceeController.php`, `NecoPaymentService.php`, `NecoAdminFulfilmentService.php`: Allowlisted `sanitizeReference()`, bulk reference checks, 100-row chunked multi-row `INSERT`s, chunked passport/photocard prefetches, and chunked `200`-row updates.
+  - `NecoTrackingDashboard.tsx` & `NecoAdminFulfilmentSection.tsx`: `25`-row client pagination matching `NecoSchoolBulkSection.tsx` for 500-candidate batches.
+- **Verification Completed:** `test_neco_phase{1,2,3}_api.py --static` (`15/15`), `test_neco_phase7_audit.py` (`8/8`), `compile_applet` + `tsc --noEmit`, `test_neco_phase7_browser.mjs` (`4/4` viewports), read-only staging HTTP `403` exposure checks. Live PHP/MySQL staging sync & 500-row runtime QA remain pending cPanel deployment.
 
 ---
 
-### Phase 8 — Controlled Production Deployment & Go-Live Activation
-- **Objective:** Controlled, reversible rollout of verified NECO NCEE Registration onto production HAMBAK TECH & SERVICES cPanel hosting.
-- **Scope:** Pre-deploy full DB & filesystem backup, procedure-free SQL migration execution, PHP & SPA artifact deployment, private storage verification, post-deploy smoke test on inactive service SKU, deliberate admin activation (`is_active = 1` + dashboard publish), 72-hour hypercare monitoring.
-- **Required Implementation:** Execute `/docs/projects/neco-ncee-registration/DEPLOYMENT_AND_ROLLBACK_PLAN.md` step by step.
-- **Dependencies:** Phase 7 passed with written sign-off; live NECO NCEE portal centres, Unity Colleges, and current exam session verified.
-- **Security Rules:** Zero disruption to existing live VTU/NIN/BVN/Printing/Wallet transactions; maintain `is_active = 0` until post-deploy verification passes.
-- **Testing Requirements:** Production read-only health check, admin-only test session verification, small controlled pilot registration validation before opening public visibility.
-- **Completion Criteria:** Zero production regressions, live pilot registration completes end-to-end cleanly, accounting ledger balances accurately.
-- **Rollback Plan:** Immediate kill-switch (`service_catalogue.is_active = 0` + hide `neco_ncee` in `role_dashboard_configs`), restore prior PHP/SPA release if needed, execute migration rollback only if zero financial NECO transactions exist (otherwise preserve financial ledger & refund open orders cleanly).
+### Phase 8 — Controlled Production Deployment & Go-Live Activation **(`STOP — MANDATORY RELEASE GATE`)**
+- **Current Gate State:** **STOPPED — DO NOT DEPLOY TO PRODUCTION.**
+- **Mandatory Prerequisites Before Production Release:**
+  1. Staging live PHP 8.1+ / MySQL runtime execution of Phase 7 fixes + `500`-candidate load & regression verification (`0` open findings, synthetic data purged).
+  2. Operational NECO Readiness Gate sign-off: live NECO portal quota balance verified, max-250/centre vs 500-candidate school batch centre-splitting policy confirmed, active session dates/fees verified, and staff NECO portal SOP confirmed.
+  3. Fresh full production DB backup & release snapshot captured, migrations `2026_12_neco_ncee_phase1_upgrade.sql` through `phase6_upgrade.sql` verified, `service_catalogue.is_active = 0` dark-launch smoke check, deliberate activation (`is_active = 1`), and 72-hour hypercare monitoring per `DEPLOYMENT_AND_ROLLBACK_PLAN.md`.

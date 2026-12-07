@@ -176,13 +176,49 @@ class NecoPaymentService
     }
 
     /**
+     * Bulk-prefetches NECO passport records in chunked IN(...) queries to eliminate N+1 reads on 500-candidate batches.
+     *
+     * @return array<string, array>
+     */
+    private function prefetchPassportDocs(Database $db, array $candidates): array
+    {
+        $refs = [];
+        foreach ($candidates as $c) {
+            $ref = trim((string)($c['passport_document_ref'] ?? ''));
+            if ($ref !== '') {
+                $refs[$ref] = true;
+            }
+        }
+        if (empty($refs)) {
+            return [];
+        }
+        $byId = [];
+        foreach (array_chunk(array_keys($refs), 200) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            $rows = $db->fetchAll(
+                "SELECT * FROM uploaded_documents WHERE document_type = 'neco_passport' AND id IN ({$placeholders})",
+                $chunk
+            );
+            foreach ($rows as $row) {
+                $byId[(string)$row['id']] = $row;
+            }
+        }
+        return $byId;
+    }
+
+    /**
      * Verifies a candidate row is complete, valid, has 6 unique geopolitical Unity Colleges,
      * an attached valid private-storage passport photograph (<= 1MB), and an exam centre selected.
      *
+     * @param array<string, array>|null $prefetchedPassportDocs Optional map indexed by document ID
      * @return string[] List of human-readable eligibility blockers (empty if ready for payment).
      */
-    public function checkCandidateEligibility(array $candidate, string $userId, bool $verifyFileOnDisk = true): array
-    {
+    public function checkCandidateEligibility(
+        array $candidate,
+        string $userId,
+        bool $verifyFileOnDisk = true,
+        ?array $prefetchedPassportDocs = null
+    ): array {
         $issues = [];
 
         if (trim((string)($candidate['surname'] ?? '')) === '') {
@@ -232,13 +268,17 @@ class NecoPaymentService
         if ($passportRef === '') {
             $issues[] = 'Passport photograph is required before payment.';
         } else {
-            $doc = $this->db->fetchOne(
-                'SELECT *
-                 FROM uploaded_documents
-                 WHERE id = :id AND document_type = "neco_passport"
-                 LIMIT 1',
-                ['id' => $passportRef]
-            );
+            if ($prefetchedPassportDocs !== null) {
+                $doc = $prefetchedPassportDocs[$passportRef] ?? null;
+            } else {
+                $doc = $this->db->fetchOne(
+                    'SELECT *
+                     FROM uploaded_documents
+                     WHERE id = :id AND document_type = "neco_passport"
+                     LIMIT 1',
+                    ['id' => $passportRef]
+                );
+            }
             if (!$doc) {
                 $issues[] = 'Linked passport photograph record was not found. Please re-upload.';
             } elseif ((string)$doc['user_id'] !== $userId) {
@@ -815,6 +855,7 @@ class NecoPaymentService
             'SELECT * FROM neco_candidates WHERE batch_id = :bid AND user_id = :uid ORDER BY `row_number` ASC, created_at ASC',
             ['bid' => $batchId, 'uid' => $userId]
         );
+        $prefetchedPassports = $this->prefetchPassportDocs($this->db, $allCandidates);
         $byId = [];
         foreach ($allCandidates as $c) {
             $byId[(string)$c['id']] = $c;
@@ -862,7 +903,7 @@ class NecoPaymentService
                 ];
                 continue;
             }
-            $issues = $this->checkCandidateEligibility($c, $userId, true);
+            $issues = $this->checkCandidateEligibility($c, $userId, true, $prefetchedPassports);
             if (!empty($issues)) {
                 $ineligible[] = [
                     'candidate_id' => $cid,
@@ -1058,6 +1099,7 @@ class NecoPaymentService
                 'SELECT * FROM neco_candidates WHERE batch_id = :bid AND user_id = :uid ORDER BY id ASC FOR UPDATE',
                 ['bid' => $sourceBatchId, 'uid' => $userId]
             );
+            $prefetchedPassports = $this->prefetchPassportDocs($db, $batchCandidates);
             $byId = [];
             foreach ($batchCandidates as $row) {
                 $byId[(string)$row['id']] = $row;
@@ -1097,7 +1139,7 @@ class NecoPaymentService
             } else {
                 foreach ($batchCandidates as $row) {
                     if ((string)$row['payment_status'] === 'unpaid' && in_array((string)$row['application_status'], ['draft', 'pending'], true)) {
-                        $issues = $this->checkCandidateEligibility($row, $userId, true);
+                        $issues = $this->checkCandidateEligibility($row, $userId, true, $prefetchedPassports);
                         if (empty($issues)) {
                             $selectedRows[] = $row;
                         }
@@ -1133,7 +1175,7 @@ class NecoPaymentService
                         'INVALID_CANDIDATE_STATUS'
                     );
                 }
-                $issues = $this->checkCandidateEligibility($c, $userId, true);
+                $issues = $this->checkCandidateEligibility($c, $userId, true, $prefetchedPassports);
                 if (!empty($issues)) {
                     $ineligible[] = [
                         'candidate_id' => $cid,
@@ -1385,51 +1427,57 @@ class NecoPaymentService
                 ]
             );
 
-            foreach ($selectedIds as $cid) {
+            // Chunked bulk candidate promotion + multi-row payment item insert (500 rows in <= 8 SQL round-trips)
+            foreach (array_chunk($selectedIds, 200) as $idChunk) {
+                $inPh = implode(', ', array_fill(0, count($idChunk), '?'));
                 $db->execute(
-                    'UPDATE neco_candidates
-                     SET batch_id = :bid,
-                         payment_status = "paid",
-                         paid_at = :paid_at,
-                         payment_reference = :pref,
-                         unit_price = :uprice,
-                         portal_cost = :pcost,
-                         internal_cost = :icost,
-                         validation_status = "valid",
-                         application_status = "pending",
-                         submitted_at = COALESCE(submitted_at, :sub_at),
-                         fulfilment_mode = "internal_manual",
-                         provider_id = "hambak_manual",
-                         routing_snapshot = :rsnap
-                     WHERE id = :cid AND user_id = :uid',
-                    [
-                        'bid' => $committedBatchId,
-                        'paid_at' => $nowStr,
-                        'pref' => $paymentRef,
-                        'uprice' => $unitPrice,
-                        'pcost' => $pricing['portal_cost'],
-                        'icost' => $pricing['internal_cost'],
-                        'sub_at' => $nowStr,
-                        'rsnap' => $routingJson,
-                        'cid' => $cid,
-                        'uid' => $userId,
-                    ]
+                    "UPDATE neco_candidates
+                     SET batch_id = ?,
+                         payment_status = 'paid',
+                         paid_at = ?,
+                         payment_reference = ?,
+                         unit_price = ?,
+                         portal_cost = ?,
+                         internal_cost = ?,
+                         validation_status = 'valid',
+                         application_status = 'pending',
+                         submitted_at = COALESCE(submitted_at, ?),
+                         fulfilment_mode = 'internal_manual',
+                         provider_id = 'hambak_manual',
+                         routing_snapshot = ?
+                     WHERE user_id = ? AND id IN ({$inPh})",
+                    array_merge([
+                        $committedBatchId,
+                        $nowStr,
+                        $paymentRef,
+                        $unitPrice,
+                        $pricing['portal_cost'],
+                        $pricing['internal_cost'],
+                        $nowStr,
+                        $routingJson,
+                        $userId,
+                    ], $idChunk)
                 );
+            }
 
+            foreach (array_chunk($selectedIds, 100) as $itemChunk) {
+                $rowSql = [];
+                $rowParams = [];
+                foreach ($itemChunk as $cid) {
+                    $rowSql[] = '(?, ?, ?, ?, ?, ?, ?, "none")';
+                    $rowParams[] = Security::generateUuid();
+                    $rowParams[] = $paymentId;
+                    $rowParams[] = $committedBatchId;
+                    $rowParams[] = $cid;
+                    $rowParams[] = $unitPrice;
+                    $rowParams[] = $pricing['portal_cost'];
+                    $rowParams[] = $pricing['internal_cost'];
+                }
                 $db->execute(
                     'INSERT INTO neco_batch_payment_items
                         (id, payment_id, batch_id, candidate_id, unit_price, portal_cost, internal_cost, refund_status)
-                     VALUES
-                        (:id, :pid, :bid, :cid, :uprice, :pcost, :icost, "none")',
-                    [
-                        'id' => Security::generateUuid(),
-                        'pid' => $paymentId,
-                        'bid' => $committedBatchId,
-                        'cid' => $cid,
-                        'uprice' => $unitPrice,
-                        'pcost' => $pricing['portal_cost'],
-                        'icost' => $pricing['internal_cost'],
-                    ]
+                     VALUES ' . implode(', ', $rowSql),
+                    $rowParams
                 );
             }
 

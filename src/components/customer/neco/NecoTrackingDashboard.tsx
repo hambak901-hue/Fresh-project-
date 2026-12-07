@@ -204,9 +204,11 @@ export function NecoTrackingDashboard({ initialRef }: Props) {
   const [subView, setSubView] = useState<SubView>('all');
   const [searchQuery, setSearchQuery] = useState(initialRef || '');
   const [expandedBatchIds, setExpandedBatchIds] = useState<Record<string, boolean>>({});
+  const [batchCandPage, setBatchCandPage] = useState<Record<string, number>>({});
   const [selectedIndIds, setSelectedIndIds] = useState<string[]>([]);
   const [selectedBatchCandIds, setSelectedBatchCandIds] = useState<Record<string, string[]>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const TRACKING_CAND_PAGE_SIZE = 25;
 
   const [reportModal, setReportModal] = useState<{
     open: boolean;
@@ -1021,6 +1023,15 @@ export function NecoTrackingDashboard({ initialRef }: Props) {
                           No candidates in this batch yet.
                         </div>
                       ) : (
+                        (() => {
+                          const totalCandPages = Math.max(1, Math.ceil(batch.candidates.length / TRACKING_CAND_PAGE_SIZE));
+                          const curCandPage = Math.min(totalCandPages, Math.max(1, batchCandPage[batch.id] || 1));
+                          const pageStartIdx = (curCandPage - 1) * TRACKING_CAND_PAGE_SIZE;
+                          const pagedBatchCandidates = batch.candidates.slice(
+                            pageStartIdx,
+                            pageStartIdx + TRACKING_CAND_PAGE_SIZE
+                          );
+                          return (
                         <>
                           {/* Desktop Candidate Table */}
                           <div className="hidden md:block overflow-x-auto">
@@ -1039,7 +1050,7 @@ export function NecoTrackingDashboard({ initialRef }: Props) {
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                                {batch.candidates.map((c) => {
+                                {pagedBatchCandidates.map((c) => {
                                   const sb = appStatusBadge(c.application_status);
                                   const isSel = selectedIds.includes(c.id);
                                   return (
@@ -1120,7 +1131,7 @@ export function NecoTrackingDashboard({ initialRef }: Props) {
 
                           {/* Mobile Candidate Cards */}
                           <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
-                            {batch.candidates.map((c) => {
+                            {pagedBatchCandidates.map((c) => {
                               const sb = appStatusBadge(c.application_status);
                               return (
                                 <div key={c.id} className="p-3 space-y-2">
@@ -1175,7 +1186,38 @@ export function NecoTrackingDashboard({ initialRef }: Props) {
                               );
                             })}
                           </div>
+
+                          {batch.candidates.length > TRACKING_CAND_PAGE_SIZE && (
+                            <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
+                              <span className="tabular-nums">
+                                Showing {pageStartIdx + 1}–{Math.min(pageStartIdx + TRACKING_CAND_PAGE_SIZE, batch.candidates.length)} of {batch.candidates.length} candidates
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setBatchCandPage((p) => ({ ...p, [batch.id]: Math.max(1, curCandPage - 1) }))}
+                                  disabled={curCandPage <= 1}
+                                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold disabled:opacity-40"
+                                >
+                                  Prev
+                                </button>
+                                <span className="px-2 font-semibold tabular-nums">
+                                  Page {curCandPage} / {totalCandPages}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setBatchCandPage((p) => ({ ...p, [batch.id]: Math.min(totalCandPages, curCandPage + 1) }))}
+                                  disabled={curCandPage >= totalCandPages}
+                                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold disabled:opacity-40"
+                                >
+                                  Next
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </>
+                          );
+                        })()
                       )}
                     </div>
                   )}

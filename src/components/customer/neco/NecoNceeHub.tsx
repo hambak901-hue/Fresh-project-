@@ -7,12 +7,13 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { Building2, ClipboardList, GraduationCap, ShieldCheck, UserCheck } from 'lucide-react';
+import { Building2, ClipboardList, CreditCard, GraduationCap, ShieldCheck, UserCheck } from 'lucide-react';
 import { NecoNceeIndividualSection } from './NecoNceeIndividualSection';
 import { NecoSchoolBulkSection } from './NecoSchoolBulkSection';
 import { NecoTrackingDashboard } from './NecoTrackingDashboard';
+import { NecoPaymentHistorySection } from './NecoPaymentHistorySection';
 
-type NecoWorkspaceMode = 'individual' | 'school_bulk' | 'tracking';
+type NecoWorkspaceMode = 'individual' | 'school_bulk' | 'tracking' | 'payments';
 
 function parseHashParams(): { tab: NecoWorkspaceMode | null; ref: string | null } {
   if (typeof window === 'undefined') return { tab: null, ref: null };
@@ -22,7 +23,7 @@ function parseHashParams(): { tab: NecoWorkspaceMode | null; ref: string | null 
   const params = new URLSearchParams(hash.slice(qIdx + 1));
   const rawTab = (params.get('tab') || '').toLowerCase();
   const ref = params.get('ref');
-  if (rawTab === 'tracking' || rawTab === 'school_bulk' || rawTab === 'individual') {
+  if (rawTab === 'tracking' || rawTab === 'school_bulk' || rawTab === 'individual' || rawTab === 'payments') {
     return { tab: rawTab, ref };
   }
   return { tab: null, ref };
@@ -113,6 +114,20 @@ export function NecoNceeHub() {
             <ClipboardList className="w-3.5 h-3.5" />
             <span>Tracking &amp; Downloads</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'payments'}
+            onClick={() => setMode('payments')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+              mode === 'payments'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs border border-slate-200/80 dark:border-slate-700'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <CreditCard className="w-3.5 h-3.5" />
+            <span>Payment History</span>
+          </button>
         </div>
       </div>
 
@@ -120,9 +135,12 @@ export function NecoNceeHub() {
         <NecoNceeIndividualSection />
       ) : mode === 'school_bulk' ? (
         <NecoSchoolBulkSection />
-      ) : (
+      ) : mode === 'tracking' ? (
         <NecoTrackingDashboard initialRef={initialRef} />
+      ) : (
+        <NecoPaymentHistorySection />
       )}
     </div>
   );
 }
+

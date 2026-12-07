@@ -1205,6 +1205,25 @@ class NecoAdminFulfilmentService
         ];
         $added = 0;
 
+        $passportRefs = [];
+        foreach ($candidates as $c) {
+            $ref = trim((string)($c['passport_document_ref'] ?? ''));
+            if ($ref !== '') {
+                $passportRefs[$ref] = true;
+            }
+        }
+        $docsById = [];
+        foreach (array_chunk(array_keys($passportRefs), 200) as $refChunk) {
+            $inPh = implode(', ', array_fill(0, count($refChunk), '?'));
+            $rows = $this->db->fetchAll(
+                "SELECT * FROM uploaded_documents WHERE id IN ({$inPh})",
+                $refChunk
+            );
+            foreach ($rows as $row) {
+                $docsById[(string)$row['id']] = $row;
+            }
+        }
+
         foreach ($candidates as $c) {
             $ref = trim((string)($c['passport_document_ref'] ?? ''));
             $appRef = (string)$c['application_reference'];
@@ -1213,7 +1232,7 @@ class NecoAdminFulfilmentService
                 $manifestLines[] = "[MISSING] Row {$rowNum} | {$appRef} | {$c['surname']} {$c['first_name']} — no passport attached";
                 continue;
             }
-            $doc = $this->db->fetchOne('SELECT * FROM uploaded_documents WHERE id = :id LIMIT 1', ['id' => $ref]);
+            $doc = $docsById[$ref] ?? null;
             if (!$doc) {
                 $manifestLines[] = "[MISSING] Row {$rowNum} | {$appRef} | {$c['surname']} {$c['first_name']} — record not found ({$ref})";
                 continue;
@@ -1815,6 +1834,25 @@ class NecoAdminFulfilmentService
                 $targets = $allActive;
             }
 
+            $targetDocRefs = [];
+            foreach ($targets as $c) {
+                $docRef = trim((string)($c['result_document_ref'] ?? ''));
+                if ($docRef !== '') {
+                    $targetDocRefs[$docRef] = true;
+                }
+            }
+            $resultDocsById = [];
+            foreach (array_chunk(array_keys($targetDocRefs), 200) as $docChunk) {
+                $inPh = implode(', ', array_fill(0, count($docChunk), '?'));
+                $docRows = $tx->fetchAll(
+                    "SELECT * FROM identity_result_documents WHERE domain = 'neco_ncee' AND id IN ({$inPh}) FOR UPDATE",
+                    $docChunk
+                );
+                foreach ($docRows as $dr) {
+                    $resultDocsById[(string)$dr['id']] = $dr;
+                }
+            }
+
             $blocking = [];
             $docsToRelease = [];
             foreach ($targets as $c) {
@@ -1824,10 +1862,7 @@ class NecoAdminFulfilmentService
                     $blocking[] = "{$ref} (no photo card uploaded)";
                     continue;
                 }
-                $doc = $tx->fetchOne(
-                    'SELECT * FROM identity_result_documents WHERE id = :id AND domain = "neco_ncee" LIMIT 1 FOR UPDATE',
-                    ['id' => $docRef]
-                );
+                $doc = $resultDocsById[$docRef] ?? null;
                 if (!$doc || (string)($doc['retrieval_status'] ?? '') !== 'ready') {
                     $blocking[] = "{$ref} (document not ready)";
                     continue;
@@ -1866,23 +1901,30 @@ class NecoAdminFulfilmentService
                 );
             }
 
-            foreach ($docsToRelease as $item) {
+            $releaseDocIds = array_values(array_unique(array_column($docsToRelease, 'doc_id')));
+            foreach (array_chunk($releaseDocIds, 200) as $docIdChunk) {
+                $inPh = implode(', ', array_fill(0, count($docIdChunk), '?'));
                 $tx->execute(
-                    'UPDATE identity_result_documents
-                     SET release_status = "released",
-                         released_at = COALESCE(released_at, :rat),
+                    "UPDATE identity_result_documents
+                     SET release_status = 'released',
+                         released_at = COALESCE(released_at, ?),
                          updated_at = NOW()
-                     WHERE id = :did',
-                    ['rat' => $now, 'did' => $item['doc_id']]
+                     WHERE id IN ({$inPh})",
+                    array_merge([$now], $docIdChunk)
                 );
+            }
+
+            $releaseCandidateIds = array_values(array_unique(array_column($docsToRelease, 'candidate_id')));
+            foreach (array_chunk($releaseCandidateIds, 200) as $candIdChunk) {
+                $inPh = implode(', ', array_fill(0, count($candIdChunk), '?'));
                 $tx->execute(
-                    'UPDATE neco_candidates
-                     SET application_status = "completed",
-                         completion_approved_by = :aby,
-                         completion_approved_at = COALESCE(completion_approved_at, :aat),
+                    "UPDATE neco_candidates
+                     SET application_status = 'completed',
+                         completion_approved_by = ?,
+                         completion_approved_at = COALESCE(completion_approved_at, ?),
                          updated_at = NOW()
-                     WHERE id = :cid',
-                    ['aby' => (string)$actor['id'], 'aat' => $now, 'cid' => $item['candidate_id']]
+                     WHERE id IN ({$inPh})",
+                    array_merge([(string)$actor['id'], $now], $candIdChunk)
                 );
             }
 

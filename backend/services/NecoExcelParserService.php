@@ -314,6 +314,7 @@ class NecoExcelParserService
         try {
             $compressedArchiveSize = max(1, (int)@filesize($filePath));
             $totalUncompressed = 0;
+            $entryCompressedSizes = [];
 
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $stat = $zip->statIndex($i);
@@ -333,6 +334,7 @@ class NecoExcelParserService
 
                 $uncomp = max(0, (int)($stat['size'] ?? 0));
                 $comp = max(0, (int)($stat['comp_size'] ?? 0));
+                $entryCompressedSizes[$entryName] = $comp;
                 $totalUncompressed += $uncomp;
 
                 if ($totalUncompressed > self::MAX_UNCOMPRESSED_XML_BYTES) {
@@ -347,10 +349,27 @@ class NecoExcelParserService
                 throw new \InvalidArgumentException('Spreadsheet rejected: aggregate ZIP compression ratio exceeds 50:1 limit.');
             }
 
+            $actualDecodedBytes = 0;
+            $assertActualEntryBytes = function (string $entryName, string $raw) use (&$actualDecodedBytes, $entryCompressedSizes, $compressedArchiveSize): void {
+                $len = strlen($raw);
+                $actualDecodedBytes += $len;
+                if ($len > self::MAX_UNCOMPRESSED_XML_BYTES || $actualDecodedBytes > self::MAX_UNCOMPRESSED_XML_BYTES) {
+                    throw new \InvalidArgumentException('Spreadsheet rejected: actual decompressed XML exceeds 25 MB safety limit (anti-zip-bomb protection).');
+                }
+                $entryComp = max(1, (int)($entryCompressedSizes[$entryName] ?? $compressedArchiveSize));
+                if ($len > 65536 && ($len / $entryComp) > self::MAX_ZIP_RATIO) {
+                    throw new \InvalidArgumentException('Spreadsheet rejected: actual decompressed ZIP ratio exceeds 50:1 anti-zip-bomb limit.');
+                }
+                if ($actualDecodedBytes > 131072 && ($actualDecodedBytes / $compressedArchiveSize) > self::MAX_ZIP_RATIO) {
+                    throw new \InvalidArgumentException('Spreadsheet rejected: aggregate actual decompressed ratio exceeds 50:1 limit.');
+                }
+            };
+
             // Read sharedStrings if present
             $sharedStrings = [];
             $ssRaw = $zip->getFromName('xl/sharedStrings.xml');
             if (is_string($ssRaw) && $ssRaw !== '') {
+                $assertActualEntryBytes('xl/sharedStrings.xml', $ssRaw);
                 $ssXml = $this->safeLoadXml($ssRaw, 'xl/sharedStrings.xml');
                 foreach ($ssXml->si as $si) {
                     if (isset($si->t)) {
@@ -373,6 +392,7 @@ class NecoExcelParserService
             if (!is_string($sheetRaw) || $sheetRaw === '') {
                 throw new \InvalidArgumentException('Workbook does not contain a readable primary worksheet.');
             }
+            $assertActualEntryBytes($sheetPath, $sheetRaw);
 
             $sheetXml = $this->safeLoadXml($sheetRaw, $sheetPath);
             $rowsXml = $sheetXml->sheetData->row ?? null;
@@ -382,7 +402,13 @@ class NecoExcelParserService
 
             $headerRow = null;
             $dataRows = [];
+            $rawRowCount = 0;
+            $maxRawRowNodes = 5000;
             foreach ($rowsXml as $rowNode) {
+                $rawRowCount++;
+                if ($rawRowCount > $maxRawRowNodes) {
+                    throw new \InvalidArgumentException('Worksheet exceeds maximum structural row node limit (' . $maxRawRowNodes . ').');
+                }
                 $excelRowNum = (int)($rowNode['r'] ?? 0);
                 $cells = $this->extractCellsFromRowNode($rowNode, $sharedStrings);
                 if ($this->isRowEmpty($cells)) {
@@ -426,6 +452,9 @@ class NecoExcelParserService
         $wbRaw = $zip->getFromName('xl/workbook.xml');
         $relsRaw = $zip->getFromName('xl/_rels/workbook.xml.rels');
         if (is_string($wbRaw) && is_string($relsRaw)) {
+            if (strlen($wbRaw) > 2097152 || strlen($relsRaw) > 2097152) {
+                throw new \InvalidArgumentException('Workbook metadata XML exceeds allowed size limit.');
+            }
             $wbXml = $this->safeLoadXml($wbRaw, 'xl/workbook.xml');
             $relsXml = $this->safeLoadXml($relsRaw, 'xl/_rels/workbook.xml.rels');
 

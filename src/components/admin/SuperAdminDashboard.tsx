@@ -123,6 +123,7 @@ const PaystackDvaManagement = lazyRetry(() => import('./PaystackDvaManagement'),
 const HambakManualDashboard = lazyRetry(() => import('./HambakManualDashboard'), 'HambakManualDashboard');
 const ManualProviderCostManagement = lazyRetry(() => import('./ManualProviderCostManagement'), 'ManualProviderCostManagement');
 const NecoAdminFulfilmentSection = lazyRetry(() => import('./NecoAdminFulfilmentSection'), 'NecoAdminFulfilmentSection');
+const NecoCatalogAdminSection = lazyRetry(() => import('./NecoCatalogAdminSection'), 'NecoCatalogAdminSection');
 
 interface SuperAdminDashboardProps {
   onSwitchToCustomerPortal: () => void;
@@ -161,6 +162,7 @@ export type AdminTabKey =
   | 'hm_history'
   | 'hm_staff_workload'
   | 'neco_admin'
+  | 'neco_catalog'
   | 'printing'
   | 'modifications_admin'
   | 'enrolments_admin'
@@ -299,6 +301,7 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     hambak_manual: 'hm_overview',
     manual_fulfilment: 'hm_overview',
     neco_admin: 'neco_admin',
+    neco_catalog: 'neco_catalog',
     hm_overview: 'hm_overview',
     hm_queue: 'hm_queue',
     hm_my_assigned: 'hm_my_assigned',
@@ -341,6 +344,7 @@ const CONSOLE_TAB_MODULE_MAP: Record<string, string> = {
   academy_admin: 'academy_admin',
   kyc_admin: 'kyc_admin',
   services: 'services',
+  neco_catalog: 'services',
   manual_cost_management: 'services',
   modifications_admin: 'services',
   enrolments_admin: 'services',
@@ -379,6 +383,7 @@ const CONSOLE_TAB_REQUIRED_PERMS: Record<string, string[]> = {
   manual_cost_management: ['routing_config'],
   hambak_manual: ['manual_fulfilment'],
   neco_admin: ['manual_fulfilment'],
+  neco_catalog: ['services'],
   printing: ['printing', 'printing_pricing'],
   modifications_admin: ['services'],
   enrolments_admin: ['services'],
@@ -1083,6 +1088,7 @@ export function SuperAdminDashboard({
       title: 'Commercial & Services',
       items: [
         { id: 'services', label: 'Core Services & Pricing', icon: Cpu, permission: 'services' },
+        { id: 'neco_catalog', label: 'NECO NCEE Catalog & Pricing', icon: GraduationCap, permission: 'services' },
         { id: 'manual_cost_management', label: 'Manual & Provider Cost Management', icon: Scale, badge: 'Costs', permission: 'routing_config' },
         { id: 'printing', label: 'Printing & Document Services', icon: Printer, badge: 'Print', permissionsAny: ['printing', 'printing_pricing'] },
         { id: 'modifications_admin', label: 'NIN & BVN Modifications', icon: ShieldCheck, badge: 'Stage 3', permission: 'services' },
@@ -1421,6 +1427,10 @@ export function SuperAdminDashboard({
 
               {safeActiveTab === 'neco_admin' && (
                 <NecoAdminFulfilmentSection currentUser={user} />
+              )}
+
+              {safeActiveTab === 'neco_catalog' && (
+                <NecoCatalogAdminSection />
               )}
 
               {safeActiveTab === 'printing' && (

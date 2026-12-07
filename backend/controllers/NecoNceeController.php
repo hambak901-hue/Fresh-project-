@@ -171,6 +171,14 @@ class NecoNceeController
 
     private function sanitizeReference(?string $raw, string $prefix, string $table, string $column): string
     {
+        $allowedColumns = [
+            'neco_candidates' => ['application_reference'],
+            'neco_registration_batches' => ['batch_reference'],
+        ];
+        if (!isset($allowedColumns[$table]) || !in_array($column, $allowedColumns[$table], true)) {
+            throw new \InvalidArgumentException("Unsupported reference target {$table}.{$column}");
+        }
+
         if ($raw !== null && trim($raw) !== '') {
             $candidate = strtoupper(trim($raw));
             if (!preg_match('/^[A-Z0-9_-]{6,64}$/', $candidate)) {
@@ -2321,23 +2329,26 @@ class NecoNceeController
                     ]
                 );
 
+                $bulkRefs = $this->generateUniqueCandidateReferences(count($initialCandidates), 'NCEE-CAND');
+                $bulkRows = [];
                 foreach ($initialCandidates as $idx => $cand) {
-                    $candId = Security::generateUuid();
-                    $appRef = $this->sanitizeReference(null, 'NCEE-CAND', 'neco_candidates', 'application_reference');
-                    $this->insertBatchCandidateRow(
-                        $candId,
-                        $appRef,
-                        $batchId,
-                        $userId,
-                        (string)$schoolProfile['id'],
-                        (string)$session['id'],
-                        (string)$route['service_key'],
-                        $idx + 1,
-                        $cand,
-                        (string)$routingMeta['routing_snapshot_json'],
-                        $unitPrice
-                    );
+                    $bulkRows[] = [
+                        'id' => Security::generateUuid(),
+                        'app_ref' => $bulkRefs[$idx],
+                        'row_number' => $idx + 1,
+                        'prepared' => $cand,
+                    ];
                 }
+                $this->insertBatchCandidatesBulk(
+                    $batchId,
+                    $userId,
+                    (string)$schoolProfile['id'],
+                    (string)$session['id'],
+                    (string)$route['service_key'],
+                    $bulkRows,
+                    (string)$routingMeta['routing_snapshot_json'],
+                    $unitPrice
+                );
 
                 $this->appendStatusHistory(
                     $batchId,
@@ -2734,32 +2745,38 @@ class NecoNceeController
                 );
                 $nextRow = (int)($maxRowRes['max_row'] ?? 0);
 
+                $bulkRows = [];
                 foreach ($preparedList as $cand) {
                     $nextRow++;
                     $candId = Security::generateUuid();
                     $appRef = (string)$cand['_resolved_ref'];
-                    $this->insertBatchCandidateRow(
-                        $candId,
-                        $appRef,
-                        (string)$batch['id'],
-                        $userId,
-                        $locked['school_profile_id'] ? (string)$locked['school_profile_id'] : null,
-                        (string)$session['id'],
-                        (string)$route['service_key'],
-                        $nextRow,
-                        $cand,
-                        (string)$routingMeta['routing_snapshot_json'],
-                        $unitPrice
-                    );
-                    if (!empty($cand['passport_document_ref'])) {
+                    $bulkRows[] = [
+                        'id' => $candId,
+                        'app_ref' => $appRef,
+                        'row_number' => $nextRow,
+                        'prepared' => $cand,
+                    ];
+                    $createdIds[] = $candId;
+                }
+                $this->insertBatchCandidatesBulk(
+                    (string)$batch['id'],
+                    $userId,
+                    $locked['school_profile_id'] ? (string)$locked['school_profile_id'] : null,
+                    (string)$session['id'],
+                    (string)$route['service_key'],
+                    $bulkRows,
+                    (string)$routingMeta['routing_snapshot_json'],
+                    $unitPrice
+                );
+                foreach ($bulkRows as $bRow) {
+                    if (!empty($bRow['prepared']['passport_document_ref'])) {
                         $this->db->execute(
                             'UPDATE uploaded_documents
                              SET application_domain = "neco_ncee", application_id = :aid, linked_at = COALESCE(linked_at, NOW())
                              WHERE id = :did AND user_id = :uid',
-                            ['aid' => $candId, 'did' => (string)$cand['passport_document_ref'], 'uid' => $userId]
+                            ['aid' => $bRow['id'], 'did' => (string)$bRow['prepared']['passport_document_ref'], 'uid' => $userId]
                         );
                     }
-                    $createdIds[] = $candId;
                 }
 
                 $this->recomputeBatchFinancialTotals((string)$batch['id'], $unitPrice, $unitInternalCost);
@@ -3325,25 +3342,29 @@ class NecoNceeController
                 );
                 $nextRow = (int)($maxRowRes['max_row'] ?? 0);
 
-                foreach ($evaluatedRows as $cand) {
+                $bulkRefs = $this->generateUniqueCandidateReferences(count($evaluatedRows), 'NCEE-CAND');
+                $bulkRows = [];
+                foreach ($evaluatedRows as $idx => $cand) {
                     $nextRow++;
                     $candId = Security::generateUuid();
-                    $appRef = $this->sanitizeReference(null, 'NCEE-CAND', 'neco_candidates', 'application_reference');
-                    $this->insertBatchCandidateRow(
-                        $candId,
-                        $appRef,
-                        (string)$batch['id'],
-                        $userId,
-                        $locked['school_profile_id'] ? (string)$locked['school_profile_id'] : null,
-                        (string)$session['id'],
-                        (string)$route['service_key'],
-                        $nextRow,
-                        $cand,
-                        (string)$routingMeta['routing_snapshot_json'],
-                        $unitPrice
-                    );
+                    $bulkRows[] = [
+                        'id' => $candId,
+                        'app_ref' => $bulkRefs[$idx],
+                        'row_number' => $nextRow,
+                        'prepared' => $cand,
+                    ];
                     $committedIds[] = $candId;
                 }
+                $this->insertBatchCandidatesBulk(
+                    (string)$batch['id'],
+                    $userId,
+                    $locked['school_profile_id'] ? (string)$locked['school_profile_id'] : null,
+                    (string)$session['id'],
+                    (string)$route['service_key'],
+                    $bulkRows,
+                    (string)$routingMeta['routing_snapshot_json'],
+                    $unitPrice
+                );
 
                 $this->recomputeBatchFinancialTotals((string)$batch['id'], $unitPrice, $unitInternalCost);
 
@@ -4394,21 +4415,75 @@ class NecoNceeController
         return $batch;
     }
 
-    private function insertBatchCandidateRow(
-        string $candidateId,
-        string $appRef,
+    /**
+     * Generates N unique candidate application references using chunked bulk DB checks.
+     *
+     * @return string[]
+     */
+    private function generateUniqueCandidateReferences(int $count, string $prefix = 'NCEE-CAND'): array
+    {
+        if ($count <= 0) {
+            return [];
+        }
+        $year = date('Y');
+        $unique = [];
+        $attempts = 0;
+        while (count($unique) < $count && $attempts < 10) {
+            $attempts++;
+            $needed = $count - count($unique);
+            $pool = [];
+            for ($i = 0; $i < $needed; $i++) {
+                $ref = "{$prefix}-{$year}-" . strtoupper(bin2hex(random_bytes(4)));
+                if (!isset($unique[$ref])) {
+                    $pool[$ref] = true;
+                }
+            }
+            $poolList = array_keys($pool);
+            $existing = [];
+            foreach (array_chunk($poolList, 250) as $chunk) {
+                $inPh = implode(', ', array_fill(0, count($chunk), '?'));
+                $rows = $this->db->fetchAll(
+                    "SELECT application_reference FROM neco_candidates WHERE application_reference IN ({$inPh})",
+                    $chunk
+                );
+                foreach ($rows as $r) {
+                    $existing[(string)$r['application_reference']] = true;
+                }
+            }
+            foreach ($poolList as $ref) {
+                if (!isset($existing[$ref])) {
+                    $unique[$ref] = true;
+                    if (count($unique) >= $count) {
+                        break;
+                    }
+                }
+            }
+        }
+        if (count($unique) < $count) {
+            throw new \RuntimeException('Failed to allocate unique candidate application references.');
+        }
+        return array_keys($unique);
+    }
+
+    /**
+     * Bulk-inserts school bulk candidates in 100-row multi-row INSERT statements (replaces 500 single-row round-trips).
+     *
+     * @param array<int, array{id:string, app_ref:string, row_number:int, prepared:array}> $rows
+     */
+    private function insertBatchCandidatesBulk(
         string $batchId,
         string $userId,
         ?string $schoolProfileId,
         string $sessionId,
         string $serviceKey,
-        int $rowNumber,
-        array $prepared,
+        array $rows,
         string $routingSnapshotJson,
         float $unitPrice
     ): void {
-        $this->db->execute(
-            'INSERT INTO neco_candidates (
+        if (empty($rows)) {
+            return;
+        }
+        $columnsSql = '(
                 id, application_reference, batch_id, user_id, school_profile_id, session_id,
                 service_key, registration_type, `row_number`, serial_no,
                 surname, first_name, middle_name, gender, date_of_birth,
@@ -4422,68 +4497,92 @@ class NecoNceeController
                 passport_document_ref, passport_filename, passport_sha256,
                 fulfilment_mode, provider_id, routing_snapshot,
                 validation_status, validation_errors, payment_status, unit_price, application_status
-            ) VALUES (
-                :id, :app_ref, :batch_id, :user_id, :school_id, :session_id,
-                :service_key, "school_bulk", :row_number, :serial_no,
-                :surname, :first_name, :middle_name, :gender, :date_of_birth,
-                :nin_encrypted, :nin_last4, :nin_hash,
-                :state_of_origin, :lga_of_origin, :res_state, :res_lga,
-                :primary_school_name, :contact_address,
-                :guardian_name, :guardian_phone, :guardian_email, :disability_status,
-                :exam_country, :exam_state, :exam_lga, :exam_nb, :exam_centre_id,
-                :choice_nc, :choice_ne, :choice_nw,
-                :choice_se, :choice_ss, :choice_sw,
-                :passport_ref, :passport_filename, :passport_sha256,
-                "internal_manual", "hambak_manual", :routing_snapshot,
-                :validation_status, :validation_errors, "unpaid", :unit_price, "draft"
-            )',
-            [
+            )';
+
+        $rowPlaceholders = '(?, ?, ?, ?, ?, ?, ?, "school_bulk", ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "internal_manual", "hambak_manual", ?, ?, ?, "unpaid", ?, "draft")';
+
+        foreach (array_chunk($rows, 100) as $chunk) {
+            $valuesSql = implode(', ', array_fill(0, count($chunk), $rowPlaceholders));
+            $params = [];
+            foreach ($chunk as $item) {
+                $p = $item['prepared'];
+                $params[] = $item['id'];
+                $params[] = $item['app_ref'];
+                $params[] = $batchId;
+                $params[] = $userId;
+                $params[] = $schoolProfileId;
+                $params[] = $sessionId;
+                $params[] = $serviceKey;
+                $params[] = $item['row_number'];
+                $params[] = $p['serial_no'] ?? null;
+                $params[] = $p['surname'];
+                $params[] = $p['first_name'];
+                $params[] = $p['middle_name'];
+                $params[] = $p['gender'];
+                $params[] = $p['date_of_birth'];
+                $params[] = $p['nin_encrypted'];
+                $params[] = $p['nin_last4'];
+                $params[] = $p['nin_hash'];
+                $params[] = $p['state_of_origin'];
+                $params[] = $p['lga_of_origin'];
+                $params[] = $p['residence_state'] ?? '';
+                $params[] = $p['residence_lga'] ?? '';
+                $params[] = $p['primary_school_name'];
+                $params[] = $p['contact_address'];
+                $params[] = $p['guardian_name'];
+                $params[] = $p['guardian_phone'];
+                $params[] = $p['guardian_email'];
+                $params[] = $p['disability_status'];
+                $params[] = $p['exam_country'];
+                $params[] = $p['exam_state'];
+                $params[] = $p['exam_lga'];
+                $params[] = $p['exam_neighbourhood'] ?? '';
+                $params[] = $p['exam_centre_id'];
+                $params[] = $p['choice_nc_college_id'];
+                $params[] = $p['choice_ne_college_id'];
+                $params[] = $p['choice_nw_college_id'];
+                $params[] = $p['choice_se_college_id'];
+                $params[] = $p['choice_ss_college_id'];
+                $params[] = $p['choice_sw_college_id'];
+                $params[] = $p['passport_document_ref'];
+                $params[] = $p['passport_filename'] ?? null;
+                $params[] = $p['passport_sha256'] ?? null;
+                $params[] = $routingSnapshotJson;
+                $params[] = $p['validation_status'];
+                $params[] = $p['validation_errors_json'];
+                $params[] = $unitPrice;
+            }
+            $this->db->execute("INSERT INTO neco_candidates {$columnsSql} VALUES {$valuesSql}", $params);
+        }
+    }
+
+    private function insertBatchCandidateRow(
+        string $candidateId,
+        string $appRef,
+        string $batchId,
+        string $userId,
+        ?string $schoolProfileId,
+        string $sessionId,
+        string $serviceKey,
+        int $rowNumber,
+        array $prepared,
+        string $routingSnapshotJson,
+        float $unitPrice
+    ): void {
+        $this->insertBatchCandidatesBulk(
+            $batchId,
+            $userId,
+            $schoolProfileId,
+            $sessionId,
+            $serviceKey,
+            [[
                 'id' => $candidateId,
                 'app_ref' => $appRef,
-                'batch_id' => $batchId,
-                'user_id' => $userId,
-                'school_id' => $schoolProfileId,
-                'session_id' => $sessionId,
-                'service_key' => $serviceKey,
                 'row_number' => $rowNumber,
-                'serial_no' => $prepared['serial_no'] ?? null,
-                'surname' => $prepared['surname'],
-                'first_name' => $prepared['first_name'],
-                'middle_name' => $prepared['middle_name'],
-                'gender' => $prepared['gender'],
-                'date_of_birth' => $prepared['date_of_birth'],
-                'nin_encrypted' => $prepared['nin_encrypted'],
-                'nin_last4' => $prepared['nin_last4'],
-                'nin_hash' => $prepared['nin_hash'],
-                'state_of_origin' => $prepared['state_of_origin'],
-                'lga_of_origin' => $prepared['lga_of_origin'],
-                'res_state' => $prepared['residence_state'] ?? '',
-                'res_lga' => $prepared['residence_lga'] ?? '',
-                'primary_school_name' => $prepared['primary_school_name'],
-                'contact_address' => $prepared['contact_address'],
-                'guardian_name' => $prepared['guardian_name'],
-                'guardian_phone' => $prepared['guardian_phone'],
-                'guardian_email' => $prepared['guardian_email'],
-                'disability_status' => $prepared['disability_status'],
-                'exam_country' => $prepared['exam_country'],
-                'exam_state' => $prepared['exam_state'],
-                'exam_lga' => $prepared['exam_lga'],
-                'exam_nb' => $prepared['exam_neighbourhood'] ?? '',
-                'exam_centre_id' => $prepared['exam_centre_id'],
-                'choice_nc' => $prepared['choice_nc_college_id'],
-                'choice_ne' => $prepared['choice_ne_college_id'],
-                'choice_nw' => $prepared['choice_nw_college_id'],
-                'choice_se' => $prepared['choice_se_college_id'],
-                'choice_ss' => $prepared['choice_ss_college_id'],
-                'choice_sw' => $prepared['choice_sw_college_id'],
-                'passport_ref' => $prepared['passport_document_ref'],
-                'passport_filename' => $prepared['passport_filename'] ?? null,
-                'passport_sha256' => $prepared['passport_sha256'] ?? null,
-                'routing_snapshot' => $routingSnapshotJson,
-                'validation_status' => $prepared['validation_status'],
-                'validation_errors' => $prepared['validation_errors_json'],
-                'unit_price' => $unitPrice,
-            ]
+                'prepared' => $prepared,
+            ]],
+            $routingSnapshotJson,
+            $unitPrice
         );
     }
 
