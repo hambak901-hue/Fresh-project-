@@ -6,6 +6,7 @@
 
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { api } from '../lib/api';
+import { recordStartupDiagnostic } from '../lib/startupDiagnostics';
 import {
   BrandSettings,
   CmsSections,
@@ -87,7 +88,7 @@ export const CmsProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       setLoading(true);
       setError(null);
-      const res = await api.getPublicCms();
+      const res = await api.getPublicCms({ timeoutMs: 9000 });
       if (res.success) {
         const mergedBranding = { ...OFFICIAL_DEFAULT_BRANDING, ...(res.branding || {}) };
         setBranding(mergedBranding);
@@ -121,8 +122,8 @@ export const CmsProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       }
     } catch (err: any) {
-      console.warn('Could not load dynamic CMS data:', err);
-      setError(err.message || 'Failed to load CMS content');
+      recordStartupDiagnostic('api_bootstrap_error', `cms_public:${err?.statusCode || 'network'}`);
+      setError(err?.message || 'Failed to load CMS content');
     } finally {
       setLoading(false);
     }

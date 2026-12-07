@@ -215,7 +215,7 @@ export const IdentitySlipModal: React.FC<IdentitySlipModalProps> = ({
               <Printer className="w-3.5 h-3.5" />
               <span>Print</span>
             </button>
-            {report.hasOriginalPdf && (
+            {(report.hasOriginalPdf || report.isBvnReport) && (
               <button
                 type="button"
                 onClick={handleDownloadPdf}
@@ -223,7 +223,13 @@ export const IdentitySlipModal: React.FC<IdentitySlipModalProps> = ({
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-bold transition shadow-sm"
               >
                 {downloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                <span>{downloading ? 'Preparing PDF...' : 'Download Official PDF'}</span>
+                <span>
+                  {downloading
+                    ? 'Preparing PDF...'
+                    : report.hasOriginalPdf
+                    ? 'Download Official PDF'
+                    : 'Download BVN Summary PDF'}
+                </span>
               </button>
             )}
             <button
@@ -376,7 +382,12 @@ export const IdentitySlipModal: React.FC<IdentitySlipModalProps> = ({
                   </div>
                 </div>
                 <p className="text-[10px] leading-relaxed text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
-                  <strong>Verification Notice:</strong> This document shows the verified identity fields returned for your query. Use <strong>Official PDF</strong> to view or download the provider-issued NIMC slip document with embedded QR codes and official layout.
+                  <strong>Verification Notice:</strong>{' '}
+                  {report.isBvnReport
+                    ? report.hasOriginalPdf
+                      ? 'This view shows the verified BVN identity fields returned for your query. Use Official PDF to view or download the provider-issued BVN slip document.'
+                      : 'This summary displays the verified BVN biodata returned by the live backup verification gateway (which returns structured biodata without a provider PDF). Click Download BVN Summary PDF to save a formatted HAMBAKTECH verification report.'
+                    : 'This document shows the verified identity fields returned for your query. Use Official PDF to view or download the provider-issued NIMC slip document with embedded QR codes and official layout.'}
                 </p>
               </div>
             </div>

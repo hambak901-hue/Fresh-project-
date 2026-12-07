@@ -11,6 +11,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { registerSW } from 'virtual:pwa-register';
 import { hasActiveAuthRecoveryFlow } from '../lib/recoveryState';
+import { getAppBuildVersion, recordStartupDiagnostic } from '../lib/startupDiagnostics';
 
 export interface BeforeInstallPromptEvent extends Event {
   readonly platforms: string[];
@@ -149,27 +150,63 @@ export function usePWAInstall() {
         .catch(() => {});
       return;
     }
+
     let intervalId: number | undefined;
     const bootTimestamp = Date.now();
     const hadControllerAtBoot = Boolean(navigator.serviceWorker.controller);
+    const currentBuildVersion = getAppBuildVersion();
 
-    const onControllerChange = () => {
-      if (!hadControllerAtBoot) return;
+    const querySwBuildVersion = (worker: ServiceWorker | null | undefined): Promise<string | null> => {
+      return new Promise((resolve) => {
+        if (!worker || typeof MessageChannel === 'undefined') {
+          resolve(null);
+          return;
+        }
+        try {
+          const channel = new MessageChannel();
+          const timer = window.setTimeout(() => resolve(null), 1500);
+          channel.port1.onmessage = (evt) => {
+            window.clearTimeout(timer);
+            const ver = evt?.data?.buildVersion;
+            resolve(typeof ver === 'string' ? ver : null);
+          };
+          worker.postMessage({ type: 'GET_VERSION' }, [channel.port2]);
+        } catch {
+          resolve(null);
+        }
+      });
+    };
+
+    const onControllerChange = async () => {
+      recordStartupDiagnostic('sw_controller_change', hadControllerAtBoot ? 'upgrade' : 'first_claim');
+      const activeSw = navigator.serviceWorker.controller;
+      const activeVersion = await querySwBuildVersion(activeSw);
+      if (activeVersion) {
+        recordStartupDiagnostic('sw_cache_version', activeVersion);
+      }
+
+      // If this page was freshly loaded with the matching build, do not reload or disrupt user
+      if (!hadControllerAtBoot || !activeVersion || activeVersion === currentBuildVersion) {
+        return;
+      }
+
       if (hasActiveAuthRecoveryFlow()) {
         setNeedRefresh(true);
         return;
       }
-      // If an older installed PWA receives a new SW within 6s of opening, reload once cleanly so stale bundles are replaced immediately
+
+      // If an older cached PWA shell was replaced right as the app opened, allow at most ONE reload per SW version
       if (Date.now() - bootTimestamp < 6000) {
         try {
-          const lastSwReload = Number(sessionStorage.getItem('hambak_sw_reloaded_at') || '0');
-          if (!lastSwReload || Date.now() - lastSwReload > 30000) {
-            sessionStorage.setItem('hambak_sw_reloaded_at', String(Date.now()));
+          const reloadedForVer = localStorage.getItem('hambak_sw_reloaded_version') || '';
+          if (reloadedForVer !== activeVersion && navigator.onLine) {
+            localStorage.setItem('hambak_sw_reloaded_version', activeVersion);
+            recordStartupDiagnostic('recovery_action', `sw_upgrade_reload:${activeVersion}`);
             window.location.reload();
             return;
           }
         } catch {
-          // Fallback to non-disruptive prompt if sessionStorage is unavailable
+          // Fallback to non-disruptive prompt
         }
       }
       setNeedRefresh(true);
@@ -177,30 +214,39 @@ export function usePWAInstall() {
 
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
 
-    try {
-      const updateSW = registerSW({
-        immediate: true,
-        onNeedRefresh() {
-          setNeedRefresh(true);
-        },
-        onRegisteredSW(_swUrl, registration) {
-          if (registration) {
-            swRegistrationRef.current = registration;
-            lastUpdateCheckRef.current = Date.now();
-            // Trigger immediate background check so existing PWAs pick up new SW builds right away
-            registration.update().catch(() => {});
-            intervalId = window.setInterval(() => {
-              checkServiceWorkerUpdate();
-            }, 15 * 60 * 1000);
-          }
-        },
-        onRegisterError() {
-          // Non-fatal in unsupported / private contexts
-        },
-      });
-      updateSwRef.current = updateSW;
-    } catch {
-      // Ignore registration failure
+    if (!(window as any).__HAMBAK_SW_REGISTERED__) {
+      (window as any).__HAMBAK_SW_REGISTERED__ = true;
+      recordStartupDiagnostic('sw_register_start', `build:${currentBuildVersion}`);
+      try {
+        const updateSW = registerSW({
+          immediate: true,
+          onNeedRefresh() {
+            setNeedRefresh(true);
+          },
+          onRegisteredSW(_swUrl, registration) {
+            if (registration) {
+              swRegistrationRef.current = registration;
+              lastUpdateCheckRef.current = Date.now();
+              recordStartupDiagnostic('sw_register_success', `scope:${registration.scope || '/'}`);
+              void querySwBuildVersion(registration.active || navigator.serviceWorker.controller).then((ver) => {
+                if (ver) recordStartupDiagnostic('sw_cache_version', ver);
+              });
+              registration.update().catch(() => {});
+              intervalId = window.setInterval(() => {
+                checkServiceWorkerUpdate();
+              }, 15 * 60 * 1000);
+            }
+          },
+          onRegisterError(err) {
+            (window as any).__HAMBAK_SW_REGISTERED__ = false;
+            recordStartupDiagnostic('sw_register_error', err ? String(err) : 'register_failed');
+          },
+        });
+        updateSwRef.current = updateSW;
+      } catch (err) {
+        (window as any).__HAMBAK_SW_REGISTERED__ = false;
+        recordStartupDiagnostic('sw_register_error', err instanceof Error ? err.message : 'register_exception');
+      }
     }
 
     const onVisibilityOrFocus = () => {

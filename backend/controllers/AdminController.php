@@ -22,6 +22,7 @@ use HambakTech\Services\MailService;
 use HambakTech\Services\ReferralEngineService;
 use HambakTech\Services\DashboardConfigService;
 use HambakTech\Services\AdminAuditService;
+use HambakTech\Services\IdentityNormalizationService;
 use HambakTech\Adapters\Verification\VeripineAdapter;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Telecom\UlamaDataAdapter;
@@ -6617,11 +6618,35 @@ class AdminController
             return;
         }
 
-        $activeSetting = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "active_verification_provider"');
-        $providerName = strtolower(trim((string)($activeSetting['setting_value'] ?? '2sureverify')));
+        $isBvnLookup = ($nin === '' && $bvn !== '');
+        if ($isBvnLookup) {
+            $settingRows = $this->db->fetchAll(
+                'SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ("active_verification_provider", "bvn_primary_provider", "bvn_fallback_provider", "bvn_auto_fallback")'
+            );
+            $cfg = [];
+            foreach ($settingRows as $sr) {
+                $cfg[(string)$sr['setting_key']] = (string)$sr['setting_value'];
+            }
+            $providerName = strtolower(trim((string)($cfg['bvn_primary_provider'] ?? $cfg['active_verification_provider'] ?? '2sureverify')));
+            if (!in_array($providerName, ['2sureverify', 'veripine'], true)) {
+                $providerName = '2sureverify';
+            }
+            $autoFbRaw = $cfg['bvn_auto_fallback'] ?? '1';
+            $autoFb = filter_var($autoFbRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            $autoFb = ($autoFb === null) ? true : $autoFb;
+            $fallbackProv = strtolower(trim((string)($cfg['bvn_fallback_provider'] ?? ($providerName === '2sureverify' ? 'veripine' : '2sureverify'))));
+            $order = [$providerName];
+            if ($autoFb && in_array($fallbackProv, ['2sureverify', 'veripine'], true) && $fallbackProv !== $providerName) {
+                $order[] = $fallbackProv;
+            }
+        } else {
+            $activeSetting = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "active_verification_provider"');
+            $providerName = strtolower(trim((string)($activeSetting['setting_value'] ?? '2sureverify')));
+            $order = ($providerName === 'veripine') ? ['veripine', '2sureverify'] : ['2sureverify', 'veripine'];
+        }
+
         $veripine = new VeripineAdapter();
         $twosure = new TwoSureVerifyAdapter();
-        $order = ($providerName === 'veripine') ? ['veripine', '2sureverify'] : ['2sureverify', 'veripine'];
 
         $providerRes = null;
         foreach ($order as $candProv) {
@@ -6654,39 +6679,39 @@ class AdminController
             return;
         }
 
-        $data = $providerRes['data'] ?? $providerRes;
-        $verifiedName = strtolower(trim(implode(' ', array_filter([
-            $data['firstname'] ?? $data['first_name'] ?? '',
-            $data['middlename'] ?? $data['middle_name'] ?? '',
-            $data['surname'] ?? $data['last_name'] ?? '',
-        ]))));
-        $submittedName = strtolower(trim((string)($sub['full_legal_name'] ?? '')));
-        $nameMatched = false;
-        if ($verifiedName !== '' && $submittedName !== '') {
-            $parts = preg_split('/\s+/', $submittedName);
-            $hits = 0;
-            foreach ($parts as $part) {
-                if (strlen($part) > 1 && str_contains($verifiedName, $part)) {
-                    $hits++;
-                }
-            }
-            $nameMatched = $hits >= min(2, count($parts));
-        }
+        $match = IdentityNormalizationService::matchKycIdentity(
+            $providerRes,
+            (string)($sub['full_legal_name'] ?? ''),
+            null,
+            (string)($sub['date_of_birth'] ?? ''),
+            $isBvnLookup
+        );
+
+        $verifiedName = (string)($match['registry_name'] ?? '');
+        $nameMatched = !empty($match['name_matched']);
+        $dobMatched = !empty($match['dob_matched']);
+        $identityMatched = !empty($match['verified']);
+        $reasonCode = (string)($match['reason_code'] ?? ($identityMatched ? 'matched' : 'mismatch'));
 
         $resultMeta = [
-            'verified' => $nameMatched,
+            'verified' => $identityMatched,
             'provider' => $providerName,
             'reference' => (string)($providerRes['reference'] ?? 'KYC_AUTO_' . time()),
             'name_matched' => $nameMatched,
+            'dob_matched' => $dobMatched,
+            'reason_code' => $reasonCode,
             'registry_name' => $verifiedName,
             'timestamp' => date('c'),
         ];
 
         $targetLevel = max(2, (int)($sub['target_level'] ?? 2));
-        $newStatus = $nameMatched ? 'verified' : 'pending';
-        $reviewNotes = $nameMatched
-            ? "Automated verification passed via {$providerName} ({$resultMeta['reference']})"
-            : "Automated lookup succeeded via {$providerName}, but legal name requires manual confirmation.";
+        $newStatus = $identityMatched ? 'verified' : 'pending';
+        $reviewNotes = match ($reasonCode) {
+            'matched' => "Automated verification passed via {$providerName} ({$resultMeta['reference']})",
+            'incomplete_registry_data' => "Automated lookup completed via {$providerName}, but registry returned incomplete name details for manual review.",
+            'dob_mismatch' => "Automated lookup via {$providerName} matched name, but Date of Birth differs from submission and requires manual review.",
+            default => "Automated lookup succeeded via {$providerName}, but legal name requires manual confirmation.",
+        };
 
         $this->db->execute(
             'UPDATE kyc_submissions
@@ -6706,7 +6731,7 @@ class AdminController
             ]
         );
 
-        if ($nameMatched) {
+        if ($identityMatched) {
             $this->db->execute(
                 'UPDATE users SET kyc_status = "verified", tier = GREATEST(tier, :t), kyc_level = GREATEST(kyc_level, :kl), updated_at = NOW() WHERE id = :uid',
                 ['t' => $targetLevel, 'kl' => $targetLevel, 'uid' => $sub['user_id']]
@@ -6754,12 +6779,12 @@ class AdminController
             'submission_id' => $id,
             'customer_id' => $sub['user_id'] ?? null,
             'provider' => $providerName,
-            'verified' => $nameMatched,
+            'verified' => $identityMatched,
             'new_status' => $newStatus,
         ], $request);
 
         Response::success([
-            'verified' => $nameMatched,
+            'verified' => $identityMatched,
             'result' => $resultMeta,
             'message' => $reviewNotes,
         ]);

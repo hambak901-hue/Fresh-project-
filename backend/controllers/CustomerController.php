@@ -23,6 +23,7 @@ use HambakTech\Services\MailService;
 use HambakTech\Services\DashboardConfigService;
 use HambakTech\Services\ResultDocumentService;
 use HambakTech\Services\StatusNormalizationService;
+use HambakTech\Services\IdentityNormalizationService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\VeripineAdapter;
 
@@ -743,11 +744,35 @@ class CustomerController
             try {
                 $veripine = new VeripineAdapter();
                 $twoSure = new TwoSureVerifyAdapter();
-                $actRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "active_verification_provider"');
-                $primary = strtolower(trim((string)($actRow['setting_value'] ?? '2sureverify')));
-                $order = ($primary === 'veripine') ? ['veripine', '2sureverify'] : ['2sureverify', 'veripine'];
+                $isBvnLookup = ($nin === '' && $bvn !== '');
+                if ($isBvnLookup) {
+                    $settingRows = $this->db->fetchAll(
+                        'SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ("active_verification_provider", "bvn_primary_provider", "bvn_fallback_provider", "bvn_auto_fallback")'
+                    );
+                    $cfg = [];
+                    foreach ($settingRows as $sr) {
+                        $cfg[(string)$sr['setting_key']] = (string)$sr['setting_value'];
+                    }
+                    $primary = strtolower(trim((string)($cfg['bvn_primary_provider'] ?? $cfg['active_verification_provider'] ?? '2sureverify')));
+                    if (!in_array($primary, ['2sureverify', 'veripine'], true)) {
+                        $primary = '2sureverify';
+                    }
+                    $autoFbRaw = $cfg['bvn_auto_fallback'] ?? '1';
+                    $autoFb = filter_var($autoFbRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                    $autoFb = ($autoFb === null) ? true : $autoFb;
+                    $fallback = strtolower(trim((string)($cfg['bvn_fallback_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
+                    $order = [$primary];
+                    if ($autoFb && in_array($fallback, ['2sureverify', 'veripine'], true) && $fallback !== $primary) {
+                        $order[] = $fallback;
+                    }
+                } else {
+                    $actRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "active_verification_provider"');
+                    $primary = strtolower(trim((string)($actRow['setting_value'] ?? '2sureverify')));
+                    $order = ($primary === 'veripine') ? ['veripine', '2sureverify'] : ['2sureverify', 'veripine'];
+                }
 
                 $res = null;
+                $usedProv = $primary;
                 foreach ($order as $prov) {
                     if ($prov === 'veripine' && $veripine->hasCredentials()) {
                         $endpoint = $nin ? '/nin-verification' : '/bvn-verification';
@@ -762,6 +787,7 @@ class CustomerController
                     }
                     if (!empty($attempt['success']) && empty($attempt['is_simulated'])) {
                         $res = $attempt;
+                        $usedProv = $prov;
                         break;
                     }
                     $res = $res ?? $attempt;
@@ -771,50 +797,22 @@ class CustomerController
                     $verifRef = !empty($res['reference'])
                         ? (string)$res['reference']
                         : 'KYC_VER_' . strtoupper(bin2hex(random_bytes(5)));
-                    $rawData = is_array($res['data'] ?? null) ? $res['data'] : $res;
+                    $match = IdentityNormalizationService::matchKycIdentity(
+                        $res,
+                        $fullLegalName,
+                        (string)($user['full_name'] ?? $fullLegalName),
+                        $dob,
+                        $isBvnLookup
+                    );
 
-                    $registryName = strtolower(trim(implode(' ', array_filter([
-                        (string)($rawData['firstname'] ?? $rawData['first_name'] ?? ''),
-                        (string)($rawData['middlename'] ?? $rawData['middle_name'] ?? ''),
-                        (string)($rawData['surname'] ?? $rawData['last_name'] ?? $rawData['lastname'] ?? ''),
-                    ]))));
-
-                    $matchNameTokens = static function (string $candidate, string $registry): bool {
-                        $cand = strtolower(trim($candidate));
-                        if ($cand === '' || $registry === '') {
-                            return false;
-                        }
-                        $parts = array_values(array_filter(preg_split('/\s+/', $cand) ?: [], static fn($p) => strlen($p) > 1));
-                        if (empty($parts)) {
-                            return false;
-                        }
-                        $hits = 0;
-                        foreach ($parts as $p) {
-                            if (str_contains($registry, $p)) {
-                                $hits++;
-                            }
-                        }
-                        return $hits >= min(2, count($parts));
-                    };
-
-                    $legalMatched = $matchNameTokens($fullLegalName, $registryName);
-                    $accountMatched = $matchNameTokens((string)($user['full_name'] ?? $fullLegalName), $registryName);
-
-                    $dobMatched = true;
-                    $registryDobRaw = (string)($rawData['birthdate'] ?? $rawData['dob'] ?? $rawData['date_of_birth'] ?? '');
-                    if ($dob !== '' && $registryDobRaw !== '') {
-                        $subTs = strtotime($dob);
-                        $regTs = strtotime($registryDobRaw);
-                        $dobMatched = ($subTs !== false && $regTs !== false && date('Y-m-d', $subTs) === date('Y-m-d', $regTs));
-                    }
-
-                    $identityMatched = $legalMatched && $accountMatched && $dobMatched;
-
+                    $identityMatched = !empty($match['verified']);
                     $safeSummary = [
                         'verified' => $identityMatched,
-                        'legal_name_matched' => $legalMatched,
-                        'account_name_matched' => $accountMatched,
-                        'dob_matched' => $dobMatched,
+                        'provider' => $usedProv,
+                        'legal_name_matched' => !empty($match['legal_name_matched']),
+                        'account_name_matched' => !empty($match['account_name_matched']),
+                        'dob_matched' => !empty($match['dob_matched']),
+                        'reason_code' => (string)($match['reason_code'] ?? ($identityMatched ? 'matched' : 'mismatch')),
                         'reference' => $verifRef,
                         'timestamp' => date('c'),
                     ];
@@ -828,14 +826,19 @@ class CustomerController
                     } else {
                         $status = 'pending';
                         $instantVerified = false;
-                        $autoResult['reason'] = 'Identity details returned by registry do not match your account profile / submitted legal details. Escalated for manual compliance review.';
+                        $reasonCode = (string)($match['reason_code'] ?? 'mismatch');
+                        $autoResult['reason'] = match ($reasonCode) {
+                            'incomplete_registry_data' => 'Registry response did not include full identity name details. Escalated for manual compliance review.',
+                            'dob_mismatch' => 'Submitted date of birth does not match registry record. Escalated for manual compliance review.',
+                            default => 'Identity details returned by registry do not match your account profile / submitted legal details. Escalated for manual compliance review.',
+                        };
                     }
                 } else {
-                    $autoResult = ['error' => 'Automated verification unavailable; routed to manual review'];
+                    $autoResult = ['error' => 'Automated verification unavailable; routed to manual review', 'reason_code' => 'provider_unavailable'];
                 }
             } catch (Throwable $e) {
                 Security::logPrivateError('KycAutoVerify', $e, ['user_id' => $user['id'], 'kyc_id' => $kycId]);
-                $autoResult = ['error' => 'Automated verification unavailable; routed to manual review.'];
+                $autoResult = ['error' => 'Automated verification unavailable; routed to manual review.', 'reason_code' => 'provider_error'];
             }
 
             try {

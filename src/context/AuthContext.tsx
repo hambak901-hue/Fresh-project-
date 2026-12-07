@@ -4,9 +4,10 @@
  * Strictly enforces token-based security with zero bypass or unauthenticated role elevation.
  */
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { MfaChallengeResponse, PinPolicy, User } from '../types';
-import { api, getStoredToken, clearStoredToken } from '../lib/api';
+import { api, ApiError, getStoredToken, clearStoredToken } from '../lib/api';
+import { recordStartupDiagnostic } from '../lib/startupDiagnostics';
 
 export const DEFAULT_PIN_POLICY: PinPolicy = {
   enforce_transaction_pin: true,
@@ -135,10 +136,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const refreshUser = async () => {
+  const pendingSessionRetryRef = useRef<boolean>(false);
+
+  const refreshUser = useCallback(async () => {
+    const stored = getStoredToken();
+    if (!stored) {
+      pendingSessionRetryRef.current = false;
+      setUser(null);
+      setToken(null);
+      setLoading(false);
+      return;
+    }
     try {
-      const res = await api.getMe();
+      const res = await api.getMe({ timeoutMs: 10000 });
       if (res.success && res.user) {
+        pendingSessionRetryRef.current = false;
         setUser(mergeUserConfig(res.user, res.dashboard_config));
         setToken(getStoredToken());
         applyPinPolicy(res.pin_policy);
@@ -146,27 +158,54 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setLastVerificationDispatch(null);
         }
       } else {
+        pendingSessionRetryRef.current = false;
         setUser(null);
         setToken(null);
         clearStoredToken();
       }
-    } catch {
-      // If token expired or invalid, clear session cleanly. Never elevate privileges.
-      setUser(null);
-      setToken(null);
-      clearStoredToken();
+    } catch (err: any) {
+      const status = err instanceof ApiError ? err.statusCode : undefined;
+      const isAuthRejected = status === 401 || status === 403;
+      const isTransient =
+        !isAuthRejected &&
+        (err instanceof ApiError
+          ? err.isNetworkError || err.isTimeout || err.isEmptyResponse || (typeof status === 'number' && status >= 500)
+          : !navigator.onLine);
+
+      if (isTransient) {
+        // Preserve token across offline launches, timeouts, or temporary gateway blips
+        pendingSessionRetryRef.current = true;
+        setToken(getStoredToken());
+        recordStartupDiagnostic('api_bootstrap_error', `auth_me_transient:${status || 'network'}`);
+      } else {
+        // Token expired or explicitly rejected (401/403). Clear session cleanly.
+        pendingSessionRetryRef.current = false;
+        setUser(null);
+        setToken(null);
+        clearStoredToken();
+      }
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (getStoredToken()) {
-      refreshUser();
+      void refreshUser();
     } else {
       setLoading(false);
     }
-  }, []);
+
+    const onBackOnline = () => {
+      if (pendingSessionRetryRef.current && getStoredToken()) {
+        void refreshUser();
+      }
+    };
+    window.addEventListener('online', onBackOnline);
+    return () => {
+      window.removeEventListener('online', onBackOnline);
+    };
+  }, [refreshUser]);
 
   const login = async (email: string, pass: string): Promise<User | null> => {
     setLoading(true);

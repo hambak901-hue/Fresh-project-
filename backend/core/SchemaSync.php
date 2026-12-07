@@ -2595,11 +2595,13 @@ class SchemaSync
                     ['value' => 'phone', 'label' => 'Phone Number'],
                     ['value' => 'address', 'label' => 'Residential Address'],
                     ['value' => 'gender', 'label' => 'Gender'],
-                    ['value' => 'name_and_dob', 'label' => 'Name & Date of Birth'],
+                    ['value' => 'name_dob', 'label' => 'Name & Date of Birth'],
+                    ['value' => 'name_phone', 'label' => 'Name & Phone Number'],
+                    ['value' => 'dob_phone', 'label' => 'Date of Birth & Phone Number'],
                 ]],
                 ['key' => 'old_value', 'provider_param' => 'old_value', 'label' => 'Current Value on BVN Record', 'type' => 'text', 'required' => false, 'placeholder' => 'Existing value currently shown on BVN', 'help_text' => 'Optional reference showing what is currently on the bank\'s BVN record.'],
-                ['key' => 'new_value', 'provider_param' => 'new_value', 'label' => 'Correct New Value Requested', 'type' => 'text', 'required' => true, 'conditional_on' => ['field' => 'field_to_modify', 'values' => ['', 'name', 'phone', 'address', 'gender', 'name_and_dob']], 'placeholder' => 'Exact corrected name, phone, address, or gender', 'help_text' => 'Enter the exact corrected spelling/value matching your valid government ID.'],
-                ['key' => 'new_dob', 'provider_param' => 'dob', 'label' => 'Corrected Date of Birth', 'type' => 'date', 'required' => true, 'conditional_on' => ['field' => 'field_to_modify', 'values' => ['dob', 'name_and_dob']], 'help_text' => 'Exact Date of Birth from your NPC birth certificate or valid passport.'],
+                ['key' => 'new_value', 'provider_param' => 'new_value', 'label' => 'Correct New Value Requested', 'type' => 'text', 'required' => true, 'conditional_on' => ['field' => 'field_to_modify', 'values' => ['', 'name', 'phone', 'address', 'gender', 'name_dob', 'name_and_dob', 'name_phone']], 'placeholder' => 'Exact corrected name, phone, address, or gender', 'help_text' => 'Enter the exact corrected spelling/value matching your valid government ID.'],
+                ['key' => 'new_dob', 'provider_param' => 'dob', 'label' => 'Corrected Date of Birth', 'type' => 'date', 'required' => true, 'conditional_on' => ['field' => 'field_to_modify', 'values' => ['dob', 'name_dob', 'name_and_dob', 'dob_phone']], 'help_text' => 'Exact Date of Birth from your NPC birth certificate or valid passport.'],
                 ['key' => 'email', 'provider_param' => 'email', 'label' => 'Customer Contact Email (Optional)', 'type' => 'email', 'required' => false, 'placeholder' => 'applicant@example.com', 'help_text' => 'Notification email for bank BVN verification updates.'],
                 ['key' => 'phone', 'provider_param' => 'phone', 'label' => 'Contact Phone Number', 'type' => 'tel', 'required' => true, 'maxLength' => 11, 'placeholder' => '080...', 'help_text' => 'Reachable 11-digit Nigerian mobile number for follow-up.'],
                 $fldReason,
@@ -2736,11 +2738,25 @@ class SchemaSync
                                 $cf['maxLength'] = $defFld['maxLength'];
                                 $schemaChanged = true;
                             }
-                            if ($srv['service_key'] === 'bvn_modification' && $fk === 'new_value' && empty($cf['conditional_on']) && !empty($defFld['conditional_on'])) {
-                                $cf['conditional_on'] = $defFld['conditional_on'];
-                                $cf['placeholder'] = $defFld['placeholder'] ?? ($cf['placeholder'] ?? '');
-                                $schemaChanged = true;
-                                $legacyBvnUpgrade = true;
+                            if ($srv['service_key'] === 'bvn_modification' && $fk === 'field_to_modify' && !empty($defFld['options'])) {
+                                $existingOptVals = array_map(
+                                    static fn ($o) => is_array($o) ? (string)($o['value'] ?? '') : (string)$o,
+                                    is_array($cf['options'] ?? null) ? $cf['options'] : []
+                                );
+                                if (!in_array('name_dob', $existingOptVals, true) || !in_array('name_phone', $existingOptVals, true) || !in_array('dob_phone', $existingOptVals, true)) {
+                                    $cf['options'] = $defFld['options'];
+                                    $schemaChanged = true;
+                                    $legacyBvnUpgrade = true;
+                                }
+                            }
+                            if ($srv['service_key'] === 'bvn_modification' && in_array($fk, ['new_value', 'new_dob'], true) && !empty($defFld['conditional_on'])) {
+                                $curCondVals = is_array($cf['conditional_on']['values'] ?? null) ? $cf['conditional_on']['values'] : [];
+                                if (empty($cf['conditional_on']) || !in_array('name_dob', $curCondVals, true)) {
+                                    $cf['conditional_on'] = $defFld['conditional_on'];
+                                    $cf['placeholder'] = $defFld['placeholder'] ?? ($cf['placeholder'] ?? '');
+                                    $schemaChanged = true;
+                                    $legacyBvnUpgrade = true;
+                                }
                             }
                         }
                         unset($cf);

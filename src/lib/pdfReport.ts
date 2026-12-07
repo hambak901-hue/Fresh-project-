@@ -54,12 +54,16 @@ function cleanField(val: unknown): string | null {
 
 export function extractVerificationReport(record: any): NormalizedIdentityReport {
   const raw = record?.data || record?.result || record || {};
-  const nested =
-    raw?.user_data && typeof raw.user_data === 'object'
-      ? { ...raw, ...raw.user_data }
-      : raw?.data && typeof raw.data === 'object'
+  const level1 =
+    raw?.data && typeof raw.data === 'object' && !Array.isArray(raw.data)
       ? { ...raw, ...raw.data }
       : raw;
+  const nested =
+    level1?.user_data && typeof level1.user_data === 'object' && !Array.isArray(level1.user_data)
+      ? { ...level1, ...level1.user_data }
+      : level1?.data && typeof level1.data === 'object' && !Array.isArray(level1.data)
+      ? { ...level1, ...level1.data }
+      : level1;
 
   const firstName = cleanField(nested.firstname ?? nested.firstName ?? nested.first_name);
   const middleName = cleanField(nested.middlename ?? nested.middleName ?? nested.middle_name);
@@ -97,7 +101,7 @@ export function extractVerificationReport(record: any): NormalizedIdentityReport
   const nin = isBvnReport ? null : rawNin;
 
   const dateOfBirth = cleanField(
-    nested.birthdate ?? nested.birthDate ?? nested.dateOfBirth ?? nested.date_of_birth ?? nested.dob
+    nested.birthdate ?? nested.birthDate ?? nested.birthday ?? nested.dateOfBirth ?? nested.date_of_birth ?? nested.dob
   );
   const gender = cleanField(nested.gender ?? nested.sex);
   const phoneNumber = cleanField(
@@ -217,6 +221,8 @@ export function extractVerificationReport(record: any): NormalizedIdentityReport
     bvnBasic: 'Basic BVN Slip',
     bvnPremium: 'Premium BVN Slip',
     bvnAdvanced: 'Advanced BVN Slip',
+    plasticBvn: 'Plastic BVN Slip',
+    bankBvn: 'Bank Standard BVN Slip',
   };
   const rawSlipName = cleanField(record?.slip_name);
   const rawSlipCode = cleanField(record?.slip_type ?? nested.slip_type);

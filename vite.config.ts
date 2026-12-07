@@ -1,15 +1,33 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+
+const BUILD_VERSION = `1.0.2-${new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 12)}`;
+
+function injectBuildMetaPlugin(version: string): Plugin {
+  return {
+    name: 'hambak-inject-build-meta',
+    transformIndexHtml(html) {
+      return html.replace(/__HAMBAK_BUILD_VERSION__/g, version);
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
+    define: {
+      __HAMBAK_BUILD_VERSION__: JSON.stringify(BUILD_VERSION),
+    },
     plugins: [
       react(),
       tailwindcss(),
+      injectBuildMetaPlugin(BUILD_VERSION),
       VitePWA({
+        strategies: 'injectManifest',
+        srcDir: 'src',
+        filename: 'sw.ts',
         registerType: 'autoUpdate',
         injectRegister: false,
         includeManifestIcons: false,
@@ -47,49 +65,24 @@ export default defineConfig(() => {
             },
           ],
         },
-        workbox: {
-          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/downloads/**', '**/*.apk', '**/backups*/**'],
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/downloads\//, /^\/uploads\//, /^\/assets\//, /\.apk$/i],
-          skipWaiting: true,
-          clientsClaim: true,
-          cleanupOutdatedCaches: true,
-          runtimeCaching: [
-            {
-              // SECURITY: Never cache private API calls, auth, wallet, KYC, verification, or documents
-              urlPattern: ({ url }) => url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/'),
-              handler: 'NetworkOnly',
-            },
-            {
-              // APK and version manifest downloads must always bypass cache
-              urlPattern: ({ url }) =>
-                url.pathname.startsWith('/downloads/') || url.pathname.endsWith('.apk'),
-              handler: 'NetworkOnly',
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'StaleWhileRevalidate',
-              options: {
-                cacheName: 'google-fonts-stylesheets',
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-webfonts',
-                expiration: {
-                  maxEntries: 20,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
+        injectManifest: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          // Precache lightweight shell, core HTML/CSS/icons, manifest & critical entry JS chunks;
+          // lazy feature chunks & heavy demo media are cached on demand via runtime routes.
+          globPatterns: [
+            'index.html',
+            'offline.html',
+            'logo.png',
+            'pwa-*.png',
+            'apple-touch-icon.png',
+            'assets/index-*.{js,css}',
+            'assets/rolldown-runtime-*.js',
+            'assets/vendor-react-*.js',
+            'assets/vendor-icons-*.js',
+            'assets/api-*.js',
+            'assets/startupDiagnostics-*.js',
           ],
+          globIgnores: ['**/downloads/**', '**/*.apk', '**/backups*/**', '**/assets/aistudio/**'],
         },
         integration: {
           configureOptions(viteConfig, options) {
@@ -107,6 +100,37 @@ export default defineConfig(() => {
         },
       }),
     ],
+    build: {
+      chunkSizeWarningLimit: 900,
+      rolldownOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('preload-helper')) {
+              return 'vendor-react';
+            }
+            if (id.includes('node_modules')) {
+              if (
+                id.includes('/react/') ||
+                id.includes('/react-dom/') ||
+                id.includes('/scheduler/')
+              ) {
+                return 'vendor-react';
+              }
+              if (id.includes('/lucide-react/')) {
+                return 'vendor-icons';
+              }
+              if (id.includes('/motion/')) {
+                return 'vendor-motion';
+              }
+            }
+            if (id.includes('/src/data/nigeriaGeoData') || id.includes('/src/data/nigeriaStatesZones')) {
+              return 'data-geo';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     resolve: {
       dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
       alias: {

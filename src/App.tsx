@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useRef } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { CmsProvider } from './context/CmsContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -11,28 +11,10 @@ import { PwaInstallProvider } from './components/pwa/InstallPromptSystem';
 import { RootErrorBoundary } from './components/RootErrorBoundary';
 import { PublicNavbar } from './components/public/PublicNavbar';
 import { LandingPage } from './components/public/LandingPage';
-import { AboutPage } from './components/public/AboutPage';
-import { ServicesPage } from './components/public/ServicesPage';
 import { RatesCalculator } from './components/public/RatesCalculator';
-import { AnnouncementsPage } from './components/public/AnnouncementsPage';
-import { FaqPage } from './components/public/FaqPage';
-import { ContactPage } from './components/public/ContactPage';
-import { TermsPage } from './components/public/TermsPage';
-import { PrivacyPage } from './components/public/PrivacyPage';
-import { HowItWorksPage } from './components/public/HowItWorksPage';
-import { AcademyPage } from './components/public/AcademyPage';
-import { RefundPolicyPage } from './components/public/RefundPolicyPage';
-import { StudentVerifyPage } from './components/public/StudentVerifyPage';
 import { Footer } from './components/public/Footer';
-import { AuthModal } from './components/public/AuthModal';
-import { CmsStudioModal } from './components/cms/CmsStudioModal';
-import { WalletModal } from './components/WalletModal';
-import { CustomerDashboard } from './components/customer/CustomerDashboard';
-import { CustomerLoginScreen } from './components/customer/CustomerLoginScreen';
-import { SuperAdminDashboard } from './components/admin/SuperAdminDashboard';
-import { NinServicesPage } from './components/customer/NinServicesPage';
-import { MandatoryPinSetupModal } from './components/customer/MandatoryPinSetupModal';
 import { api } from './lib/api';
+import { lazyRetry } from './lib/lazyWithRetry';
 import {
   DASHBOARD_CATALOG_FALLBACK,
   getDashboardLabel,
@@ -43,6 +25,27 @@ import {
 } from './lib/roles';
 import { DashboardKey, RoleDashboardConfig, UserRole } from './types';
 import { Calculator, ShieldCheck, Shield, Fingerprint, Loader2, Eye, X, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
+
+// Code-split secondary public routes, portal shells, and heavy modals so initial startup JS stays lightweight
+const AboutPage = lazyRetry(() => import('./components/public/AboutPage'), 'AboutPage');
+const ServicesPage = lazyRetry(() => import('./components/public/ServicesPage'), 'ServicesPage');
+const AnnouncementsPage = lazyRetry(() => import('./components/public/AnnouncementsPage'), 'AnnouncementsPage');
+const FaqPage = lazyRetry(() => import('./components/public/FaqPage'), 'FaqPage');
+const ContactPage = lazyRetry(() => import('./components/public/ContactPage'), 'ContactPage');
+const TermsPage = lazyRetry(() => import('./components/public/TermsPage'), 'TermsPage');
+const PrivacyPage = lazyRetry(() => import('./components/public/PrivacyPage'), 'PrivacyPage');
+const HowItWorksPage = lazyRetry(() => import('./components/public/HowItWorksPage'), 'HowItWorksPage');
+const AcademyPage = lazyRetry(() => import('./components/public/AcademyPage'), 'AcademyPage');
+const RefundPolicyPage = lazyRetry(() => import('./components/public/RefundPolicyPage'), 'RefundPolicyPage');
+const StudentVerifyPage = lazyRetry(() => import('./components/public/StudentVerifyPage'), 'StudentVerifyPage');
+const AuthModal = lazyRetry(() => import('./components/public/AuthModal'), 'AuthModal');
+const CmsStudioModal = lazyRetry(() => import('./components/cms/CmsStudioModal'), 'CmsStudioModal');
+const WalletModal = lazyRetry(() => import('./components/WalletModal'), 'WalletModal');
+const CustomerDashboard = lazyRetry(() => import('./components/customer/CustomerDashboard'), 'CustomerDashboard');
+const CustomerLoginScreen = lazyRetry(() => import('./components/customer/CustomerLoginScreen'), 'CustomerLoginScreen');
+const SuperAdminDashboard = lazyRetry(() => import('./components/admin/SuperAdminDashboard'), 'SuperAdminDashboard');
+const NinServicesPage = lazyRetry(() => import('./components/customer/NinServicesPage'), 'NinServicesPage');
+const MandatoryPinSetupModal = lazyRetry(() => import('./components/customer/MandatoryPinSetupModal'), 'MandatoryPinSetupModal');
 
 function normalizePublicPageKey(raw: string): string {
   const clean = raw.replace(/^#/, '').trim();
@@ -98,7 +101,7 @@ function isExplicitPublicHash(): boolean {
 }
 
 function MainAppContent() {
-  const { user, loading: authLoading, logout, pinPolicy, refreshUser } = useAuth();
+  const { user, token, loading: authLoading, logout, pinPolicy, refreshUser } = useAuth();
   const [forcePinSetupOpen, setForcePinSetupOpen] = useState<boolean>(false);
   const [paymentReturnState, setPaymentReturnState] = useState<{
     status: 'verifying' | 'success' | 'pending' | 'error';
@@ -203,6 +206,22 @@ function MainAppContent() {
       setPreviewSession(null);
     }
   }, [user]);
+
+  // Clean up transient cache-repair query flag (_cb) once mounted so bookmark/PWA URLs remain pristine
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.location.search) return;
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.has('_cb')) {
+        sp.delete('_cb');
+        const nextQs = sp.toString();
+        const nextUrl = `${window.location.pathname || '/'}${nextQs ? `?${nextQs}` : ''}${window.location.hash || ''}`;
+        window.history.replaceState(null, '', nextUrl);
+      }
+    } catch {
+      // Ignore malformed search params
+    }
+  }, []);
 
   // Auto-route authenticated users and strictly enforce Portal vs Console boundaries
   // across normal login, MFA login, refresh, direct URL navigation, and PWA reopening.
@@ -649,10 +668,10 @@ function MainAppContent() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const renderSessionLoader = () => (
+  const renderSessionLoader = (label = 'Verifying portal session...') => (
     <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 gap-3">
       <Loader2 className="w-7 h-7 animate-spin text-blue-600" />
-      <p className="text-xs font-medium">Verifying portal session...</p>
+      <p className="text-xs font-medium">{label}</p>
     </div>
   );
 
@@ -831,19 +850,21 @@ function MainAppContent() {
       {/* IDENTITY DESK VIEW (PROTECTED) */}
       {activePhase === '05' && (
         authLoading ? renderSessionLoader() : !user ? (
-          <CustomerLoginScreen
-            notice="Authentication required to access the Identity Verification Desk."
-            onSuccess={(loggedInUser) => {
-              manualPublicBrowseRef.current = false;
-              setActivePhase(shouldRouteToConsole(loggedInUser) ? '04' : '05');
-            }}
-            onOpenRegister={() => handleOpenAuth('register')}
-            onSwitchToPublic={switchToPublicHome}
-            onSwitchToAdmin={() => {
-              manualPublicBrowseRef.current = false;
-              setActivePhase('04');
-            }}
-          />
+          <Suspense fallback={renderSessionLoader('Loading sign-in screen...')}>
+            <CustomerLoginScreen
+              notice="Authentication required to access the Identity Verification Desk."
+              onSuccess={(loggedInUser) => {
+                manualPublicBrowseRef.current = false;
+                setActivePhase(shouldRouteToConsole(loggedInUser) ? '04' : '05');
+              }}
+              onOpenRegister={() => handleOpenAuth('register')}
+              onSwitchToPublic={switchToPublicHome}
+              onSwitchToAdmin={() => {
+                manualPublicBrowseRef.current = false;
+                setActivePhase('04');
+              }}
+            />
+          </Suspense>
         ) : (
           <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs shadow-sm">
@@ -883,109 +904,123 @@ function MainAppContent() {
               </div>
             </div>
 
-            <NinServicesPage />
+            <Suspense fallback={renderSessionLoader('Loading Identity Services...')}>
+              <NinServicesPage />
+            </Suspense>
           </main>
         )
       )}
 
       {/* SUPER ADMIN DASHBOARD VIEW (PROTECTED) */}
       {activePhase === '04' && (
-        <SuperAdminDashboard
-          onSwitchToCustomerPortal={() => {
-            manualPublicBrowseRef.current = false;
-            if (!user) {
-              setActivePhase('03');
-              return;
+        <Suspense fallback={renderSessionLoader('Loading Admin Console...')}>
+          <SuperAdminDashboard
+            onSwitchToCustomerPortal={() => {
+              manualPublicBrowseRef.current = false;
+              if (!user) {
+                setActivePhase('03');
+                return;
+              }
+              if (!shouldRouteToConsole(user)) {
+                setActivePhase('03');
+                return;
+              }
+              void handleLaunchPreview('customer', 'published');
+            }}
+            onSwitchToPublic={switchToPublicHome}
+            onLaunchPreview={handleLaunchPreview}
+            previewConfig={
+              previewSession && isConsoleDashboard(previewSession.targetDashboard)
+                ? previewSession.config
+                : null
             }
-            if (!shouldRouteToConsole(user)) {
-              setActivePhase('03');
-              return;
+            previewDashboardKey={
+              previewSession && isConsoleDashboard(previewSession.targetDashboard)
+                ? previewSession.targetDashboard
+                : null
             }
-            void handleLaunchPreview('customer', 'published');
-          }}
-          onSwitchToPublic={switchToPublicHome}
-          onLaunchPreview={handleLaunchPreview}
-          previewConfig={
-            previewSession && isConsoleDashboard(previewSession.targetDashboard)
-              ? previewSession.config
-              : null
-          }
-          previewDashboardKey={
-            previewSession && isConsoleDashboard(previewSession.targetDashboard)
-              ? previewSession.targetDashboard
-              : null
-          }
-          isPreviewMode={Boolean(
-            previewSession && isConsoleDashboard(previewSession.targetDashboard)
-          )}
-        />
+            isPreviewMode={Boolean(
+              previewSession && isConsoleDashboard(previewSession.targetDashboard)
+            )}
+          />
+        </Suspense>
       )}
 
       {/* CUSTOMER LOGIN PAGE (#login) */}
       {activePhase === '06' && (
         authLoading ? renderSessionLoader() : (
-          <CustomerLoginScreen
-            onSuccess={(loggedInUser) => {
-              manualPublicBrowseRef.current = false;
-              setActivePhase(shouldRouteToConsole(loggedInUser || user) ? '04' : '03');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onOpenRegister={() => handleOpenAuth('register')}
-            onSwitchToPublic={switchToPublicHome}
-            onSwitchToAdmin={() => {
-              manualPublicBrowseRef.current = false;
-              setActivePhase('04');
-            }}
-          />
+          <Suspense fallback={renderSessionLoader('Loading sign-in screen...')}>
+            <CustomerLoginScreen
+              onSuccess={(loggedInUser) => {
+                manualPublicBrowseRef.current = false;
+                setActivePhase(shouldRouteToConsole(loggedInUser || user) ? '04' : '03');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onOpenRegister={() => handleOpenAuth('register')}
+              onSwitchToPublic={switchToPublicHome}
+              onSwitchToAdmin={() => {
+                manualPublicBrowseRef.current = false;
+                setActivePhase('04');
+              }}
+            />
+          </Suspense>
         )
       )}
 
       {/* CUSTOMER / STUDENT / AGENT PORTAL VIEW (STRICT AUTH GUARD) */}
       {activePhase === '03' && (
         authLoading ? renderSessionLoader() : !user ? (
-          <CustomerLoginScreen
-            notice="Please sign in with your portal credentials to access your dashboard."
-            onSuccess={(loggedInUser) => {
-              manualPublicBrowseRef.current = false;
-              setActivePhase(shouldRouteToConsole(loggedInUser) ? '04' : '03');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onOpenRegister={() => handleOpenAuth('register')}
-            onSwitchToPublic={switchToPublicHome}
-            onSwitchToAdmin={() => {
-              manualPublicBrowseRef.current = false;
-              setActivePhase('04');
-            }}
-          />
-        ) : (
-          <RootErrorBoundary scopeLabel="Customer Portal">
-            <CustomerDashboard
-              onOpenFundModal={() => setWalletModalOpen(true)}
+          <Suspense fallback={renderSessionLoader('Loading sign-in screen...')}>
+            <CustomerLoginScreen
+              notice={
+                token
+                  ? 'Saved session preserved while offline or reconnecting. Your portal will open automatically once connection resumes.'
+                  : 'Please sign in with your portal credentials to access your dashboard.'
+              }
+              onSuccess={(loggedInUser) => {
+                manualPublicBrowseRef.current = false;
+                setActivePhase(shouldRouteToConsole(loggedInUser) ? '04' : '03');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onOpenRegister={() => handleOpenAuth('register')}
               onSwitchToPublic={switchToPublicHome}
               onSwitchToAdmin={() => {
                 manualPublicBrowseRef.current = false;
-                setActivePhase(user && !shouldRouteToConsole(user) ? '03' : '04');
+                setActivePhase('04');
               }}
-              onLogout={handleCustomerLogout}
-              previewConfig={
-                previewSession && !isConsoleDashboard(previewSession.targetDashboard)
-                  ? previewSession.config
-                  : null
-              }
-              previewRole={
-                previewSession && !isConsoleDashboard(previewSession.targetDashboard)
-                  ? previewSession.targetRole
-                  : undefined
-              }
-              previewAcademyData={
-                previewSession && !isConsoleDashboard(previewSession.targetDashboard)
-                  ? previewSession.academy_preview
-                  : undefined
-              }
-              isPreviewMode={Boolean(
-                previewSession && !isConsoleDashboard(previewSession.targetDashboard)
-              )}
             />
+          </Suspense>
+        ) : (
+          <RootErrorBoundary scopeLabel="Customer Portal">
+            <Suspense fallback={renderSessionLoader('Loading Customer Portal...')}>
+              <CustomerDashboard
+                onOpenFundModal={() => setWalletModalOpen(true)}
+                onSwitchToPublic={switchToPublicHome}
+                onSwitchToAdmin={() => {
+                  manualPublicBrowseRef.current = false;
+                  setActivePhase(user && !shouldRouteToConsole(user) ? '03' : '04');
+                }}
+                onLogout={handleCustomerLogout}
+                previewConfig={
+                  previewSession && !isConsoleDashboard(previewSession.targetDashboard)
+                    ? previewSession.config
+                    : null
+                }
+                previewRole={
+                  previewSession && !isConsoleDashboard(previewSession.targetDashboard)
+                    ? previewSession.targetRole
+                    : undefined
+                }
+                previewAcademyData={
+                  previewSession && !isConsoleDashboard(previewSession.targetDashboard)
+                    ? previewSession.academy_preview
+                    : undefined
+                }
+                isPreviewMode={Boolean(
+                  previewSession && !isConsoleDashboard(previewSession.targetDashboard)
+                )}
+              />
+            </Suspense>
           </RootErrorBoundary>
         )
       )}
@@ -1014,69 +1049,80 @@ function MainAppContent() {
               <LandingPage onNavigate={handleNavigate} onOpenAuth={handleOpenAuth} />
             )}
 
-            {activePublicPage === 'about' && (
-              <AboutPage onNavigate={handleNavigate} onOpenAuth={handleOpenAuth} />
-            )}
-
-            {activePublicPage === 'services' && (
-              <ServicesPage onNavigate={handleNavigate} onOpenAuth={handleOpenAuth} />
-            )}
-
-            {activePublicPage === 'howItWorks' && (
-              <HowItWorksPage onNavigate={handleNavigate} onOpenAuth={handleOpenAuth} />
-            )}
-
-            {activePublicPage === 'academy' && (
-              <AcademyPage
-                onNavigate={handleNavigate}
-                onOpenAuth={handleOpenAuth}
-                activationToken={academyActivationToken}
-                onActivationComplete={async () => {
-                  setAcademyActivationToken(null);
-                  manualPublicBrowseRef.current = false;
-                  if (typeof window !== 'undefined') {
-                    window.history.replaceState(null, '', '/#portal');
-                  }
-                  await refreshUser();
-                  setActivePhase('03');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-              />
-            )}
-
-            {activePublicPage === 'verify-student' && (
-              <StudentVerifyPage initialStudentId={verifyStudentId} onNavigate={handleNavigate} />
-            )}
-
-            {activePublicPage === 'rates' && (
-              <div className="space-y-8 py-4">
-                <div className="space-y-3 max-w-2xl">
-                  <div className="flex items-center gap-2 text-xs font-bold text-blue-700 dark:text-blue-400">
-                    <Calculator className="w-4 h-4" />
-                    <span>Live Tariff Estimator</span>
+            {activePublicPage !== 'home' && (
+              <Suspense
+                fallback={
+                  <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
+                    <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                    <p className="text-xs font-medium">Loading page...</p>
                   </div>
-                  <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white">
-                    Wholesale Rates &amp; Fee Calculator
-                  </h1>
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                    Check live NGN pricing for NIN verification, BVN lookup, SME &amp; gifting data plans, and airtime discounts.
-                  </p>
-                </div>
-                <RatesCalculator onActionClick={() => handleOpenAuth('register')} />
-              </div>
+                }
+              >
+                {activePublicPage === 'about' && (
+                  <AboutPage onNavigate={handleNavigate} onOpenAuth={handleOpenAuth} />
+                )}
+
+                {activePublicPage === 'services' && (
+                  <ServicesPage onNavigate={handleNavigate} onOpenAuth={handleOpenAuth} />
+                )}
+
+                {activePublicPage === 'howItWorks' && (
+                  <HowItWorksPage onNavigate={handleNavigate} onOpenAuth={handleOpenAuth} />
+                )}
+
+                {activePublicPage === 'academy' && (
+                  <AcademyPage
+                    onNavigate={handleNavigate}
+                    onOpenAuth={handleOpenAuth}
+                    activationToken={academyActivationToken}
+                    onActivationComplete={async () => {
+                      setAcademyActivationToken(null);
+                      manualPublicBrowseRef.current = false;
+                      if (typeof window !== 'undefined') {
+                        window.history.replaceState(null, '', '/#portal');
+                      }
+                      await refreshUser();
+                      setActivePhase('03');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  />
+                )}
+
+                {activePublicPage === 'verify-student' && (
+                  <StudentVerifyPage initialStudentId={verifyStudentId} onNavigate={handleNavigate} />
+                )}
+
+                {activePublicPage === 'rates' && (
+                  <div className="space-y-8 py-4">
+                    <div className="space-y-3 max-w-2xl">
+                      <div className="flex items-center gap-2 text-xs font-bold text-blue-700 dark:text-blue-400">
+                        <Calculator className="w-4 h-4" />
+                        <span>Live Tariff Estimator</span>
+                      </div>
+                      <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white">
+                        Wholesale Rates &amp; Fee Calculator
+                      </h1>
+                      <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                        Check live NGN pricing for NIN verification, BVN lookup, SME &amp; gifting data plans, and airtime discounts.
+                      </p>
+                    </div>
+                    <RatesCalculator onActionClick={() => handleOpenAuth('register')} />
+                  </div>
+                )}
+
+                {activePublicPage === 'announcements' && <AnnouncementsPage />}
+
+                {activePublicPage === 'faq' && <FaqPage onNavigate={handleNavigate} />}
+
+                {activePublicPage === 'contact' && <ContactPage />}
+
+                {activePublicPage === 'terms' && <TermsPage />}
+
+                {activePublicPage === 'privacy' && <PrivacyPage />}
+
+                {activePublicPage === 'refundPolicy' && <RefundPolicyPage />}
+              </Suspense>
             )}
-
-            {activePublicPage === 'announcements' && <AnnouncementsPage />}
-
-            {activePublicPage === 'faq' && <FaqPage onNavigate={handleNavigate} />}
-
-            {activePublicPage === 'contact' && <ContactPage />}
-
-            {activePublicPage === 'terms' && <TermsPage />}
-
-            {activePublicPage === 'privacy' && <PrivacyPage />}
-
-            {activePublicPage === 'refundPolicy' && <RefundPolicyPage />}
           </main>
 
           <Footer onNavigate={handleNavigate} onOpenAuth={handleOpenAuth} />
@@ -1098,40 +1144,56 @@ function MainAppContent() {
       )}
 
       {/* Auth Modal */}
-      <AuthModal
-        isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        initialMode={authMode}
-        onSuccess={(loggedInUser) => {
-          manualPublicBrowseRef.current = false;
-          if (shouldRouteToConsole(loggedInUser || user)) {
-            setActivePhase('04');
-          } else {
-            setActivePhase('03');
-          }
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-      />
+      {authModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal
+            isOpen={authModalOpen}
+            onClose={() => setAuthModalOpen(false)}
+            initialMode={authMode}
+            onSuccess={(loggedInUser) => {
+              manualPublicBrowseRef.current = false;
+              if (shouldRouteToConsole(loggedInUser || user)) {
+                setActivePhase('04');
+              } else {
+                setActivePhase('03');
+              }
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* CMS Studio Modal */}
-      <CmsStudioModal isOpen={cmsStudioOpen} onClose={() => setCmsStudioOpen(false)} />
+      {cmsStudioOpen && (
+        <Suspense fallback={null}>
+          <CmsStudioModal isOpen={cmsStudioOpen} onClose={() => setCmsStudioOpen(false)} />
+        </Suspense>
+      )}
 
       {/* Wallet Modal */}
-      <WalletModal isOpen={walletModalOpen} onClose={() => setWalletModalOpen(false)} />
+      {walletModalOpen && (
+        <Suspense fallback={null}>
+          <WalletModal isOpen={walletModalOpen} onClose={() => setWalletModalOpen(false)} />
+        </Suspense>
+      )}
 
       {/* Compulsory Transaction PIN Activation Overlay (gated until email verified for new accounts) */}
-      <MandatoryPinSetupModal
-        isOpen={Boolean(
-          user &&
-          !previewSession &&
-          (user.role === 'customer' || user.role === 'student' || user.role === 'agent') &&
-          (!user.email_verification_required || Boolean(user.email_verified)) &&
-          !user.has_transaction_pin &&
-          (pinPolicy?.require_pin_activation_for_all_customers || forcePinSetupOpen)
-        )}
-        onCompleted={() => setForcePinSetupOpen(false)}
-        onLogout={handleCustomerLogout}
-      />
+      {Boolean(
+        user &&
+        !previewSession &&
+        (user.role === 'customer' || user.role === 'student' || user.role === 'agent') &&
+        (!user.email_verification_required || Boolean(user.email_verified)) &&
+        !user.has_transaction_pin &&
+        (pinPolicy?.require_pin_activation_for_all_customers || forcePinSetupOpen)
+      ) && (
+        <Suspense fallback={null}>
+          <MandatoryPinSetupModal
+            isOpen={true}
+            onCompleted={() => setForcePinSetupOpen(false)}
+            onLogout={handleCustomerLogout}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

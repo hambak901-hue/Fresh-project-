@@ -5,7 +5,8 @@
  * global website CMS, customer dashboard modules, staff RBAC, service pricing & catalogs, and audit logs.
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useRef } from 'react';
+import { lazyRetry } from '../../lib/lazyWithRetry';
 import { useAuth, MfaChallengeRequiredError } from '../../context/AuthContext';
 import { useCms } from '../../context/CmsContext';
 import { api } from '../../lib/api';
@@ -87,44 +88,41 @@ import {
   hasManualPermission,
 } from '../../lib/manualPermissions';
 
-// Admin child views
-import { AdminOverview } from './AdminOverview';
-import { CustomerManagement } from './CustomerManagement';
-import { ManualFundingQueue } from './ManualFundingQueue';
-import { WebsiteManagement } from './WebsiteManagement';
-import { DashboardModuleManagement } from './DashboardModuleManagement';
-import { ServiceManagement } from './ServiceManagement';
-import { StaffPermissionsManagement } from './StaffPermissionsManagement';
-import { AuditLogsViewer } from './AuditLogsViewer';
-import { FootprintsManagement } from './FootprintsManagement';
-
-// Phase 8 Admin Views
-import { DigitalServicesManagement } from './DigitalServicesManagement';
-import { StoreManagement } from './StoreManagement';
-import { AcademyManagement } from './AcademyManagement';
-import { ReportsManagement } from './ReportsManagement';
-import { SmtpSettings } from './SmtpSettings';
-import { EmailTemplatesManagement } from './EmailTemplatesManagement';
-import { SmsSettingsManagement } from './SmsSettingsManagement';
-import { AdminKycManagement } from './AdminKycManagement';
-import { SupportManagement } from './SupportManagement';
-import { NotificationManagement } from './NotificationManagement';
-import { GlobalSettingsManagement } from './GlobalSettingsManagement';
-import { ModificationManagement } from './ModificationManagement';
-import { EnrolmentManagement } from './EnrolmentManagement';
-import { AdminReferralCentre } from './AdminReferralCentre';
-import { AdminWithdrawalCentre } from './AdminWithdrawalCentre';
-import { AdminSecurityPinManagement } from './AdminSecurityPinManagement';
-import {
-  BusinessManagementAccounting,
-  AccountingModuleKey,
-} from './accounting/BusinessManagementAccounting';
-import { AdminPrintingManagement } from './AdminPrintingManagement';
-import { PaystackDvaManagement } from './PaystackDvaManagement';
-import { HambakManualDashboard } from './HambakManualDashboard';
-import { ManualProviderCostManagement } from './ManualProviderCostManagement';
-import { NecoAdminFulfilmentSection } from './NecoAdminFulfilmentSection';
+import type { AccountingModuleKey } from './accounting/BusinessManagementAccounting';
 import { ManualFulfilmentSectionKey } from '../../types';
+
+// Code-split admin modules so admin tabs and heavy analytics load on demand
+const AdminOverview = lazyRetry(() => import('./AdminOverview'), 'AdminOverview');
+const CustomerManagement = lazyRetry(() => import('./CustomerManagement'), 'CustomerManagement');
+const ManualFundingQueue = lazyRetry(() => import('./ManualFundingQueue'), 'ManualFundingQueue');
+const WebsiteManagement = lazyRetry(() => import('./WebsiteManagement'), 'WebsiteManagement');
+const DashboardModuleManagement = lazyRetry(() => import('./DashboardModuleManagement'), 'DashboardModuleManagement');
+const ServiceManagement = lazyRetry(() => import('./ServiceManagement'), 'ServiceManagement');
+const StaffPermissionsManagement = lazyRetry(() => import('./StaffPermissionsManagement'), 'StaffPermissionsManagement');
+const AuditLogsViewer = lazyRetry(() => import('./AuditLogsViewer'), 'AuditLogsViewer');
+const FootprintsManagement = lazyRetry(() => import('./FootprintsManagement'), 'FootprintsManagement');
+const DigitalServicesManagement = lazyRetry(() => import('./DigitalServicesManagement'), 'DigitalServicesManagement');
+const StoreManagement = lazyRetry(() => import('./StoreManagement'), 'StoreManagement');
+const AcademyManagement = lazyRetry(() => import('./AcademyManagement'), 'AcademyManagement');
+const ReportsManagement = lazyRetry(() => import('./ReportsManagement'), 'ReportsManagement');
+const SmtpSettings = lazyRetry(() => import('./SmtpSettings'), 'SmtpSettings');
+const EmailTemplatesManagement = lazyRetry(() => import('./EmailTemplatesManagement'), 'EmailTemplatesManagement');
+const SmsSettingsManagement = lazyRetry(() => import('./SmsSettingsManagement'), 'SmsSettingsManagement');
+const AdminKycManagement = lazyRetry(() => import('./AdminKycManagement'), 'AdminKycManagement');
+const SupportManagement = lazyRetry(() => import('./SupportManagement'), 'SupportManagement');
+const NotificationManagement = lazyRetry(() => import('./NotificationManagement'), 'NotificationManagement');
+const GlobalSettingsManagement = lazyRetry(() => import('./GlobalSettingsManagement'), 'GlobalSettingsManagement');
+const ModificationManagement = lazyRetry(() => import('./ModificationManagement'), 'ModificationManagement');
+const EnrolmentManagement = lazyRetry(() => import('./EnrolmentManagement'), 'EnrolmentManagement');
+const AdminReferralCentre = lazyRetry(() => import('./AdminReferralCentre'), 'AdminReferralCentre');
+const AdminWithdrawalCentre = lazyRetry(() => import('./AdminWithdrawalCentre'), 'AdminWithdrawalCentre');
+const AdminSecurityPinManagement = lazyRetry(() => import('./AdminSecurityPinManagement'), 'AdminSecurityPinManagement');
+const BusinessManagementAccounting = lazyRetry(() => import('./accounting/BusinessManagementAccounting'), 'BusinessManagementAccounting');
+const AdminPrintingManagement = lazyRetry(() => import('./AdminPrintingManagement'), 'AdminPrintingManagement');
+const PaystackDvaManagement = lazyRetry(() => import('./PaystackDvaManagement'), 'PaystackDvaManagement');
+const HambakManualDashboard = lazyRetry(() => import('./HambakManualDashboard'), 'HambakManualDashboard');
+const ManualProviderCostManagement = lazyRetry(() => import('./ManualProviderCostManagement'), 'ManualProviderCostManagement');
+const NecoAdminFulfilmentSection = lazyRetry(() => import('./NecoAdminFulfilmentSection'), 'NecoAdminFulfilmentSection');
 
 interface SuperAdminDashboardProps {
   onSwitchToCustomerPortal: () => void;
@@ -1372,93 +1370,102 @@ export function SuperAdminDashboard({
           )}
 
           <AdminErrorBoundary key={safeActiveTab}>
-            {safeActiveTab === 'overview' && (
-              <AdminOverview onNavigateToTab={tab => setActiveTab(tab as AdminTabKey)} />
-            )}
+            <Suspense
+              fallback={
+                <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
+                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                  <p className="text-xs font-medium">Loading {currentTitle}...</p>
+                </div>
+              }
+            >
+              {safeActiveTab === 'overview' && (
+                <AdminOverview onNavigateToTab={tab => setActiveTab(tab as AdminTabKey)} />
+              )}
 
-            {safeActiveTab === 'customers' && <CustomerManagement />}
+              {safeActiveTab === 'customers' && <CustomerManagement />}
 
-            {safeActiveTab === 'funding' && <ManualFundingQueue />}
+              {safeActiveTab === 'funding' && <ManualFundingQueue />}
 
-            {safeActiveTab === 'paystack_dva' && <PaystackDvaManagement />}
+              {safeActiveTab === 'paystack_dva' && <PaystackDvaManagement />}
 
-            {safeActiveTab === 'footprints' && <FootprintsManagement />}
+              {safeActiveTab === 'footprints' && <FootprintsManagement />}
 
-            {safeActiveTab === 'support_admin' && <SupportManagement />}
+              {safeActiveTab === 'support_admin' && <SupportManagement />}
 
-            {safeActiveTab === 'notifications_admin' && <NotificationManagement />}
+              {safeActiveTab === 'notifications_admin' && <NotificationManagement />}
 
-            {safeActiveTab === 'global_settings' && <GlobalSettingsManagement />}
+              {safeActiveTab === 'global_settings' && <GlobalSettingsManagement />}
 
-            {safeActiveTab === 'website' && <WebsiteManagement />}
+              {safeActiveTab === 'website' && <WebsiteManagement />}
 
-            {safeActiveTab === 'modules' && (
-              <DashboardModuleManagement onLaunchPreview={onLaunchPreview} />
-            )}
+              {safeActiveTab === 'modules' && (
+                <DashboardModuleManagement onLaunchPreview={onLaunchPreview} />
+              )}
 
-            {safeActiveTab === 'services' && (
-              <ServiceManagement onOpenAcademyAdmin={() => setActiveTab('academy_admin')} />
-            )}
+              {safeActiveTab === 'services' && (
+                <ServiceManagement onOpenAcademyAdmin={() => setActiveTab('academy_admin')} />
+              )}
 
-            {safeActiveTab === 'manual_cost_management' && <ManualProviderCostManagement />}
+              {safeActiveTab === 'manual_cost_management' && <ManualProviderCostManagement />}
 
-            {(safeActiveTab === 'hambak_manual' || safeActiveTab.startsWith('hm_')) && (
-              <HambakManualDashboard
-                activeSection={
-                  safeActiveTab === 'hambak_manual'
-                    ? 'overview'
-                    : (safeActiveTab.replace(/^hm_/, '') as ManualFulfilmentSectionKey)
-                }
-                onSelectSection={sec => setActiveTab(`hm_${sec}` as AdminTabKey)}
-              />
-            )}
+              {(safeActiveTab === 'hambak_manual' || safeActiveTab.startsWith('hm_')) && (
+                <HambakManualDashboard
+                  activeSection={
+                    safeActiveTab === 'hambak_manual'
+                      ? 'overview'
+                      : (safeActiveTab.replace(/^hm_/, '') as ManualFulfilmentSectionKey)
+                  }
+                  onSelectSection={sec => setActiveTab(`hm_${sec}` as AdminTabKey)}
+                />
+              )}
 
-            {safeActiveTab === 'neco_admin' && (
-              <NecoAdminFulfilmentSection currentUser={user} />
-            )}
+              {safeActiveTab === 'neco_admin' && (
+                <NecoAdminFulfilmentSection currentUser={user} />
+              )}
 
-            {safeActiveTab === 'printing' && (
-              <AdminPrintingManagement initialOrderRef={initialPrintOrderRef} />
-            )}
+              {safeActiveTab === 'printing' && (
+                <AdminPrintingManagement initialOrderRef={initialPrintOrderRef} />
+              )}
 
-            {safeActiveTab === 'modifications_admin' && <ModificationManagement domainMode="modifications" />}
+              {safeActiveTab === 'modifications_admin' && <ModificationManagement domainMode="modifications" />}
 
-            {safeActiveTab === 'enrolments_admin' && <EnrolmentManagement />}
+              {safeActiveTab === 'enrolments_admin' && <EnrolmentManagement />}
 
-            {safeActiveTab === 'additional_admin' && <ModificationManagement domainMode="additional" />}
+              {safeActiveTab === 'additional_admin' && <ModificationManagement domainMode="additional" />}
 
-            {safeActiveTab === 'digital_services' && <DigitalServicesManagement />}
+              {safeActiveTab === 'digital_services' && <DigitalServicesManagement />}
 
-            {safeActiveTab === 'store_admin' && <StoreManagement />}
+              {safeActiveTab === 'store_admin' && <StoreManagement />}
 
-            {safeActiveTab === 'academy_admin' && <AcademyManagement />}
+              {safeActiveTab === 'academy_admin' && <AcademyManagement />}
 
-            {safeActiveTab === 'referrals_admin' && <AdminReferralCentre />}
+              {safeActiveTab === 'referrals_admin' && <AdminReferralCentre />}
 
-            {safeActiveTab === 'withdrawals_admin' && <AdminWithdrawalCentre />}
+              {safeActiveTab === 'withdrawals_admin' && <AdminWithdrawalCentre />}
 
-            {safeActiveTab === 'reports_admin' && <ReportsManagement />}
+              {safeActiveTab === 'reports_admin' && <ReportsManagement />}
 
-            {safeActiveTab === 'smtp' && <SmtpSettings />}
+              {safeActiveTab === 'smtp' && <SmtpSettings />}
 
-            {safeActiveTab === 'email_templates' && <EmailTemplatesManagement />}
+              {safeActiveTab === 'email_templates' && <EmailTemplatesManagement />}
 
-            {safeActiveTab === 'sms' && <SmsSettingsManagement />}
+              {safeActiveTab === 'sms' && <SmsSettingsManagement />}
 
-            {safeActiveTab === 'staff' && <StaffPermissionsManagement />}
+              {safeActiveTab === 'staff' && <StaffPermissionsManagement />}
 
-            {safeActiveTab === 'kyc_admin' && <AdminKycManagement />}
+              {safeActiveTab === 'kyc_admin' && <AdminKycManagement />}
 
-            {safeActiveTab === 'security_admin' && <AdminSecurityPinManagement />}
+              {safeActiveTab === 'security_admin' && <AdminSecurityPinManagement />}
 
-            {safeActiveTab === 'audit' && <AuditLogsViewer />}
+              {safeActiveTab === 'audit' && <AuditLogsViewer />}
 
-            {safeActiveTab.startsWith('acc_') && (
-              <BusinessManagementAccounting
-                activeModule={safeActiveTab.replace(/^acc_/, '') as AccountingModuleKey}
-                onSelectModule={mod => setActiveTab(`acc_${mod}` as AdminTabKey)}
-              />
-            )}
+              {safeActiveTab.startsWith('acc_') && (
+                <BusinessManagementAccounting
+                  activeModule={safeActiveTab.replace(/^acc_/, '') as AccountingModuleKey}
+                  onSelectModule={mod => setActiveTab(`acc_${mod}` as AdminTabKey)}
+                />
+              )}
+            </Suspense>
           </AdminErrorBoundary>
         </main>
       </div>

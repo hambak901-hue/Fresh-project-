@@ -168,7 +168,8 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             return ['bvn' => $bvn, 'slip_type' => $providerBvnSlip];
         }
         if (str_contains($ep, 'bvn_v2.php')) {
-            return ['bvn' => $bvn, 'tier' => in_array($tier, ['standard', 'premium'], true) ? $tier : 'premium'];
+            $defaultBvnV2Tier = $providerBvnSlip === 'bvnBasic' ? 'standard' : 'premium';
+            return ['bvn' => $bvn, 'tier' => in_array($tier, ['standard', 'premium'], true) ? $tier : $defaultBvnV2Tier];
         }
         if (str_contains($ep, 'bvn_v3.php')) {
             return ['bvn' => $bvn, 'tier' => in_array($tier, ['v1', 'v2', 'v3', 'v4', 'v5'], true) ? $tier : 'v1', 'slip_type' => $providerBvnSlip];
@@ -354,13 +355,19 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             $code = (int)($res['code'] ?? 0);
             return str_contains($msgLower, 'try a different version')
                 || str_contains($msgLower, 'could not be completed right now')
+                || str_contains($msgLower, 'busy right now')
+                || str_contains($msgLower, 'please use')
                 || str_contains($msgLower, 'currently unavailable')
-                || str_contains($msgLower, 'temporarily unavailable')
+                || str_contains($msgLower, 'temporarily')
                 || str_contains($msgLower, 'service unavailable')
+                || str_contains($msgLower, 'try again')
                 || str_contains($msgLower, 'maintenance')
                 || str_contains($msgLower, 'timed out')
+                || str_contains($msgLower, 'too many requests')
                 || $code === 0
                 || $code === 404
+                || $code === 408
+                || $code === 429
                 || $code >= 500;
         };
 
@@ -399,7 +406,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             $verNum = $m[2];
             $firstNoRec = null;
 
-            // V3 supports independent internal channels (v1, v2): try v2 on same endpoint first when v1 fails transiently
+            // V3 supports independent internal channels (v1, v2): try v2 on same endpoint first when v1 fails
             if ($verNum === '3' && strtolower((string)($payload['tier'] ?? 'v1')) === 'v1') {
                 $v3Tier2Payload = array_merge($payload, ['tier' => 'v2']);
                 $v3Res = $this->executeSingleCall($endpoint, $v3Tier2Payload, $reference . '_T2');
@@ -427,6 +434,19 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 }
                 if ($isInsufficient($fbRes)) {
                     return $fbRes;
+                }
+                // For V3 sibling failover (when starting on V1 or V2), also probe V3 tier=v2 if tier=v1 failed or returned no record
+                if (str_ends_with(strtolower($fallbackEp), '_v3.php') && strtolower((string)($payload['tier'] ?? 'v1')) === 'v1') {
+                    $v3T2Res = $this->executeSingleCall($fallbackEp, array_merge($payload, ['tier' => 'v2']), $reference . '_VFB' . ($idx + 1) . 'T2');
+                    if (!empty($v3T2Res['success'])) {
+                        return $v3T2Res;
+                    }
+                    if ($isInsufficient($v3T2Res)) {
+                        return $v3T2Res;
+                    }
+                    if ($isNoRecord($v3T2Res) && $firstNoRec === null) {
+                        $firstNoRec = $v3T2Res;
+                    }
                 }
                 if ($isNoRecord($fbRes) && $firstNoRec === null) {
                     $firstNoRec = $fbRes;
@@ -1163,11 +1183,18 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 continue;
             }
             $providerKey = preg_replace('/[^a-zA-Z0-9_]/', '_', (string)($fieldMap[$key] ?? $key)) ?: $key;
+            if ($serviceKey === 'bvn_modification' && $providerKey === 'field_to_modify' && $strVal === 'name_and_dob') {
+                $strVal = 'name_dob';
+            }
             $mappedFields[$providerKey] = $strVal;
             $appliedFieldTrace[] = [
                 'internal_field' => $key,
                 'provider_param' => $providerKey,
             ];
+        }
+
+        if ($serviceKey === 'bvn_modification' && !empty($mappedFields['field_to_modify']) && empty($mappedFields['method'])) {
+            $mappedFields['method'] = $mappedFields['field_to_modify'];
         }
 
         $mappedFiles = [];

@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#1d4ed8" />
+    <meta name="hambak-build" content="__HAMBAK_BUILD_VERSION__" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -16,9 +17,24 @@
     <meta property="og:description" content="Where Technology Meets Services — Telecom VTU, identity verification workflows, utility bill payments, and practical ICT &amp; software skills training." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- Non-blocking stylesheet load so external font latency NEVER delays app startup -->
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
+    <style>
+      @keyframes hambakSpin { to { transform: rotate(360deg); } }
+    </style>
     <script>
       // Pre-hydration Theme Initialization (prevents Light/Night FOUC)
       (function() {
@@ -61,16 +77,127 @@
         }
       }, true);
 
-      // Boot Watchdog & Stale-Cache Self-Recovery (prevents blank white screen on chunk mismatch or stalled boot)
+      // Zero-PII Startup Diagnostics, Boot Watchdog & Non-Looping Targeted Recovery
       (function() {
-        window.__HAMBAK_APP_MOUNTED__ = false;
-        var RECOVER_KEY = 'hambak_boot_recover_at';
+        var BUILD_VER = '__HAMBAK_BUILD_VERSION__';
+        var BOOT_START = Date.now();
+        var DIAG_KEY = 'hambak_startup_diagnostics';
+        var GUARD_KEY = 'hambak_recovery_guard';
+        var GUARD_WINDOW_MS = 10 * 60 * 1000; // Max 1 automatic cache repair per 10 minutes
+        var APP_CACHE_RE = /^(hambak-|workbox-precache|workbox-runtime|vite-pwa)/i;
 
-        window.__hambakClearCacheAndReload = function() {
+        window.__HAMBAK_BOOT_START_MS__ = BOOT_START;
+        window.__HAMBAK_APP_MOUNTED__ = false;
+
+        var assetErrors = [];
+        var runtimeErrorText = '';
+        var timers = [];
+
+        function sanitize(str) {
+          var s = String(str || '').trim();
+          if (!s) return '';
+          return s
+            .replace(/(https?:\/\/[^\s?#]+)[?#][^\s]*/gi, '$1')
+            .replace(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9._-]+/g, '[redacted-jwt]')
+            .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
+            .replace(/\b\d{9,}\b/g, '[redacted-id]')
+            .slice(0, 180);
+        }
+
+        function logDiag(category, detail, customElapsedMs) {
+          try {
+            var swControlled = Boolean('serviceWorker' in navigator && navigator.serviceWorker && navigator.serviceWorker.controller);
+            var entry = {
+              ts: new Date().toISOString(),
+              elapsedMs: typeof customElapsedMs === 'number' ? customElapsedMs : Math.max(0, Date.now() - BOOT_START),
+              category: category,
+              build: BUILD_VER,
+              online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+              swControlled: swControlled
+            };
+            if (detail) entry.detail = sanitize(detail);
+            var existing = [];
+            try {
+              existing = JSON.parse(localStorage.getItem(DIAG_KEY) || '[]');
+              if (!Array.isArray(existing)) existing = [];
+            } catch (e) { existing = []; }
+            existing.push(entry);
+            if (existing.length > 15) existing = existing.slice(existing.length - 15);
+            localStorage.setItem(DIAG_KEY, JSON.stringify(existing));
+          } catch (e) {}
+        }
+
+        function clearTimers() {
+          for (var i = 0; i < timers.length; i++) {
+            window.clearTimeout(timers[i]);
+          }
+          timers = [];
+        }
+
+        window.__hambakStartup = {
+          build: BUILD_VER,
+          log: logDiag,
+          markMounted: function() {
+            if (window.__HAMBAK_APP_MOUNTED__) return;
+            window.__HAMBAK_APP_MOUNTED__ = true;
+            clearTimers();
+            logDiag('js_mount_complete', 'elapsed=' + (Date.now() - BOOT_START) + 'ms');
+          },
+          getReport: function() {
+            try {
+              return JSON.parse(localStorage.getItem(DIAG_KEY) || '[]');
+            } catch (e) {
+              return [];
+            }
+          }
+        };
+
+        logDiag('boot_start', 'ua_app=' + (/HambakTechAndroidApp/i.test(navigator.userAgent || '') ? '1' : '0'));
+
+        document.addEventListener('DOMContentLoaded', function() {
+          logDiag('dom_ready');
+        });
+
+        function readRecoveryGuard() {
+          try {
+            var raw = localStorage.getItem(GUARD_KEY);
+            if (!raw) return null;
+            var parsed = JSON.parse(raw);
+            if (!parsed || !parsed.lastAt || (Date.now() - parsed.lastAt > GUARD_WINDOW_MS)) {
+              localStorage.removeItem(GUARD_KEY);
+              return null;
+            }
+            return parsed;
+          } catch (e) {
+            return null;
+          }
+        }
+
+        function markRecoveryGuard(kind) {
+          try {
+            var prev = readRecoveryGuard();
+            var nextCount = prev ? (Number(prev.count || 0) + 1) : 1;
+            localStorage.setItem(GUARD_KEY, JSON.stringify({
+              count: nextCount,
+              lastAt: Date.now(),
+              kind: kind || 'manual',
+              build: BUILD_VER
+            }));
+          } catch (e) {}
+        }
+
+        // Targeted repair: removes ONLY HAMBAK/Workbox asset caches, NEVER touches auth tokens, wallet/NECO/KYC data, or IndexedDB
+        window.__hambakClearCacheAndReload = function(isAuto) {
+          logDiag('recovery_action', isAuto ? 'auto_targeted_cache_repair' : 'manual_targeted_cache_repair');
+          markRecoveryGuard(isAuto ? 'auto' : 'manual');
           try {
             var p1 = ('caches' in window && caches.keys)
               ? caches.keys().then(function(keys) {
-                  return Promise.all(keys.map(function(k) { return caches.delete(k); }));
+                  return Promise.all(
+                    keys.map(function(k) {
+                      return APP_CACHE_RE.test(k) ? caches.delete(k) : Promise.resolve(false);
+                    })
+                  );
                 }).catch(function() {})
               : Promise.resolve();
             var p2 = ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations)
@@ -92,47 +219,89 @@
           }
         };
 
-        window.__hambakShowBootRecovery = function(reasonText) {
+        window.__hambakShowBootRecovery = function(opts) {
           var root = document.getElementById('root');
           if (!root || window.__HAMBAK_APP_MOUNTED__) return;
+          clearTimers();
+
+          var kind = (opts && opts.kind) || 'timeout';
+          var title = (opts && opts.title) || 'HAMBAKTECH Startup Interrupted';
+          var reasonText = (opts && opts.message) || 'The portal did not finish loading. Your account, wallet, and records remain safe.';
+          var showCacheRepair = !opts || opts.showCacheRepair !== false;
+
           var isDark = document.documentElement.classList.contains('dark');
           var bg = isDark ? '#020617' : '#f8fafc';
           var card = isDark ? '#0f172a' : '#ffffff';
           var border = isDark ? '#1e293b' : '#e2e8f0';
           var text = isDark ? '#f8fafc' : '#0f172a';
           var muted = isDark ? '#94a3b8' : '#475569';
+          var badgeBg = kind === 'offline' ? 'rgba(245,158,11,0.12)' : 'rgba(29,78,216,0.1)';
+          var badgeText = kind === 'offline' ? '#d97706' : '#2563eb';
+          var badgeLabel = kind === 'offline'
+            ? 'Connection Offline'
+            : kind === 'asset'
+            ? 'App Update Sync'
+            : kind === 'runtime'
+            ? 'Startup Error'
+            : 'Slow Connection';
+
           root.innerHTML =
             '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:' + bg + ';color:' + text + ';font-family:system-ui,-apple-system,sans-serif;">' +
-              '<div style="width:100%;max-width:420px;background:' + card + ';border:1px solid ' + border + ';border-radius:20px;padding:28px 24px;text-align:center;box-shadow:0 20px 45px rgba(0,0,0,0.18);">' +
-                '<img src="/logo.png" alt="HAMBAKTECH" style="height:52px;width:auto;max-width:200px;object-fit:contain;margin:0 auto 14px;border-radius:12px;background:#ffffff;padding:6px 10px;border:1px solid #e2e8f0;display:block;" onerror="this.style.display=\'none\'" />' +
-                '<h2 style="margin:0 0 8px;font-size:18px;font-weight:800;">HAMBAKTECH App Refresh Needed</h2>' +
-                '<p style="margin:0 0 18px;font-size:13px;line-height:1.55;color:' + muted + ';">' +
-                  (reasonText || 'A recent app update or cached file prevented the portal from finishing startup. Tap Repair Cache & Reload below — your account and wallet remain untouched.') +
-                '</p>' +
-                '<button type="button" onclick="window.__hambakClearCacheAndReload()" style="width:100%;padding:12px 16px;border:0;border-radius:12px;background:#1d4ed8;color:#fff;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:10px;">Repair Cache &amp; Reload App</button>' +
-                '<button type="button" onclick="window.location.reload()" style="width:100%;padding:10px 16px;border:1px solid ' + border + ';border-radius:12px;background:transparent;color:' + text + ';font-size:12px;font-weight:600;cursor:pointer;">Reload Only</button>' +
+              '<div style="width:100%;max-width:420px;background:' + card + ';border:1px solid ' + border + ';border-radius:20px;padding:28px 24px;text-align:center;box-shadow:0 20px 45px rgba(0,0,0,0.16);">' +
+                '<img src="/logo.png" alt="HAMBAKTECH" style="height:48px;width:auto;max-width:190px;object-fit:contain;margin:0 auto 14px;border-radius:12px;background:#ffffff;padding:6px 10px;border:1px solid #e2e8f0;display:block;" onerror="this.style.display=\'none\'" />' +
+                '<div style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;background:' + badgeBg + ';color:' + badgeText + ';margin-bottom:10px;">' + badgeLabel + '</div>' +
+                '<h2 style="margin:0 0 8px;font-size:18px;font-weight:800;">' + title + '</h2>' +
+                '<p style="margin:0 0 18px;font-size:13px;line-height:1.55;color:' + muted + ';">' + reasonText + '</p>' +
+                '<button type="button" onclick="window.location.reload()" style="width:100%;padding:12px 16px;border:0;border-radius:12px;background:#1d4ed8;color:#fff;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:10px;">Reload Page</button>' +
+                (showCacheRepair
+                  ? '<button type="button" onclick="window.__hambakClearCacheAndReload(false)" style="width:100%;padding:10px 16px;border:1px solid ' + border + ';border-radius:12px;background:transparent;color:' + text + ';font-size:12px;font-weight:600;cursor:pointer;">Repair App Cache &amp; Reload</button>'
+                  : '') +
+                '<p style="margin:14px 0 0;font-size:11px;color:' + muted + ';opacity:0.8;">Build ' + BUILD_VER + ' &bull; Your account &amp; wallet data remain untouched</p>' +
               '</div>' +
             '</div>';
         };
 
-        function tryAutoRecoverOnce(reasonText) {
+        function handleCriticalAssetFailure(sourceLabel) {
           if (window.__HAMBAK_APP_MOUNTED__) return;
-          try {
-            var last = Number(sessionStorage.getItem(RECOVER_KEY) || '0');
-            if (!last || Date.now() - last > 30000) {
-              sessionStorage.setItem(RECOVER_KEY, String(Date.now()));
-              window.__hambakClearCacheAndReload();
-              return;
-            }
-          } catch (e) {}
-          window.__hambakShowBootRecovery(reasonText);
+          assetErrors.push(sanitize(sourceLabel));
+          logDiag('asset_error', sourceLabel);
+
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            window.__hambakShowBootRecovery({
+              kind: 'offline',
+              title: 'No Internet Connection',
+              message: 'You appear to be offline and the required portal files are not yet saved on this device. Reconnect to mobile data or Wi-Fi and tap Reload Page.',
+              showCacheRepair: false
+            });
+            return;
+          }
+
+          var guard = readRecoveryGuard();
+          if (!guard || Number(guard.count || 0) < 1) {
+            window.__hambakClearCacheAndReload(true);
+            return;
+          }
+
+          window.__hambakShowBootRecovery({
+            kind: 'asset',
+            title: 'HAMBAKTECH App Update Needed',
+            message: 'A stale or missing application file prevented startup from completing. Tap Reload Page, or tap Repair App Cache if this persists.',
+            showCacheRepair: true
+          });
         }
 
-        function isAssetOrChunkFailure(msg, target) {
-          if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
-            var src = target.src || target.href || '';
-            if (src.indexOf('@vite/client') !== -1) return false;
-            if (src.indexOf('/assets/') !== -1 || src.indexOf('index-') !== -1) return true;
+        function isCriticalScriptOrModuleFailure(msg, target) {
+          if (target && target.tagName === 'SCRIPT') {
+            var src = target.src || '';
+            if (!src || src.indexOf('@vite/client') !== -1) return false;
+            return src.indexOf('/assets/') !== -1 || src.indexOf('/src/') !== -1;
+          }
+          if (target && target.tagName === 'LINK') {
+            var rel = (target.rel || '').toLowerCase();
+            var href = target.href || '';
+            if (rel !== 'stylesheet') return false;
+            if (href.indexOf('fonts.googleapis.com') !== -1) return false;
+            return href.indexOf('/assets/') !== -1;
           }
           if (!msg) return false;
           var lower = String(msg).toLowerCase();
@@ -146,38 +315,108 @@
         }
 
         window.addEventListener('error', function(e) {
+          if (window.__HAMBAK_APP_MOUNTED__) return;
           var target = e && e.target;
           var msg = e && (e.message || '');
-          if (isAssetOrChunkFailure(msg, target)) {
-            tryAutoRecoverOnce('An outdated cached asset was detected. Tap Repair Cache & Reload to load the latest HAMBAKTECH build.');
+          if (isCriticalScriptOrModuleFailure(msg, target)) {
+            handleCriticalAssetFailure((target && (target.src || target.href)) || msg);
+            return;
+          }
+          if (e && e.message && (!target || target === window)) {
+            runtimeErrorText = sanitize(e.message);
+            logDiag('runtime_error', runtimeErrorText);
           }
         }, true);
 
         window.addEventListener('unhandledrejection', function(e) {
+          if (window.__HAMBAK_APP_MOUNTED__) return;
           var reason = e && e.reason;
           var msg = reason && (reason.message || String(reason));
-          if (isAssetOrChunkFailure(msg, null)) {
-            tryAutoRecoverOnce('A stale app module failed to load. Tap Repair Cache & Reload to restore access.');
+          if (isCriticalScriptOrModuleFailure(msg, null)) {
+            handleCriticalAssetFailure(msg);
+          } else if (msg) {
+            runtimeErrorText = sanitize(msg);
+            logDiag('runtime_error', 'unhandledrejection: ' + runtimeErrorText);
           }
         });
 
-        window.setTimeout(function() {
-          if (!window.__HAMBAK_APP_MOUNTED__) {
-            var root = document.getElementById('root');
-            if (root && (!root.innerHTML || root.getAttribute('data-boot-shell') === 'true')) {
-              window.__hambakShowBootRecovery('The app is taking longer than expected to start. Tap Repair Cache & Reload to clear stale offline files and retry.');
-            }
+        // Subtle progress feedback at 8s — keeps loading cleanly without interrupting download
+        timers.push(window.setTimeout(function() {
+          if (window.__HAMBAK_APP_MOUNTED__) return;
+          var statusEl = document.getElementById('hambak-boot-status');
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            logDiag('startup_slow_warning', 'offline_at_6s');
+            window.__hambakShowBootRecovery({
+              kind: 'offline',
+              title: 'No Internet Connection',
+              message: 'Your device is currently offline. Check mobile data or Wi-Fi and tap Reload Page to connect to HAMBAKTECH.',
+              showCacheRepair: false
+            });
+            return;
           }
-        }, 12000);
+          if (statusEl) {
+            statusEl.textContent = 'Still loading portal on a slower connection — please wait...';
+          }
+          logDiag('startup_slow_warning', 'still_loading_at_8s');
+        }, 8000));
+
+        // Genuine startup stall watchdog at 30s — classifies exact cause accurately without false loops
+        timers.push(window.setTimeout(function() {
+          if (window.__HAMBAK_APP_MOUNTED__) return;
+          var root = document.getElementById('root');
+          if (!root || root.getAttribute('data-boot-shell') !== 'true') return;
+
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            logDiag('startup_timeout', 'offline_at_30s');
+            window.__hambakShowBootRecovery({
+              kind: 'offline',
+              title: 'No Internet Connection',
+              message: 'No internet connection detected. Check your network and tap Reload Page.',
+              showCacheRepair: false
+            });
+            return;
+          }
+
+          if (assetErrors.length > 0) {
+            logDiag('startup_timeout', 'asset_errors=' + assetErrors.join(','));
+            window.__hambakShowBootRecovery({
+              kind: 'asset',
+              title: 'HAMBAKTECH App Refresh Needed',
+              message: 'An application file failed to load cleanly (' + assetErrors[0] + '). Tap Reload Page or Repair App Cache & Reload.',
+              showCacheRepair: true
+            });
+            return;
+          }
+
+          if (runtimeErrorText) {
+            logDiag('startup_timeout', 'runtime_error=' + runtimeErrorText);
+            window.__hambakShowBootRecovery({
+              kind: 'runtime',
+              title: 'Portal Startup Error',
+              message: 'An unexpected browser startup error prevented loading (' + runtimeErrorText + '). Tap Reload Page or Repair App Cache.',
+              showCacheRepair: true
+            });
+            return;
+          }
+
+          logDiag('startup_timeout', 'network_timeout_30s');
+          window.__hambakShowBootRecovery({
+            kind: 'timeout',
+            title: 'Slow Network Connection',
+            message: 'The portal is taking longer than 30 seconds to finish downloading on this network. Tap Reload Page to retry, or Repair App Cache if the issue persists.',
+            showCacheRepair: true
+          });
+        }, 30000));
       })();
     </script>
   </head>
   <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased selection:bg-blue-600 selection:text-white transition-colors duration-200">
     <div id="root" data-boot-shell="true">
       <div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;text-align:center;">
-        <img src="/logo.png" alt="HAMBAKTECH" style="height:52px;width:auto;max-width:200px;object-fit:contain;margin-bottom:12px;border-radius:12px;background:#ffffff;padding:6px 10px;border:1px solid #e2e8f0;" onerror="this.style.display='none'" />
+        <img src="/logo.png" alt="HAMBAKTECH" style="height:52px;width:auto;max-width:200px;object-fit:contain;margin-bottom:14px;border-radius:12px;background:#ffffff;padding:6px 10px;border:1px solid #e2e8f0;" onerror="this.style.display='none'" />
+        <div style="width:26px;height:26px;border:3px solid rgba(37,99,235,0.2);border-top-color:#2563eb;border-radius:9999px;animation:hambakSpin 0.8s linear infinite;margin-bottom:12px;"></div>
         <div style="font-size:14px;font-weight:800;letter-spacing:-0.01em;">HAMBAK TECH &amp; SERVICES</div>
-        <div style="font-size:12px;opacity:0.65;margin-top:4px;">Loading portal...</div>
+        <div id="hambak-boot-status" style="font-size:12px;opacity:0.72;margin-top:5px;">Starting portal...</div>
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>

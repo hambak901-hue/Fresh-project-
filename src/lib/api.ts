@@ -383,13 +383,15 @@ export const api = {
     });
   },
 
-  async getMe(): Promise<{
+  async getMe(opts?: { timeoutMs?: number }): Promise<{
     success: boolean;
     user: User;
     dashboard_config?: import('../types').RoleDashboardConfig;
     pin_policy?: import('../types').PinPolicy;
   }> {
-    const res = await request<any>('/api/auth/me');
+    const res = await request<any>('/api/auth/me', {
+      ...(typeof opts?.timeoutMs === 'number' ? { timeoutMs: opts.timeoutMs } : {}),
+    });
     const user = res.user || res.data?.user;
     const dashboardConfig = res.dashboard_config || res.data?.dashboard_config || user?.dashboard_config;
     return {
@@ -1860,8 +1862,10 @@ export const api = {
   },
 
   // CMS & Branding (Phase 2)
-  async getPublicCms(): Promise<import('../types').PublicCmsResponse> {
-    return request<import('../types').PublicCmsResponse>('/api/cms/public');
+  async getPublicCms(opts?: { timeoutMs?: number }): Promise<import('../types').PublicCmsResponse> {
+    return request<import('../types').PublicCmsResponse>('/api/cms/public', {
+      ...(typeof opts?.timeoutMs === 'number' ? { timeoutMs: opts.timeoutMs } : {}),
+    });
   },
 
   async getAdminCms(): Promise<import('../types').AdminCmsResponse> {

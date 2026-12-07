@@ -1203,6 +1203,22 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
     }
   };
 
+  const handleDownloadHistorySummaryPdf = async (item: VerificationRecord) => {
+    setError(null);
+    setLoadingOfficialDocId(`ver_sum_${item.id}`);
+    try {
+      const res = await api.getVerificationRecord(item.id);
+      const targetRec = res && res.success && res.record ? res.record : item;
+      await downloadVerificationReportPdf(targetRec, companyName, {
+        allowGeneratedSummaryFallback: true,
+      });
+    } catch (err: any) {
+      setError(err?.message || 'Unable to generate BVN summary PDF right now.');
+    } finally {
+      setLoadingOfficialDocId(null);
+    }
+  };
+
   const report = verifiedRecord ? extractVerificationReport(verifiedRecord) : null;
   const reportFields = report
     ? [
@@ -2954,6 +2970,13 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                               item.result_document?.original_name ||
                               `HAMBAK_VERIFY_${item.reference || item.id}.pdf`;
                             const officialPdfMime = item.result_document?.mime_type || 'application/pdf';
+                            const isBvnHistoryRow =
+                              String((item as any).service_key || '')
+                                .toLowerCase()
+                                .startsWith('bvn') ||
+                              String(item.type || '')
+                                .toLowerCase()
+                                .includes('bvn');
                             return (
                               <>
                                 <button
@@ -2965,7 +2988,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                                   {loadingRecordId === item.id && <Loader2 className="w-3 h-3 animate-spin" />}
                                   <span>{loadingRecordId === item.id ? 'Loading...' : 'View Report'}</span>
                                 </button>
-                                {officialPdfUrl && (
+                                {officialPdfUrl ? (
                                   <>
                                     <button
                                       type="button"
@@ -3010,7 +3033,21 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                                       <span>Official PDF</span>
                                     </button>
                                   </>
-                                )}
+                                ) : isBvnHistoryRow ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDownloadHistorySummaryPdf(item)}
+                                    disabled={loadingOfficialDocId === `ver_sum_${item.id}`}
+                                    className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-[11px] font-sans font-semibold inline-flex items-center gap-1 transition"
+                                  >
+                                    {loadingOfficialDocId === `ver_sum_${item.id}` ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Download className="w-3 h-3" />
+                                    )}
+                                    <span>Summary PDF</span>
+                                  </button>
+                                ) : null}
                               </>
                             );
                           })()}

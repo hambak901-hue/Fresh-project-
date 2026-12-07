@@ -27,6 +27,7 @@ use HambakTech\Services\FulfilmentRouterService;
 use HambakTech\Services\StatusNormalizationService;
 use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
+use HambakTech\Services\IdentityNormalizationService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\VeripineAdapter;
 
@@ -457,70 +458,24 @@ class VerificationController
 
     private function extractNormalizedIdentity(array $providerResult, bool $isBvnContext = false, bool $isNinContext = false): array
     {
-        $raw = $providerResult['data'] ?? $providerResult;
-        if (isset($raw['user_data']) && is_array($raw['user_data'])) {
-            $nested = $raw['user_data'];
-            $merged = array_merge($raw, $nested);
-        } elseif (isset($raw['data']) && is_array($raw['data'])) {
-            $merged = array_merge($raw, $raw['data']);
-        } else {
-            $merged = is_array($raw) ? $raw : [];
-        }
+        $profile = IdentityNormalizationService::extractProfile($providerResult, $isBvnContext);
+        $merged = is_array($profile['merged'] ?? null) ? $profile['merged'] : [];
 
         // Preserve original returned keys, normalize aliases only when present (never fabricate defaults)
-        $first = $merged['firstname'] ?? $merged['firstName'] ?? $merged['first_name'] ?? null;
-        $middle = $merged['middlename'] ?? $merged['middleName'] ?? $merged['middle_name'] ?? null;
-        $surname = $merged['surname'] ?? $merged['lastName'] ?? $merged['last_name'] ?? $merged['lastname'] ?? null;
-        $nin = $merged['nin'] ?? $merged['NIN'] ?? null;
-        $bvn = $merged['bvn'] ?? $merged['BVN'] ?? ($isBvnContext ? ($merged['idNumber'] ?? null) : null);
-        $dob = $merged['birthdate'] ?? $merged['birthDate'] ?? $merged['dateOfBirth'] ?? $merged['date_of_birth'] ?? $merged['dob'] ?? null;
-        $gender = $merged['gender'] ?? $merged['sex'] ?? null;
-        $phone = $merged['telephoneno']
-            ?? $merged['telephoneNo']
-            ?? $merged['phone']
-            ?? $merged['phoneNumber']
-            ?? $merged['phoneNumber1']
-            ?? $merged['phone_number']
-            ?? $merged['phone_number_1']
-            ?? null;
-        $address = $merged['address']
-            ?? $merged['residence_address']
-            ?? $merged['residential_address']
-            ?? $merged['residentialAddress']
-            ?? $merged['residence_AdressLine1']
-            ?? null;
-        $state = $merged['residence_state']
-            ?? $merged['state_of_residence']
-            ?? $merged['stateOfResidence']
-            ?? $merged['state']
-            ?? $merged['state_of_origin']
-            ?? $merged['stateOfOrigin']
-            ?? null;
-        $lga = $merged['residence_lga']
-            ?? $merged['lga_of_residence']
-            ?? $merged['lgaOfResidence']
-            ?? $merged['lga']
-            ?? $merged['lga_of_origin']
-            ?? $merged['lgaOfOrigin']
-            ?? null;
-        $nationality = $merged['nationality'] ?? $merged['birthcountry'] ?? $merged['country'] ?? null;
-        $tracking = $merged['tracking_id'] ?? $merged['trackingId'] ?? null;
-        $photo = $merged['photo'] ?? $merged['base64Image'] ?? $merged['image'] ?? $merged['avatar'] ?? null;
-
-        if (is_string($photo) && trim($photo) !== '') {
-            $photo = trim($photo);
-            $isUrlOrAsset = str_starts_with($photo, 'data:')
-                || str_starts_with($photo, 'http://')
-                || str_starts_with($photo, 'https://')
-                || str_starts_with($photo, '/assets/')
-                || str_starts_with($photo, '/uploads/');
-            if (!$isUrlOrAsset) {
-                $mime = str_starts_with($photo, 'iVBOR') ? 'image/png' : 'image/jpeg';
-                $photo = "data:{$mime};base64," . $photo;
-            }
-        } else {
-            $photo = null;
-        }
+        $first = $profile['firstname'] ?? null;
+        $middle = $profile['middlename'] ?? null;
+        $surname = $profile['surname'] ?? null;
+        $nin = $profile['nin'] ?? null;
+        $bvn = $profile['bvn'] ?? null;
+        $dob = $profile['birthdate'] ?? null;
+        $gender = $profile['gender'] ?? null;
+        $phone = $profile['telephoneno'] ?? null;
+        $address = $profile['address'] ?? null;
+        $state = $profile['residence_state'] ?? null;
+        $lga = $profile['residence_lga'] ?? null;
+        $nationality = $profile['nationality'] ?? null;
+        $tracking = $profile['tracking_id'] ?? null;
+        $photo = $profile['photo'] ?? null;
 
         if ($first !== null) $merged['firstname'] = (string)$first;
         if ($middle !== null) $merged['middlename'] = (string)$middle;
@@ -538,14 +493,14 @@ class VerificationController
         if ($photo !== null) $merged['photo'] = $photo;
 
         // Normalize BVN-specific metadata when present
-        $enrollmentBank = $merged['enrollmentBank'] ?? $merged['enrollment_bank'] ?? null;
-        $enrollmentBranch = $merged['enrollmentBranch'] ?? $merged['enrollment_branch'] ?? null;
-        $watchListed = $merged['watchListed'] ?? $merged['watchlisted'] ?? null;
-        $levelOfAccount = $merged['levelOfAccount'] ?? $merged['level_of_account'] ?? null;
-        $maritalStatus = $merged['maritalStatus'] ?? $merged['marital_status'] ?? null;
-        $email = $merged['email'] ?? null;
-        $nameOnCard = $merged['nameOnCard'] ?? $merged['name_on_card'] ?? null;
-        $regDate = $merged['registrationDate'] ?? $merged['registration_date'] ?? null;
+        $enrollmentBank = $profile['enrollment_bank'] ?? null;
+        $enrollmentBranch = $profile['enrollment_branch'] ?? null;
+        $watchListed = $profile['watch_listed'] ?? null;
+        $levelOfAccount = $profile['level_of_account'] ?? null;
+        $maritalStatus = $profile['marital_status'] ?? null;
+        $email = $profile['email'] ?? null;
+        $nameOnCard = $profile['name_on_card'] ?? null;
+        $regDate = $profile['registration_date'] ?? null;
 
         if ($enrollmentBank !== null && $enrollmentBank !== '') $merged['enrollment_bank'] = (string)$enrollmentBank;
         if ($enrollmentBranch !== null && $enrollmentBranch !== '') $merged['enrollment_branch'] = (string)$enrollmentBranch;
@@ -563,7 +518,7 @@ class VerificationController
             $merged['pdf_url'] = $providerResult['pdf_url'];
         }
 
-        unset($merged['user_data']);
+        unset($merged['user_data'], $merged['data']);
         return $this->stripCrossTypeFields($merged, $isBvnContext, $isNinContext);
     }
 
@@ -2493,7 +2448,8 @@ class VerificationController
                         if ($typeCode === '') {
                             continue;
                         }
-                        $wholesale = is_numeric($entry['price'] ?? $entry['cost'] ?? null) ? (float)$entry['price'] ?? (float)$entry['cost'] : 0.0;
+                        $rawP = $entry['price'] ?? $entry['cost'] ?? null;
+                        $wholesale = is_numeric($rawP) ? (float)$rawP : 0.0;
                         $selling = $wholesale > 0 ? max($wholesale, round($wholesale + max(2500.0, $wholesale * 0.25), -2)) : 17500.0;
                         $banks[] = [
                             'enrollment_type' => $typeCode,
@@ -2641,7 +2597,8 @@ class VerificationController
             return;
         }
 
-        $adapter = new TwoSureVerifyAdapter();
+        $recProvider = strtolower(trim((string)($record['provider'] ?? '2sureverify')));
+        $adapter = ($recProvider === 'veripine') ? new VeripineAdapter() : new TwoSureVerifyAdapter();
         if (!$adapter->hasCredentials()) {
             Response::error(Security::ERR_PROVIDER_AUTH, 503);
         }

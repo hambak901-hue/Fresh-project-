@@ -10,6 +10,7 @@ namespace HambakTech\Adapters\Verification;
 
 use HambakTech\Core\Database;
 use HambakTech\Core\Security;
+use HambakTech\Services\IdentityNormalizationService;
 use Throwable;
 
 class VeripineAdapter implements VerificationAdapterInterface
@@ -226,32 +227,52 @@ class VeripineAdapter implements VerificationAdapterInterface
             ];
         }
 
-        $inner = is_array($decoded['data'] ?? null) ? $decoded['data'] : $decoded;
-        $innerStatus = strtolower((string)($inner['status'] ?? ''));
+        $rawInner = is_array($decoded['data'] ?? null) ? $decoded['data'] : $decoded;
+        $rawInnerStatus = strtolower((string)($rawInner['status'] ?? ''));
         if (
-            empty($inner)
-            || in_array($innerStatus, ['failed', 'error', 'not_found', 'no_record', 'rejected'], true)
+            empty($rawInner)
+            || in_array($rawInnerStatus, ['failed', 'error', 'not_found', 'no_record', 'rejected'], true)
             || (isset($decoded['data']) && is_array($decoded['data']) && empty($decoded['data']))
         ) {
             return [
                 'status' => 'failed',
                 'success' => false,
                 'code' => 404,
-                'message' => (string)($inner['message'] ?? $decoded['message'] ?? 'No matching identity record found.'),
-                'reference' => $decoded['reportID'] ?? $decoded['reference_id'] ?? $decoded['reference'] ?? $reference,
+                'message' => (string)($rawInner['message'] ?? $decoded['message'] ?? 'No matching identity record found.'),
+                'reference' => $decoded['reportID'] ?? $decoded['report_id'] ?? $decoded['reference_id'] ?? $decoded['reference'] ?? $reference,
                 'raw_error' => $decoded,
             ];
         }
+
+        // Unwrap Veripine nested envelope (e.g. /bvn-verification returns data.data.{bvn, firstName, base64Image})
+        $inner = IdentityNormalizationService::unwrapPayload($rawInner);
+        if (empty($inner)) {
+            $inner = $rawInner;
+        }
+        $deepInnerStatus = strtolower((string)($inner['status'] ?? ''));
+        if (in_array($deepInnerStatus, ['failed', 'error', 'not_found', 'no_record', 'rejected'], true)) {
+            return [
+                'status' => 'failed',
+                'success' => false,
+                'code' => 404,
+                'message' => (string)($inner['message'] ?? $rawInner['message'] ?? $decoded['message'] ?? 'No matching identity record found.'),
+                'reference' => $decoded['reportID'] ?? $decoded['report_id'] ?? $rawInner['report_id'] ?? $decoded['reference_id'] ?? $decoded['reference'] ?? $reference,
+                'raw_error' => $decoded,
+            ];
+        }
+
         $rawPhoto = $inner['photo'] ?? $inner['base64Image'] ?? $inner['image'] ?? null;
         if (!empty($rawPhoto) && is_string($rawPhoto)) {
-            $p = trim($rawPhoto);
-            if ($p !== '' && !str_starts_with($p, 'data:') && !str_starts_with($p, 'http') && !str_starts_with($p, '/')) {
-                $mime = str_starts_with($p, 'iVBOR') ? 'image/png' : 'image/jpeg';
-                $p = "data:{$mime};base64," . $p;
+            $normPhoto = IdentityNormalizationService::normalizePhotoValue($rawPhoto);
+            if ($normPhoto !== null) {
+                $inner['photo'] = $normPhoto;
             }
-            if ($p !== '') {
-                $inner['photo'] = $p;
-            }
+        }
+        if (!empty($decoded['reportID']) && empty($inner['reportID'])) {
+            $inner['reportID'] = $decoded['reportID'];
+        }
+        if (!empty($rawInner['report_id']) && empty($inner['report_id'])) {
+            $inner['report_id'] = $rawInner['report_id'];
         }
         $inner['provider'] = 'veripine';
         $inner['verified_at'] = $inner['verified_at'] ?? date('c');

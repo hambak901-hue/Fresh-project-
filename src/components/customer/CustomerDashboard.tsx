@@ -5,7 +5,8 @@
  * quick wallet funding, unread notification counter, and seamless app switches.
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useRef } from 'react';
+import { lazyRetry } from '../../lib/lazyWithRetry';
 import { useAuth } from '../../context/AuthContext';
 import { useCms } from '../../context/CmsContext';
 import { ThemeToggle } from '../ThemeToggle';
@@ -54,26 +55,26 @@ import {
 } from 'lucide-react';
 import { RoleDashboardConfig, User } from '../../types';
 
-// Child components
-import { DashboardOverview } from './DashboardOverview';
-import { NinServicesPage } from './NinServicesPage';
-import { TelecomPage } from './TelecomPage';
-import { WalletPage } from './WalletPage';
-import { DigitalServicesPage } from './DigitalServicesPage';
-import { StoreComingSoonPage } from './StoreComingSoonPage';
-import { AcademyComingSoonPage } from './AcademyComingSoonPage';
-import { ReportsComingSoonPage } from './ReportsComingSoonPage';
-import { TransactionsPage } from './TransactionsPage';
-import { OrdersPage } from './OrdersPage';
-import { NotificationsPage } from './NotificationsPage';
-import { MessagesPage } from './MessagesPage';
-import { ProfilePage } from './ProfilePage';
-import { SettingsPage } from './SettingsPage';
-import { SupportPage } from './SupportPage';
-import { CustomerKycPage } from './CustomerKycPage';
-import { ReferralCentrePage } from './ReferralCentrePage';
-import { PrintingServicesPage } from './PrintingServicesPage';
-import { NecoNceeHub } from './neco/NecoNceeHub';
+// Code-split portal child modules so each section loads cleanly on demand
+const DashboardOverview = lazyRetry(() => import('./DashboardOverview'), 'DashboardOverview');
+const NinServicesPage = lazyRetry(() => import('./NinServicesPage'), 'NinServicesPage');
+const TelecomPage = lazyRetry(() => import('./TelecomPage'), 'TelecomPage');
+const WalletPage = lazyRetry(() => import('./WalletPage'), 'WalletPage');
+const DigitalServicesPage = lazyRetry(() => import('./DigitalServicesPage'), 'DigitalServicesPage');
+const StoreComingSoonPage = lazyRetry(() => import('./StoreComingSoonPage'), 'StoreComingSoonPage');
+const AcademyComingSoonPage = lazyRetry(() => import('./AcademyComingSoonPage'), 'AcademyComingSoonPage');
+const ReportsComingSoonPage = lazyRetry(() => import('./ReportsComingSoonPage'), 'ReportsComingSoonPage');
+const TransactionsPage = lazyRetry(() => import('./TransactionsPage'), 'TransactionsPage');
+const OrdersPage = lazyRetry(() => import('./OrdersPage'), 'OrdersPage');
+const NotificationsPage = lazyRetry(() => import('./NotificationsPage'), 'NotificationsPage');
+const MessagesPage = lazyRetry(() => import('./MessagesPage'), 'MessagesPage');
+const ProfilePage = lazyRetry(() => import('./ProfilePage'), 'ProfilePage');
+const SettingsPage = lazyRetry(() => import('./SettingsPage'), 'SettingsPage');
+const SupportPage = lazyRetry(() => import('./SupportPage'), 'SupportPage');
+const CustomerKycPage = lazyRetry(() => import('./CustomerKycPage'), 'CustomerKycPage');
+const ReferralCentrePage = lazyRetry(() => import('./ReferralCentrePage'), 'ReferralCentrePage');
+const PrintingServicesPage = lazyRetry(() => import('./PrintingServicesPage'), 'PrintingServicesPage');
+const NecoNceeHub = lazyRetry(() => import('./neco/NecoNceeHub'), 'NecoNceeHub');
 
 interface CustomerDashboardProps {
   onOpenFundModal: () => void;
@@ -944,7 +945,14 @@ export function CustomerDashboard({
               </button>
             </div>
           ) : (
-            <>
+            <Suspense
+              fallback={
+                <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
+                  <RefreshCw className="w-6 h-6 animate-spin text-blue-600" />
+                  <p className="text-xs font-medium">Loading {currentTitle}...</p>
+                </div>
+              }
+            >
               {safeCurrentPage === 'overview' && (
                 <DashboardOverview
                   onNavigateToPage={page => handleSelectPage(page)}
@@ -956,74 +964,74 @@ export function CustomerDashboard({
                 />
               )}
 
-          {safeCurrentPage === 'nin' && (
-            <NinServicesPage
-              initialServiceView={initialNinServiceView}
-              onServiceViewConsumed={() => setInitialNinServiceView(null)}
-            />
-          )}
+              {safeCurrentPage === 'nin' && (
+                <NinServicesPage
+                  initialServiceView={initialNinServiceView}
+                  onServiceViewConsumed={() => setInitialNinServiceView(null)}
+                />
+              )}
 
-          {safeCurrentPage === 'neco_ncee' && <NecoNceeHub />}
+              {safeCurrentPage === 'neco_ncee' && <NecoNceeHub />}
 
-          {safeCurrentPage === 'telecom' && <TelecomPage />}
+              {safeCurrentPage === 'telecom' && <TelecomPage />}
 
-          {safeCurrentPage === 'printing' && (
-            <PrintingServicesPage
-              initialOrderRef={initialPrintOrderRef}
-              onNavigateToSecurity={() => handleSelectPage('settings')}
-            />
-          )}
+              {safeCurrentPage === 'printing' && (
+                <PrintingServicesPage
+                  initialOrderRef={initialPrintOrderRef}
+                  onNavigateToSecurity={() => handleSelectPage('settings')}
+                />
+              )}
 
-          {safeCurrentPage === 'wallet' && (
-            <WalletPage onOpenFundModal={handleOpenFundSafe} />
-          )}
+              {safeCurrentPage === 'wallet' && (
+                <WalletPage onOpenFundModal={handleOpenFundSafe} />
+              )}
 
-          {safeCurrentPage === 'referrals' && <ReferralCentrePage />}
+              {safeCurrentPage === 'referrals' && <ReferralCentrePage />}
 
-          {safeCurrentPage === 'store' && <StoreComingSoonPage />}
+              {safeCurrentPage === 'store' && <StoreComingSoonPage />}
 
-          {safeCurrentPage === 'digital' && (
-            <DigitalServicesPage
-              user={user}
-              onRefreshBalance={refreshUser}
-            />
-          )}
+              {safeCurrentPage === 'digital' && (
+                <DigitalServicesPage
+                  user={user}
+                  onRefreshBalance={refreshUser}
+                />
+              )}
 
-          {safeCurrentPage === 'academy' && <AcademyComingSoonPage />}
+              {safeCurrentPage === 'academy' && <AcademyComingSoonPage />}
 
-          {safeCurrentPage === 'reports' && <ReportsComingSoonPage />}
+              {safeCurrentPage === 'reports' && <ReportsComingSoonPage />}
 
-          {safeCurrentPage === 'transactions' && <TransactionsPage />}
+              {safeCurrentPage === 'transactions' && <TransactionsPage />}
 
-          {safeCurrentPage === 'orders' && <OrdersPage />}
+              {safeCurrentPage === 'orders' && <OrdersPage />}
 
-          {safeCurrentPage === 'notifications' && <NotificationsPage />}
+              {safeCurrentPage === 'notifications' && <NotificationsPage />}
 
-          {safeCurrentPage === 'messages' && <MessagesPage />}
+              {safeCurrentPage === 'messages' && <MessagesPage />}
 
-          {safeCurrentPage === 'kyc' && (
-            <CustomerKycPage
-              user={user}
-              onRefreshUser={refreshUser}
-            />
-          )}
+              {safeCurrentPage === 'kyc' && (
+                <CustomerKycPage
+                  user={user}
+                  onRefreshUser={refreshUser}
+                />
+              )}
 
-          {safeCurrentPage === 'profile' && (
-            <ProfilePage
-              user={user}
-              onUpdateUser={handleUpdateUser}
-            />
-          )}
+              {safeCurrentPage === 'profile' && (
+                <ProfilePage
+                  user={user}
+                  onUpdateUser={handleUpdateUser}
+                />
+              )}
 
-          {safeCurrentPage === 'settings' && (
-            <SettingsPage
-              user={user}
-              onUpdateUser={handleUpdateUser}
-            />
-          )}
+              {safeCurrentPage === 'settings' && (
+                <SettingsPage
+                  user={user}
+                  onUpdateUser={handleUpdateUser}
+                />
+              )}
 
-          {safeCurrentPage === 'support' && <SupportPage user={user} />}
-            </>
+              {safeCurrentPage === 'support' && <SupportPage user={user} />}
+            </Suspense>
           )}
         </main>
       </div>

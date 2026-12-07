@@ -6,6 +6,10 @@
 
 import React from 'react';
 import { AlertTriangle, RefreshCw, ShieldAlert } from 'lucide-react';
+import {
+  recordStartupDiagnostic,
+  repairHambakAppCaches,
+} from '../lib/startupDiagnostics';
 
 interface RootErrorBoundaryProps {
   children: React.ReactNode;
@@ -37,6 +41,10 @@ export class RootErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    recordStartupDiagnostic(
+      'runtime_error',
+      `${this.props.scopeLabel || 'App'}: ${error?.name || 'Error'} - ${error?.message || 'Render failure'}`
+    );
     console.error(`[HAMBAKTECH ${this.props.scopeLabel || 'App'} ErrorBoundary]`, error, info);
   }
 
@@ -45,24 +53,7 @@ export class RootErrorBoundary extends React.Component<
   };
 
   private handleRepairAndReload = async () => {
-    try {
-      const clearFn = (window as any).__hambakClearCacheAndReload;
-      if (typeof clearFn === 'function') {
-        clearFn();
-        return;
-      }
-      if ('caches' in window && typeof caches.keys === 'function') {
-        const keys = await caches.keys();
-        await Promise.all(keys.map(k => caches.delete(k)));
-      }
-      if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map(r => r.unregister().catch(() => {})));
-      }
-    } catch {
-      // Fallback to standard reload
-    }
-    window.location.reload();
+    await repairHambakAppCaches();
   };
 
   render(): React.ReactNode {
