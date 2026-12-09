@@ -25,6 +25,7 @@ import {
   normalizeDashboardKey,
 } from '../../lib/roles';
 import { DashboardKey, User, UserRole } from '../../types';
+import { HACOS_PERMISSION_DEFINITIONS } from '../../lib/hacos/permissions';
 
 const PERMISSION_OPTIONS = [
   { id: 'customers', label: 'Customer Management (Edit, Suspend, Notify)' },
@@ -63,6 +64,7 @@ const PERMISSION_OPTIONS = [
   { id: 'accounting_reconcile', label: 'Accounting: Cash, POS, Bank Reconciliation & Inventory' },
   { id: 'accounting_adjust', label: 'Accounting: Entry Reversals & Voiding (When Unlocked)' },
   { id: 'accounting_config', label: 'Accounting: Daily Email Reports & Accounting Configuration' },
+  ...HACOS_PERMISSION_DEFINITIONS.map(p => ({ id: p.id, label: p.label })),
 ];
 
 const ROLE_APPOINTMENTS: Array<{
@@ -161,6 +163,41 @@ const ROLE_APPOINTMENTS: Array<{
     role: 'superadmin',
     assigned_dashboard: 'admin',
     permissions: ['*'],
+  },
+  {
+    key: 'hacos_chief_of_staff',
+    label: 'HACOS Chief of Staff',
+    role: 'admin',
+    assigned_dashboard: 'admin',
+    permissions: ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.settings.view', 'hacos.audit.read', 'hacos.role.chief_of_staff', 'hacos.data.read'],
+  },
+  {
+    key: 'hacos_dept_head',
+    label: 'HACOS Department Head',
+    role: 'manager',
+    assigned_dashboard: 'manager',
+    permissions: ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.role.dept_head', 'hacos.data.read'],
+  },
+  {
+    key: 'hacos_auditor',
+    label: 'HACOS Independent Auditor',
+    role: 'staff',
+    assigned_dashboard: 'staff',
+    permissions: ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.settings.view', 'hacos.audit.read', 'hacos.role.auditor', 'hacos.data.read'],
+  },
+  {
+    key: 'hacos_developer',
+    label: 'HACOS Developer',
+    role: 'staff',
+    assigned_dashboard: 'staff',
+    permissions: ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.settings.view', 'hacos.role.developer', 'hacos.data.read'],
+  },
+  {
+    key: 'hacos_reviewer',
+    label: 'HACOS Read-Only Reviewer',
+    role: 'support',
+    assigned_dashboard: 'support',
+    permissions: ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.role.reviewer'],
   },
 ];
 

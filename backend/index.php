@@ -38,6 +38,8 @@ use HambakTech\Controllers\PrintingController;
 use HambakTech\Controllers\AdditionalServicesController;
 use HambakTech\Controllers\HambakManualController;
 use HambakTech\Controllers\NecoNceeController;
+use HambakTech\Controllers\HacosController;
+use HambakTech\Controllers\HacosIdentityController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -922,6 +924,36 @@ $router->post('/api/admin/neco/candidates/:id/status', [NecoNceeController::clas
 $router->post('/api/admin/neco/candidates/:id/upload-photocard', [NecoNceeController::class, 'adminUploadCandidatePhotocard']);
 $router->get('/api/admin/neco/candidates/:id/photocard', [NecoNceeController::class, 'adminStreamCandidatePhotocard']);
 $router->post('/api/admin/neco/candidates/:id/verify-photocard', [NecoNceeController::class, 'adminVerifyCandidatePhotocard']);
+
+// -----------------------------------------------------------------------------
+// 11. HACOS EXECUTIVE OPERATING SYSTEM — PHASE C FOUNDATION ROUTES
+// -----------------------------------------------------------------------------
+$router->get('/api/v1/hacos/access-context', [HacosController::class, 'accessContext']);
+$router->get('/api/v1/hacos/overview', [HacosController::class, 'overview']);
+$router->get('/api/v1/hacos/organization', [HacosController::class, 'organization']);
+$router->get('/api/v1/hacos/departments/:code', [HacosController::class, 'departmentDetail']);
+$router->put('/api/v1/hacos/departments/:code', [HacosController::class, 'updateDepartment']);
+$router->post('/api/v1/hacos/organization/scopes', [HacosController::class, 'assignScope']);
+$router->delete('/api/v1/hacos/organization/scopes/:id', [HacosController::class, 'revokeScope']);
+$router->get('/api/v1/hacos/settings', [HacosController::class, 'settings']);
+$router->put('/api/v1/hacos/settings/flags', [HacosController::class, 'updateFlags']);
+$router->get('/api/v1/hacos/audit', [HacosController::class, 'audit']);
+
+// HACOS Phase D — Identity, CEO Governance, Role & Permission Control, Session Security
+$router->get('/api/v1/hacos/identity/directory', [HacosIdentityController::class, 'directory']);
+$router->get('/api/v1/hacos/identity/users/:id', [HacosIdentityController::class, 'inspectUser']);
+$router->post('/api/v1/hacos/identity/ceo/appoint', [HacosIdentityController::class, 'appointCeo']);
+$router->delete('/api/v1/hacos/identity/ceo/:id', [HacosIdentityController::class, 'revokeCeo']);
+$router->post('/api/v1/hacos/identity/roles', [HacosIdentityController::class, 'assignRole']);
+$router->delete('/api/v1/hacos/identity/roles/:id', [HacosIdentityController::class, 'revokeRole']);
+$router->post('/api/v1/hacos/identity/permissions', [HacosIdentityController::class, 'setPermissionOverride']);
+$router->delete('/api/v1/hacos/identity/permissions/:id', [HacosIdentityController::class, 'revokePermissionOverride']);
+$router->post('/api/v1/hacos/identity/ai-identities', [HacosIdentityController::class, 'registerAiIdentity']);
+$router->get('/api/v1/hacos/identity/sessions', [HacosIdentityController::class, 'sessions']);
+$router->delete('/api/v1/hacos/identity/sessions/:id', [HacosIdentityController::class, 'revokeSession']);
+$router->post('/api/v1/hacos/identity/users/:id/revoke-sessions', [HacosIdentityController::class, 'revokeUserSessions']);
+$router->put('/api/v1/hacos/identity/session-policy', [HacosIdentityController::class, 'updateSessionPolicy']);
+$router->get('/api/v1/hacos/identity/history', [HacosIdentityController::class, 'history']);
 
 // Dispatch Request
 $router->dispatch($request);

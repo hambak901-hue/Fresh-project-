@@ -1,15 +1,16 @@
 # Area G — Granular RBAC, Roles & Permission Matrix (`docs/hacos/permissions.md`)
 
-**Status:** Phase B Architecture Design Specification
+**Status:** Phase C + Phase D Identity & RBAC Enforced (`HambakTech\Services\Hacos\HacosPermissionService`, `HacosIdentityService`, `DashboardConfigService::ALLOWED_PERMISSIONS`, `src/lib/hacos/permissions.ts`)
 
 ---
 
 ## 1. Compatibility with Existing Auth & RBAC (Verified Baseline)
 
 - **Verified Existing System:** `HambakTech\Core\Auth` authenticates Bearer HS256 JWTs backed by `user_sessions` (`jti`, `token_version`, `uaf`, idle timeout), while `DashboardConfigService` defines:
-  - Portal roles: `customer`, `student`, `agent`, `instructor` (strictly excluded from HACOS).
-  - Console roles: `support`, `staff`, `manager`, `admin`, `superadmin`, plus 37 `ALLOWED_PERMISSIONS` (`customers`, `wallet`, `kyc`, `services`, `routing_config`, `manual_fulfilment.*`, `accounting*`, `security`, `staff`, `settings`, etc.).
-- **HACOS Integration Strategy:** Keep `HambakTech\Core\Auth` and existing customer/admin endpoints untouched. Add hierarchical HACOS role mapping + granular `hacos.*` permissions + `department_id` & `country_code` scope assertions evaluated server-side in `HacosRbacService`.
+  - Portal roles: `customer`, `student`, `agent`, `instructor` (strictly excluded from HACOS via `403 HACOS_PORTAL_ROLE_FORBIDDEN`).
+  - Console roles: `support`, `staff`, `manager`, `admin`, `superadmin`, plus 55 `ALLOWED_PERMISSIONS` in `DashboardConfigService` (37 existing + 18 `hacos.*` governance permissions including Phase D `hacos.identity.view`, `hacos.roles.manage`, `hacos.permissions.manage`, `hacos.sessions.manage`).
+- **HACOS Phase C & D Enforcement:** `HacosPermissionService::resolveActorContext()` enforces portal isolation, blocks non-human/AI actor claims (`403 AI_ACTOR_FORBIDDEN`), supports primary `superadmin` CEO + explicit global/regional `hacos_ceo_appointments`, applies `hacos_user_role_assignments` + `hacos_user_permission_overrides` (explicit `deny` always supersedes `allow`, while `hacos.ceo.governance`/`hacos.role.ceo`/`*` remain strictly CEO-locked), blocks Chief of Staff / Admin from mutating CEO-locked governance rules (`403 CEO_OVERRIDE_FORBIDDEN` / `CEO_AUTHORITY_REQUIRED`), enforces `assertDepartmentScope()` and `assertCountryScope()`, and triggers `Auth::revokeAllUserSessions(..., true)` on identity mutations.
+
 
 ---
 

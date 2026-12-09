@@ -1,6 +1,6 @@
 # Area P — API & Integration Contract Architecture (`docs/hacos/api-architecture.md`)
 
-**Status:** Phase B Architecture Design Specification (**Design Only — Zero Endpoints Implemented**)
+**Status:** Phase C Foundation + Phase D Identity & Access Control Endpoints Implemented Locally (`/api/v1/hacos/*`)
 
 ---
 
@@ -10,9 +10,9 @@
 - **Front Controller:** All routes dispatch through `backend/index.php` via `HambakTech\Core\Router`, returning `HambakTech\Core\Response` JSON envelopes (`{ success, status, message, data, timestamp }`).
 - **Versioning Prefix:** HACOS routes live cleanly under **`/api/v1/hacos/*`** to prevent collisions with existing customer/admin routes (`/api/telecom/*`, `/api/verification/*`, `/api/neco/*`, `/api/admin/*`) and to enable future backward-compatible `/api/v2/hacos/*` evolution.
 - **Boundary Split:**
-  1. **Internal Console API (`/api/v1/hacos/*`):** Authenticated by human HS256 JWT (`HambakTech\Core\Auth::requireAuth()`) + `user_sessions` validation + `HacosRbacService` granular permission & department scope checks.
+  1. **Internal Console API (`/api/v1/hacos/*`):** Authenticated by human HS256 JWT (`HambakTech\Core\Auth::requireAuth()`) + `user_sessions` validation + `HacosPermissionService` granular permission, country & department scope checks.
   2. **Internal Worker Callback API (`/api/v1/hacos/worker/*`):** Used ONLY if Stage 2 isolated external worker is enabled; secured via **HMAC-SHA256 request signing + timestamp replay window (`<= 60s`) + per-request nonce + IP/mTLS allowlist** (distinct from human JWTs).
-  3. **External Webhooks Boundary:** Existing vendor webhooks stay isolated under `/api/wallet/paystack/webhook`, `/api/telecom/webhook`, etc. Future AI async media webhooks (e.g., async Runware/video jobs) route to `/api/v1/hacos/webhooks/:provider` with signature verification + `webhook_deliveries` replay deduplication before touching any state.
+  3. **External Webhooks Boundary:** Existing vendor webhooks stay isolated under `/api/wallet/paystack/webhook`, `/api/telecom/webhook`, etc. Future AI async media webhooks route to `/api/v1/hacos/webhooks/:provider` with signature verification + `webhook_deliveries` replay deduplication before touching any state.
 
 ---
 
@@ -23,7 +23,7 @@
 - **Rate Limits (`RateLimitMiddleware` Extension):**
   - `hacos_read`: `180 req / 60s` per user/IP
   - `hacos_ai_invoke`: `20 req / 60s` per user (plus employee budget & concurrency caps)
-  - `hacos_governance_write` (approvals, model/permission mutations): `30 req / 60s` fail-closed (`503` if limiter storage unavailable)
+  - `hacos_governance_write` (approvals, model/permission/identity mutations): `30 req / 60s` fail-closed (`503` if limiter storage unavailable)
   - `hacos_worker_internal`: `300 req / 60s` signed worker pool
 
 ### 2.2 Standard Error Contract
@@ -45,22 +45,26 @@ Extends `Response::error()` cleanly:
 
 ---
 
-## 3. Representative Endpoint Specifications (Proposed Only)
+## 3. Implemented Phase C + D Endpoints & Future Specifications
 
 | Method & Route | Purpose | Required Role / Permission | Rate Tier |
 |---|---|---|---|
-| `GET /api/v1/hacos/executive/overview` | CEO & CoS executive cockpit KPIs & pending Tier 4 count | `ceo` or `chief_of_staff` | `hacos_read` |
-| `GET /api/v1/hacos/departments` | List 12 departments & KPIs (filtered to actor scope) | `hacos.data.read` | `hacos_read` |
-| `GET/POST /api/v1/hacos/employees` | List/propose AI employee definitions | `hacos.data.read` / `ceo` (`POST` Tier 4) | `hacos_read` / `hacos_governance_write` |
-| `POST /api/v1/hacos/tasks` | Create & assign a human or AI task | `hacos.tasks.create` + `assign` | `hacos_governance_write` |
-| `POST /api/v1/hacos/tasks/:id/run` | Trigger bounded AI employee execution (enqueues `hacos_jobs`) | `hacos.tools.execute` + Dept Scope | `hacos_ai_invoke` |
-| `GET /api/v1/hacos/approvals` | List approvals pending actor's review | `hacos.approvals.decide` or Requestor | `hacos_read` |
-| `POST /api/v1/hacos/approvals/:id/decide` | Approve/Reject Tier 2–4 request (MFA check on Tier 3/4) | Designated Approver (Human != Requestor) | `hacos_governance_write` |
-| `GET/POST /api/v1/hacos/models` | Manage AI model catalogue & verified pricing | `hacos.models.read` / `manage` | `hacos_read` / `hacos_governance_write` |
-| `POST /api/v1/hacos/knowledge/documents` | Upload/index policy or SOP draft | `hacos.knowledge.write` | `hacos_governance_write` |
-| `POST /api/v1/hacos/knowledge/query` | Permission-filtered hybrid RAG query with citations | `hacos.knowledge.read` | `hacos_read` |
-| `GET /api/v1/hacos/reports/:type` | Daily/Weekly/Monthly/Compliance briefings (`?format=json\|csv`) | Scoped Report Perm | `hacos_read` |
-| `GET /api/v1/hacos/audit/events` | Query hash-chained `hacos_audit_events` | `hacos.audit.read` (`auditor`/`ceo`) | `hacos_read` |
+| `GET /api/v1/hacos/access-context` | Resolved actor role, dept/country scopes, capabilities & flags | Active console role + HACOS grant | `hacos_read` |
+| `GET /api/v1/hacos/overview` | Executive summary metrics, country posture & audit chain status | `hacos.overview.view` | `hacos_read` |
+| `GET /api/v1/hacos/organization` | Departments, 9 canonical roles & scoped staff bindings | `hacos.organization.view` | `hacos_read` |
+| `GET/PUT /api/v1/hacos/departments/:code` | Inspect or mutate department governance record | `hacos.organization.view` / `ceo` | `hacos_read` / `hacos_governance_write` |
+| `POST/DELETE /api/v1/hacos/organization/scopes` | Assign or revoke department scope bindings | `ceo` | `hacos_governance_write` |
+| `GET /api/v1/hacos/settings` & `PUT /flags` | Inspect/toggle kill switch & subsection flags | `hacos.settings.view` / `ceo` | `hacos_read` / `hacos_governance_write` |
+| `GET /api/v1/hacos/audit` | Query SHA-256 hash-chained `hacos_audit_events` | `hacos.audit.read` | `hacos_read` |
+| `GET /api/v1/hacos/identity/directory` | Employee directory, active roles, overrides, policies & AI boundaries | `hacos.identity.view` (+ Dept/Country Scope) | `hacos_read` |
+| `GET /api/v1/hacos/identity/users/:id` | Inspect resolved permissions, explicit denies, active sessions & history | `hacos.identity.view` (+ Scope) | `hacos_read` |
+| `POST /api/v1/hacos/identity/ceo/appoint` & `DELETE /ceo/:id` | Appoint or revoke Global / Regional CEOs | Primary Super Admin CEO only | `hacos_governance_write` |
+| `POST /api/v1/hacos/identity/roles` & `DELETE /roles/:id` | Assign or revoke department/country-scoped HACOS role bindings | `hacos.roles.manage` (+ Rank/Scope Check) | `hacos_governance_write` |
+| `POST /api/v1/hacos/identity/permissions` & `DELETE /permissions/:id` | Apply or revoke explicit `allow`/`deny` permission overrides | `hacos.permissions.manage` | `hacos_governance_write` |
+| `POST /api/v1/hacos/identity/ai-identities` | Register non-login AI identity ceiling placeholder (`login_blocked = 1`) | `ceo` | `hacos_governance_write` |
+| `GET /api/v1/hacos/identity/sessions` & `DELETE /sessions/:id` | Inspect/revoke active console sessions or force-logout user | `hacos.identity.view` / `hacos.sessions.manage` | `hacos_read` / `hacos_governance_write` |
+| `PUT /api/v1/hacos/identity/session-policy` | Update console idle timeout, concurrent cap, UA/MFA/rotation rules | `ceo` | `hacos_governance_write` |
+| `GET /api/v1/hacos/identity/history` | Query immutable `hacos_permission_history` change stream | `hacos.identity.view` | `hacos_read` |
 
 ### 3.1 Representative Request / Response Example: `POST /api/v1/hacos/approvals/:id/decide`
 **Request:**

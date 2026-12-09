@@ -1,19 +1,20 @@
 # Area Q — Security Architecture & Threat Model (`docs/hacos/security-threat-model.md`)
 
-**Status:** Phase B Architecture Design Specification
+**Status:** Phase C + Phase D Identity Controls Implemented Locally (Backend Tool Policy Gateway Remains Reserved for Phase E+)
 
 ---
 
 ## 1. Security Architecture Principles & Backend Tool Policy Gateway
 
 ### 1.1 Hard Isolation Invariants
-1. **Zero Direct Infrastructure Access:** AI employees **never** possess database credentials, PDO handles, shell execution (`exec`/`shell_exec`), cPanel/FTP/SFTP APIs, file-system write access outside sandboxed draft records, or plaintext secret stores.
-2. **Backend Tool Policy Gateway (`HacosToolGatewayService`):** Every tool call emitted by an AI model is treated as an untrusted JSON request. Before running any PHP handler, the Policy Gateway deterministically validates:
+1. **Zero Direct Infrastructure Access:** AI employees **never** possess database credentials, PDO handles, shell execution (`exec`/`shell_exec`), cPanel/FTP/SFTP APIs, file-system write access outside sandboxed draft records, or plaintext secret stores. Phase D enforces non-interactive isolation via `hacos_ai_identity_registry` (`login_blocked = 1`), zero `users` rows, and `403 AI_ACTOR_FORBIDDEN` in `HacosPermissionService::resolveActorContext()`.
+2. **Backend Tool Policy Gateway (`HacosToolGatewayService`, Planned Phase E+):** Every tool call emitted by an AI model will be treated as an untrusted JSON request. Before running any PHP handler, the Policy Gateway deterministically validates:
    - Employee `status === 'active'` and budget remaining > 0.
    - `tool_key` exists in `hacos_employee_tools` for that specific `employee_id`.
    - Arguments pass strict JSON Schema & path/ID regex validation (zero raw SQL, zero arbitrary URLs/SSRF).
    - Required `department_id` and `country_code` match the caller's authorized scope.
    - Action Tier classification: Tier 1 runs read/draft logic; Tier 2–4 halts unless a valid, unconsumed, payload-hashed `hacos_approvals` token exists.
+3. **Phase D Identity & Session Invariants:** `HacosIdentityService` blocks self-escalation (`403 SELF_ESCALATION_FORBIDDEN`), blocks non-CEO role rank escalation (`403 ROLE_RANK_ESCALATION_BLOCKED`), enforces explicit `deny` precedence over `allow` in `hacos_user_permission_overrides`, prevents non-superadmins from injecting `hacos.ceo.governance`/`hacos.role.ceo`, rotates `users.token_version` and revokes active `user_sessions` on every role/permission/CEO mutation, and dual-writes to `hacos_permission_history`, `hacos_audit_events` (SHA-256 hash chain), and `AdminAuditService`.
 
 ---
 

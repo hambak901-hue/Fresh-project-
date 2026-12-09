@@ -5855,9 +5855,12 @@ class AdminController
         } elseif (Auth::isConsoleRole($newRole)) {
             if (is_array($rawPerms)) {
                 $cleanPerms = array_values(array_intersect(DashboardConfigService::ALLOWED_PERMISSIONS, array_map('strval', $rawPerms)));
+                $cleanPerms = array_values(array_diff($cleanPerms, ['hacos.ceo.governance', 'hacos.role.ceo']));
             } elseif ($newRole === $currentRole && is_string($existing['assigned_permissions'] ?? null)) {
                 $decoded = json_decode((string)$existing['assigned_permissions'], true);
-                $cleanPerms = is_array($decoded) ? $decoded : DashboardConfigService::getDefaultPermissionsForRole($newRole);
+                $cleanPerms = is_array($decoded)
+                    ? array_values(array_diff($decoded, ['hacos.ceo.governance', 'hacos.role.ceo']))
+                    : DashboardConfigService::getDefaultPermissionsForRole($newRole);
             } else {
                 $cleanPerms = DashboardConfigService::getDefaultPermissionsForRole($newRole);
             }
@@ -5993,6 +5996,7 @@ class AdminController
         $cleanPerms = DashboardConfigService::getDefaultPermissionsForRole($dbRole);
         if (is_array($rawPerms)) {
             $filtered = array_values(array_intersect(DashboardConfigService::ALLOWED_PERMISSIONS, array_map('strval', $rawPerms)));
+            $filtered = array_values(array_diff($filtered, ['hacos.ceo.governance', 'hacos.role.ceo']));
             if (!empty($filtered)) {
                 $cleanPerms = $filtered;
             }
@@ -6141,9 +6145,13 @@ class AdminController
         $cleanPerms = null;
         if (is_array($rawPerms)) {
             $effectiveRole = $paramsDb['r'] ?? $existing['role'];
+            $filtered = array_values(array_intersect(DashboardConfigService::ALLOWED_PERMISSIONS, array_map('strval', $rawPerms)));
+            if ($effectiveRole !== 'superadmin') {
+                $filtered = array_values(array_diff($filtered, ['hacos.ceo.governance', 'hacos.role.ceo']));
+            }
             $cleanPerms = ($effectiveRole === 'superadmin')
                 ? ['*']
-                : array_values(array_intersect(DashboardConfigService::ALLOWED_PERMISSIONS, array_map('strval', $rawPerms)));
+                : $filtered;
             $permsJson = json_encode($cleanPerms);
             $updates[] = 'assigned_permissions = :perms';
             $paramsDb['perms'] = $permsJson;

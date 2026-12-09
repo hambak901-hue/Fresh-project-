@@ -124,6 +124,7 @@ const HambakManualDashboard = lazyRetry(() => import('./HambakManualDashboard'),
 const ManualProviderCostManagement = lazyRetry(() => import('./ManualProviderCostManagement'), 'ManualProviderCostManagement');
 const NecoAdminFulfilmentSection = lazyRetry(() => import('./NecoAdminFulfilmentSection'), 'NecoAdminFulfilmentSection');
 const NecoCatalogAdminSection = lazyRetry(() => import('./NecoCatalogAdminSection'), 'NecoCatalogAdminSection');
+const HacosWorkspace = lazyRetry(() => import('../../pages/admin/hacos/HacosWorkspace'), 'HacosWorkspace');
 
 interface SuperAdminDashboardProps {
   onSwitchToCustomerPortal: () => void;
@@ -190,7 +191,12 @@ export type AdminTabKey =
   | 'acc_ledger'
   | 'acc_analytics'
   | 'acc_daily_report'
-  | 'acc_config';
+  | 'acc_config'
+  | 'hacos_overview'
+  | 'hacos_organization'
+  | 'hacos_identity'
+  | 'hacos_settings'
+  | 'hacos_audit';
 
 interface AdminNavItem {
   id: AdminTabKey;
@@ -329,6 +335,12 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     security_admin: 'security_admin',
     audit: 'audit',
     footprints: 'footprints',
+    hacos: 'hacos_overview',
+    hacos_overview: 'hacos_overview',
+    hacos_organization: 'hacos_organization',
+    hacos_identity: 'hacos_identity',
+    hacos_settings: 'hacos_settings',
+    hacos_audit: 'hacos_audit',
   };
   return map[raw] || null;
 }
@@ -360,6 +372,11 @@ const CONSOLE_TAB_MODULE_MAP: Record<string, string> = {
   security_admin: 'security_audit',
   audit: 'security_audit',
   footprints: 'security_audit',
+  hacos_overview: 'hacos',
+  hacos_organization: 'hacos',
+  hacos_identity: 'hacos',
+  hacos_settings: 'hacos',
+  hacos_audit: 'hacos',
 };
 
 const CONSOLE_TAB_REQUIRED_PERMS: Record<string, string[]> = {
@@ -405,6 +422,11 @@ const CONSOLE_TAB_REQUIRED_PERMS: Record<string, string[]> = {
   security_admin: ['security', 'pin_security'],
   staff: ['staff'],
   audit: ['audit'],
+  hacos_overview: ['hacos', 'hacos.overview.view'],
+  hacos_organization: ['hacos', 'hacos.organization.view'],
+  hacos_identity: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'],
+  hacos_settings: ['hacos.settings.view'],
+  hacos_audit: ['hacos.audit.read'],
 };
 
 function isConsoleTabAllowedInConfig(
@@ -451,9 +473,20 @@ function getDefaultTabForUser(
   config?: RoleDashboardConfig | null,
   isSuperAdmin = false
 ): AdminTabKey {
-  if (typeof window !== 'undefined' && window.location.hash.toLowerCase().includes('printing')) {
-    if (canUserAccessTab('printing', u, config, isSuperAdmin)) {
+  if (typeof window !== 'undefined') {
+    const hashLower = window.location.hash.toLowerCase();
+    if (hashLower.includes('printing') && canUserAccessTab('printing', u, config, isSuperAdmin)) {
       return 'printing';
+    }
+    const qIdx = window.location.hash.indexOf('?');
+    if (qIdx !== -1) {
+      const hashTab = new URLSearchParams(window.location.hash.slice(qIdx + 1)).get('tab')?.toLowerCase();
+      if (hashTab && hashTab.startsWith('hacos_')) {
+        const hacosCandidate = hashTab as AdminTabKey;
+        if (canUserAccessTab(hacosCandidate, u, config, isSuperAdmin)) {
+          return hacosCandidate;
+        }
+      }
     }
   }
   const configuredTab = resolveConfiguredConsoleTab(config?.default_tab);
@@ -1128,6 +1161,16 @@ export function SuperAdminDashboard({
         { id: 'audit', label: 'Audit Logs', icon: FileText, permission: 'audit' },
       ],
     },
+    {
+      title: 'Executive Operating System (HACOS)',
+      items: [
+        { id: 'hacos_overview', label: 'HACOS Overview', icon: LayoutDashboard, badge: 'Phase D', permissionsAny: ['hacos', 'hacos.overview.view'] },
+        { id: 'hacos_organization', label: 'Organization & Roles', icon: Layers, permissionsAny: ['hacos', 'hacos.organization.view'] },
+        { id: 'hacos_identity', label: 'Identity & Access', icon: KeyRound, badge: 'Phase D', permissionsAny: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'] },
+        { id: 'hacos_settings', label: 'HACOS Settings & Flags', icon: Sliders, permission: 'hacos.settings.view' },
+        { id: 'hacos_audit', label: 'HACOS Audit Ledger', icon: ShieldCheck, permission: 'hacos.audit.read' },
+      ],
+    },
   ];
 
   const navSections: AdminNavSection[] = allNavSections
@@ -1473,6 +1516,23 @@ export function SuperAdminDashboard({
                 <BusinessManagementAccounting
                   activeModule={safeActiveTab.replace(/^acc_/, '') as AccountingModuleKey}
                   onSelectModule={mod => setActiveTab(`acc_${mod}` as AdminTabKey)}
+                />
+              )}
+
+              {safeActiveTab.startsWith('hacos_') && (
+                <HacosWorkspace
+                  section={
+                    safeActiveTab === 'hacos_organization'
+                      ? 'organization'
+                      : safeActiveTab === 'hacos_identity'
+                      ? 'identity'
+                      : safeActiveTab === 'hacos_settings'
+                      ? 'settings'
+                      : safeActiveTab === 'hacos_audit'
+                      ? 'audit_preview'
+                      : 'overview'
+                  }
+                  onSelectSection={sec => setActiveTab(`hacos_${sec === 'audit_preview' ? 'audit' : sec}` as AdminTabKey)}
                 />
               )}
             </Suspense>

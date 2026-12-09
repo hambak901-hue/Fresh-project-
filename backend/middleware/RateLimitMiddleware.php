@@ -27,6 +27,7 @@ class RateLimitMiddleware
         'auth_strict',
         'admin_financial_mutation',
         'transactional_write',
+        'hacos_governance_write',
     ];
 
     public static function handle(Request $request): void
@@ -232,6 +233,10 @@ class RateLimitMiddleware
             $path === '/api/system/test-smtp'
         )) {
             return ['admin_financial_mutation', 30, 60];
+        }
+
+        if (str_starts_with($path, '/api/v1/hacos')) {
+            return $isMutating ? ['hacos_governance_write', 30, 60] : ['hacos_read', 180, 60];
         }
 
         if ($method === 'POST' && (

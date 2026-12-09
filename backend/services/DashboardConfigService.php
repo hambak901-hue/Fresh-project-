@@ -56,6 +56,24 @@ class DashboardConfigService
         'accounting_reconcile',
         'accounting_adjust',
         'accounting_config',
+        'hacos',
+        'hacos.overview.view',
+        'hacos.organization.view',
+        'hacos.settings.view',
+        'hacos.audit.read',
+        'hacos.ceo.governance',
+        'hacos.role.ceo',
+        'hacos.role.chief_of_staff',
+        'hacos.role.dept_head',
+        'hacos.role.auditor',
+        'hacos.role.developer',
+        'hacos.role.reviewer',
+        'hacos.data.read',
+        'hacos.data.write',
+        'hacos.identity.view',
+        'hacos.roles.manage',
+        'hacos.permissions.manage',
+        'hacos.sessions.manage',
     ];
 
     public static function normalizeRole(?string $role): string
@@ -357,6 +375,7 @@ class DashboardConfigService
             ['id' => 'staff', 'label' => 'Staff & Role Permissions', 'description' => 'Internal roles & RBAC access matrix', 'status' => 'active', 'visible' => $dashboardKey === 'admin', 'order' => 12],
             ['id' => 'modules', 'label' => 'Dashboard Management', 'description' => 'Central role dashboard configurator & preview', 'status' => 'active', 'visible' => $dashboardKey === 'admin', 'order' => 13],
             ['id' => 'security_audit', 'label' => 'Security & Audit Trail', 'description' => 'Active sessions, MFA policies & audit footprint', 'status' => 'active', 'visible' => $dashboardKey === 'admin', 'order' => 14],
+            ['id' => 'hacos', 'label' => 'HACOS Executive OS', 'description' => 'Executive governance, departments, RBAC roles, feature flags & audit ledger', 'status' => 'active', 'visible' => true, 'order' => 15],
         ];
         usort($items, fn($a, $b) => ($a['order'] ?? 99) <=> ($b['order'] ?? 99));
         return $items;

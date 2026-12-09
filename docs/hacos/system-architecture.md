@@ -1,6 +1,6 @@
 # Area A — Overall System Architecture (`docs/hacos/system-architecture.md`)
 
-**Status:** Phase B Architecture Design Specification (No code or schema changes applied)
+**Status:** Phase C Foundation Implemented Locally (`HacosController`, `HacosPermissionService`, `HacosFeatureFlagService`, `HacosFoundationService`, React `HacosWorkspace`); Future Phases D–F (AI Runtime, Gateway, RAG, Tasks, Approvals, Cron) remain locked/deferred.
 
 ---
 

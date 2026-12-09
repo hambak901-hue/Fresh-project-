@@ -1,6 +1,6 @@
-# Area R — Proposed MySQL 8.0 Database Architecture (`docs/hacos/database-architecture.md`)
+# Area R — MySQL 8.0 Database Architecture (`docs/hacos/database-architecture.md`)
 
-**Status:** Phase B Architecture Design Specification (**Design Only — Zero Migrations or DB Writes Executed**)
+**Status:** Phase C Foundation + Phase D Identity & Access Control Migrations Created Locally (`2026_12_hacos_phase_c_*` & `2026_12_hacos_phase_d_*`; Pending Staging MySQL Execution)
 
 ---
 
@@ -8,12 +8,14 @@
 
 - **Verified Existing Engine:** MySQL `8.0.42`, `InnoDB`, `utf8mb4` / `utf8mb4_unicode_ci`, UUID `VARCHAR(36)` / `VARCHAR(64)` primary keys, JSON columns, explicit composite indexes.
 - **Verified Existing Tables Reused Directly (No Duplication):**
-  - `users`, `user_profiles`, `user_sessions`, `roles`, `permissions`, `role_permissions` (human auth & base RBAC)
-  - `system_settings` (global config keys & VAPID keys)
+  - `users`, `user_profiles`, `user_sessions`, `roles`, `permissions`, `role_permissions` (human auth, token versioning, session revocation, & base RBAC)
+  - `system_settings` (global config keys, `hacos_feature_flags`, & VAPID keys)
   - `audit_logs`, `activity_footprints` (platform audit & footprint trails)
   - `notifications`, `customer_messages`, `push_subscriptions`, `push_delivery_logs`, `email_logs`, `sms_logs` (notification transport & delivery history)
   - `providers`, `IntegrationProvider`, `service_availability_states`, `service_availability_incidents`, `financial_alerts`, `accounting_entries`, `accounting_periodic_report_logs`, `uploaded_documents` (read-only operational sources & file vault registry)
-- **Additive Namespace:** All new HACOS tables use the **`hacos_`** prefix (`22` proposed tables) so zero existing table names collide.
+- **Additive Phase C Tables Implemented:** `hacos_departments`, `hacos_employee_roles`, `hacos_user_department_scopes`, `hacos_country_configs`, `hacos_audit_events`.
+- **Additive Phase D Tables Implemented:** `hacos_ceo_appointments`, `hacos_user_role_assignments`, `hacos_user_permission_overrides`, `hacos_permission_history`, `hacos_session_policies`, `hacos_ai_identity_registry`.
+- **Remaining Additive Namespace:** All future Phase E+ AI runtime/knowledge/task/approval tables remain unapplied and strictly isolated under the **`hacos_`** prefix.
 
 ---
 

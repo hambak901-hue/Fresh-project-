@@ -1,0 +1,222 @@
+<?php
+/**
+ * @file HacosController.php
+ * HACOS Phase C — Foundation REST Controller (`/api/v1/hacos/*`)
+ */
+
+declare(strict_types=1);
+
+namespace HambakTech\Controllers;
+
+use HambakTech\Core\Auth;
+use HambakTech\Core\Database;
+use HambakTech\Core\Request;
+use HambakTech\Core\Response;
+use HambakTech\Services\Hacos\HacosFeatureFlagService;
+use HambakTech\Services\Hacos\HacosFoundationService;
+use HambakTech\Services\Hacos\HacosPermissionService;
+
+class HacosController
+{
+    private Database $db;
+
+    public function __construct()
+    {
+        $this->db = Database::getInstance();
+    }
+
+    /**
+     * GET /api/v1/hacos/access-context
+     * Returns authenticated actor's resolved HACOS role, department scopes, capabilities, and active feature flags.
+     */
+    public function accessContext(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        HacosFoundationService::ensureInitialized($this->db);
+        $ctx = HacosPermissionService::resolveActorContext($this->db, $user, $request);
+        $flags = HacosFeatureFlagService::getFlags($this->db);
+
+        Response::success([
+            'actor' => [
+                'user_id' => $ctx['user_id'],
+                'full_name' => $user['full_name'] ?? '',
+                'email' => $user['email'] ?? '',
+                'platform_role' => $ctx['platform_role'],
+                'hacos_role' => $ctx['hacos_role'],
+                'is_ceo' => $ctx['is_ceo'],
+                'is_primary_superadmin' => !empty($ctx['is_primary_superadmin']),
+                'ceo_country_scope' => $ctx['ceo_country_scope'] ?? '*',
+                'is_chief_of_staff' => $ctx['is_chief_of_staff'],
+                'is_auditor' => $ctx['is_auditor'],
+                'is_read_only' => $ctx['is_read_only'],
+                'is_department_scoped' => $ctx['is_department_scoped'],
+                'scoped_departments' => $ctx['scoped_departments'],
+                'scoped_countries' => $ctx['scoped_countries'] ?? ['NG'],
+                'country_scope' => $ctx['country_scope'],
+                'permissions' => $ctx['permissions'],
+                'denied_permissions' => $ctx['denied_permissions'] ?? [],
+            ],
+            'capabilities' => [
+                'can_view_overview' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.overview.view'),
+                'can_view_organization' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.organization.view'),
+                'can_view_identity' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.identity.view'),
+                'can_manage_roles' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.roles.manage'),
+                'can_manage_permissions' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.permissions.manage'),
+                'can_manage_sessions' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.sessions.manage'),
+                'can_view_settings' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.settings.view'),
+                'can_read_audit' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.audit.read'),
+                'can_manage_ceo_governance' => $ctx['is_ceo'],
+                'can_manage_ceo_appointments' => !empty($ctx['is_primary_superadmin']),
+            ],
+            'feature_flags' => $flags,
+        ], 'HACOS access context resolved');
+    }
+
+    /**
+     * GET /api/v1/hacos/overview
+     */
+    public function overview(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        HacosFoundationService::ensureInitialized($this->db);
+        $ctx = HacosPermissionService::resolveActorContext($this->db, $user, $request);
+        $flags = HacosFeatureFlagService::assertSubsectionEnabled($this->db, $ctx, 'overview', $request, false);
+        HacosPermissionService::requirePermission($ctx, 'hacos.overview.view', $this->db, $request);
+
+        $data = HacosFoundationService::getOverview($this->db, $ctx, $flags);
+        Response::success($data, 'HACOS executive overview loaded');
+    }
+
+    /**
+     * GET /api/v1/hacos/organization
+     */
+    public function organization(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        HacosFoundationService::ensureInitialized($this->db);
+        $ctx = HacosPermissionService::resolveActorContext($this->db, $user, $request);
+        HacosFeatureFlagService::assertSubsectionEnabled($this->db, $ctx, 'organization', $request, false);
+        HacosPermissionService::requirePermission($ctx, 'hacos.organization.view', $this->db, $request);
+
+        $deptFilter = trim((string)$request->query('department', ''));
+        $data = HacosFoundationService::getOrganization($this->db, $ctx, $request, $deptFilter !== '' ? $deptFilter : null);
+        Response::success($data, 'HACOS organization governance loaded');
+    }
+
+    /**
+     * GET /api/v1/hacos/departments/:code
+     */
+    public function departmentDetail(Request $request, array $params): void
+    {
+        $user = Auth::requireAuth($request);
+        HacosFoundationService::ensureInitialized($this->db);
+        $ctx = HacosPermissionService::resolveActorContext($this->db, $user, $request);
+        HacosFeatureFlagService::assertSubsectionEnabled($this->db, $ctx, 'organization', $request, false);
+
+        $code = strtoupper(trim((string)($params['code'] ?? '')));
+        HacosPermissionService::requirePermission($ctx, 'hacos.organization.view', $this->db, $request, $code);
+
+        $data = HacosFoundationService::getDepartmentDetail($this->db, $ctx, $code, $request);
+        Response::success($data, 'Department detail loaded');
+    }
+
+    /**
+     * PUT /api/v1/hacos/departments/:code (CEO-only)
+     */
+    public function updateDepartment(Request $request, array $params): void
+    {
+        $user = Auth::requireAuth($request);
+        HacosFoundationService::ensureInitialized($this->db);
+        $ctx = HacosPermissionService::resolveActorContext($this->db, $user, $request);
+        HacosFeatureFlagService::assertSubsectionEnabled($this->db, $ctx, 'organization', $request, false);
+
+        $code = strtoupper(trim((string)($params['code'] ?? '')));
+        $dept = HacosFoundationService::updateDepartment($this->db, $ctx, $code, $request->getBody(), $request);
+        Response::success(['department' => $dept], "Department {$code} updated");
+    }
+
+    /**
+     * POST /api/v1/hacos/organization/scopes (CEO-only)
+     */
+    public function assignScope(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        HacosFoundationService::ensureInitialized($this->db);
+        $ctx = HacosPermissionService::resolveActorContext($this->db, $user, $request);
+        HacosFeatureFlagService::assertSubsectionEnabled($this->db, $ctx, 'organization', $request, false);
+
+        $scope = HacosFoundationService::assignUserDepartmentScope($this->db, $ctx, $request->getBody(), $request);
+        Response::success(['scope' => $scope], 'Department governance scope assigned', 201);
+    }
+
+    /**
+     * DELETE /api/v1/hacos/organization/scopes/:id (CEO-only)
+     */
+    public function revokeScope(Request $request, array $params): void
+    {
+        $user = Auth::requireAuth($request);
+        HacosFoundationService::ensureInitialized($this->db);
+        $ctx = HacosPermissionService::resolveActorContext($this->db, $user, $request);
+        HacosFeatureFlagService::assertSubsectionEnabled($this->db, $ctx, 'organization', $request, false);
+
+        $id = trim((string)($params['id'] ?? ''));
+        HacosFoundationService::revokeUserDepartmentScope($this->db, $ctx, $id, $request);
+        Response::success(['revoked_id' => $id], 'Department scope revoked');
+    }
+
+    /**
+     * GET /api/v1/hacos/settings
+     * Allows CEO recovery access even when master kill switch is OFF so the CEO can re-enable HACOS.
+     */
+    public function settings(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        HacosFoundationService::ensureInitialized($this->db);
+        $ctx = HacosPermissionService::resolveActorContext($this->db, $user, $request);
+        $flags = HacosFeatureFlagService::assertSubsectionEnabled($this->db, $ctx, 'settings', $request, true);
+        HacosPermissionService::requirePermission($ctx, 'hacos.settings.view', $this->db, $request);
+
+        Response::success([
+            'feature_flags' => $flags,
+            'immutable_locks' => HacosFeatureFlagService::IMMUTABLE_LOCK_KEYS,
+            'future_phase_keys' => HacosFeatureFlagService::FUTURE_PHASE_KEYS,
+            'ceo_recovery_mode' => empty($flags['hacos_master_enabled']) && !empty($ctx['is_ceo']),
+            'can_mutate_flags' => !empty($ctx['is_ceo']),
+        ], 'HACOS settings and governance flags loaded');
+    }
+
+    /**
+     * PUT /api/v1/hacos/settings/flags (CEO-only)
+     * Explicitly permits CEO to toggle kill switch back ON when disabled.
+     */
+    public function updateFlags(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        HacosFoundationService::ensureInitialized($this->db);
+        $ctx = HacosPermissionService::resolveActorContext($this->db, $user, $request);
+
+        $updated = HacosFeatureFlagService::updateFlags($this->db, $ctx, $request->getBody(), $request);
+        Response::success(['feature_flags' => $updated], 'HACOS governance feature flags updated');
+    }
+
+    /**
+     * GET /api/v1/hacos/audit
+     */
+    public function audit(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        HacosFoundationService::ensureInitialized($this->db);
+        $ctx = HacosPermissionService::resolveActorContext($this->db, $user, $request);
+        HacosFeatureFlagService::assertSubsectionEnabled($this->db, $ctx, 'audit_preview', $request, false);
+        HacosPermissionService::requirePermission($ctx, 'hacos.audit.read', $this->db, $request);
+
+        $limit = max(1, min(200, (int)$request->query('limit', 50)));
+        $events = HacosFoundationService::listAuditEvents($this->db, $limit);
+        $chain = HacosFoundationService::verifyAuditChain($this->db, 200);
+
+        Response::success([
+            'events' => $events,
+            'chain_integrity' => $chain,
+        ], 'HACOS audit ledger loaded');
+    }
+}

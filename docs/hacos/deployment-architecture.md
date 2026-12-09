@@ -1,6 +1,6 @@
 # Area S — Hosting-Compatible Deployment & Execution Architecture (`docs/hacos/deployment-architecture.md`)
 
-**Status:** Phase B Architecture Design Specification
+**Status:** Phase C Foundation Deployment Spec — Migrations Ready (`2026_12_hacos_phase_c_foundation_upgrade.sql` & `2026_12_hacos_phase_c_foundation_rollback.sql`); Staging Deployment (`staging.hambaktech.com.ng`) Pending/Blocked from Offline Sandbox (Production Untouched; confirm exact staging document root before upload—never assume `/public_html/`).
 
 ---
 

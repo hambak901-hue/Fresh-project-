@@ -1818,6 +1818,7 @@ class SchemaSync
             'syncServiceAvailabilitySchema',
             'syncAvailabilityNotificationSchema',
             'syncWebPushAndAnnouncementsSchema',
+            'syncHacosFoundationSchema',
         ] as $syncMethod) {
             try {
                 $res = self::$syncMethod($db, true);
@@ -8040,6 +8041,428 @@ class SchemaSync
             }
         } catch (Throwable $e) {
             $errors[] = 'col:notifications.category => ' . $e->getMessage();
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Ensures HACOS Phase C Foundation tables & canonical baseline records exist.
+     * Strictly additive: zero modifications to existing tables or user records.
+     */
+    public static function syncHacosFoundationSchema(Database $db, bool $force = false): array
+    {
+        static $done = false;
+        if ($done && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $done = true;
+        $applied = [];
+        $errors = [];
+
+        $ddls = [
+            'hacos_departments' => "CREATE TABLE IF NOT EXISTS `hacos_departments` (
+                `id` VARCHAR(36) NOT NULL,
+                `tenant_id` VARCHAR(36) NOT NULL DEFAULT 'hambak_ng',
+                `country_code` CHAR(2) NOT NULL DEFAULT 'NG',
+                `dept_code` VARCHAR(24) NOT NULL,
+                `name` VARCHAR(120) NOT NULL,
+                `mission` TEXT NULL,
+                `reporting_line` VARCHAR(120) NOT NULL DEFAULT 'Chief of Staff -> CEO',
+                `head_user_id` VARCHAR(36) NULL,
+                `parent_dept_id` VARCHAR(36) NULL,
+                `is_independent_oversight` TINYINT(1) NOT NULL DEFAULT 0,
+                `kpi_summary_json` JSON NULL,
+                `display_order` INT NOT NULL DEFAULT 1,
+                `status` ENUM('active', 'paused') NOT NULL DEFAULT 'active',
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hd_tenant_country_code` (`tenant_id`, `country_code`, `dept_code`),
+                KEY `idx_hd_status_order` (`status`, `display_order`),
+                KEY `idx_hd_head_user` (`head_user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_employee_roles' => "CREATE TABLE IF NOT EXISTS `hacos_employee_roles` (
+                `id` VARCHAR(36) NOT NULL,
+                `role_slug` VARCHAR(48) NOT NULL,
+                `display_name` VARCHAR(100) NOT NULL,
+                `actor_class` ENUM('human', 'ai_employee') NOT NULL DEFAULT 'human',
+                `hierarchy_rank` INT NOT NULL DEFAULT 50,
+                `description` TEXT NULL,
+                `default_permissions_json` JSON NOT NULL,
+                `restrictions_json` JSON NULL,
+                `is_system_locked` TINYINT(1) NOT NULL DEFAULT 1,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_her_role_slug` (`role_slug`),
+                KEY `idx_her_actor_rank` (`actor_class`, `hierarchy_rank`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_user_department_scopes' => "CREATE TABLE IF NOT EXISTS `hacos_user_department_scopes` (
+                `id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `tenant_id` VARCHAR(36) NOT NULL DEFAULT 'hambak_ng',
+                `country_code` CHAR(2) NOT NULL DEFAULT 'NG',
+                `department_code` VARCHAR(24) NOT NULL,
+                `hacos_role_override` VARCHAR(48) NULL,
+                `is_department_head` TINYINT(1) NOT NULL DEFAULT 0,
+                `assigned_by_user_id` VARCHAR(36) NULL,
+                `status` ENUM('active', 'revoked') NOT NULL DEFAULT 'active',
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_huds_user_scope` (`user_id`, `tenant_id`, `country_code`, `department_code`),
+                KEY `idx_huds_dept_status` (`department_code`, `status`),
+                KEY `idx_huds_user_status` (`user_id`, `status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_country_configs' => "CREATE TABLE IF NOT EXISTS `hacos_country_configs` (
+                `id` VARCHAR(36) NOT NULL,
+                `tenant_id` VARCHAR(36) NOT NULL DEFAULT 'hambak_ng',
+                `country_code` CHAR(2) NOT NULL,
+                `country_name` VARCHAR(100) NOT NULL,
+                `currency_code` CHAR(3) NOT NULL DEFAULT 'NGN',
+                `timezone` VARCHAR(64) NOT NULL DEFAULT 'Africa/Lagos',
+                `regulatory_profile` VARCHAR(120) NOT NULL DEFAULT 'NDPA / NIMC Nigeria Baseline',
+                `status` ENUM('active', 'planned', 'paused') NOT NULL DEFAULT 'active',
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hcc_tenant_country` (`tenant_id`, `country_code`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_audit_events' => "CREATE TABLE IF NOT EXISTS `hacos_audit_events` (
+                `seq_no` BIGINT NOT NULL AUTO_INCREMENT,
+                `id` VARCHAR(36) NOT NULL,
+                `actor_type` ENUM('human', 'ai_employee', 'system', 'worker') NOT NULL DEFAULT 'human',
+                `human_user_id` VARCHAR(36) NULL,
+                `employee_id` VARCHAR(64) NULL,
+                `department_id` VARCHAR(36) NULL,
+                `country_code` CHAR(2) NOT NULL DEFAULT 'NG',
+                `action` VARCHAR(100) NOT NULL,
+                `resource_type` VARCHAR(64) NOT NULL DEFAULT 'hacos',
+                `resource_id` VARCHAR(128) NULL,
+                `request_id` VARCHAR(120) NOT NULL,
+                `approval_id` VARCHAR(36) NULL,
+                `before_after_diff_json` JSON NULL,
+                `result_status` ENUM('success', 'denied', 'failed', 'escalated', 'blocked') NOT NULL DEFAULT 'success',
+                `ip_address` VARCHAR(64) NULL,
+                `prev_hash` CHAR(64) NOT NULL,
+                `event_hash` CHAR(64) NOT NULL,
+                `created_at_utc` DATETIME NOT NULL,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hae_seq_no` (`seq_no`),
+                KEY `idx_hae_request` (`request_id`),
+                KEY `idx_hae_dept_time` (`department_id`, `created_at_utc`),
+                KEY `idx_hae_action_status` (`action`, `result_status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+
+        foreach ($ddls as $tbl => $ddl) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                    [$tbl]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute($ddl);
+                    $applied[] = 'table:' . $tbl;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'table:' . $tbl . ' => ' . $e->getMessage();
+            }
+        }
+
+        // Idempotent baseline seeds
+        try {
+            $db->execute(
+                "INSERT IGNORE INTO `hacos_country_configs`
+                 (`id`, `tenant_id`, `country_code`, `country_name`, `currency_code`, `timezone`, `regulatory_profile`, `status`)
+                 VALUES
+                 ('hcc_ng_primary', 'hambak_ng', 'NG', 'Nigeria', 'NGN', 'Africa/Lagos', 'NDPA / NIMC / CBN Baseline', 'active')"
+            );
+        } catch (Throwable $e) {
+            $errors[] = 'seed:hacos_country_configs => ' . $e->getMessage();
+        }
+
+        $depts = [
+            ['dept_exec', 'EXEC', 'Executive Office', 'Support CEO strategic governance, company-wide OKR tracking, cross-department coordination, and executive briefing synthesis.', 'Direct to CEO (Chief of Staff Hub)', 0, ['Directive completion SLA', 'Briefing timeliness', 'Escalation resolution speed'], 1],
+            ['dept_fin', 'FIN', 'Finance', 'Protect HambakTech solvency, margin integrity, double-entry reconciliation, vendor spend control, and financial reporting accuracy.', 'Chief of Staff -> CEO (Financial Sign-Off)', 0, ['Ledger drift zero', 'Margin floor protection', 'Shortage alert MTTR'], 2],
+            ['dept_ops', 'OPS', 'Operations', 'Ensure timely, error-free daily service fulfilment across Telecom VTU, Manual Identity Desk, Printing, and NECO NCEE processing.', 'Chief of Staff -> CEO', 0, ['Manual desk turnaround', 'VTU fulfilment success rate', 'Batch QA accuracy'], 3],
+            ['dept_cs', 'CS', 'Customer Service', 'Deliver fast, accurate, empathetic resolution for customer inquiries, disputes, and status updates while safeguarding sensitive data.', 'Chief of Staff -> CEO', 0, ['First-response time', 'Ticket SLA compliance', 'Escalation accuracy'], 4],
+            ['dept_tech', 'TECH', 'Technology & Infrastructure', 'Maintain platform availability, cPanel/hosting stability, cron execution health, database performance, backup integrity, and security posture.', 'Chief of Staff -> CEO (P1 Direct)', 0, ['API uptime', 'Backup verification rate', 'Error log hygiene'], 5],
+            ['dept_dev', 'DEV', 'Software Development', 'Design, build, test, and maintain reliable React/TypeScript/PHP/MySQL software features and architecture standards.', 'Chief of Staff -> CEO', 0, ['Build & typecheck pass rate', 'Staging regression pass rate', 'Defect escape rate'], 6],
+            ['dept_mkt', 'MKT', 'Marketing', 'Grow brand awareness, customer retention, and Academy/service adoption through compliant communications and creative media.', 'Chief of Staff -> CEO', 0, ['Campaign conversion', 'Academy leads', 'Brand compliance'], 7],
+            ['dept_sales', 'SALES', 'Sales & Business Development', 'Expand revenue across Agent/Reseller networks, NECO partner schools, B2B verification clients, and regional expansion partnerships.', 'Chief of Staff -> CEO', 0, ['Agent retention', 'School batch onboarding', 'Reseller GMV growth'], 8],
+            ['dept_hr', 'HR', 'Human Resources', 'Manage staff onboarding/offboarding checklists, role governance hygiene, training compliance, and workforce policy readiness.', 'Chief of Staff -> CEO', 0, ['Quarterly access review rate', 'Onboarding SLA', 'Policy compliance'], 9],
+            ['dept_comp', 'COMP', 'Compliance & Risk', 'Enforce regulatory compliance (NDPA/NIMC identity data handling, financial auditability, anti-fraud, AI governance) and risk posture.', 'Independent Escalation Directly to CEO', 1, ['Critical findings MTTR', 'Audit trail completeness', 'Access audit compliance'], 10],
+            ['dept_acad', 'ACAD', 'Academy (HTDA LMS)', 'Operate and grow HAMBAK Tech Digital Academy covering student admissions, cohorts, practical labs, assessments, and certificates.', 'Chief of Staff -> CEO', 0, ['Completion rate', 'Grading SLA', 'Tuition collection rate'], 11],
+            ['dept_api', 'API', 'API & Integration', 'Govern external vendor integrations (Telecom, Identity, Payment, future AI gateways), webhook reliability, and multi-country adapters.', 'Chief of Staff -> CEO', 0, ['Webhook success rate', 'Provider SLA latency', 'Adapter contract coverage'], 12],
+        ];
+        foreach ($depts as [$id, $code, $name, $mission, $rep, $indep, $kpis, $ord]) {
+            try {
+                $db->execute(
+                    "INSERT IGNORE INTO `hacos_departments`
+                     (`id`, `tenant_id`, `country_code`, `dept_code`, `name`, `mission`, `reporting_line`, `is_independent_oversight`, `kpi_summary_json`, `display_order`, `status`)
+                     VALUES (:id, 'hambak_ng', 'NG', :code, :name, :mission, :rep, :indep, :kpis, :ord, 'active')",
+                    [
+                        'id' => $id,
+                        'code' => $code,
+                        'name' => $name,
+                        'mission' => $mission,
+                        'rep' => $rep,
+                        'indep' => $indep,
+                        'kpis' => json_encode($kpis, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                        'ord' => $ord,
+                    ]
+                );
+            } catch (Throwable $e) {
+                $errors[] = 'seed:dept:' . $code . ' => ' . $e->getMessage();
+            }
+        }
+
+        $roles = [
+            ['role_ceo', 'ceo', 'Chief Executive Officer (CEO)', 'human', 1, 'Supreme executive authority mapped to verified superadmin. Holds final authority over all governance locks, feature flags, Tier 4 approvals, and overrides.', ['*'], ['Requires active superadmin identity', 'Cannot delete immutable audit chain']],
+            ['role_chief_of_staff', 'chief_of_staff', 'Chief of Staff', 'human', 2, 'Central executive coordination hub overseeing cross-department summaries, organization visibility, and operational coordination.', ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.settings.view', 'hacos.audit.read', 'hacos.role.chief_of_staff', 'hacos.data.read'], ['Cannot override CEO decisions', 'Cannot toggle CEO-locked feature flags', 'Cannot self-escalate RBAC or approve Tier 4 actions']],
+            ['role_dept_head', 'dept_head', 'Department Head', 'human', 3, 'Department leader overseeing organization structure, governance readiness, and operations strictly within assigned department(s).', ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.role.dept_head', 'hacos.data.read'], ['Strictly constrained to assigned department scope', 'Cannot mutate system-wide settings or other departments']],
+            ['role_ai_employee', 'ai_employee', 'AI Employee (Non-Human)', 'ai_employee', 90, 'Non-human digital worker specification reserved for future Phase D+. Explicitly blocked from interactive human login, shell, raw SQL, and self-escalation.', ['non_interactive_future_phase_d'], ['No human session or JWT login allowed', 'Cannot access shell, FTP, .env, or wallets', 'Zero autonomous execution in Phase C']],
+            ['role_admin', 'admin', 'Administrator', 'human', 4, 'Senior console administrator with granted HACOS permissions within configured operational scopes.', ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.settings.view', 'hacos.data.read'], ['Cannot exceed granted scopes', 'Cannot bypass CEO governance locks']],
+            ['role_manager', 'manager', 'Manager', 'human', 5, 'Operational manager scoped to assigned modules and department oversight.', ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.data.read'], ['Scoped to granted permissions and departments', 'No system-wide governance flag mutation']],
+            ['role_auditor', 'auditor', 'Independent Auditor', 'human', 6, 'Independent read-only governance auditor with unfiltered visibility over hash-chained HACOS audit trails and organization governance.', ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.settings.view', 'hacos.audit.read', 'hacos.role.auditor', 'hacos.data.read'], ['Strict read-only separation of duties', 'Zero write, approve, or configuration mutation capabilities']],
+            ['role_developer', 'developer', 'Software Developer', 'human', 7, 'Engineering governance actor for system architecture and technical diagnostics within approved non-PII scopes.', ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.settings.view', 'hacos.role.developer', 'hacos.data.read'], ['Blocked from customer wallets, unmasked PII, and unilateral production changes']],
+            ['role_reviewer', 'reviewer', 'Read-Only Reviewer', 'human', 8, 'Strict read-only inspector for permitted overview and department structure visibility.', ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.role.reviewer'], ['Strict read-only access', 'No write, export, or settings privileges']],
+        ];
+        foreach ($roles as [$id, $slug, $name, $actorClass, $rank, $desc, $defPerms, $rest]) {
+            try {
+                $db->execute(
+                    "INSERT IGNORE INTO `hacos_employee_roles`
+                     (`id`, `role_slug`, `display_name`, `actor_class`, `hierarchy_rank`, `description`, `default_permissions_json`, `restrictions_json`, `is_system_locked`)
+                     VALUES (:id, :slug, :name, :aclass, :rank, :desc, :perms, :rest, 1)",
+                    [
+                        'id' => $id,
+                        'slug' => $slug,
+                        'name' => $name,
+                        'aclass' => $actorClass,
+                        'rank' => $rank,
+                        'desc' => $desc,
+                        'perms' => json_encode($defPerms, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                        'rest' => json_encode($rest, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                    ]
+                );
+            } catch (Throwable $e) {
+                $errors[] = 'seed:role:' . $slug . ' => ' . $e->getMessage();
+            }
+        }
+
+        try {
+            $defaultFlags = [
+                'hacos_master_enabled' => true,
+                'phase' => 'Phase C - Foundation Module',
+                'subsections' => [
+                    'overview' => true,
+                    'organization' => true,
+                    'settings' => true,
+                    'audit_preview' => true,
+                ],
+                'future_phases' => [
+                    'ai_employee_runtime' => false,
+                    'ai_provider_gateway' => false,
+                    'model_registry' => false,
+                    'knowledge_rag' => false,
+                    'task_orchestration' => false,
+                    'approval_workflows' => false,
+                    'cron_worker' => false,
+                ],
+                'governance_locks' => [
+                    'ceo_override_protection' => true,
+                    'chief_of_staff_ceo_bypass_blocked' => true,
+                    'ai_actor_login_forbidden' => true,
+                    'ai_shell_execution_forbidden' => true,
+                    'ai_direct_wallet_write_forbidden' => true,
+                    'strict_server_rbac_enforcement' => true,
+                ],
+            ];
+            $db->execute(
+                "INSERT IGNORE INTO `system_settings` (`id`, `setting_key`, `setting_value`, `category`, `description`)
+                 VALUES ('ss_hacos_feature_flags', 'hacos_feature_flags', :val, 'hacos', 'HACOS Phase C governance feature flags and master kill switch')",
+                ['val' => json_encode($defaultFlags, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)]
+            );
+        } catch (Throwable $e) {
+            $errors[] = 'seed:hacos_feature_flags => ' . $e->getMessage();
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Phase D: Identity & Access Control tables & idempotent seeds.
+     */
+    public static function syncHacosIdentityPhaseDSchema(Database $db): array
+    {
+        $applied = [];
+        $errors = [];
+
+        $ddls = [
+            'hacos_ceo_appointments' => "CREATE TABLE IF NOT EXISTS `hacos_ceo_appointments` (
+                `id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `tenant_id` VARCHAR(36) NOT NULL DEFAULT 'hambak_ng',
+                `country_code` VARCHAR(4) NOT NULL DEFAULT '*',
+                `appointment_type` ENUM('bootstrap_superadmin', 'appointed_ceo', 'regional_ceo') NOT NULL DEFAULT 'appointed_ceo',
+                `title` VARCHAR(120) NOT NULL DEFAULT 'Chief Executive Officer',
+                `appointed_by_user_id` VARCHAR(36) NULL,
+                `is_primary` TINYINT(1) NOT NULL DEFAULT 0,
+                `status` ENUM('active', 'suspended', 'revoked') NOT NULL DEFAULT 'active',
+                `effective_from` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `expires_at` DATETIME NULL,
+                `revoked_by_user_id` VARCHAR(36) NULL,
+                `revoked_at` DATETIME NULL,
+                `notes` TEXT NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hca_user_tenant_country` (`user_id`, `tenant_id`, `country_code`),
+                KEY `idx_hca_status_primary` (`status`, `is_primary`),
+                KEY `idx_hca_country_status` (`country_code`, `status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'hacos_user_role_assignments' => "CREATE TABLE IF NOT EXISTS `hacos_user_role_assignments` (
+                `id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `role_slug` VARCHAR(48) NOT NULL,
+                `tenant_id` VARCHAR(36) NOT NULL DEFAULT 'hambak_ng',
+                `country_code` VARCHAR(4) NOT NULL DEFAULT 'NG',
+                `department_code` VARCHAR(24) NULL,
+                `assigned_by_user_id` VARCHAR(36) NULL,
+                `reason` VARCHAR(255) NULL,
+                `status` ENUM('active', 'suspended', 'revoked') NOT NULL DEFAULT 'active',
+                `expires_at` DATETIME NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `idx_hura_user_status` (`user_id`, `status`),
+                KEY `idx_hura_role_dept` (`role_slug`, `department_code`, `status`),
+                KEY `idx_hura_country_status` (`country_code`, `status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'hacos_user_permission_overrides' => "CREATE TABLE IF NOT EXISTS `hacos_user_permission_overrides` (
+                `id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `permission_key` VARCHAR(96) NOT NULL,
+                `effect` ENUM('allow', 'deny') NOT NULL DEFAULT 'allow',
+                `tenant_id` VARCHAR(36) NOT NULL DEFAULT 'hambak_ng',
+                `country_code` VARCHAR(4) NOT NULL DEFAULT '*',
+                `department_code` VARCHAR(24) NULL,
+                `granted_by_user_id` VARCHAR(36) NULL,
+                `reason` VARCHAR(255) NULL,
+                `status` ENUM('active', 'revoked') NOT NULL DEFAULT 'active',
+                `expires_at` DATETIME NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `idx_hupo_user_status` (`user_id`, `status`),
+                KEY `idx_hupo_perm_effect` (`permission_key`, `effect`, `status`),
+                KEY `idx_hupo_dept` (`department_code`, `status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'hacos_permission_history' => "CREATE TABLE IF NOT EXISTS `hacos_permission_history` (
+                `seq_no` BIGINT NOT NULL AUTO_INCREMENT,
+                `id` VARCHAR(36) NOT NULL,
+                `target_user_id` VARCHAR(36) NULL,
+                `actor_user_id` VARCHAR(36) NULL,
+                `change_type` VARCHAR(64) NOT NULL,
+                `role_slug` VARCHAR(48) NULL,
+                `permission_key` VARCHAR(96) NULL,
+                `country_code` VARCHAR(4) NOT NULL DEFAULT 'NG',
+                `department_code` VARCHAR(24) NULL,
+                `before_json` JSON NULL,
+                `after_json` JSON NULL,
+                `reason` VARCHAR(255) NULL,
+                `request_id` VARCHAR(120) NOT NULL,
+                `ip_address` VARCHAR(64) NULL,
+                `created_at_utc` DATETIME NOT NULL,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hph_seq_no` (`seq_no`),
+                KEY `idx_hph_target_time` (`target_user_id`, `created_at_utc`),
+                KEY `idx_hph_actor_time` (`actor_user_id`, `created_at_utc`),
+                KEY `idx_hph_change_type` (`change_type`, `created_at_utc`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'hacos_session_policies' => "CREATE TABLE IF NOT EXISTS `hacos_session_policies` (
+                `id` VARCHAR(36) NOT NULL,
+                `policy_key` VARCHAR(64) NOT NULL,
+                `display_name` VARCHAR(120) NOT NULL,
+                `idle_timeout_minutes` INT NOT NULL DEFAULT 60,
+                `max_concurrent_sessions` INT NOT NULL DEFAULT 3,
+                `require_mfa_for_ceo_actions` TINYINT(1) NOT NULL DEFAULT 1,
+                `require_ua_binding` TINYINT(1) NOT NULL DEFAULT 1,
+                `revoke_on_role_change` TINYINT(1) NOT NULL DEFAULT 1,
+                `allow_ai_interactive_login` TINYINT(1) NOT NULL DEFAULT 0,
+                `updated_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hsp_policy_key` (`policy_key`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'hacos_ai_identity_registry' => "CREATE TABLE IF NOT EXISTS `hacos_ai_identity_registry` (
+                `id` VARCHAR(36) NOT NULL,
+                `employee_code` VARCHAR(48) NOT NULL,
+                `display_name` VARCHAR(120) NOT NULL,
+                `department_code` VARCHAR(24) NOT NULL,
+                `country_code` CHAR(2) NOT NULL DEFAULT 'NG',
+                `supervisor_user_id` VARCHAR(36) NULL,
+                `permission_ceiling_json` JSON NOT NULL,
+                `login_blocked` TINYINT(1) NOT NULL DEFAULT 1,
+                `status` ENUM('locked_phase_d', 'inactive', 'retired') NOT NULL DEFAULT 'locked_phase_d',
+                `created_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hair_employee_code` (`employee_code`),
+                KEY `idx_hair_dept_status` (`department_code`, `status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+
+        foreach ($ddls as $tbl => $ddl) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                    [$tbl]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute($ddl);
+                    $applied[] = 'table:' . $tbl;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'table:' . $tbl . ' => ' . $e->getMessage();
+            }
+        }
+
+        try {
+            $db->execute(
+                "INSERT IGNORE INTO `hacos_session_policies`
+                 (`id`, `policy_key`, `display_name`, `idle_timeout_minutes`, `max_concurrent_sessions`, `require_mfa_for_ceo_actions`, `require_ua_binding`, `revoke_on_role_change`, `allow_ai_interactive_login`)
+                 VALUES
+                 ('hsp_default_console', 'default_console', 'Default Console Identity & Session Policy', 60, 3, 1, 1, 1, 0),
+                 ('hsp_ceo_executive',   'ceo_executive',   'Executive CEO & SuperAdmin Step-Up Policy', 30, 2, 1, 1, 1, 0)"
+            );
+            $db->execute(
+                "INSERT IGNORE INTO `hacos_ceo_appointments`
+                 (`id`, `user_id`, `tenant_id`, `country_code`, `appointment_type`, `title`, `appointed_by_user_id`, `is_primary`, `status`, `notes`)
+                 SELECT
+                    CONCAT('hca_boot_', LEFT(REPLACE(u.id, '-', ''), 26)),
+                    u.id,
+                    'hambak_ng',
+                    '*',
+                    'bootstrap_superadmin',
+                    'Primary Chief Executive Officer (Super Admin)',
+                    u.id,
+                    1,
+                    'active',
+                    'Bootstrap primary CEO authority synchronized from active Super Admin account.'
+                 FROM `users` u
+                 WHERE u.role = 'superadmin' AND u.status = 'active'"
+            );
+        } catch (Throwable $e) {
+            $errors[] = 'seed:phase_d_identity => ' . $e->getMessage();
         }
 
         return ['applied' => $applied, 'errors' => $errors];

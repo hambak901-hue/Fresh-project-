@@ -1,13 +1,13 @@
 # Areas D, E & F — Executive Governance, CEO Authority, Chief of Staff & Reporting Architecture (`docs/hacos/executive-governance.md`)
 
-**Status:** Phase B Architecture Design Specification
+**Status:** Phase B Architecture + Phase D CEO Governance Implemented Locally
 
 ---
 
 ## 1. CEO Authority Structure (Area D)
 
 ### 1.1 Constitutional Principles
-1. **Supreme Authority:** The CEO (`ceo` profile / mapped to HambakTech verified `superadmin` governance authority with mandatory MFA & step-up PIN/session verification) holds final executive authority across all 12 departments, budgets, AI employees, models, and approvals.
+1. **Supreme Authority & Multi-CEO Support (Phase D):** Primary CEO authority bootstraps from active `users.role = 'superadmin'` into `hacos_ceo_appointments` (`appointment_type = 'bootstrap_superadmin'`, `is_primary = 1`, `country_code = '*'`). Only the Primary Super Admin CEO can appoint or revoke additional `appointed_ceo` or country-scoped `regional_ceo` executives (`POST /api/v1/hacos/identity/ceo/appoint` / `DELETE /api/v1/hacos/identity/ceo/:id`), and the last active primary CEO can never be revoked or self-demoted.
 2. **Single Chain of Executive Accountability:** Every human department head and every AI employee reports upward through a department supervisor → Chief of Staff → CEO (with **Compliance & Risk / Auditors** retaining an independent direct escalation line to the CEO so compliance incidents cannot be suppressed).
 3. **Immutable AI Subordination:**
    - No AI employee (including the AI Chief of Staff assistant) can override a CEO decision, modify CEO-locked policies, or re-open a CEO-rejected approval.
