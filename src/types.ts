@@ -67,6 +67,11 @@ export interface User {
     sms_alerts: boolean;
     transaction_receipts: boolean;
     security_warnings: boolean;
+    push_enabled?: boolean;
+    sound_enabled?: boolean;
+    announcement_alerts?: boolean;
+    promotional_alerts?: boolean;
+    academy_alerts?: boolean;
   };
   security_settings?: {
     two_factor_enabled: boolean;
@@ -778,7 +783,10 @@ export interface NotificationItem {
   user_id: string;
   title: string;
   message: string;
-  type: 'info' | 'success' | 'warning' | 'alert';
+  type: 'info' | 'success' | 'warning' | 'alert' | 'security';
+  category?: string;
+  action_link?: string | null;
+  event_key?: string | null;
   read: boolean;
   created_at: string;
 }
@@ -854,11 +862,25 @@ export interface AnnouncementItem {
   id: string;
   title: string;
   content: string;
-  category: 'update' | 'maintenance' | 'offer' | 'security' | 'general';
+  category:
+    | 'update'
+    | 'maintenance'
+    | 'offer'
+    | 'security'
+    | 'general'
+    | 'service_availability'
+    | 'service_outage'
+    | 'service_restoration'
+    | 'promotional'
+    | 'emergency';
   target_audience?: string;
   target_user_id?: string | null;
+  service_category?: string | null;
+  scheduled_at?: string | null;
+  expires_at?: string | null;
+  cancelled_at?: string | null;
   is_pinned: boolean;
-  status: 'published' | 'draft';
+  status: 'published' | 'draft' | 'scheduled' | 'cancelled';
   created_at: string;
   author: string;
   email_stats?: {
@@ -866,6 +888,11 @@ export interface AnnouncementItem {
     failed_count: number;
     total_logged: number;
     last_sent_at?: string | null;
+  };
+  in_app_stats?: {
+    delivered: number;
+    read: number;
+    unread: number;
   };
 }
 
@@ -4826,6 +4853,208 @@ export interface NecoAdminExamCentrePayload {
   portal_status: 'open' | 'nearly_full' | 'full_locked' | 'inactive' | string;
   is_active?: boolean;
 }
+
+// ============================================================================
+// Centralized Service Availability, Incident Alerts & Web Push Types
+// ============================================================================
+
+export interface ServiceAvailabilityItem {
+  service_domain: string;
+  service_key: string;
+  service_name: string;
+  provider_id?: string | null;
+  customer_price?: number | null;
+  provider_cost?: number | null;
+  margin?: number | null;
+  db_active: boolean;
+  admin_status: string;
+  provider_status: string;
+  effective_status: string;
+  bucket: 'available' | 'unavailable' | 'suspended' | 'provider_error' | 'pending_activation' | 'discontinued';
+  customer_visible: boolean;
+  can_activate: boolean;
+  pricing_allowed: boolean;
+  config_valid: boolean;
+  block_reasons: string[];
+  consecutive_failures: number;
+  failure_threshold: number;
+  total_failures: number;
+  total_successes: number;
+  last_failure_at?: string | null;
+  last_failure_code?: string | null;
+  last_failure_reason?: string | null;
+  last_success_at?: string | null;
+  last_health_check_at?: string | null;
+  recovery_detected_at?: string | null;
+  admin_reason?: string | null;
+  updated_by_name?: string | null;
+  updated_at?: string | null;
+  network?: string;
+  plan_type?: string;
+  provider_plan_id?: string | number | null;
+  fulfilment_mode?: string;
+}
+
+export interface ServiceAvailabilityEventItem {
+  id: string;
+  service_domain: string;
+  service_key: string;
+  event_type: string;
+  previous_status?: string | null;
+  new_status?: string | null;
+  provider_id?: string | null;
+  failure_code?: string | null;
+  summary?: string | null;
+  actor_id?: string | null;
+  actor_name?: string | null;
+  metadata_json?: string | null;
+  created_at: string;
+}
+
+export interface ServiceAvailabilityOverview {
+  catalog_version: string;
+  counts: {
+    total: number;
+    available: number;
+    unavailable: number;
+    suspended: number;
+    provider_error: number;
+    pending_activation: number;
+    discontinued: number;
+  };
+  total_filtered: number;
+  items: ServiceAvailabilityItem[];
+  recent_events: ServiceAvailabilityEventItem[];
+  priority_watch?: {
+    locked_loss_plans: string[];
+    monitored_route_errors: string[];
+  };
+}
+
+export interface AvailabilityIncidentItem {
+  id: string;
+  incident_code: string;
+  service_domain: string;
+  service_key: string;
+  service_name: string;
+  provider_id?: string | null;
+  network_or_category?: string | null;
+  event_type: string;
+  incident_status: 'OPEN' | 'PENDING_ACTIVATION' | 'RESOLVED';
+  severity: 'critical' | 'warning' | 'info' | string;
+  effective_status?: string | null;
+  failure_code?: string | null;
+  failure_summary?: string | null;
+  impact_note?: string | null;
+  action_url?: string | null;
+  affected_customers_count: number;
+  admin_notified_count: number;
+  customer_notified_count: number;
+  is_read: boolean | number;
+  opened_at?: string | null;
+  last_event_at?: string | null;
+  recovered_at?: string | null;
+  resolved_at?: string | null;
+}
+
+export interface AvailabilityNotificationDeliveryItem {
+  id: string;
+  incident_id?: string | null;
+  audience: string;
+  recipient_name?: string | null;
+  recipient_contact?: string | null;
+  channel: string;
+  event_type: string;
+  service_domain?: string | null;
+  service_key?: string | null;
+  title: string;
+  status: string;
+  attempts: number;
+  max_attempts: number;
+  error_message?: string | null;
+  next_retry_at?: string | null;
+  sent_at?: string | null;
+  created_at: string;
+}
+
+export interface AvailabilityNotificationSettings {
+  channels: {
+    in_app: boolean;
+    email: boolean;
+    whatsapp: boolean;
+    sms: boolean;
+  };
+  channel_capabilities?: Record<string, { configured: boolean; label: string; note: string }>;
+  notify_admins_on_incident: boolean;
+  notify_admins_email: boolean;
+  notify_customers_on_unavailable: boolean;
+  notify_customers_on_restored: boolean;
+  notify_customers_email: boolean;
+  cooldown_minutes: number;
+  reminder_interval_minutes: number;
+  customer_lookback_days: number;
+  low_balance_threshold: number;
+  max_retry_attempts: number;
+}
+
+export interface AvailabilityNotificationOverview {
+  counts: {
+    active_incidents: number;
+    newly_unavailable: number;
+    recovered: number;
+    pending_activation: number;
+    auth_failures: number;
+    repeated_errors: number;
+    unread_count: number;
+    total_incidents: number;
+    total_deliveries: number;
+    sent_deliveries: number;
+    failed_deliveries: number;
+  };
+  incidents: AvailabilityIncidentItem[];
+  deliveries: AvailabilityNotificationDeliveryItem[];
+  settings: AvailabilityNotificationSettings;
+}
+
+export interface CustomerPushDevice {
+  id: string;
+  platform: string;
+  device_label: string;
+  is_active: boolean | number;
+  last_success_at?: string | null;
+  created_at: string;
+}
+
+export interface AdminPushStats {
+  vapid_ready: boolean;
+  subscriptions: {
+    total: number;
+    active: number;
+    subscribed_users: number;
+    android: number;
+    ios: number;
+    desktop: number;
+  };
+  deliveries: {
+    total: number;
+    sent: number;
+    failed: number;
+    expired: number;
+    pending: number;
+  };
+  recent_errors: Array<{
+    id: string;
+    user_id: string;
+    title: string;
+    category: string;
+    http_status: number;
+    status: string;
+    attempts: number;
+    error_message?: string | null;
+    created_at: string;
+  }>;
+}
+
 
 
 

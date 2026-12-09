@@ -58,7 +58,19 @@ import {
   Laptop,
   FileText,
   Megaphone,
+  BellRing,
 } from 'lucide-react';
+import {
+  dismissPushPrompt,
+  getNotificationCategoryMeta,
+  getSeenNotificationIds,
+  isNotificationSoundMuted,
+  isPushPromptDismissed,
+  isWebPushSupported,
+  playNotificationChime,
+  saveSeenNotificationIds,
+  urlBase64ToUint8Array,
+} from '../../lib/notificationAlerts';
 import { RoleDashboardConfig, User } from '../../types';
 import type { InstructorSectionKey } from '../instructor/InstructorDashboard';
 
@@ -366,6 +378,23 @@ export function CustomerDashboard({
   const [highlightVerifyBanner, setHighlightVerifyBanner] = useState<boolean>(false);
   const verifyOtpInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Live notification polling, unread badge, toast stack & Web Push opt-in prompt
+  const [unreadNotifCount, setUnreadNotifCount] = useState<number>(0);
+  const [liveToasts, setLiveToasts] = useState<
+    Array<{
+      id: string;
+      title: string;
+      message: string;
+      category?: string;
+      action_link?: string | null;
+      type?: string;
+    }>
+  >([]);
+  const [showPushPrompt, setShowPushPrompt] = useState<boolean>(false);
+  const [enablingPush, setEnablingPush] = useState<boolean>(false);
+  const [pushPromptMsg, setPushPromptMsg] = useState<string | null>(null);
+  const notifBootstrappedRef = useRef<boolean>(false);
+
   // Enforce configured default_tab when user/workspace/config changes and clamp away disabled/hidden modules
   useEffect(() => {
     if (!user) {
@@ -459,6 +488,190 @@ export function CustomerDashboard({
     window.addEventListener('hambak:email-verification-required', onEmailVerificationRequired);
     return () => window.removeEventListener('hambak:email-verification-required', onEmailVerificationRequired);
   }, []);
+
+  // Poll customer notifications every 45s & listen for Service Worker Web Push events
+  useEffect(() => {
+    if (!user || isPreviewMode) return;
+    let active = true;
+
+    const mapActionLinkToPage = (link?: string | null): CustomerPageKey => {
+      const s = String(link || '').toLowerCase();
+      if (s.includes('telecom') || s.includes('airtime') || s.includes('data')) return 'telecom';
+      if (s.includes('wallet') || s.includes('fund')) return 'wallet';
+      if (s.includes('nin') || s.includes('bvn')) return 'nin';
+      if (s.includes('neco')) return 'neco_ncee';
+      if (s.includes('print')) return 'printing';
+      if (s.includes('transaction')) return 'transactions';
+      if (s.includes('order')) return 'orders';
+      if (s.includes('kyc')) return 'kyc';
+      if (s.includes('security') || s.includes('setting')) return 'settings';
+      if (s.includes('academy')) return 'academy';
+      return 'notifications';
+    };
+
+    const pollNotifications = async (silentToast = false) => {
+      try {
+        const res = await api.getCustomerNotifications(15);
+        if (!active || !res) return;
+        const count = Number(res.unread_count ?? 0);
+        setUnreadNotifCount(count);
+        const list = Array.isArray(res.notifications) ? res.notifications : [];
+        const seen = getSeenNotificationIds(user.id);
+
+        if (!notifBootstrappedRef.current) {
+          notifBootstrappedRef.current = true;
+          list.forEach(item => seen.add(String(item.id)));
+          saveSeenNotificationIds(user.id, seen);
+          return;
+        }
+
+        const newlyArrived = list.filter(item => !item.read && !seen.has(String(item.id)));
+        if (newlyArrived.length > 0) {
+          newlyArrived.forEach(item => seen.add(String(item.id)));
+          saveSeenNotificationIds(user.id, seen);
+
+          const prefSound = user.notification_preferences?.sound_enabled !== false;
+          if (!silentToast && prefSound && !isNotificationSoundMuted()) {
+            playNotificationChime();
+          }
+          if (!silentToast) {
+            setLiveToasts(prev => {
+              const merged = [
+                ...newlyArrived.slice(0, 3).map(item => ({
+                  id: String(item.id),
+                  title: item.title,
+                  message: item.message,
+                  category: item.category,
+                  action_link: item.action_link,
+                  type: item.type,
+                })),
+                ...prev,
+              ];
+              return merged.slice(0, 3);
+            });
+          }
+        }
+      } catch {
+        // Ignore transient polling failures
+      }
+    };
+
+    void pollNotifications(true);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pollNotifications(false);
+      }
+    }, 45000);
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void pollNotifications(false);
+      }
+    };
+    const onExternalUpdate = () => {
+      void pollNotifications(true);
+    };
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event?.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'HAMBAK_PUSH_RECEIVED') {
+        const p = data.payload || {};
+        const prefSound = user.notification_preferences?.sound_enabled !== false;
+        if (prefSound && !isNotificationSoundMuted()) {
+          playNotificationChime();
+        }
+        setLiveToasts(prev => [
+          {
+            id: `push-${Date.now()}`,
+            title: String(p.title || 'New Notification'),
+            message: String(p.body || ''),
+            category: p.category,
+            action_link: p.url,
+          },
+          ...prev,
+        ].slice(0, 3));
+        void pollNotifications(true);
+      } else if (data.type === 'HAMBAK_NOTIFICATION_CLICK') {
+        const target = mapActionLinkToPage(data.url);
+        setCurrentPage(target);
+      }
+    };
+
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('hambak:notifications-updated', onExternalUpdate);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('hambak:notifications-updated', onExternalUpdate);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
+    };
+  }, [user?.id, isPreviewMode, user?.notification_preferences?.sound_enabled]);
+
+  // Evaluate whether to offer the non-intrusive browser push prompt banner
+  useEffect(() => {
+    if (!user || isPreviewMode) return;
+    if (!isWebPushSupported()) return;
+    if (Notification.permission !== 'default' || isPushPromptDismissed()) {
+      setShowPushPrompt(false);
+      return;
+    }
+    if (allowedPageIds.has('notifications')) {
+      setShowPushPrompt(true);
+    }
+  }, [user?.id, isPreviewMode, allowedIdsSignature]);
+
+  const handleEnableQuickPush = async () => {
+    if (!isWebPushSupported()) return;
+    setEnablingPush(true);
+    setPushPromptMsg(null);
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        setPushPromptMsg('Permission was not granted. You can enable alerts anytime in Notifications.');
+        setShowPushPrompt(false);
+        dismissPushPrompt();
+        return;
+      }
+      const keyRes = await api.getPushVapidPublicKey();
+      const publicKey = keyRes?.public_key || '';
+      if (!publicKey) throw new Error('Push configuration unavailable on server.');
+      const reg = await navigator.serviceWorker.ready;
+      const existing = await reg.pushManager.getSubscription();
+      const sub =
+        existing ||
+        (await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey),
+        }));
+      const subJson = sub.toJSON();
+      await api.subscribeCustomerPush({
+        endpoint: subJson.endpoint || sub.endpoint,
+        keys: {
+          p256dh: subJson.keys?.p256dh || '',
+          auth: subJson.keys?.auth || '',
+        },
+        contentEncoding: 'aes128gcm',
+      });
+      setShowPushPrompt(false);
+      dismissPushPrompt();
+      playNotificationChime(true);
+      setPushPromptMsg('Real-time device push alerts are now enabled.');
+      window.setTimeout(() => setPushPromptMsg(null), 5000);
+    } catch (err: any) {
+      setPushPromptMsg(err?.message || 'Unable to enable push notifications right now.');
+    } finally {
+      setEnablingPush(false);
+    }
+  };
 
   const handleSignOut = () => {
     if (onLogout) {
@@ -695,6 +908,11 @@ export function CustomerDashboard({
                           {needsEmailVerification && emailRestrictedTabs.has(item.id) && (
                             <Lock className={`w-3 h-3 ${isActive ? 'text-amber-200' : 'text-amber-500'}`} />
                           )}
+                          {item.id === 'notifications' && unreadNotifCount > 0 && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-rose-500 text-white font-bold leading-none">
+                              {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
+                            </span>
+                          )}
                           {item.isComingSoon && (
                             <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">
                               Soon
@@ -815,8 +1033,14 @@ export function CustomerDashboard({
                 onClick={() => handleSelectPage('notifications')}
                 className="p-2 bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl relative transition"
                 title="Notifications"
+                aria-label="Open notifications"
               >
                 <Bell className="w-4 h-4" />
+                {unreadNotifCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-mono font-bold flex items-center justify-center shadow">
+                    {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
+                  </span>
+                )}
               </button>
             )}
 
@@ -834,6 +1058,53 @@ export function CustomerDashboard({
 
         {/* Page View Container */}
         <main className="p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-6">
+          {showPushPrompt && (
+            <div className="no-print p-3.5 sm:p-4 rounded-2xl border bg-indigo-50 dark:bg-indigo-950/35 border-indigo-200 dark:border-indigo-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                  <BellRing className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    Enable instant wallet, service &amp; security push alerts
+                  </p>
+                  <p className="text-slate-600 dark:text-slate-300 mt-0.5">
+                    Receive real-time alerts for wallet deposits, telecom deliveries, refunds, and service restoration updates even when this tab is in the background.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={enablingPush}
+                  onClick={() => void handleEnableQuickPush()}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-semibold transition"
+                >
+                  {enablingPush ? 'Enabling...' : 'Enable Alerts'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissPushPrompt();
+                    setShowPushPrompt(false);
+                  }}
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition"
+                >
+                  Not now
+                </button>
+              </div>
+            </div>
+          )}
+
+          {pushPromptMsg && (
+            <div className="no-print p-3 rounded-xl border bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-200 text-xs flex items-center justify-between gap-2">
+              <span>{pushPromptMsg}</span>
+              <button type="button" onClick={() => setPushPromptMsg(null)} className="p-1">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {!needsEmailVerification && (verifiedBannerMsg || emailVerifiedNotice) && (
             <div
               role="status"
@@ -1103,6 +1374,64 @@ export function CustomerDashboard({
           )}
         </main>
       </div>
+
+      {/* Live Foreground Notification Toast Stack */}
+      {liveToasts.length > 0 && (
+        <div className="no-print fixed bottom-4 right-4 z-50 w-full max-w-sm px-4 sm:px-0 space-y-2.5 pointer-events-none">
+          {liveToasts.map(toast => {
+            const meta = getNotificationCategoryMeta(toast.category);
+            return (
+              <div
+                key={toast.id}
+                className="pointer-events-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 shadow-xl flex items-start gap-3 animate-in fade-in"
+              >
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                  <BellRing className="w-4 h-4" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${meta.badgeClass}`}>
+                      {meta.label}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setLiveToasts(prev => prev.filter(t => t.id !== toast.id))}
+                      className="text-slate-400 hover:text-slate-700 dark:hover:text-white p-0.5"
+                      aria-label="Dismiss alert"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white mt-1 line-clamp-1">
+                    {toast.title}
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 line-clamp-2">
+                    {toast.message}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const link = String(toast.action_link || '').toLowerCase();
+                      let target: CustomerPageKey = 'notifications';
+                      if (link.includes('telecom')) target = 'telecom';
+                      else if (link.includes('wallet')) target = 'wallet';
+                      else if (link.includes('nin') || link.includes('bvn')) target = 'nin';
+                      else if (link.includes('neco')) target = 'neco_ncee';
+                      else if (link.includes('transaction')) target = 'transactions';
+                      else if (link.includes('order')) target = 'orders';
+                      handleSelectPage(target);
+                      setLiveToasts(prev => prev.filter(t => t.id !== toast.id));
+                    }}
+                    className="mt-2 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    Open in portal &rarr;
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

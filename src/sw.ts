@@ -260,3 +260,104 @@ setCatchHandler(async ({ request }) => {
   }
   return Response.error();
 });
+
+// ============================================================================
+// Web Push Notifications (RFC 8291/8292 Background & Foreground Push Delivery)
+// ============================================================================
+
+sw.addEventListener('push', (event: any) => {
+  let payload: Record<string, any> = {
+    title: 'HAMBAK TECH',
+    body: 'You have a new notification update.',
+    category: 'general',
+    url: '/dashboard/notifications',
+    tag: `hambak-${Date.now()}`,
+  };
+  try {
+    if (event?.data) {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        payload = { ...payload, ...parsed };
+      }
+    }
+  } catch {
+    try {
+      const txt = event?.data?.text?.();
+      if (txt) payload.body = txt;
+    } catch {
+      // Ignore malformed push body
+    }
+  }
+
+  const options: Record<string, any> = {
+    body: String(payload.body || ''),
+    icon: payload.icon || '/pwa-192x192.png',
+    badge: payload.badge || '/pwa-192x192.png',
+    tag: String(payload.tag || `hambak-${Date.now()}`),
+    renotify: true,
+    data: {
+      url: String(payload.url || '/dashboard/notifications'),
+      category: String(payload.category || 'general'),
+      timestamp: payload.timestamp || Date.now(),
+    },
+  };
+
+  const title = String(payload.title || 'HAMBAK TECH');
+  const swSelf = self as any;
+  event.waitUntil(
+    Promise.all([
+      swSelf.registration?.showNotification
+        ? swSelf.registration.showNotification(title, options)
+        : Promise.resolve(),
+      (async () => {
+        try {
+          const allClients = await swSelf.clients.matchAll({
+            type: 'window',
+            includeUncontrolled: true,
+          });
+          for (const client of allClients) {
+            client.postMessage({
+              type: 'HAMBAK_PUSH_RECEIVED',
+              payload: { title, ...options, ...payload },
+            });
+          }
+        } catch {
+          // Ignore client broadcast errors
+        }
+      })(),
+    ])
+  );
+});
+
+sw.addEventListener('notificationclick', (event: any) => {
+  event.notification?.close();
+  const targetUrl = String(event?.notification?.data?.url || '/dashboard/notifications');
+  const swSelf = self as any;
+
+  event.waitUntil(
+    (async () => {
+      try {
+        const allClients = await swSelf.clients.matchAll({
+          type: 'window',
+          includeUncontrolled: true,
+        });
+        for (const client of allClients) {
+          if (typeof client.focus === 'function') {
+            await client.focus();
+            client.postMessage({
+              type: 'HAMBAK_NOTIFICATION_CLICK',
+              url: targetUrl,
+            });
+            return;
+          }
+        }
+        if (typeof swSelf.clients?.openWindow === 'function') {
+          await swSelf.clients.openWindow(targetUrl);
+        }
+      } catch {
+        // Ignore window focus/open failures
+      }
+    })()
+  );
+});
+

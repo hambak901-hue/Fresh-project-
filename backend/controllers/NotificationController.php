@@ -113,15 +113,31 @@ class NotificationController
         usort($recentLogs, fn($a, $b) => strcmp((string)($b['created_at'] ?? ''), (string)($a['created_at'] ?? '')));
         $recentLogs = array_slice($recentLogs, 0, 15);
 
+        $pushStats = [
+            'subscriptions' => ['active' => 0, 'subscribed_users' => 0, 'android' => 0, 'ios' => 0, 'desktop' => 0],
+            'deliveries' => ['total' => 0, 'sent' => 0, 'failed' => 0, 'expired' => 0, 'pending' => 0],
+            'recent_errors' => [],
+        ];
+        try {
+            $pushStats = (new \HambakTech\Services\WebPushService($this->db))->getAdminStats();
+        } catch (Throwable) {
+        }
+
         Response::success([
             'metrics' => [
                 'total_in_app' => (int)($stats['total_inapp'] ?? 0),
+                'read_in_app' => (int)($stats['read_count'] ?? 0),
                 'unread_in_app' => (int)($stats['unread_count'] ?? 0),
                 'total_broadcasts' => $totalBroadcasts,
                 'active_announcements' => $announcementCount,
                 'email_logs_count' => $emailLogsCount,
                 'sms_logs_count' => $smsLogsCount,
+                'active_push_subscriptions' => (int)($pushStats['subscriptions']['active'] ?? 0),
+                'push_sent' => (int)($pushStats['deliveries']['sent'] ?? 0),
+                'push_failed' => (int)($pushStats['deliveries']['failed'] ?? 0),
+                'push_pending' => (int)($pushStats['deliveries']['pending'] ?? 0),
             ],
+            'push_stats' => $pushStats,
             'recent_broadcasts' => $recentBroadcasts,
             'recent_logs' => $recentLogs,
             'in_app' => [
@@ -354,6 +370,12 @@ class NotificationController
     {
         Auth::requirePermission($request, 'notifications');
 
+        try {
+            \HambakTech\Core\SchemaSync::syncWebPushAndAnnouncementsSchema($this->db);
+            $this->publishDueScheduledAnnouncements();
+        } catch (Throwable) {
+        }
+
         $emailSvc = new AnnouncementEmailService($this->db);
         $emailSvc->ensureSchema();
 
@@ -364,18 +386,42 @@ class NotificationController
         $ids = array_map(fn($row) => (string)$row['id'], $announcements);
         $statsMap = $emailSvc->getDeliveryStatsMap($ids);
 
+        // Compute in-app read/unread stats per announcement
+        $readMap = [];
+        try {
+            $rRows = $this->db->fetchAll(
+                "SELECT action_link, COUNT(*) AS total_sent, SUM(CASE WHEN is_read = 1 THEN 1 ELSE 0 END) AS read_cnt
+                 FROM notifications
+                 WHERE action_link LIKE '#announcement:%'
+                 GROUP BY action_link"
+            );
+            foreach ($rRows as $rr) {
+                $aid = str_replace('#announcement:', '', (string)$rr['action_link']);
+                $tot = (int)($rr['total_sent'] ?? 0);
+                $rd = (int)($rr['read_cnt'] ?? 0);
+                $readMap[$aid] = ['delivered' => $tot, 'read' => $rd, 'unread' => max(0, $tot - $rd)];
+            }
+        } catch (Throwable) {
+        }
+
         foreach ($announcements as &$a) {
+            $aid = (string)$a['id'];
             $a['is_pinned'] = (bool)$a['is_pinned'];
             $a['is_active'] = ($a['status'] ?? 'published') === 'published';
             $a['message'] = $a['content'] ?? '';
             $a['target_audience'] = $a['target_audience'] ?? 'all_customers';
             $a['target_user_id'] = $a['target_user_id'] ?? null;
-            $a['email_stats'] = $statsMap[(string)$a['id']] ?? [
+            $a['service_category'] = $a['service_category'] ?? null;
+            $a['scheduled_at'] = $a['scheduled_at'] ?? null;
+            $a['expires_at'] = $a['expires_at'] ?? null;
+            $a['cancelled_at'] = $a['cancelled_at'] ?? null;
+            $a['email_stats'] = $statsMap[$aid] ?? [
                 'sent_count' => 0,
                 'failed_count' => 0,
                 'total_logged' => 0,
                 'last_sent_at' => null,
             ];
+            $a['in_app_stats'] = $readMap[$aid] ?? ['delivered' => 0, 'read' => 0, 'unread' => 0];
         }
 
         Response::success(['announcements' => $announcements]);
@@ -387,26 +433,47 @@ class NotificationController
     public function saveAnnouncement(Request $request, array $params = []): void
     {
         $admin = Auth::requirePermission($request, 'notifications');
+        try {
+            \HambakTech\Core\SchemaSync::syncWebPushAndAnnouncementsSchema($this->db);
+        } catch (Throwable) {
+        }
         $emailSvc = new AnnouncementEmailService($this->db);
         $emailSvc->ensureSchema();
 
         $id = trim((string)($params['id'] ?? $request->input('id', '')));
         $title = trim((string)$request->input('title', ''));
         $content = trim((string)($request->input('content') ?: $request->input('message') ?: ''));
-        $category = strtolower(trim((string)($request->input('category') ?: $request->input('type') ?: 'general')));
-        if (!in_array($category, ['update', 'maintenance', 'offer', 'security', 'general'], true)) {
-            $category = match ($category) {
-                'warning' => 'maintenance',
-                'alert' => 'security',
-                'success' => 'offer',
-                default => 'general',
-            };
-        }
+        $rawCat = strtolower(trim((string)($request->input('category') ?: $request->input('type') ?: 'general')));
+        $allowedCats = [
+            'general',
+            'service_availability',
+            'service_outage',
+            'service_restoration',
+            'maintenance',
+            'update',
+            'offer',
+            'promotional',
+            'security',
+            'emergency',
+        ];
+        $category = in_array($rawCat, $allowedCats, true) ? $rawCat : match ($rawCat) {
+            'warning' => 'maintenance',
+            'alert' => 'emergency',
+            'success' => 'service_restoration',
+            default => 'general',
+        };
         $isPinned = (bool)$request->input('is_pinned', false);
         $isActive = $request->input('is_active');
-        $rawStatus = $request->input('status');
-        if ($rawStatus !== null && $rawStatus !== '') {
-            $status = strtolower(trim((string)$rawStatus)) === 'draft' ? 'draft' : 'published';
+        $rawStatus = strtolower(trim((string)($request->input('status') ?? '')));
+        $scheduledAtRaw = trim((string)($request->input('scheduled_at') ?? ''));
+        $expiresAtRaw = trim((string)($request->input('expires_at') ?? ''));
+        $scheduledAt = $scheduledAtRaw !== '' ? date('Y-m-d H:i:s', strtotime($scheduledAtRaw)) : null;
+        $expiresAt = $expiresAtRaw !== '' ? date('Y-m-d H:i:s', strtotime($expiresAtRaw)) : null;
+
+        if ($scheduledAt !== null && strtotime($scheduledAt) > time() + 30 && $rawStatus !== 'draft' && $rawStatus !== 'cancelled') {
+            $status = 'scheduled';
+        } elseif (in_array($rawStatus, ['draft', 'published', 'scheduled', 'cancelled'], true)) {
+            $status = $rawStatus;
         } else {
             $status = ($isActive === false || $isActive === 0 || $isActive === '0' || $isActive === 'false') ? 'draft' : 'published';
         }
@@ -415,6 +482,7 @@ class NotificationController
             (string)($request->input('target_audience') ?? $request->input('target_role') ?? 'all_customers')
         );
         $targetUserId = trim((string)($request->input('target_user_id') ?? $request->input('user_id') ?? ''));
+        $serviceCategory = strtolower(trim((string)($request->input('service_category') ?? '')));
         if ($targetUserId !== '') {
             $targetAudience = 'specific_user';
         }
@@ -426,8 +494,8 @@ class NotificationController
         if (empty($id)) {
             $id = Security::generateUuid();
             $this->db->execute(
-                'INSERT INTO announcements (id, title, content, category, target_audience, target_user_id, is_pinned, status, author, created_at, updated_at)
-                 VALUES (:id, :title, :content, :cat, :aud, :tuid, :pinned, :st, :author, NOW(), NOW())',
+                'INSERT INTO announcements (id, title, content, category, target_audience, target_user_id, service_category, is_pinned, status, scheduled_at, expires_at, author, created_at, updated_at)
+                 VALUES (:id, :title, :content, :cat, :aud, :tuid, :scat, :pinned, :st, :sch, :exp, :author, NOW(), NOW())',
                 [
                     'id' => $id,
                     'title' => $title,
@@ -435,15 +503,19 @@ class NotificationController
                     'cat' => $category,
                     'aud' => $targetAudience,
                     'tuid' => $targetUserId !== '' ? $targetUserId : null,
+                    'scat' => $serviceCategory !== '' ? $serviceCategory : null,
                     'pinned' => $isPinned ? 1 : 0,
                     'st' => $status,
+                    'sch' => $scheduledAt,
+                    'exp' => $expiresAt,
                     'author' => $admin['full_name'] ?? 'Super Admin',
                 ]
             );
         } else {
             $this->db->execute(
                 'UPDATE announcements
-                 SET title = :title, content = :content, category = :cat, target_audience = :aud, target_user_id = :tuid, is_pinned = :pinned, status = :st, updated_at = NOW()
+                 SET title = :title, content = :content, category = :cat, target_audience = :aud, target_user_id = :tuid,
+                     service_category = :scat, is_pinned = :pinned, status = :st, scheduled_at = :sch, expires_at = :exp, updated_at = NOW()
                  WHERE id = :id',
                 [
                     'id' => $id,
@@ -452,8 +524,11 @@ class NotificationController
                     'cat' => $category,
                     'aud' => $targetAudience,
                     'tuid' => $targetUserId !== '' ? $targetUserId : null,
+                    'scat' => $serviceCategory !== '' ? $serviceCategory : null,
                     'pinned' => $isPinned ? 1 : 0,
                     'st' => $status,
+                    'sch' => $scheduledAt,
+                    'exp' => $expiresAt,
                 ]
             );
         }
@@ -461,33 +536,21 @@ class NotificationController
         $saved = $this->db->fetchOne('SELECT * FROM announcements WHERE id = :id', ['id' => $id]);
         $emailDelivery = [
             'triggered' => false,
-            'reason' => 'inactive_or_draft',
+            'reason' => $status === 'scheduled' ? 'scheduled_for_later' : 'inactive_or_draft',
             'total_targeted' => 0,
             'sent' => 0,
             'failed' => 0,
             'skipped_duplicates' => 0,
             'errors' => [],
         ];
+        $pushDelivery = ['users' => 0, 'targeted' => 0, 'sent' => 0, 'failed' => 0, 'expired' => 0, 'skipped' => 0];
         $inAppCreated = 0;
 
-        if ($saved && AnnouncementEmailService::isDeliverable($saved)) {
-            try {
-                $recipients = $emailSvc->resolveRecipients($targetAudience, $targetUserId !== '' ? $targetUserId : null);
-                $inAppCreated = $emailSvc->ensureInAppNotifications($saved, $recipients);
-                $emailDelivery = $emailSvc->dispatchForAnnouncement($saved, [
-                    'recipients' => $recipients,
-                    'source' => 'announcement',
-                ]);
-            } catch (Throwable $e) {
-                Security::logPrivateError('AnnouncementEmailDispatch', $e);
-                $emailDelivery = [
-                    'triggered' => true,
-                    'sent' => 0,
-                    'failed' => 0,
-                    'skipped_duplicates' => 0,
-                    'errors' => ['Email delivery service temporarily unavailable.'],
-                ];
-            }
+        if ($saved && $status === 'published' && AnnouncementEmailService::isDeliverable($saved)) {
+            $dispatchRes = $this->deliverAnnouncementNow($saved, $emailSvc);
+            $inAppCreated = $dispatchRes['in_app_created'];
+            $emailDelivery = $dispatchRes['email_delivery'];
+            $pushDelivery = $dispatchRes['push_delivery'];
         }
 
         if ($saved) {
@@ -497,11 +560,14 @@ class NotificationController
         }
 
         $msg = 'Announcement saved successfully.';
-        if ($status === 'published' && !empty($emailDelivery['triggered'])) {
+        if ($status === 'scheduled') {
+            $msg = "Announcement scheduled for {$scheduledAt}. It will publish automatically when due.";
+        } elseif ($status === 'published') {
             $msg = sprintf(
-                'Announcement published to customer dashboards. Email delivery: %d sent, %d skipped (already sent), %d failed.',
+                'Announcement published (%d in-app, %d push sent, %d emails sent, %d failed).',
+                $inAppCreated,
+                (int)($pushDelivery['sent'] ?? 0),
                 (int)($emailDelivery['sent'] ?? 0),
-                (int)($emailDelivery['skipped_duplicates'] ?? 0),
                 (int)($emailDelivery['failed'] ?? 0)
             );
         } elseif ($status === 'draft') {
@@ -513,7 +579,160 @@ class NotificationController
             'announcement' => $saved,
             'in_app_notifications_created' => $inAppCreated,
             'email_delivery' => $emailDelivery,
+            'push_delivery' => $pushDelivery,
         ], $msg);
+    }
+
+    /**
+     * Resolves targeted recipients (including optional service_category) and dispatches
+     * in-app notifications, email, and background Web Push without duplicates.
+     */
+    private function deliverAnnouncementNow(array $saved, AnnouncementEmailService $emailSvc): array
+    {
+        $targetAudience = (string)($saved['target_audience'] ?? 'all_customers');
+        $targetUserId = trim((string)($saved['target_user_id'] ?? ''));
+        $serviceCat = strtolower(trim((string)($saved['service_category'] ?? '')));
+        $cat = strtolower(trim((string)($saved['category'] ?? 'general')));
+        $id = (string)$saved['id'];
+
+        $recipients = [];
+        if ($serviceCat !== '' && in_array($serviceCat, ['airtime', 'data', 'cable', 'electricity', 'exam', 'bulksms'], true) && $targetUserId === '') {
+            try {
+                $recipients = $this->db->fetchAll(
+                    "SELECT DISTINCT u.id, u.full_name, u.email, u.role
+                     FROM telecom_orders o
+                     INNER JOIN users u ON u.id = o.user_id
+                     WHERE u.role = 'customer' AND LOWER(COALESCE(o.service_type,'')) = ?
+                     LIMIT 1000",
+                    [$serviceCat]
+                );
+            } catch (Throwable) {
+            }
+        }
+        if (empty($recipients)) {
+            $recipients = $emailSvc->resolveRecipients($targetAudience, $targetUserId !== '' ? $targetUserId : null);
+        }
+
+        $inAppCreated = 0;
+        $emailDelivery = ['triggered' => false, 'sent' => 0, 'failed' => 0, 'skipped_duplicates' => 0, 'errors' => []];
+        $pushDelivery = ['users' => 0, 'targeted' => 0, 'sent' => 0, 'failed' => 0, 'expired' => 0, 'skipped' => 0];
+
+        try {
+            $inAppCreated = $emailSvc->ensureInAppNotifications($saved, $recipients);
+            // Tag inserted announcement notifications with category
+            $notifCat = in_array($cat, ['service_availability', 'service_outage', 'service_restoration', 'maintenance'], true)
+                ? 'service_availability'
+                : (in_array($cat, ['security', 'emergency'], true) ? 'security' : 'announcement');
+            try {
+                $this->db->execute(
+                    "UPDATE notifications SET category = ? WHERE action_link = ?",
+                    [$notifCat, '#announcement:' . $id]
+                );
+            } catch (Throwable) {
+            }
+
+            $emailDelivery = $emailSvc->dispatchForAnnouncement($saved, [
+                'recipients' => $recipients,
+                'source' => 'announcement',
+            ]);
+        } catch (Throwable $e) {
+            Security::logPrivateError('AnnouncementEmailDispatch', $e);
+            $emailDelivery = [
+                'triggered' => true,
+                'sent' => 0,
+                'failed' => 0,
+                'skipped_duplicates' => 0,
+                'errors' => ['Email delivery service temporarily unavailable.'],
+            ];
+        }
+
+        // Dispatch Web Push to subscribed devices
+        try {
+            $userIds = array_values(array_filter(array_map(fn($r) => (string)($r['id'] ?? ''), $recipients)));
+            if (!empty($userIds)) {
+                $pushDelivery = (new \HambakTech\Services\WebPushService($this->db))->sendToUsers($userIds, [
+                    'title' => (string)$saved['title'],
+                    'body' => substr(strip_tags((string)($saved['content'] ?? '')), 0, 240),
+                    'category' => in_array($cat, ['offer', 'promotional'], true) ? 'promotional' : ($cat === 'emergency' ? 'security' : 'announcement'),
+                    'url' => '/dashboard/notifications',
+                    'event_key' => 'announcement:' . $id,
+                ]);
+            }
+        } catch (Throwable) {
+        }
+
+        return [
+            'in_app_created' => $inAppCreated,
+            'email_delivery' => $emailDelivery,
+            'push_delivery' => $pushDelivery,
+        ];
+    }
+
+    private function publishDueScheduledAnnouncements(): int
+    {
+        $due = $this->db->fetchAll(
+            "SELECT * FROM announcements WHERE status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= NOW() LIMIT 10"
+        );
+        if (empty($due)) {
+            return 0;
+        }
+        $emailSvc = new AnnouncementEmailService($this->db);
+        $count = 0;
+        foreach ($due as $ann) {
+            $this->db->execute("UPDATE announcements SET status = 'published', updated_at = NOW() WHERE id = ?", [$ann['id']]);
+            $ann['status'] = 'published';
+            $this->deliverAnnouncementNow($ann, $emailSvc);
+            $count++;
+        }
+        return $count;
+    }
+
+    /**
+     * POST /api/admin/announcements/:id/cancel
+     */
+    public function cancelAnnouncement(Request $request, array $params): void
+    {
+        Auth::requirePermission($request, 'notifications');
+        $id = trim((string)($params['id'] ?? ''));
+        if ($id === '') {
+            Response::error('Announcement ID is required.', 422);
+            return;
+        }
+        $this->db->execute(
+            "UPDATE announcements SET status = 'cancelled', cancelled_at = NOW(), updated_at = NOW() WHERE id = ?",
+            [$id]
+        );
+        Response::success(['id' => $id, 'status' => 'cancelled'], 'Announcement cancelled.');
+    }
+
+    /**
+     * GET /api/admin/notifications/push-stats
+     */
+    public function pushStats(Request $request): void
+    {
+        Auth::requirePermission($request, 'notifications');
+        $svc = new \HambakTech\Services\WebPushService($this->db);
+        Response::success($svc->getAdminStats());
+    }
+
+    /**
+     * POST /api/admin/notifications/push-deliveries/:id/retry
+     */
+    public function retryPushDelivery(Request $request, array $params): void
+    {
+        Auth::requirePermission($request, 'notifications');
+        $id = trim((string)($params['id'] ?? ''));
+        if ($id === '') {
+            Response::error('Delivery ID is required.', 422);
+            return;
+        }
+        try {
+            $svc = new \HambakTech\Services\WebPushService($this->db);
+            $res = $svc->retryDelivery($id);
+            Response::success($res, ($res['status'] ?? '') === 'sent' ? 'Push retried successfully.' : 'Push retry attempted.');
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), $e->getCode() === 404 ? 404 : 400);
+        }
     }
 
     /**

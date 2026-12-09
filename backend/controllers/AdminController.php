@@ -8417,4 +8417,184 @@ class AdminController
             Response::error($e->getMessage(), 404);
         }
     }
+
+
+    // =========================================================================
+    // CENTRALIZED SERVICE AVAILABILITY & CUSTOMER VISIBILITY ENGINE
+    // =========================================================================
+
+    public function publicServiceAvailability(Request $request): void
+    {
+        \HambakTech\Services\ServiceAvailabilityService::sendNoCacheHeaders();
+        $service = new \HambakTech\Services\ServiceAvailabilityService($this->db);
+        Response::success($service->getPublicSummary());
+    }
+
+    public function adminAvailabilityOverview(Request $request): void
+    {
+        Auth::requirePermission($request, 'services');
+        \HambakTech\Services\ServiceAvailabilityService::sendNoCacheHeaders();
+        $service = new \HambakTech\Services\ServiceAvailabilityService($this->db);
+        $data = $service->getAdminOverview([
+            'bucket' => (string)$request->query('bucket', 'all'),
+            'domain' => (string)$request->query('domain', 'all'),
+            'search' => (string)$request->query('search', ''),
+        ]);
+        Response::success($data);
+    }
+
+    public function adminUpdateServiceAvailability(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'services');
+        $domain = trim((string)$request->input('service_domain', ''));
+        $key = trim((string)$request->input('service_key', ''));
+        $status = strtoupper(trim((string)$request->input('admin_status', '')));
+        $reason = trim((string)$request->input('reason', ''));
+
+        if ($domain === '' || $key === '' || $status === '') {
+            Response::error('service_domain, service_key, and admin_status are required.', 422);
+            return;
+        }
+
+        $service = new \HambakTech\Services\ServiceAvailabilityService($this->db);
+        try {
+            $res = $service->adminUpdateStatus($domain, $key, $status, $admin, $reason);
+            AdminAuditService::record(
+                $this->db,
+                $admin,
+                'ADMIN_SERVICE_AVAILABILITY_' . $status,
+                $domain,
+                $key,
+                ['admin_status' => $status, 'reason' => $reason, 'catalog_version' => $res['catalog_version']],
+                'success',
+                $request
+            );
+            Response::success($res, "Service availability status updated to {$status}.");
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (\DomainException $e) {
+            Response::error($e->getMessage(), 409);
+        }
+    }
+
+    public function adminMarkServiceRecovered(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'services');
+        $domain = trim((string)$request->input('service_domain', ''));
+        $key = trim((string)$request->input('service_key', ''));
+        $note = trim((string)$request->input('note', 'Provider confirmed service recovery; pending explicit administrator activation.'));
+
+        if ($domain === '' || $key === '') {
+            Response::error('service_domain and service_key are required.', 422);
+            return;
+        }
+
+        $service = new \HambakTech\Services\ServiceAvailabilityService($this->db);
+        $state = $service->markProviderRecovered($domain, $key, $admin, $note);
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_SERVICE_MARKED_RECOVERED',
+            $domain,
+            $key,
+            ['new_status' => 'PENDING_ACTIVATION', 'note' => $note],
+            'success',
+            $request
+        );
+        Response::success(['state' => $state], 'Service marked as recovered and moved to Pending Activation. Activate explicitly to restore customer visibility.');
+    }
+
+    public function adminAvailabilityEvents(Request $request): void
+    {
+        Auth::requirePermission($request, 'services');
+        $domain = trim((string)$request->query('domain', ''));
+        $key = trim((string)$request->query('key', ''));
+        $limit = (int)$request->query('limit', 40);
+        if ($domain === '' || $key === '') {
+            Response::error('domain and key query parameters are required.', 422);
+            return;
+        }
+        $service = new \HambakTech\Services\ServiceAvailabilityService($this->db);
+        Response::success(['events' => $service->getServiceEvents($domain, $key, $limit)]);
+    }
+
+    public function adminRunProviderHealthCheck(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'services');
+        $service = new \HambakTech\Services\ServiceAvailabilityService($this->db);
+        Response::success($service->runProviderHealthCheck($admin));
+    }
+
+    public function adminAvailabilityNotificationsOverview(Request $request): void
+    {
+        Auth::requirePermission($request, 'notifications');
+        $svc = new \HambakTech\Services\AvailabilityNotificationService($this->db);
+        Response::success($svc->getAdminOverview([
+            'view' => (string)$request->query('view', 'all'),
+            'search' => (string)$request->query('search', ''),
+        ]));
+    }
+
+    public function adminAvailabilityNotificationsSettings(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'notifications');
+        $svc = new \HambakTech\Services\AvailabilityNotificationService($this->db);
+        $updated = $svc->updateSettings($request->all(), $admin);
+        AdminAuditService::record(
+            $this->db,
+            $admin,
+            'ADMIN_AVAILABILITY_NOTIF_SETTINGS_UPDATED',
+            'system',
+            'availability_notifications',
+            ['channels' => $updated['channels'] ?? [], 'cooldown_minutes' => $updated['cooldown_minutes'] ?? 30],
+            'success',
+            $request
+        );
+        Response::success(['settings' => $updated], 'Notification channel and smart alert settings updated.');
+    }
+
+    public function adminMarkAvailabilityIncidentRead(Request $request, array $params): void
+    {
+        $admin = Auth::requirePermission($request, 'notifications');
+        $id = trim((string)($params['id'] ?? ''));
+        if ($id === '') {
+            Response::error('Incident ID is required.', 422);
+            return;
+        }
+        $svc = new \HambakTech\Services\AvailabilityNotificationService($this->db);
+        $svc->markIncidentRead($id, $admin);
+        Response::success(['id' => $id, 'is_read' => true], 'Incident marked as read.');
+    }
+
+    public function adminMarkAllAvailabilityIncidentsRead(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'notifications');
+        $svc = new \HambakTech\Services\AvailabilityNotificationService($this->db);
+        $svc->markAllIncidentsRead($admin);
+        Response::success(['marked_all' => true], 'All incident notifications marked as read.');
+    }
+
+    public function adminRetryAvailabilityDelivery(Request $request, array $params): void
+    {
+        $admin = Auth::requirePermission($request, 'notifications');
+        $id = trim((string)($params['id'] ?? ''));
+        if ($id === '') {
+            Response::error('Delivery ID is required.', 422);
+            return;
+        }
+        try {
+            $svc = new \HambakTech\Services\AvailabilityNotificationService($this->db);
+            $res = $svc->retryDelivery($id, $admin);
+            Response::success($res, ($res['status'] ?? '') === 'sent' ? 'Notification delivery retried successfully.' : 'Retry attempted; see delivery status.');
+        } catch (\Throwable $e) {
+            Response::error($e->getMessage(), $e->getCode() === 404 ? 404 : 400);
+        }
+    }
+
+    public function adminProcessAvailabilityNotificationQueue(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'notifications');
+        $svc = new \HambakTech\Services\AvailabilityNotificationService($this->db);
+        Response::success($svc->processRemindersAndRetries($admin), 'Reminder and retry sweep completed.');
+    }
 }

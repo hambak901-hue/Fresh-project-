@@ -36,6 +36,7 @@ import {
 import { api } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { ServiceRoutingManager } from './ServiceRoutingManager';
+import { ServiceAvailabilityAdminTab } from './ServiceAvailabilityAdminTab';
 import {
   StoreItem,
   AcademyCourse,
@@ -65,7 +66,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
         (Array.isArray(user.permissions) &&
           (user.permissions.includes('*') || user.permissions.includes('routing_config'))))
   );
-  const [activeTab, setActiveTab] = useState<'nin' | 'routing' | 'slip_templates' | 'providers' | 'telecom' | 'digital' | 'store' | 'academy' | 'reports'>('nin');
+  const [activeTab, setActiveTab] = useState<'nin' | 'routing' | 'slip_templates' | 'providers' | 'availability' | 'telecom' | 'digital' | 'store' | 'academy' | 'reports'>('nin');
 
   const [settings, setSettings] = useState<any>({});
   const [storeItems, setStoreItems] = useState<StoreItem[]>([]);
@@ -1327,6 +1328,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               : []),
             { id: 'slip_templates', label: 'NIN & BVN Slip Management', icon: FileSpreadsheet },
             { id: 'providers', label: 'Providers & Gateways', icon: Server },
+            { id: 'availability', label: 'Service Availability', icon: Activity },
             { id: 'telecom', label: 'Telecommunications', icon: Smartphone },
             { id: 'digital', label: 'Digital Utilities', icon: Zap },
             { id: 'store', label: 'Store Inventory', icon: ShoppingBag },
@@ -2652,6 +2654,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       )}
 
       {/* 2. TELECOMMUNICATIONS (DATA BUNDLES CATALOG, PRICING & AIRTIME DISCOUNT) */}
+      {activeTab === 'availability' && <ServiceAvailabilityAdminTab />}
+
       {activeTab === 'telecom' && (() => {
         const availableAdminCategories =
           telecomNetworkFilter === 'ALL'

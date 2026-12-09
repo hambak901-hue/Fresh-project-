@@ -1813,6 +1813,21 @@ class SchemaSync
             $errors[] = 'syncAcademyLmsSchema => ' . $e->getMessage();
         }
 
+        // Ensure Service Availability, Incident Notifications & Web Push tables exist
+        foreach ([
+            'syncServiceAvailabilitySchema',
+            'syncAvailabilityNotificationSchema',
+            'syncWebPushAndAnnouncementsSchema',
+        ] as $syncMethod) {
+            try {
+                $res = self::$syncMethod($db, true);
+                $applied = array_merge($applied, $res['applied'] ?? []);
+                $errors = array_merge($errors, $res['errors'] ?? []);
+            } catch (Throwable $e) {
+                $errors[] = $syncMethod . ' => ' . $e->getMessage();
+            }
+        }
+
         return [
             'applied_count' => count($applied),
             'applied' => $applied,
@@ -7702,6 +7717,329 @@ class SchemaSync
             } catch (Throwable $e) {
                 $errors[] = 'table:' . $tbl . ' => ' . $e->getMessage();
             }
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Ensures centralized service availability & provider health tracking tables exist.
+     */
+    public static function syncServiceAvailabilitySchema(Database $db, bool $force = false): array
+    {
+        static $done = false;
+        if ($done && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $done = true;
+
+        $applied = [];
+        $errors = [];
+
+        $ddls = [
+            'service_availability_states' => "CREATE TABLE IF NOT EXISTS `service_availability_states` (
+                `id` VARCHAR(64) NOT NULL,
+                `service_domain` VARCHAR(40) NOT NULL,
+                `service_key` VARCHAR(120) NOT NULL,
+                `service_name` VARCHAR(191) NOT NULL,
+                `provider_id` VARCHAR(64) NULL,
+                `admin_status` ENUM('ACTIVE','UNAVAILABLE','SUSPENDED','MAINTENANCE','DISCONTINUED','PENDING_ACTIVATION') NOT NULL DEFAULT 'ACTIVE',
+                `provider_status` ENUM('AVAILABLE','DEGRADED','PROVIDER_ERROR','UNSUPPORTED','INSUFFICIENT_BALANCE','DISCONTINUED','MAINTENANCE','UNKNOWN') NOT NULL DEFAULT 'AVAILABLE',
+                `effective_status` VARCHAR(32) NOT NULL DEFAULT 'ACTIVE',
+                `consecutive_failures` INT NOT NULL DEFAULT 0,
+                `failure_threshold` INT NOT NULL DEFAULT 3,
+                `total_failures` INT NOT NULL DEFAULT 0,
+                `total_successes` INT NOT NULL DEFAULT 0,
+                `last_failure_at` DATETIME NULL,
+                `last_failure_code` VARCHAR(64) NULL,
+                `last_failure_reason` VARCHAR(500) NULL,
+                `last_success_at` DATETIME NULL,
+                `last_health_check_at` DATETIME NULL,
+                `recovery_detected_at` DATETIME NULL,
+                `admin_reason` VARCHAR(500) NULL,
+                `updated_by` VARCHAR(64) NULL,
+                `updated_by_name` VARCHAR(150) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_sas_domain_key` (`service_domain`, `service_key`),
+                KEY `idx_sas_effective` (`effective_status`),
+                KEY `idx_sas_domain` (`service_domain`),
+                KEY `idx_sas_provider` (`provider_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'service_availability_events' => "CREATE TABLE IF NOT EXISTS `service_availability_events` (
+                `id` VARCHAR(64) NOT NULL,
+                `service_domain` VARCHAR(40) NOT NULL,
+                `service_key` VARCHAR(120) NOT NULL,
+                `event_type` VARCHAR(40) NOT NULL,
+                `previous_status` VARCHAR(32) NULL,
+                `new_status` VARCHAR(32) NULL,
+                `provider_id` VARCHAR(64) NULL,
+                `error_code` VARCHAR(64) NULL,
+                `reason` VARCHAR(500) NULL,
+                `actor_id` VARCHAR(64) NULL,
+                `actor_name` VARCHAR(150) NULL,
+                `metadata` JSON NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `idx_sae_domain_key_time` (`service_domain`, `service_key`, `created_at`),
+                KEY `idx_sae_type_time` (`event_type`, `created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+
+        foreach ($ddls as $tbl => $ddl) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                    [$tbl]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute($ddl);
+                    $applied[] = 'table:' . $tbl;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'table:' . $tbl . ' => ' . $e->getMessage();
+            }
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Ensures automatic service availability incident & notification delivery tables exist.
+     */
+    public static function syncAvailabilityNotificationSchema(Database $db, bool $force = false): array
+    {
+        static $done = false;
+        if ($done && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $done = true;
+        $applied = [];
+        $errors = [];
+
+        $ddls = [
+            'service_availability_incidents' => "CREATE TABLE IF NOT EXISTS `service_availability_incidents` (
+                `id` VARCHAR(64) NOT NULL,
+                `incident_code` VARCHAR(40) NOT NULL,
+                `service_domain` VARCHAR(40) NOT NULL,
+                `service_key` VARCHAR(120) NOT NULL,
+                `service_name` VARCHAR(191) NOT NULL,
+                `network_or_category` VARCHAR(80) NULL,
+                `provider_id` VARCHAR(64) NULL,
+                `event_type` VARCHAR(48) NOT NULL,
+                `severity` ENUM('info','warning','critical') NOT NULL DEFAULT 'warning',
+                `incident_status` ENUM('OPEN','PENDING_ACTIVATION','RESOLVED') NOT NULL DEFAULT 'OPEN',
+                `current_availability_status` VARCHAR(32) NOT NULL DEFAULT 'UNAVAILABLE',
+                `affected_attempts` INT NOT NULL DEFAULT 1,
+                `failure_code` VARCHAR(64) NULL,
+                `failure_summary` VARCHAR(500) NULL,
+                `recommended_action` VARCHAR(500) NULL,
+                `admin_dashboard_link` VARCHAR(255) NOT NULL DEFAULT '/admin?tab=services&subtab=availability',
+                `is_read` TINYINT(1) NOT NULL DEFAULT 0,
+                `read_at` DATETIME NULL,
+                `read_by` VARCHAR(64) NULL,
+                `reminder_count` INT NOT NULL DEFAULT 0,
+                `last_notified_at` DATETIME NULL,
+                `last_reminder_at` DATETIME NULL,
+                `opened_at` DATETIME NOT NULL,
+                `last_event_at` DATETIME NOT NULL,
+                `recovered_at` DATETIME NULL,
+                `resolved_at` DATETIME NULL,
+                `resolved_by` VARCHAR(64) NULL,
+                `resolved_by_name` VARCHAR(150) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_sai_code` (`incident_code`),
+                KEY `idx_sai_domain_key_status` (`service_domain`, `service_key`, `incident_status`),
+                KEY `idx_sai_status_time` (`incident_status`, `last_event_at`),
+                KEY `idx_sai_unread` (`is_read`, `incident_status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'service_notification_deliveries' => "CREATE TABLE IF NOT EXISTS `service_notification_deliveries` (
+                `id` VARCHAR(64) NOT NULL,
+                `incident_id` VARCHAR(64) NULL,
+                `dedup_key` VARCHAR(180) NOT NULL,
+                `audience` ENUM('admin','customer') NOT NULL,
+                `user_id` VARCHAR(64) NULL,
+                `recipient_name` VARCHAR(150) NULL,
+                `recipient_contact` VARCHAR(191) NULL,
+                `channel` ENUM('in_app','email','whatsapp','sms') NOT NULL,
+                `event_type` VARCHAR(48) NOT NULL,
+                `service_domain` VARCHAR(40) NOT NULL,
+                `service_key` VARCHAR(120) NOT NULL,
+                `title` VARCHAR(191) NOT NULL,
+                `message` TEXT NOT NULL,
+                `status` ENUM('sent','failed','skipped','retrying') NOT NULL DEFAULT 'sent',
+                `attempts` INT NOT NULL DEFAULT 1,
+                `max_attempts` INT NOT NULL DEFAULT 3,
+                `error_message` VARCHAR(500) NULL,
+                `next_retry_at` DATETIME NULL,
+                `sent_at` DATETIME NULL,
+                `metadata` JSON NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_snd_dedup` (`dedup_key`),
+                KEY `idx_snd_incident` (`incident_id`),
+                KEY `idx_snd_status_retry` (`status`, `next_retry_at`),
+                KEY `idx_snd_created` (`created_at`),
+                KEY `idx_snd_audience_channel` (`audience`, `channel`, `status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+
+        foreach ($ddls as $tbl => $ddl) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                    [$tbl]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute($ddl);
+                    $applied[] = 'table:' . $tbl;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'table:' . $tbl . ' => ' . $e->getMessage();
+            }
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Ensures Web Push subscription/delivery tables and enhanced announcement/notification columns exist.
+     * Strictly non-destructive: preserves all existing rows.
+     */
+    public static function syncWebPushAndAnnouncementsSchema(Database $db, bool $force = false): array
+    {
+        static $done = false;
+        if ($done && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $done = true;
+        $applied = [];
+        $errors = [];
+
+        $ddls = [
+            'push_subscriptions' => "CREATE TABLE IF NOT EXISTS `push_subscriptions` (
+                `id` VARCHAR(64) NOT NULL,
+                `user_id` VARCHAR(64) NOT NULL,
+                `endpoint_hash` CHAR(64) NOT NULL,
+                `endpoint` TEXT NOT NULL,
+                `p256dh` VARCHAR(255) NOT NULL,
+                `auth_token` VARCHAR(255) NOT NULL,
+                `content_encoding` VARCHAR(32) NOT NULL DEFAULT 'aes128gcm',
+                `platform` VARCHAR(40) NOT NULL DEFAULT 'web',
+                `device_label` VARCHAR(160) NULL,
+                `user_agent` VARCHAR(300) NULL,
+                `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+                `failure_count` INT NOT NULL DEFAULT 0,
+                `last_error` VARCHAR(400) NULL,
+                `last_success_at` DATETIME NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_ps_endpoint_hash` (`endpoint_hash`),
+                KEY `idx_ps_user_active` (`user_id`, `is_active`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'push_delivery_logs' => "CREATE TABLE IF NOT EXISTS `push_delivery_logs` (
+                `id` VARCHAR(64) NOT NULL,
+                `subscription_id` VARCHAR(64) NULL,
+                `user_id` VARCHAR(64) NOT NULL,
+                `event_key` VARCHAR(180) NULL,
+                `title` VARCHAR(191) NOT NULL,
+                `body` TEXT NULL,
+                `category` VARCHAR(40) NOT NULL DEFAULT 'general',
+                `action_link` VARCHAR(255) NULL,
+                `http_status` INT NULL,
+                `status` ENUM('sent','failed','expired','pending','skipped') NOT NULL DEFAULT 'pending',
+                `attempts` INT NOT NULL DEFAULT 1,
+                `error_message` VARCHAR(400) NULL,
+                `sent_at` DATETIME NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `idx_pdl_user_time` (`user_id`, `created_at`),
+                KEY `idx_pdl_status` (`status`, `created_at`),
+                KEY `idx_pdl_event_key` (`event_key`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+
+        foreach ($ddls as $tbl => $ddl) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                    [$tbl]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute($ddl);
+                    $applied[] = 'table:' . $tbl;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'table:' . $tbl . ' => ' . $e->getMessage();
+            }
+        }
+
+        // Non-destructive column additions on `announcements`
+        $annAdds = [
+            'service_category' => 'ALTER TABLE `announcements` ADD COLUMN `service_category` VARCHAR(40) NULL AFTER `target_user_id`',
+            'scheduled_at' => 'ALTER TABLE `announcements` ADD COLUMN `scheduled_at` DATETIME NULL AFTER `status`',
+            'expires_at' => 'ALTER TABLE `announcements` ADD COLUMN `expires_at` DATETIME NULL AFTER `scheduled_at`',
+            'cancelled_at' => 'ALTER TABLE `announcements` ADD COLUMN `cancelled_at` DATETIME NULL AFTER `expires_at`',
+        ];
+        foreach ($annAdds as $col => $sql) {
+            try {
+                $c = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                    ['announcements', $col]
+                );
+                if ((int)($c['cnt'] ?? 0) === 0) {
+                    $db->execute($sql);
+                    $applied[] = 'col:announcements.' . $col;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'col:announcements.' . $col . ' => ' . $e->getMessage();
+            }
+        }
+
+        // Widen `announcements.category` and `announcements.status` from narrow enums to VARCHAR safely
+        try {
+            $catCol = $db->fetchOne(
+                'SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                ['announcements', 'category']
+            );
+            if (($catCol['DATA_TYPE'] ?? '') === 'enum') {
+                $db->execute("ALTER TABLE `announcements` MODIFY COLUMN `category` VARCHAR(40) NOT NULL DEFAULT 'general'");
+                $applied[] = 'modify:announcements.category';
+            }
+            $stCol = $db->fetchOne(
+                'SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                ['announcements', 'status']
+            );
+            if (($stCol['DATA_TYPE'] ?? '') === 'enum') {
+                $db->execute("ALTER TABLE `announcements` MODIFY COLUMN `status` VARCHAR(24) NOT NULL DEFAULT 'published'");
+                $applied[] = 'modify:announcements.status';
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'modify:announcements => ' . $e->getMessage();
+        }
+
+        // Add `category` column to `notifications` for distinct visual categories
+        try {
+            $nc = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                ['notifications', 'category']
+            );
+            if ((int)($nc['cnt'] ?? 0) === 0) {
+                $db->execute("ALTER TABLE `notifications` ADD COLUMN `category` VARCHAR(40) NOT NULL DEFAULT 'general' AFTER `type`");
+                $applied[] = 'col:notifications.category';
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'col:notifications.category => ' . $e->getMessage();
         }
 
         return ['applied' => $applied, 'errors' => $errors];

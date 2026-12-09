@@ -1577,23 +1577,52 @@ class CustomerController
     public function notifications(Request $request): void
     {
         $user = Auth::requireAuth($request);
-        $notifications = $this->db->fetchAll(
-            'SELECT id, title, message, type, is_read as `read`, action_link, created_at
-             FROM notifications
-             WHERE user_id = :uid
-             ORDER BY created_at DESC LIMIT 50',
-            ['uid' => $user['id']]
-        );
-        $unread = 0;
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        $limit = max(10, min(100, (int)$request->query('limit', 50)));
+        try {
+            $notifications = $this->db->fetchAll(
+                'SELECT id, title, message, type, category, is_read as `read`, action_link, event_key, created_at
+                 FROM notifications
+                 WHERE user_id = :uid
+                 ORDER BY created_at DESC LIMIT ' . $limit,
+                ['uid' => $user['id']]
+            );
+        } catch (\Throwable) {
+            $notifications = $this->db->fetchAll(
+                'SELECT id, title, message, type, is_read as `read`, action_link, event_key, created_at
+                 FROM notifications
+                 WHERE user_id = :uid
+                 ORDER BY created_at DESC LIMIT ' . $limit,
+                ['uid' => $user['id']]
+            );
+        }
         foreach ($notifications as &$n) {
             $n['read'] = (bool)$n['read'];
-            if (!$n['read']) {
-                $unread++;
+            $cat = strtolower(trim((string)($n['category'] ?? '')));
+            if ($cat === '' || $cat === 'general') {
+                $hay = strtolower((string)($n['title'] ?? '') . ' ' . (string)($n['event_key'] ?? '') . ' ' . (string)($n['action_link'] ?? ''));
+                if (str_contains($hay, 'refund') || str_contains($hay, 'reversal')) $cat = 'refund';
+                elseif (str_contains($hay, 'wallet') || str_contains($hay, 'deposit') || str_contains($hay, 'fund') || str_contains($hay, 'dva')) $cat = 'wallet';
+                elseif (str_contains($hay, 'airtime')) $cat = 'airtime';
+                elseif (str_contains($hay, 'data') || str_contains($hay, 'bundle')) $cat = 'data';
+                elseif (str_contains($hay, 'unavailable') || str_contains($hay, 'restored') || str_contains($hay, 'available again') || str_contains($hay, 'outage') || str_contains($hay, 'maintenance') || str_contains($hay, 'incident')) $cat = 'service_availability';
+                elseif (str_contains($hay, 'announcement') || str_contains((string)($n['action_link'] ?? ''), '#announcement:')) $cat = 'announcement';
+                elseif (str_contains($hay, 'academy') || str_contains($hay, 'course')) $cat = 'academy';
+                elseif (($n['type'] ?? '') === 'security' || str_contains($hay, 'login') || str_contains($hay, 'password') || str_contains($hay, 'pin') || str_contains($hay, 'security') || str_contains($hay, 'mfa')) $cat = 'security';
+                elseif (str_contains($hay, 'purchase') || str_contains($hay, 'receipt') || str_contains($hay, 'order') || str_contains($hay, 'transaction') || str_contains($hay, 'neco') || str_contains($hay, 'nin') || str_contains($hay, 'bvn')) $cat = 'transaction';
+                elseif (str_contains($hay, 'kyc') || str_contains($hay, 'verify') || str_contains($hay, 'account') || str_contains($hay, 'profile')) $cat = 'account';
+                else $cat = 'general';
             }
+            $n['category'] = $cat;
         }
+        $unreadRow = $this->db->fetchOne(
+            'SELECT COUNT(*) AS c FROM notifications WHERE user_id = :uid AND is_read = 0',
+            ['uid' => $user['id']]
+        );
         Response::success([
             'notifications' => $notifications,
-            'unread_count' => $unread,
+            'unread_count' => (int)($unreadRow['c'] ?? 0),
+            'server_time' => gmdate('c'),
         ]);
     }
 
@@ -1619,6 +1648,108 @@ class CustomerController
             ['uid' => $user['id']]
         );
         Response::success(null, 'All notifications marked as read');
+    }
+
+    /**
+     * GET /api/push/vapid-public-key
+     */
+    public function pushVapidPublicKey(Request $request): void
+    {
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        $svc = new \HambakTech\Services\WebPushService($this->db);
+        Response::success(['public_key' => $svc->getPublicKey()]);
+    }
+
+    /**
+     * POST /api/customer/push/subscribe
+     */
+    public function pushSubscribe(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        try {
+            $svc = new \HambakTech\Services\WebPushService($this->db);
+            $payload = $request->input('subscription');
+            if (!is_array($payload)) {
+                $payload = $request->all();
+            }
+            $ua = (string)($_SERVER['HTTP_USER_AGENT'] ?? '');
+            $res = $svc->subscribe((string)$user['id'], $payload, $ua);
+            Response::success($res, 'Browser push notifications enabled for this device.');
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (\Throwable $e) {
+            Response::error('Unable to register push subscription.', 500);
+        }
+    }
+
+    /**
+     * POST /api/customer/push/unsubscribe
+     */
+    public function pushUnsubscribe(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        $endpoint = $request->input('endpoint');
+        $svc = new \HambakTech\Services\WebPushService($this->db);
+        $remaining = $svc->unsubscribe((string)$user['id'], is_string($endpoint) ? $endpoint : null);
+        Response::success(['active_count' => $remaining], 'Push notifications disabled for this device.');
+    }
+
+    /**
+     * GET /api/customer/push/status
+     */
+    public function pushStatus(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        $svc = new \HambakTech\Services\WebPushService($this->db);
+        $subs = $svc->listUserSubscriptions((string)$user['id']);
+        Response::success([
+            'subscribed' => count($subs) > 0,
+            'active_count' => count($subs),
+            'devices' => $subs,
+            'public_key' => $svc->getPublicKey(),
+        ]);
+    }
+
+    /**
+     * POST /api/customer/push/test
+     * Sends a harmless test notification to the logged-in user's own account & subscribed device(s).
+     */
+    public function pushTest(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        $uid = (string)$user['id'];
+        $id = Security::generateUuid();
+        $ek = 'test_alert:' . $uid . ':' . time();
+        $title = 'Test Notification — HAMBAK TECH';
+        $msg = 'Your live alerts, sound chime, and push notifications are configured and working properly.';
+        try {
+            $this->db->execute(
+                "INSERT INTO notifications (id, user_id, title, message, type, category, is_read, action_link, event_key)
+                 VALUES (?, ?, ?, ?, 'info', 'account', 0, '/dashboard/notifications', ?)",
+                [$id, $uid, $title, $msg, $ek]
+            );
+        } catch (\Throwable) {
+            $this->db->execute(
+                "INSERT INTO notifications (id, user_id, title, message, type, is_read, action_link, event_key)
+                 VALUES (?, ?, ?, ?, 'info', 0, '/dashboard/notifications', ?)",
+                [$id, $uid, $title, $msg, $ek]
+            );
+        }
+        $pushRes = ['targeted' => 0, 'sent' => 0, 'failed' => 0];
+        try {
+            $pushRes = (new \HambakTech\Services\WebPushService($this->db))->sendToUser($uid, [
+                'title' => $title,
+                'body' => $msg,
+                'category' => 'account',
+                'url' => '/dashboard/notifications',
+                'event_key' => $ek,
+            ]);
+        } catch (\Throwable) {
+        }
+        Response::success([
+            'notification_id' => $id,
+            'push_delivery' => $pushRes,
+        ], 'Test notification dispatched.');
     }
 
     public function tickets(Request $request): void

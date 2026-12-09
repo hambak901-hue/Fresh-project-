@@ -982,7 +982,22 @@ class VerificationController
             'additional_services' => [],
         ];
 
-        foreach ($rows as &$r) {
+        \HambakTech\Services\ServiceAvailabilityService::sendNoCacheHeaders();
+        $availabilitySvc = $isAdmin ? null : new \HambakTech\Services\ServiceAvailabilityService($this->db);
+
+        $visibleRows = [];
+        foreach ($rows as $r) {
+            if (!$isAdmin && $availabilitySvc !== null) {
+                $av = $availabilitySvc->evaluate([
+                    'service_domain' => 'verification',
+                    'service_key' => (string)$r['key'],
+                    'is_active' => (bool)$r['enabled'],
+                    'customer_price' => (float)$r['selling_price'],
+                ]);
+                if (!$av['allowed']) {
+                    continue;
+                }
+            }
             $r['selling_price'] = (float)$r['selling_price'];
             $r['price'] = $r['selling_price'];
             $r['enabled'] = (bool)$r['enabled'];
@@ -1005,7 +1020,9 @@ class VerificationController
                 $categories[$catKey] = [];
             }
             $categories[$catKey][] = $r;
+            $visibleRows[] = $r;
         }
+        $rows = $visibleRows;
 
         $slipTemplates = [];
         try {
@@ -1505,6 +1522,15 @@ class VerificationController
         $initialResultPayload = $isManualRoute
             ? json_encode(['status' => 'pending', 'fulfilment_mode' => 'internal_manual', 'manual_timeline' => $initialTimeline], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
             : null;
+
+        $availabilitySvc = new \HambakTech\Services\ServiceAvailabilityService($this->db);
+        $availabilitySvc->enforceOrRespond([
+            'service_domain' => 'verification',
+            'service_key' => (string)$serviceKey,
+            'provider_id' => (string)($orderMeta['provider_id'] ?? $usedProvider ?? ''),
+            'is_active' => true,
+            'customer_price' => (float)$cost,
+        ], (string)$user['id']);
 
         $pricingSafeguard = new \HambakTech\Services\PricingSafeguardService($this->db);
         $sgEval = $pricingSafeguard->enforceOrRespond([

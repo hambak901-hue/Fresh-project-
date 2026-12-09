@@ -133,6 +133,18 @@ class FootprintService
         // Sanitize metadata to never store passwords, pins, tokens, or card details
         $sanitizedMetadata = self::sanitizeMetadata($meta);
 
+        $catLower = strtolower(trim($cat));
+        $catMap = [
+            'financial' => 'wallet',
+            'payment' => 'wallet',
+            'document' => 'service',
+            'neco_ncee' => 'service',
+        ];
+        $normalizedCat = $catMap[$catLower] ?? $catLower;
+        if (!in_array($normalizedCat, ['auth', 'wallet', 'service', 'admin', 'security', 'visitor'], true)) {
+            $normalizedCat = 'service';
+        }
+
         try {
             $db = self::getDb();
             $db->execute(
@@ -145,7 +157,7 @@ class FootprintService
                     'uid' => $userId,
                     'email' => $userEmail,
                     'name' => $userName,
-                    'cat' => $cat,
+                    'cat' => $normalizedCat,
                     'act' => $act,
                     'stype' => $stype,
                     'ref' => $ref,

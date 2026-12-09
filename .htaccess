@@ -2,17 +2,28 @@
 DirectoryIndex index.html index.php
 Options -Indexes +FollowSymLinks
 
+<IfModule mod_mime.c>
+    AddType application/vnd.android.package-archive .apk
+    AddType application/manifest+json .webmanifest
+</IfModule>
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
     RewriteBase /
 
-    # Security Headers
+    # Security Headers & PWA/APK Cache Discipline
     <IfModule mod_headers.c>
         Header always set X-Content-Type-Options "nosniff"
         Header always set X-Frame-Options "SAMEORIGIN"
         Header always set X-XSS-Protection "1; mode=block"
         Header always set Referrer-Policy "strict-origin-when-cross-origin"
-        <FilesMatch "^(.*\.(html|htm)|sw\.js|manifest\.webmanifest|app-version\.json)$">
+        Header always set Strict-Transport-Security "max-age=15768000; includeSubDomains" env=HTTPS
+        <FilesMatch "\.(html|htm)$">
+            Header set Cache-Control "no-cache, no-store, must-revalidate"
+            Header set Pragma "no-cache"
+            Header set Expires 0
+        </FilesMatch>
+        <FilesMatch "^(sw\.js|registerSW\.js|manifest\.webmanifest|app-version\.json)$">
             Header set Cache-Control "no-cache, no-store, must-revalidate"
             Header set Pragma "no-cache"
             Header set Expires 0
@@ -22,30 +33,44 @@ Options -Indexes +FollowSymLinks
         </If>
     </IfModule>
 
+    # Enforce HTTPS across portal, API, PWA and APK downloads
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{REQUEST_URI} !^/\.well-known/
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [NE,QSA,R=301,L]
+
     # Forward Authorization header for Bearer / Basic tokens
     SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
     RewriteCond %{HTTP:Authorization} ^(.*)
     RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]
 
-    # Block direct access to protected server assets and sensitive files
-    RewriteRule ^\.(.*)$ - [F,L]
+    # Block direct access to protected server assets, archives, configs, and sensitive files (preserve .well-known)
+    RewriteRule ^\.(?!well-known/)(.*)$ - [F,L]
     RewriteRule (^|/)error_log$ - [F,L]
-    RewriteRule ^(database|backend|logs|config|storage|\.env) - [F,L]
-    RewriteRule \.(sql|lock|md|log|sh|bak|prev_backup|py|ts|tsx)$ - [F,L]
+    RewriteRule (^|/)(php\.ini|\.user\.ini)$ - [F,L,NC]
+    RewriteRule (^|/)(run_setup|migrate|sync_legacy_users|backup|install|seed)\.php$ - [F,L]
+    RewriteRule ^(database|backend|logs|config|storage|storage_staging|\.env) - [F,L]
+    RewriteRule ^assets/aistudio/(Paste_.*|.*\.(pdf|txt|md|log|json|tar|gz|zip))$ - [F,L,NC]
+    RewriteRule ^uploads/.*\.(php|phtml|php[3-8]|phps|pht|phar|cgi|pl|sh|py)$ - [F,L,NC]
+    RewriteRule \.(zip|tar|tar\.gz|tgz|gz|sql|sql\.enc|enc|lock|md|log|sh|bak|prev_backup|tmp|temp|old|orig|py|ts|tsx|jks|keystore)$ - [F,L,NC]
 
     # 1. API Route Handling (PHP Backend)
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^api/(.*)$ api/index.php [QSA,L]
     RewriteRule ^api$ api/index.php [QSA,L]
 
-    # 2. Existing physical files (assets, images, etc.)
+    # 2. Existing physical files (assets, images, PWA files, signed APK downloads, etc.)
     RewriteCond %{REQUEST_FILENAME} -f
     RewriteRule ^ - [L]
 
-    # 3. Direct route mapping for /admin to /#admin
+    # 3. Direct route mapping preserving query parameters BEFORE hash fragment for payment callbacks
+    RewriteCond %{QUERY_STRING} .+
+    RewriteRule ^admin/?$ /?%{QUERY_STRING}#admin [NE,R=302,L]
+    RewriteCond %{QUERY_STRING} .+
+    RewriteRule ^(portal|customer|dashboard)/?$ /?%{QUERY_STRING}#portal [NE,R=302,L]
     RewriteRule ^admin/?$ /#admin [NE,R=302,L]
     RewriteRule ^portal/?$ /#portal [NE,R=302,L]
     RewriteRule ^customer/?$ /#portal [NE,R=302,L]
+    RewriteRule ^dashboard/?$ /#portal [NE,R=302,L]
 
     # 4. SPA Client Fallback: Any non-existing file or folder routes to index.html (never mask missing /assets/ or /downloads/)
     RewriteCond %{REQUEST_URI} !^/assets/

@@ -281,6 +281,11 @@ $router->get('/api/customer/notifications', [CustomerController::class, 'notific
 $router->post('/api/customer/notifications/:id/read', [CustomerController::class, 'markNotificationRead']);
 $router->put('/api/customer/notifications/:id/read', [CustomerController::class, 'markNotificationRead']);
 $router->put('/api/customer/notifications/read-all', [CustomerController::class, 'markAllNotificationsRead']);
+$router->get('/api/push/vapid-public-key', [CustomerController::class, 'pushVapidPublicKey']);
+$router->post('/api/customer/push/subscribe', [CustomerController::class, 'pushSubscribe']);
+$router->post('/api/customer/push/unsubscribe', [CustomerController::class, 'pushUnsubscribe']);
+$router->get('/api/customer/push/status', [CustomerController::class, 'pushStatus']);
+$router->post('/api/customer/push/test', [CustomerController::class, 'pushTest']);
 $router->get('/api/customer/statement', [WalletController::class, 'statement']);
 $router->post('/api/customer/upload', [CustomerController::class, 'uploadDocument']);
 $router->get('/api/customer/document/:id', [CustomerController::class, 'getDocument']);
@@ -388,6 +393,21 @@ $router->post('/api/admin/pricing/safeguard/airtime', [AdminController::class, '
 $router->post('/api/admin/pricing/safeguard/exceptions', [AdminController::class, 'approvePricingException']);
 $router->post('/api/admin/pricing/safeguard/exceptions/:id/revoke', [AdminController::class, 'revokePricingException']);
 $router->post('/api/admin/pricing/safeguard/verify-cost', [AdminController::class, 'verifyServiceCost']);
+
+// Centralized Service Availability & Customer Visibility Governance
+$router->get('/api/availability/public', [AdminController::class, 'publicServiceAvailability']);
+$router->get('/api/services/availability', [AdminController::class, 'publicServiceAvailability']);
+$router->get('/api/admin/availability/overview', [AdminController::class, 'adminAvailabilityOverview']);
+$router->post('/api/admin/availability/status', [AdminController::class, 'adminUpdateServiceAvailability']);
+$router->post('/api/admin/availability/mark-recovered', [AdminController::class, 'adminMarkServiceRecovered']);
+$router->get('/api/admin/availability/events', [AdminController::class, 'adminAvailabilityEvents']);
+$router->post('/api/admin/availability/health-check', [AdminController::class, 'adminRunProviderHealthCheck']);
+$router->get('/api/admin/availability/notifications/overview', [AdminController::class, 'adminAvailabilityNotificationsOverview']);
+$router->post('/api/admin/availability/notifications/settings', [AdminController::class, 'adminAvailabilityNotificationsSettings']);
+$router->post('/api/admin/availability/notifications/incidents/:id/read', [AdminController::class, 'adminMarkAvailabilityIncidentRead']);
+$router->post('/api/admin/availability/notifications/mark-all-read', [AdminController::class, 'adminMarkAllAvailabilityIncidentsRead']);
+$router->post('/api/admin/availability/notifications/deliveries/:id/retry', [AdminController::class, 'adminRetryAvailabilityDelivery']);
+$router->post('/api/admin/availability/notifications/process-queue', [AdminController::class, 'adminProcessAvailabilityNotificationQueue']);
 
 // Unified Service Routing & Fulfilment Configuration + HAMBAK MANUAL Queue (Phase 3)
 $router->get('/api/admin/routing/services', [HambakManualController::class, 'routingServices']);
@@ -707,6 +727,9 @@ $router->get('/api/admin/announcements', [NotificationController::class, 'listAn
 $router->post('/api/admin/announcements', [NotificationController::class, 'saveAnnouncement']);
 $router->put('/api/admin/announcements/:id', [NotificationController::class, 'saveAnnouncement']);
 $router->post('/api/admin/announcements/:id/retry-emails', [NotificationController::class, 'retryAnnouncementEmails']);
+$router->get('/api/admin/notifications/push-stats', [NotificationController::class, 'pushStats']);
+$router->post('/api/admin/notifications/push-deliveries/:id/retry', [NotificationController::class, 'retryPushDelivery']);
+$router->post('/api/admin/announcements/:id/cancel', [NotificationController::class, 'cancelAnnouncement']);
 $router->delete('/api/admin/announcements/:id', [NotificationController::class, 'deleteAnnouncement']);
 
 // Referral, Rewards, Cash Withdrawal, PIN Policy, Security & Report #12 Administration

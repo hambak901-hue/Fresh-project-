@@ -1,8 +1,49 @@
+# Dependencies & Build Outputs
 node_modules/
 build/
 dist/
+dev-dist/
 coverage/
+
+# OS & Logs
 .DS_Store
 *.log
+error_log
+
+# Environment & Secrets (never commit real env or keys)
 .env*
 !.env.example
+*.pem
+*.key
+*.jks
+*.keystore
+
+# Backups, Archives & Database Dumps (keep versioned schema/migrations in backend/database/)
+backups*/
+backup_*.sql
+dump_*.sql
+*.sql.enc
+*.enc
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.bak
+*.prev_backup
+*.old
+*.orig
+
+# Local Runtime / Dev Snapshots & Tool Artifacts
+.aistudio/
+Fresh-project--main/
+app/
+assets/
+public/assets/aistudio/Paste_*
+public/assets/aistudio/*.pdf
+server/db/data.json
+server/db/printing_uploads/
+backend/storage*/
+backend/uploads/
+backend/logs/
+admin_before_auth.png
+screenshot_1_unauthenticated.png

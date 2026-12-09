@@ -1,16 +1,29 @@
 # ==============================================================================
-# HAMBAKTECH ENTERPRISE PORTAL — PRODUCTION APACHE / LITESPEED CONFIGURATION
+# HAMBAKTECH ENTERPRISE PORTAL — APACHE / LITESPEED API CONFIGURATION
 # cPanel Native Deployment Engine
 # ==============================================================================
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Strict-Transport-Security "max-age=15768000; includeSubDomains" env=HTTPS
+</IfModule>
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
-    # Security: Disable direct viewing of config, sql, logs, setup scripts, temp artifacts, and internal PHP/storage directories
+    # Enforce HTTPS for GET/HEAD API requests when parent .htaccess is overridden by subdirectory RewriteEngine On
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
+    RewriteCond %{REQUEST_URI} !^/\.well-known/
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [NE,QSA,R=301,L]
+
+    # Security: Disable direct viewing of config, sql, archives, ini, logs, setup scripts, temp artifacts, and internal PHP/storage directories
     RewriteRule (^|/)error_log$ - [F,L]
+    RewriteRule (^|/)(php\.ini|\.user\.ini)$ - [F,L,NC]
     RewriteRule (^|/)(run_setup|migrate|sync_legacy_users|backup|install|seed)\.php$ - [F,L]
+    RewriteCond %{REQUEST_URI} !^/api/services/availability$
     RewriteRule ^(adapters|config|controllers|cron|core|database|logs|middleware|services|storage|storage_staging|uploads|private_storage[^/]*|staging_private_storage[^/]*)(/.*)?$ - [F,L]
-    RewriteRule \.(sql|sql\.enc|enc|json|env|log|md|sh|bak|tmp|temp)$ - [F,L]
+    RewriteRule \.(zip|tar|tar\.gz|tgz|gz|sql|sql\.enc|enc|json|env|log|md|sh|bak|tmp|temp|old|orig)$ - [F,L,NC]
 
     # Handle Authorization Header for Bearer Tokens on cPanel FastCGI / LiteSpeed
     SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1

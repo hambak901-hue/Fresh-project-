@@ -1,0 +1,85 @@
+# Area R — Proposed MySQL 8.0 Database Architecture (`docs/hacos/database-architecture.md`)
+
+**Status:** Phase B Architecture Design Specification (**Design Only — Zero Migrations or DB Writes Executed**)
+
+---
+
+## 1. Compatibility & Reuse Verification
+
+- **Verified Existing Engine:** MySQL `8.0.42`, `InnoDB`, `utf8mb4` / `utf8mb4_unicode_ci`, UUID `VARCHAR(36)` / `VARCHAR(64)` primary keys, JSON columns, explicit composite indexes.
+- **Verified Existing Tables Reused Directly (No Duplication):**
+  - `users`, `user_profiles`, `user_sessions`, `roles`, `permissions`, `role_permissions` (human auth & base RBAC)
+  - `system_settings` (global config keys & VAPID keys)
+  - `audit_logs`, `activity_footprints` (platform audit & footprint trails)
+  - `notifications`, `customer_messages`, `push_subscriptions`, `push_delivery_logs`, `email_logs`, `sms_logs` (notification transport & delivery history)
+  - `providers`, `IntegrationProvider`, `service_availability_states`, `service_availability_incidents`, `financial_alerts`, `accounting_entries`, `accounting_periodic_report_logs`, `uploaded_documents` (read-only operational sources & file vault registry)
+- **Additive Namespace:** All new HACOS tables use the **`hacos_`** prefix (`22` proposed tables) so zero existing table names collide.
+
+---
+
+## 2. Database Entity-Relationship Diagram (Deliverable 10)
+
+```mermaid
+erDiagram
+    USERS ||--o{ HACOS_DEPARTMENTS : "leads (head_user_id)"
+    USERS ||--o{ HACOS_AI_EMPLOYEES : "supervises (supervisor_user_id)"
+    HACOS_DEPARTMENTS ||--o{ HACOS_AI_EMPLOYEES : "contains"
+    HACOS_DEPARTMENTS ||--o{ HACOS_PROJECTS : "owns"
+    HACOS_DEPARTMENTS ||--o{ HACOS_TASKS : "owns"
+    HACOS_DEPARTMENTS ||--o{ HACOS_KNOWLEDGE_DOCUMENTS : "scopes"
+    HACOS_DEPARTMENTS ||--o{ HACOS_BUDGETS : "allocates"
+
+    HACOS_AI_EMPLOYEES ||--o{ HACOS_EMPLOYEE_ROLES : "assigned"
+    HACOS_AI_EMPLOYEES ||--o{ HACOS_EMPLOYEE_PERMISSIONS : "capped_by"
+    HACOS_AI_EMPLOYEES ||--o{ HACOS_EMPLOYEE_TOOLS : "allowlisted"
+    HACOS_AI_EMPLOYEES ||--o{ HACOS_EMPLOYEE_MODEL_ASSIGNMENTS : "bound_to"
+    HACOS_AI_EMPLOYEES ||--o{ HACOS_EXECUTION_RUNS : "executes"
+
+    HACOS_INTEGRATION_REGISTRY ||--o{ HACOS_AI_MODELS : "aliases_or_config"
+    HACOS_AI_PROVIDERS ||--o{ HACOS_AI_MODELS : "hosts"
+    HACOS_AI_MODELS ||--o{ HACOS_EMPLOYEE_MODEL_ASSIGNMENTS : "primary_or_fallback"
+    HACOS_AI_MODELS ||--o{ HACOS_AI_USAGE_LOGS : "metered_in"
+
+    HACOS_KNOWLEDGE_DOCUMENTS ||--o{ HACOS_KNOWLEDGE_CHUNKS : "splits_into"
+
+    HACOS_PROJECTS ||--o{ HACOS_TASKS : "groups"
+    HACOS_TASKS ||--o{ HACOS_TASK_DEPENDENCIES : "depends_on"
+    HACOS_TASKS ||--o{ HACOS_EXECUTION_RUNS : "runs"
+    HACOS_TASKS ||--o{ HACOS_APPROVALS : "gated_by"
+    HACOS_APPROVALS ||--o{ HACOS_APPROVAL_HISTORY : "audits"
+
+    HACOS_AI_EMPLOYEES ||--o{ HACOS_AI_USAGE_LOGS : "consumes"
+    HACOS_EXECUTION_RUNS ||--o{ HACOS_AUDIT_EVENTS : "traces"
+    HACOS_APPROVALS ||--o{ HACOS_AUDIT_EVENTS : "authorizes"
+    HACOS_DEPARTMENTS ||--o{ HACOS_REPORTS : "submits"
+```
+
+---
+
+## 3. Proposed Tables Summary (All 20 Required Entities + Support Tables)
+
+| # | Table Name | Purpose & Ownership | Key Fields, Constraints & Indexes |
+|---|---|---|---|
+| 1 | `hacos_departments` | 12 corporate units + future country/tenant expansions | `id` (PK), `tenant_id`, `country_code`, `dept_code` (`UNIQUE(tenant_id,country_code,dept_code)`), `name`, `mission`, `head_user_id` (FK `users.id`), `parent_dept_id`, `is_independent_oversight` (`TINYINT(1)`), `status`. |
+| 2 | `hacos_ai_employees` | Reusable AI worker profiles (never in `users`) | `id` (PK), `employee_code` (`UNIQUE`), `display_name`, `job_title`, `department_id` (FK), `supervisor_user_id` (FK `users.id`), `job_description`, `responsibilities_json`, `knowledge_scopes_json`, `budget_daily_usd`, `budget_monthly_usd`, `max_steps_per_run`, `max_tokens_per_run`, `max_tool_calls_per_run`, `reporting_schedule`, `escalation_policy_json`, `status` (`active|paused|suspended|budget_locked|retired`). |
+| 3 | `hacos_employee_roles` | Canonical governance role definitions & AI role templates | `id` (PK), `role_slug` (`UNIQUE`), `actor_class` (`human|ai_employee`), `description`, `default_permissions_json`, `is_system_locked`. |
+| 4 | `hacos_employee_permissions` | Explicit per-employee permission ceiling | `id` (PK), `employee_id` (FK), `permission_key`, `scope_json`, `granted_by_user_id`, `approval_id`; `UNIQUE(employee_id, permission_key)`. |
+| 5 | `hacos_employee_tools` | Strict tool allowlist per AI employee | `id` (PK), `employee_id` (FK), `tool_key`, `max_calls_per_run`, `requires_approval_tier` (`1|2|3|4`), `param_constraints_json`, `is_active`; `UNIQUE(employee_id, tool_key)`. |
+| 6 | `hacos_ai_providers` | Centralized AI vendor registry (`Runware`, `Gemini`, `OpenAI`, `Anthropic`, etc.) | `id` (PK), `provider_code` (`UNIQUE`), `display_name`, `base_url`, `modalities_json`, `auth_mode`, `api_key_encrypted` (`TEXT`, AES-256-CBC), `env_key_ref`, `rpm_limit`, `tpm_limit`, `timeout_sec`, `data_retention_policy`, `health_status`, `status`. |
+| 7 | `hacos_ai_models` | Admin-managed AI model catalogue & verified pricing | `id` (PK), `provider_id` (FK), `provider_model_id`, `display_name`, `category` (`text|image|audio_tts|audio_stt|embedding|multimodal`), `capabilities_json`, `context_window_tokens`, `max_input_tokens`, `max_output_tokens`, `pricing_unit`, `input_cost_usd` (`DECIMAL(12,6)`), `output_cost_usd` (`DECIMAL(12,6)`), `unit_cost_usd` (`DECIMAL(12,6)`), `pricing_verified_at`, `allowed_department_ids_json`, `max_classification`, `availability_status`, `status`; `UNIQUE(provider_id, provider_model_id)`. |
+| 8 | `hacos_employee_model_assignments` | Decoupled primary/fallback model bindings per employee | `id` (PK), `employee_id` (FK), `task_category`, `primary_model_id` (FK), `fallback_model_id` (FK), `temperature`, `max_tokens_override`, `is_active`; `UNIQUE(employee_id, task_category)`. |
+| 9 | `hacos_knowledge_documents` | Metadata & governance for corporate docs/SOPs/manuals | `id` (PK), `doc_code`, `version`, `tenant_id`, `country_code`, `department_id` (FK), `classification` (`public|internal|confidential|restricted`), `title`, `source_type`, `storage_ref` (private vault), `source_checksum` (`CHAR(64)`), `owner_user_id`, `approved_by_user_id`, `review_due_at`, `expires_at`, `status` (`draft|pending_review|published|expired|archived`); `UNIQUE(doc_code, version)`. |
+| 10 | `hacos_knowledge_chunks` | Indexed chunks + MySQL FULLTEXT + float32 embedding blobs | `id` (PK), `document_id` (FK `ON DELETE CASCADE`), `chunk_index`, `heading_path`, `content_text` (`LONGTEXT`), `token_count`, `embedding_model_id`, `embedding_dim`, `embedding_blob` (`MEDIUMBLOB`), `FULLTEXT idx_hkc_text (content_text)`, `INDEX idx_hkc_doc (document_id, chunk_index)`. |
+| 11 | `hacos_projects` | Multi-department projects & country initiatives | `id` (PK), `project_code` (`UNIQUE`), `tenant_id`, `country_code`, `title`, `owner_dept_id`, `sponsor_user_id`, `budget_usd`, `target_date`, `status`, `created_at`. |
+| 12 | `hacos_tasks` | Central task engine (human + AI + dependencies + SLAs) | `id` (PK), `task_code` (`UNIQUE`), `project_id` (nullable FK), `origin_dept_id`, `department_id` (FK), `country_code`, `title`, `description`, `priority`, `status` (10 states), `assignee_type`, `assignee_user_id`, `assignee_ai_id`, `approval_id`, `verification_mode`, `deadline_at`, `version`, `INDEX idx_ht_dept_status (department_id, status, deadline_at)`. |
+| 13 | `hacos_task_dependencies` | Directed acyclic task dependency edges | `task_id` (FK), `depends_on_task_id` (FK), `dependency_type` (`blocks|informs`); `PRIMARY KEY(task_id, depends_on_task_id)`. |
+| 14 | `hacos_approvals` | 4-tier approval gate state & payload lock | `id` (PK), `approval_code` (`UNIQUE`), `tier` (`TINYINT`), `action_type`, `resource_type`, `resource_id`, `payload_snapshot_json`, `payload_sha256` (`CHAR(64)`), `requested_by_type`, `requested_by_id`, `required_role`, `status` (`pending|approved|rejected|expired|cancelled|consumed`), `decided_by_user_id` (FK `users.id`), `mfa_verified_at`, `expires_at`, `consumed_at`; `INDEX idx_ha_status_tier (status, tier, expires_at)`. |
+| 15 | `hacos_approval_history` | Immutable state transitions on every approval | `id` (PK), `approval_id` (FK), `from_status`, `to_status`, `actor_user_id`, `note`, `created_at`. |
+| 16 | `hacos_audit_events` | Tamper-evident hash-chained HACOS governance audit log | `seq_no` (`BIGINT AUTO_INCREMENT UNIQUE`), `id` (PK), `actor_type`, `employee_id`, `human_user_id`, `department_id`, `country_code`, `action`, `resource_type`, `resource_id`, `request_id`, `approval_id`, `before_after_diff_json`, `result_status`, `ip_address`, `provider_id`, `model_id`, `prev_hash` (`CHAR(64)`), `event_hash` (`CHAR(64)`), `created_at_utc`; `INDEX idx_hae_req (request_id)`, `INDEX idx_hae_emp_time (employee_id, created_at_utc)`. |
+| 17 | `hacos_notification_deliveries` | Multi-channel HACOS alert tracking & retry state | `id` (PK), `dedup_key` (`UNIQUE`), `event_type`, `recipient_user_id`, `channel` (`in_app|email|web_push`), `status` (`pending|sent|retrying|failed`), `attempts`, `next_retry_at`, `error_summary`. |
+| 18 | `hacos_reports` | Immutable snapshots of Daily/Weekly/Monthly/Incident reports | `id` (PK), `report_key` (`UNIQUE`), `report_type`, `department_id`, `country_code`, `period_start`, `period_end`, `timezone`, `summary_md`, `metrics_snapshot_json`, `generated_by_actor`, `created_at`. |
+| 19 | `hacos_budgets` | Dept, Project & AI Employee daily/monthly spend caps | `id` (PK), `scope_type` (`company|country|department|project|ai_employee`), `scope_id`, `period_type` (`daily|monthly`), `period_key`, `currency_code`, `limit_usd` (`DECIMAL(12,2)`), `spent_usd` (`DECIMAL(12,4)`), `hard_stop_enabled`, `alert_80_sent_at`, `locked_at`; `UNIQUE(scope_type, scope_id, period_type, period_key)`. |
+| 20 | `hacos_ai_usage_logs` | Token, media unit, FX & cost ledger per AI gateway call | `id` (PK), `request_id`, `run_id`, `employee_id`, `department_id`, `country_code`, `provider_id`, `model_id`, `capability`, `input_tokens`, `output_tokens`, `media_units`, `cost_usd` (`DECIMAL(12,6)`), `fx_rate_applied`, `cost_local` (`DECIMAL(14,4)`), `currency_code`, `latency_ms`, `http_status`, `status`, `created_at`; `INDEX idx_haul_emp_time (employee_id, created_at)`. |
+| 21 | `hacos_integration_registry` | Unified non-secret metadata view linking HACOS tools & existing operational vendors | `id` (PK), `integration_code` (`UNIQUE`), `domain` (`telecom|identity|payment|ai|comms`), `existing_provider_id` (nullable link to `providers`/`hacos_ai_providers`), `country_code`, `capabilities_json`, `sla_tier`, `status`. |
+| 22 | `hacos_execution_runs` & `hacos_jobs` | AI step-by-step execution trace + MySQL background job & DLQ queue (`hacos_job_dead_letters`) | `hacos_execution_runs`: `id`, `task_id`, `employee_id`, `status`, `steps_taken`, `total_tokens`, `total_cost_usd`, `output_summary`, `error_code`, `started_at`, `finished_at`. `hacos_jobs`: `id`, `job_type`, `payload_json`, `status`, `attempts`, `available_at`, `locked_by`, `locked_until`. |
+| — | *Support Tables* | `hacos_country_configs`, `hacos_task_comments`, `hacos_task_attachments`, `hacos_worker_heartbeats` | Support multi-country packs, threaded discussions, private attachment metadata, and cron/worker health monitoring. |

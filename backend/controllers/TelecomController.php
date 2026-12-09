@@ -38,6 +38,7 @@ class TelecomController
     private TelecomAdapterInterface $adapter;
     private string $activeProviderId;
     private ?PricingSafeguardService $pricingSafeguard = null;
+    private ?\HambakTech\Services\ServiceAvailabilityService $availabilityService = null;
 
     private function safeguard(): PricingSafeguardService
     {
@@ -45,6 +46,14 @@ class TelecomController
             $this->pricingSafeguard = new PricingSafeguardService($this->db);
         }
         return $this->pricingSafeguard;
+    }
+
+    private function availability(): \HambakTech\Services\ServiceAvailabilityService
+    {
+        if ($this->availabilityService === null) {
+            $this->availabilityService = new \HambakTech\Services\ServiceAvailabilityService($this->db);
+        }
+        return $this->availabilityService;
     }
 
     public function __construct()
@@ -1278,7 +1287,8 @@ class TelecomController
             }
         } else {
             // CUSTOMER-SAFE MODEL: Omits wholesale_cost, provider_plan_id, pricing rules, and provider completely
-            $sql = 'SELECT id, network, name, size, plan_type as type, validity, price, is_active as enabled 
+            \HambakTech\Services\ServiceAvailabilityService::sendNoCacheHeaders();
+            $sql = 'SELECT id, network, name, size, plan_type as type, validity, price, is_active as enabled, disabled_reason 
                     FROM telecom_plans WHERE is_active = 1 ';
             $params = [];
             if (!empty($network)) {
@@ -1289,11 +1299,25 @@ class TelecomController
 
             $dataPlans = $this->db->fetchAll($sql, $params);
             $blockedPlanIds = $this->safeguard()->getBlockedTelecomPlanIds();
+            $availSvc = $this->availability();
             $filteredPlans = [];
             foreach ($dataPlans as $p) {
-                if (isset($blockedPlanIds[(string)$p['id']])) {
+                $pid = (string)$p['id'];
+                if (isset($blockedPlanIds[$pid])) {
                     continue;
                 }
+                $av = $availSvc->evaluate([
+                    'service_domain' => 'telecom_plan',
+                    'service_key' => $pid,
+                    'category_key' => 'category:data',
+                    'is_active' => true,
+                    'customer_price' => (float)$p['price'],
+                    'disabled_reason' => $p['disabled_reason'] ?? null,
+                ]);
+                if (!$av['allowed']) {
+                    continue;
+                }
+                unset($p['disabled_reason']);
                 $p['price'] = round((float)$p['price'], 2);
                 $p['enabled'] = (bool)$p['enabled'];
                 $filteredPlans[] = $p;
@@ -1334,10 +1358,39 @@ class TelecomController
 
         $airtimeDiscount = $this->getAirtimeDiscountPercent();
         $bulkSms = self::readBulkSmsSettings($this->db);
+        $publicAvail = $this->availability()->getPublicSummary();
+        if (!$isAdmin) {
+            $availSvc = $this->availability();
+            $cablePackages = array_values(array_filter($cablePackages, fn($cb) => $availSvc->evaluate([
+                'service_domain' => 'cable',
+                'service_key' => (string)($cb['id'] ?? ''),
+                'category_key' => 'category:cable',
+                'customer_price' => (float)($cb['price'] ?? 0),
+            ])['allowed']));
+            $electricityDiscos = array_values(array_filter($electricityDiscos, fn($dc) => $availSvc->evaluate([
+                'service_domain' => 'electricity',
+                'service_key' => (string)($dc['id'] ?? ''),
+                'category_key' => 'category:electricity',
+            ])['allowed']));
+            $examPackages = array_values(array_filter($examPackages, fn($ex) => $availSvc->evaluate([
+                'service_domain' => 'exam',
+                'service_key' => (string)($ex['id'] ?? ''),
+                'category_key' => 'category:exam',
+                'customer_price' => (float)($ex['price'] ?? 0),
+            ])['allowed']));
+            if (empty($publicAvail['telecom_categories']['airtime_swap'])) {
+                $airtimeSwap = [];
+            }
+        }
 
         Response::success([
             'activeProvider' => $isAdmin ? $this->activeProviderId : 'sovereign',
             'active_provider' => $isAdmin ? $this->activeProviderId : 'sovereign',
+            'catalog_version' => $publicAvail['catalog_version'],
+            'available_categories' => $publicAvail['available_telecom_categories'],
+            'telecom_categories' => $publicAvail['telecom_categories'],
+            'available_airtime_networks' => $publicAvail['available_airtime_networks'],
+            'available_data_networks' => $publicAvail['available_data_networks'],
             'plans' => $dataPlans,
             'categories_by_network' => $categoriesByNetwork,
             'cable_packages' => $cablePackages,
@@ -1455,6 +1508,17 @@ class TelecomController
         }
         $planLabel = "{$plan['network']} {$plan['size']} ({$plan['plan_type']})";
 
+        // Centralized pre-debit service availability check (admin status + provider health + config)
+        $this->availability()->enforceOrRespond([
+            'service_domain' => 'telecom_plan',
+            'service_key' => (string)$plan['id'],
+            'category_key' => 'category:data',
+            'provider_id' => (string)($plan['provider_id'] ?? $this->activeProviderId),
+            'is_active' => (bool)($plan['is_active'] ?? true),
+            'customer_price' => $price,
+            'disabled_reason' => $plan['disabled_reason'] ?? null,
+        ], (string)$user['id']);
+
         // Central pre-debit financial loss prevention check (blocks negative margin unless approved subsidy exception exists)
         $sgEval = $this->safeguard()->enforceOrRespond([
             'service_domain' => 'telecom_plan',
@@ -1562,7 +1626,22 @@ class TelecomController
             ]);
 
             if ($orderStatus === 'successful') {
+                $this->availability()->recordProviderSuccess('telecom_plan', (string)$plan['id'], $planLabel, $this->activeProviderId);
                 $this->triggerReferralReward((string)$user['id'], 'data', 'data', 'TEL_' . $orderId, $price, $effectiveWholesale);
+            }
+
+            try {
+                (new \HambakTech\Services\AvailabilityNotificationService($this->db))->notifyTelecomTransaction([
+                    'user_id' => (string)$user['id'],
+                    'order_id' => (string)$orderId,
+                    'reference' => (string)$customerSafeRef,
+                    'service_type' => 'data',
+                    'service_name' => "{$plan['network']} {$planLabel}",
+                    'recipient' => (string)$phone,
+                    'amount' => (float)$price,
+                    'outcome' => $orderStatus === 'pending' ? 'pending' : 'successful',
+                ]);
+            } catch (Throwable) {
             }
 
             $msg = $orderStatus === 'pending'
@@ -1589,6 +1668,7 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
+            $this->availability()->recordProviderFailure('telecom_plan', (string)$plan['id'], $planLabel, $this->activeProviderId, $e->getMessage());
             $refundCheck = $this->issueOrderRefund(
                 [
                     'id' => $orderId,
@@ -1625,6 +1705,22 @@ class TelecomController
                 'network' => $plan['network'],
                 'phone' => $phone,
             ]);
+
+            try {
+                (new \HambakTech\Services\AvailabilityNotificationService($this->db))->notifyTelecomTransaction([
+                    'user_id' => (string)$user['id'],
+                    'order_id' => (string)$orderId,
+                    'reference' => (string)$reference,
+                    'service_type' => 'data',
+                    'service_name' => "{$plan['network']} {$planLabel}",
+                    'recipient' => (string)$phone,
+                    'amount' => (float)$price,
+                    'outcome' => 'failed',
+                    'refund_confirmed' => !empty($refundCheck['confirmed']),
+                    'refund_reference' => (string)($refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? '')),
+                ]);
+            } catch (Throwable) {
+            }
 
             $this->releaseOrderLock($lockKey);
             $classified = Security::classifyProviderError($e);
@@ -1673,6 +1769,16 @@ class TelecomController
         // Safe default 0.0% — NEVER assume an unverified provider discount (e.g. UlamaData charges 100%)
         $wholesaleDiscountPct = self::readAirtimeWholesaleDiscountPercent($this->db);
         $wholesaleCost = round($amount * (1 - ($wholesaleDiscountPct / 100)), 2);
+
+        // Centralized pre-debit service availability check
+        $this->availability()->enforceOrRespond([
+            'service_domain' => 'airtime',
+            'service_key' => 'airtime:' . $network,
+            'category_key' => 'category:airtime',
+            'provider_id' => $this->activeProviderId,
+            'is_active' => true,
+            'customer_price' => $discountedPrice,
+        ], (string)$user['id']);
 
         // Central pre-debit financial loss prevention check
         $sgEval = $this->safeguard()->enforceOrRespond([
@@ -1773,7 +1879,22 @@ class TelecomController
             ]);
 
             if ($orderStatus === 'successful') {
+                $this->availability()->recordProviderSuccess('airtime', 'airtime:' . $network, "{$network} VTU Airtime", $this->activeProviderId);
                 $this->triggerReferralReward((string)$user['id'], 'airtime', 'airtime', 'TEL_' . $orderId, $discountedPrice, $wholesaleCost);
+            }
+
+            try {
+                (new \HambakTech\Services\AvailabilityNotificationService($this->db))->notifyTelecomTransaction([
+                    'user_id' => (string)$user['id'],
+                    'order_id' => (string)$orderId,
+                    'reference' => (string)$reference,
+                    'service_type' => 'airtime',
+                    'service_name' => "{$network} ₦{$amount} Airtime",
+                    'recipient' => (string)$phone,
+                    'amount' => (float)$discountedPrice,
+                    'outcome' => $orderStatus === 'pending' ? 'pending' : 'successful',
+                ]);
+            } catch (Throwable) {
             }
 
             $this->releaseOrderLock($lockKey);
@@ -1796,6 +1917,7 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
+            $this->availability()->recordProviderFailure('airtime', 'airtime:' . $network, "{$network} VTU Airtime", $this->activeProviderId, $e->getMessage());
             $refundCheck = $this->issueOrderRefund(
                 [
                     'id' => $orderId,
@@ -1832,6 +1954,22 @@ class TelecomController
                 'network' => $network,
                 'phone' => $phone,
             ]);
+
+            try {
+                (new \HambakTech\Services\AvailabilityNotificationService($this->db))->notifyTelecomTransaction([
+                    'user_id' => (string)$user['id'],
+                    'order_id' => (string)$orderId,
+                    'reference' => (string)$reference,
+                    'service_type' => 'airtime',
+                    'service_name' => "{$network} ₦{$amount} Airtime",
+                    'recipient' => (string)$phone,
+                    'amount' => (float)$discountedPrice,
+                    'outcome' => 'failed',
+                    'refund_confirmed' => !empty($refundCheck['confirmed']),
+                    'refund_reference' => (string)($refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? '')),
+                ]);
+            } catch (Throwable) {
+            }
 
             $this->releaseOrderLock($lockKey);
             $classified = Security::classifyProviderError($e);
@@ -2108,6 +2246,17 @@ class TelecomController
         $totalCost = round($wholesaleUnit * $quantity, 2);
         $profit = round($totalPrice - $totalCost, 2);
         $planLabel = "{$quantity}x {$network} ₦" . number_format($faceValue) . " Airtime PINs";
+
+        $this->availability()->enforceOrRespond([
+            'service_domain' => 'airtime_pin',
+            'service_key' => (string)$denom['id'],
+            'category_key' => 'category:airtime_pin',
+            'provider_id' => $this->activeProviderId,
+            'is_active' => (bool)($denom['is_active'] ?? false),
+            'config_valid' => ((int)($denom['available_stock'] ?? 0)) >= $quantity,
+            'config_reason' => 'Insufficient Airtime PIN stock.',
+            'customer_price' => $totalPrice,
+        ], (string)$user['id']);
 
         $sgEval = $this->safeguard()->enforceOrRespond([
             'service_domain' => 'airtime_pin',
@@ -2452,6 +2601,17 @@ class TelecomController
         $profit = round($totalPrice - $totalCost, 2);
         $planLabel = "{$quantity}x {$network} {$plan['size']} Data PINs";
 
+        $this->availability()->enforceOrRespond([
+            'service_domain' => 'data_pin',
+            'service_key' => (string)$plan['id'],
+            'category_key' => 'category:data_pin',
+            'provider_id' => $this->activeProviderId,
+            'is_active' => (bool)($plan['is_active'] ?? false),
+            'config_valid' => ((int)($plan['available_stock'] ?? 0)) >= $quantity,
+            'config_reason' => 'Data PIN denomination is out of stock or unsupported.',
+            'customer_price' => $totalPrice,
+        ], (string)$user['id']);
+
         $sgEval = $this->safeguard()->enforceOrRespond([
             'service_domain' => 'data_pin',
             'service_key' => (string)$plan['id'],
@@ -2730,6 +2890,12 @@ class TelecomController
             }
         }
 
+        $this->availability()->enforceOrRespond([
+            'service_domain' => 'telecom_category',
+            'service_key' => 'category:airtime_swap',
+            'provider_id' => 'hambak_manual',
+        ], (string)$user['id']);
+
         $this->verifyTransactionPinOrFail($user, $request, 'telecom_swap', 'airtime_swap');
 
         $swapConfig = null;
@@ -2958,6 +3124,15 @@ class TelecomController
         $profit = round($amount - $wholesaleCost, 2);
         $planLabel = ($pkg['name'] ?? strtoupper($provider)) . ' Subscription';
         $cableNetwork = strtoupper((string)($pkg['provider'] ?: $provider));
+
+        $this->availability()->enforceOrRespond([
+            'service_domain' => 'cable',
+            'service_key' => (string)$pkg['id'],
+            'category_key' => 'category:cable',
+            'provider_id' => $this->activeProviderId,
+            'is_active' => (bool)($pkg['is_active'] ?? true),
+            'customer_price' => (float)$amount,
+        ], (string)$user['id']);
 
         $sgEval = $this->safeguard()->enforceOrRespond([
             'service_domain' => 'cable',
@@ -3190,6 +3365,15 @@ class TelecomController
         $wholesaleCost = round($amount * (1 - ($discoApiDisc / 100)), 2);
         $planLabel = strtoupper((string)($discoRow['code'] ?? $discoCode)) . ' Token';
 
+        $this->availability()->enforceOrRespond([
+            'service_domain' => 'electricity',
+            'service_key' => (string)($discoRow['id'] ?? $discoCode),
+            'category_key' => 'category:electricity',
+            'provider_id' => $this->activeProviderId,
+            'is_active' => (bool)($discoRow['is_active'] ?? true),
+            'customer_price' => (float)$amount,
+        ], (string)$user['id']);
+
         $sgEval = $this->safeguard()->enforceOrRespond([
             'service_domain' => 'electricity',
             'service_key' => (string)($discoRow['id'] ?? $discoCode),
@@ -3375,6 +3559,15 @@ class TelecomController
         $wholesaleCost = round((float)$exam['wholesale_cost'] * $quantity, 2);
         $profit = round($totalPrice - $wholesaleCost, 2);
         $planLabel = "{$quantity}x {$exam['exam_name']} PINs";
+
+        $this->availability()->enforceOrRespond([
+            'service_domain' => 'exam',
+            'service_key' => (string)$exam['id'],
+            'category_key' => 'category:exam',
+            'provider_id' => $this->activeProviderId,
+            'is_active' => (bool)($exam['is_active'] ?? true),
+            'customer_price' => (float)$totalPrice,
+        ], (string)$user['id']);
 
         $sgEval = $this->safeguard()->enforceOrRespond([
             'service_domain' => 'exam',
@@ -3569,6 +3762,13 @@ class TelecomController
         $profit = round($totalCost - $wholesaleTotal, 2);
         $recipientPreview = substr(implode(',', $recipients), 0, 100);
         $planLabel = "Bulk SMS ({$units} units)";
+
+        $this->availability()->enforceOrRespond([
+            'service_domain' => 'telecom_category',
+            'service_key' => 'category:bulksms',
+            'provider_id' => $this->activeProviderId,
+            'customer_price' => (float)$totalCost,
+        ], (string)$user['id']);
 
         $sgEval = $this->safeguard()->enforceOrRespond([
             'service_domain' => 'bulksms',
@@ -4178,11 +4378,27 @@ class TelecomController
     {
         $user = Auth::user($request);
         $isAdmin = $user && in_array($user['role'] ?? '', ['admin', 'superadmin'], true);
+        if (!$isAdmin) {
+            \HambakTech\Services\ServiceAvailabilityService::sendNoCacheHeaders();
+        }
 
         $rows = $this->db->fetchAll('SELECT * FROM cable_packages WHERE is_active = 1 ORDER BY provider ASC, price ASC');
+        $availSvc = $isAdmin ? null : $this->availability();
+        $filtered = [];
         $grouped = [];
-        foreach ($rows as &$r) {
+        foreach ($rows as $r) {
             $r['price'] = (float)$r['price'];
+            if (!$isAdmin && $availSvc !== null) {
+                $av = $availSvc->evaluate([
+                    'service_domain' => 'cable',
+                    'service_key' => (string)$r['id'],
+                    'category_key' => 'category:cable',
+                    'customer_price' => $r['price'],
+                ]);
+                if (!$av['allowed']) {
+                    continue;
+                }
+            }
             if ($isAdmin) {
                 $r['wholesale_cost'] = (float)($r['wholesale_cost'] ?? 0);
             } else {
@@ -4204,12 +4420,12 @@ class TelecomController
                 $grouped[$prov] = [];
             }
             $grouped[$prov][] = $r;
+            $filtered[] = $r;
         }
-        unset($r);
 
         Response::success([
             'packages' => $grouped,
-            'rawList' => $rows,
+            'rawList' => $filtered,
         ]);
     }
 
@@ -4220,9 +4436,24 @@ class TelecomController
     {
         $user = Auth::user($request);
         $isAdmin = $user && in_array($user['role'] ?? '', ['admin', 'superadmin'], true);
+        if (!$isAdmin) {
+            \HambakTech\Services\ServiceAvailabilityService::sendNoCacheHeaders();
+        }
 
         $rows = $this->db->fetchAll('SELECT * FROM electricity_discos WHERE is_active = 1 ORDER BY name ASC');
-        foreach ($rows as &$r) {
+        $availSvc = $isAdmin ? null : $this->availability();
+        $filtered = [];
+        foreach ($rows as $r) {
+            if (!$isAdmin && $availSvc !== null) {
+                $av = $availSvc->evaluate([
+                    'service_domain' => 'electricity',
+                    'service_key' => (string)$r['id'],
+                    'category_key' => 'category:electricity',
+                ]);
+                if (!$av['allowed']) {
+                    continue;
+                }
+            }
             $r['minimum_amount'] = (float)$r['minimum_amount'];
             $r['min'] = $r['minimum_amount'];
             if (!$isAdmin) {
@@ -4238,11 +4469,11 @@ class TelecomController
                     $r['provider_id']
                 );
             }
+            $filtered[] = $r;
         }
-        unset($r);
 
         Response::success([
-            'discos' => $rows,
+            'discos' => $filtered,
         ]);
     }
 
@@ -4253,10 +4484,26 @@ class TelecomController
     {
         $user = Auth::user($request);
         $isAdmin = $user && in_array($user['role'] ?? '', ['admin', 'superadmin'], true);
+        if (!$isAdmin) {
+            \HambakTech\Services\ServiceAvailabilityService::sendNoCacheHeaders();
+        }
 
         $rows = $this->db->fetchAll('SELECT * FROM exam_packages WHERE is_active = 1 ORDER BY price ASC');
-        foreach ($rows as &$r) {
+        $availSvc = $isAdmin ? null : $this->availability();
+        $filtered = [];
+        foreach ($rows as $r) {
             $r['price'] = (float)$r['price'];
+            if (!$isAdmin && $availSvc !== null) {
+                $av = $availSvc->evaluate([
+                    'service_domain' => 'exam',
+                    'service_key' => (string)$r['id'],
+                    'category_key' => 'category:exam',
+                    'customer_price' => $r['price'],
+                ]);
+                if (!$av['allowed']) {
+                    continue;
+                }
+            }
             $r['code'] = strtoupper((string)($r['exam_name'] ?? ''));
             if ($isAdmin) {
                 $r['wholesale_cost'] = (float)($r['wholesale_cost'] ?? 0);
@@ -4274,8 +4521,9 @@ class TelecomController
                     $r['provider_id']
                 );
             }
+            $filtered[] = $r;
         }
-        unset($r);
+        $rows = $filtered;
 
         Response::success([
             'packages' => $rows,
@@ -4418,7 +4666,8 @@ class TelecomController
             $meta = $this->readSyncMeta('data_pins');
             $lastAttemptStr = (string)($meta['last_attempt_at'] ?? ($meta['last_synced_at'] ?? ''));
             $elapsed = $lastAttemptStr !== '' ? (time() - (int)strtotime($lastAttemptStr)) : 999999;
-            $shouldSync = ($force && $elapsed >= 60) || $elapsed >= 3600;
+            $minInterval = (array_key_exists('catalogue_supported', $meta) && $meta['catalogue_supported'] === false) ? 86400 : 3600;
+            $shouldSync = ($force && $elapsed >= 60) || $elapsed >= $minInterval;
             if ($shouldSync) {
                 $this->adapter->syncDataPinCatalogue(false);
             }

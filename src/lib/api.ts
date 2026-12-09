@@ -2024,8 +2024,13 @@ export const api = {
   },
 
 
-  async getCustomerNotifications(): Promise<{ success: boolean; notifications: import('../types').NotificationItem[]; unread_count: number }> {
-    return request('/api/customer/notifications');
+  async getCustomerNotifications(limit = 50): Promise<{
+    success: boolean;
+    notifications: import('../types').NotificationItem[];
+    unread_count: number;
+    server_time?: string;
+  }> {
+    return request(`/api/customer/notifications?limit=${limit}`);
   },
 
   async markNotificationRead(id: string): Promise<{ success: boolean }> {
@@ -2034,6 +2039,63 @@ export const api = {
 
   async markAllNotificationsRead(): Promise<{ success: boolean; message: string }> {
     return request('/api/customer/notifications/read-all', { method: 'PUT' });
+  },
+
+  async getPushVapidPublicKey(): Promise<{ success: boolean; public_key: string }> {
+    return request('/api/push/vapid-public-key');
+  },
+
+  async getCustomerPushStatus(): Promise<{
+    success: boolean;
+    subscribed: boolean;
+    active_count: number;
+    devices: import('../types').CustomerPushDevice[];
+    public_key: string;
+  }> {
+    return request('/api/customer/push/status');
+  },
+
+  async subscribeCustomerPush(subscription: {
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+    contentEncoding?: string;
+    device_label?: string;
+  }): Promise<{
+    success: boolean;
+    id: string;
+    platform: string;
+    device_label: string;
+    active_count: number;
+    message?: string;
+  }> {
+    return request('/api/customer/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify({ subscription }),
+    });
+  },
+
+  async unsubscribeCustomerPush(endpoint?: string): Promise<{
+    success: boolean;
+    active_count: number;
+    message?: string;
+  }> {
+    return request('/api/customer/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify(endpoint ? { endpoint } : {}),
+    });
+  },
+
+  async sendCustomerTestPush(): Promise<{
+    success: boolean;
+    notification_id: string;
+    push_delivery: { targeted: number; sent: number; failed: number; expired?: number; skipped?: number };
+    sent?: number;
+    message?: string;
+  }> {
+    return request('/api/customer/push/test', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
   },
 
   async getCustomerStatement(params?: { startDate?: string; endDate?: string }): Promise<any> {
@@ -3486,11 +3548,35 @@ export const api = {
       active_announcements: number;
       email_logs_count: number;
       sms_logs_count: number;
+      active_push_subscriptions?: number;
+      push_sent?: number;
+      push_failed?: number;
+      push_pending?: number;
     };
+    push_stats?: import('../types').AdminPushStats;
     recent_broadcasts: any[];
     recent_logs: any[];
   }> {
     return request('/api/admin/notifications/overview');
+  },
+
+  async getAdminPushStats(): Promise<{ success: boolean } & import('../types').AdminPushStats> {
+    return request('/api/admin/notifications/push-stats');
+  },
+
+  async retryAdminPushDelivery(id: string): Promise<{
+    success: boolean;
+    retried: boolean;
+    status: string;
+    http_status?: number;
+    attempts?: number;
+    error?: string | null;
+    message?: string;
+  }> {
+    return request(`/api/admin/notifications/push-deliveries/${encodeURIComponent(id)}/retry`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
   },
 
   async getAdminBroadcasts(): Promise<{
@@ -3542,7 +3628,10 @@ export const api = {
     category?: string;
     target_audience?: string;
     target_user_id?: string;
-    status?: 'published' | 'draft';
+    service_category?: string;
+    scheduled_at?: string | null;
+    expires_at?: string | null;
+    status?: 'published' | 'draft' | 'scheduled' | 'cancelled';
     is_active?: boolean | number;
     is_pinned?: boolean;
     start_date?: string;
@@ -3552,6 +3641,15 @@ export const api = {
     id?: string;
     message: string;
     announcement?: any;
+    in_app_notifications_created?: number;
+    push_delivery?: {
+      users: number;
+      targeted: number;
+      sent: number;
+      failed: number;
+      expired: number;
+      skipped: number;
+    };
     email_delivery?: {
       triggered: boolean;
       reason?: string;
@@ -3565,6 +3663,18 @@ export const api = {
     return request('/api/admin/announcements', {
       method: 'POST',
       body: JSON.stringify(data),
+    });
+  },
+
+  async cancelAdminAnnouncement(id: string | number): Promise<{
+    success: boolean;
+    id: string;
+    status: string;
+    message: string;
+  }> {
+    return request(`/api/admin/announcements/${encodeURIComponent(String(id))}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({}),
     });
   },
 
@@ -3590,6 +3700,137 @@ export const api = {
   }> {
     return request(`/api/admin/announcements/${id}`, {
       method: 'DELETE',
+    });
+  },
+
+  // ─── Centralized Service Availability & Incident Notifications ──────────
+  async getPublicServiceAvailability(): Promise<{
+    success: boolean;
+    catalog_version: string;
+    telecom_categories: Record<string, boolean>;
+    available_telecom_categories: string[];
+    available_airtime_networks: string[];
+    available_data_networks: string[];
+    active_counts: Record<string, number>;
+  }> {
+    return request('/api/availability/public');
+  },
+
+  async getAdminAvailabilityOverview(params?: {
+    bucket?: string;
+    domain?: string;
+    search?: string;
+  }): Promise<{ success: boolean } & import('../types').ServiceAvailabilityOverview> {
+    const q = new URLSearchParams();
+    if (params?.bucket) q.set('bucket', params.bucket);
+    if (params?.domain) q.set('domain', params.domain);
+    if (params?.search) q.set('search', params.search);
+    const qs = q.toString();
+    return request(`/api/admin/availability/overview${qs ? `?${qs}` : ''}`);
+  },
+
+  async updateAdminServiceAvailability(payload: {
+    service_domain: string;
+    service_key: string;
+    admin_status: string;
+    reason?: string;
+  }): Promise<{ success: boolean; message: string; catalog_version?: string; state?: any }> {
+    return request('/api/admin/availability/status', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async markAdminServiceRecovered(payload: {
+    service_domain: string;
+    service_key: string;
+    note?: string;
+  }): Promise<{ success: boolean; message: string; state?: any }> {
+    return request('/api/admin/availability/mark-recovered', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getAdminAvailabilityEvents(domain: string, key: string, limit = 40): Promise<{
+    success: boolean;
+    events: import('../types').ServiceAvailabilityEventItem[];
+  }> {
+    const q = new URLSearchParams({ domain, key, limit: String(limit) });
+    return request(`/api/admin/availability/events?${q.toString()}`);
+  },
+
+  async runAdminProviderHealthCheck(): Promise<{
+    success: boolean;
+    checked_at: string;
+    providers: Record<string, any>;
+    note?: string;
+  }> {
+    return request('/api/admin/availability/health-check', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  async getAdminAvailabilityNotificationsOverview(params?: {
+    view?: string;
+    search?: string;
+  }): Promise<{ success: boolean } & import('../types').AvailabilityNotificationOverview> {
+    const q = new URLSearchParams();
+    if (params?.view) q.set('view', params.view);
+    if (params?.search) q.set('search', params.search);
+    const qs = q.toString();
+    return request(`/api/admin/availability/notifications/overview${qs ? `?${qs}` : ''}`);
+  },
+
+  async saveAdminAvailabilityNotificationSettings(
+    settings: Partial<import('../types').AvailabilityNotificationSettings>
+  ): Promise<{
+    success: boolean;
+    message: string;
+    settings: import('../types').AvailabilityNotificationSettings;
+  }> {
+    return request('/api/admin/availability/notifications/settings', {
+      method: 'POST',
+      body: JSON.stringify(settings),
+    });
+  },
+
+  async markAdminAvailabilityIncidentRead(id: string): Promise<{ success: boolean; id: string; is_read: boolean }> {
+    return request(`/api/admin/availability/notifications/incidents/${encodeURIComponent(id)}/read`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  async markAllAdminAvailabilityIncidentsRead(): Promise<{ success: boolean; marked_all: boolean }> {
+    return request('/api/admin/availability/notifications/mark-all-read', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  async retryAdminAvailabilityDelivery(id: string): Promise<{
+    success: boolean;
+    status: string;
+    message?: string;
+  }> {
+    return request(`/api/admin/availability/notifications/deliveries/${encodeURIComponent(id)}/retry`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  async processAdminAvailabilityNotificationQueue(): Promise<{
+    success: boolean;
+    message?: string;
+    reminders_sent?: number;
+    retries_attempted?: number;
+    retries_succeeded?: number;
+  }> {
+    return request('/api/admin/availability/notifications/process-queue', {
+      method: 'POST',
+      body: JSON.stringify({}),
     });
   },
 
