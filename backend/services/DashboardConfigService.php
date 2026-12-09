@@ -14,10 +14,10 @@ use Throwable;
 
 class DashboardConfigService
 {
-    public const PORTAL_ROLES = ['customer', 'student', 'agent'];
+    public const PORTAL_ROLES = ['customer', 'student', 'agent', 'instructor'];
     public const CONSOLE_ROLES = ['support', 'staff', 'manager', 'admin', 'superadmin'];
-    public const ALL_ROLES = ['customer', 'student', 'agent', 'support', 'staff', 'manager', 'admin', 'superadmin'];
-    public const DASHBOARD_KEYS = ['customer', 'student', 'agent', 'support', 'staff', 'manager', 'admin'];
+    public const ALL_ROLES = ['customer', 'student', 'agent', 'instructor', 'support', 'staff', 'manager', 'admin', 'superadmin'];
+    public const DASHBOARD_KEYS = ['customer', 'student', 'agent', 'instructor', 'support', 'staff', 'manager', 'admin'];
 
     public const ALLOWED_PERMISSIONS = [
         'customers',
@@ -74,6 +74,8 @@ class DashboardConfigService
             'student_dashboard' => 'student',
             'agent' => 'agent',
             'agent_dashboard' => 'agent',
+            'instructor' => 'instructor',
+            'instructor_dashboard' => 'instructor',
             'support' => 'support',
             'support_dashboard' => 'support',
             'staff' => 'staff',
@@ -228,6 +230,15 @@ class DashboardConfigService
                 'requires_superadmin' => false,
             ],
             [
+                'slug' => 'instructor',
+                'name' => 'Academy Instructor',
+                'category' => 'portal',
+                'default_dashboard' => 'instructor',
+                'description' => 'HAMBAK Tech Academy faculty portal for assigned cohorts, lessons, practical labs, attendance, and grading.',
+                'default_permissions' => [],
+                'requires_superadmin' => false,
+            ],
+            [
                 'slug' => 'support',
                 'name' => 'Support Agent',
                 'category' => 'console',
@@ -281,6 +292,7 @@ class DashboardConfigService
             ['key' => 'customer', 'name' => 'Customer Portal', 'category' => 'portal', 'description' => 'Self-service customer workspace for telecom, NIN/BVN, printing, and wallet.'],
             ['key' => 'student', 'name' => 'Student Portal (Academy)', 'category' => 'portal', 'description' => 'Academy student workspace showcasing enrolled programs, QR Student ID Card, and wallet tools.'],
             ['key' => 'agent', 'name' => 'Agent / Reseller Portal', 'category' => 'portal', 'description' => 'Partner reseller workspace with bulk telecom/identity tools and referral growth features.'],
+            ['key' => 'instructor', 'name' => 'Instructor Portal (Academy LMS)', 'category' => 'portal', 'description' => 'Academy faculty workspace for course lessons, timetables, attendance, assessments, and grading.'],
             ['key' => 'support', 'name' => 'Support Agent Console', 'category' => 'console', 'description' => 'Dedicated helpdesk console for resolving customer tickets and checking account summaries.'],
             ['key' => 'staff', 'name' => 'Operations Staff Console', 'category' => 'console', 'description' => 'Permission-scoped operations console for assigned staff workflows.'],
             ['key' => 'manager', 'name' => 'Operations Manager Console', 'category' => 'console', 'description' => 'Operations management console with KPIs, reporting, printing, and reconciliation access.'],
@@ -290,6 +302,18 @@ class DashboardConfigService
 
     public static function defaultPortalModules(string $dashboardKey = 'customer'): array
     {
+        if ($dashboardKey === 'instructor') {
+            return [
+                ['id' => 'instructor_overview', 'label' => 'Faculty Overview', 'description' => 'Assigned cohorts, upcoming sessions & grading queue', 'status' => 'active', 'visible' => true, 'order' => 1],
+                ['id' => 'instructor_courses', 'label' => 'Courses & Lessons', 'description' => 'Modules, lesson notes, video links & PDF study resources', 'status' => 'active', 'visible' => true, 'order' => 2],
+                ['id' => 'instructor_classes', 'label' => 'Classes & Timetable', 'description' => 'Cohort schedules, classroom venues & live meeting links', 'status' => 'active', 'visible' => true, 'order' => 3],
+                ['id' => 'instructor_attendance', 'label' => 'Attendance Register', 'description' => 'Mark class attendance & monitor cohort participation', 'status' => 'active', 'visible' => true, 'order' => 4],
+                ['id' => 'instructor_practicals', 'label' => 'Practical Lab Sessions', 'description' => 'Verify student workstation bookings & lab completion', 'status' => 'active', 'visible' => true, 'order' => 5],
+                ['id' => 'instructor_assessments', 'label' => 'Assessments & Grading', 'description' => 'Create assignments, quizzes, exams & grade submissions', 'status' => 'active', 'visible' => true, 'order' => 6],
+                ['id' => 'instructor_announcements', 'label' => 'Announcements & Faculty', 'description' => 'Cohort notices, WhatsApp contacts & faculty profile', 'status' => 'active', 'visible' => true, 'order' => 7],
+            ];
+        }
+
         $isStudent = $dashboardKey === 'student';
         $isAgent = $dashboardKey === 'agent';
 
@@ -341,13 +365,14 @@ class DashboardConfigService
     public static function getDefaultConfig(string $dashboardKey): array
     {
         $key = self::normalizeDashboardKey($dashboardKey, $dashboardKey);
-        $isPortal = in_array($key, ['customer', 'student', 'agent'], true);
+        $isPortal = in_array($key, ['customer', 'student', 'agent', 'instructor'], true);
 
         if ($isPortal) {
             $titles = [
                 'customer' => ['Customer Portal', 'Welcome to HAMBAKTECH', 'Your real-time workspace for Nigerian telecom vending, identity lookups, printing, and wallet management.'],
-                'student' => ['Student Portal', 'Academy Student Workspace', 'Track your Digital Training Academy admission, download your verified QR Student ID Card, and access wallet services.'],
+                'student' => ['Student Portal', 'Academy Student Workspace', 'Track your Digital Training Academy admission, courses, lessons, attendance, assessments, and certificates.'],
                 'agent' => ['Agent / Reseller Portal', 'Partner Reseller Workspace', 'High-volume identity verification, wholesale telecom vending, printing services, and referral commissions.'],
+                'instructor' => ['Instructor Portal', 'Academy Faculty Workspace', 'Manage assigned cohorts, course lessons, timetables, attendance registers, lab practicals, and grading.'],
             ];
             [$badge, $title, $subtitle] = $titles[$key];
             $modules = self::defaultPortalModules($key);
@@ -359,18 +384,22 @@ class DashboardConfigService
                 'title' => $title,
                 'subtitle' => $subtitle,
                 'badge_text' => $badge,
-                'default_tab' => $key === 'student' ? 'dashboard' : 'dashboard',
+                'default_tab' => 'dashboard',
                 'announcement_banner' => [
-                    'enabled' => $key === 'student' || $key === 'agent',
-                    'title' => $key === 'student'
-                        ? 'Academy Student Portal Active'
-                        : ($key === 'agent' ? 'Authorized Partner Reseller Rates Active' : 'Platform Notice'),
-                    'message' => $key === 'student'
-                        ? 'Your verified Academy enrollments, course schedules, and QR Student ID Card are available directly from your Student Workspace.'
-                        : ($key === 'agent'
-                            ? 'Process bulk NIN/BVN lookups, telecom top-ups, and grow referral commissions with priority processing.'
-                            : 'Enjoy instant automated wallet funding, VTU cashback, and NIMC/BVN verification services.'),
-                    'tone' => $key === 'student' ? 'info' : 'emerald',
+                    'enabled' => in_array($key, ['student', 'agent', 'instructor'], true),
+                    'title' => $key === 'instructor'
+                        ? 'Academy Instructor Portal Active'
+                        : ($key === 'student'
+                            ? 'Academy Student Portal Active'
+                            : ($key === 'agent' ? 'Authorized Partner Reseller Rates Active' : 'Platform Notice')),
+                    'message' => $key === 'instructor'
+                        ? 'Manage your assigned HTDA cohorts, publish lesson materials, record attendance, and grade student submissions.'
+                        : ($key === 'student'
+                            ? 'Your verified Academy enrollments, lessons, timetable, assessments, tuition receipts, and QR Student ID Card are ready.'
+                            : ($key === 'agent'
+                                ? 'Process bulk NIN/BVN lookups, telecom top-ups, and grow referral commissions with priority processing.'
+                                : 'Enjoy instant automated wallet funding, VTU cashback, and NIMC/BVN verification services.')),
+                    'tone' => ($key === 'student' || $key === 'instructor') ? 'info' : 'emerald',
                 ],
                 'sections' => [
                     'wallet_balance_card' => true,

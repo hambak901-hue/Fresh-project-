@@ -550,7 +550,7 @@ class AdminController
             $where = 'WHERE u.role = :rfilter ';
             $params['rfilter'] = $roleFilter;
         } else {
-            $where = 'WHERE u.role IN ("customer", "student", "agent") ';
+            $where = 'WHERE u.role IN ("customer", "student", "agent", "instructor") ';
         }
 
         if (!empty($search)) {
@@ -8317,7 +8317,7 @@ class AdminController
         $previewPayload = [
             'target_role' => $targetRole,
             'target_dashboard' => $targetDashboard,
-            'category' => $config['category'] ?? (in_array($targetDashboard, ['customer', 'student', 'agent'], true) ? 'portal' : 'console'),
+            'category' => $config['category'] ?? (in_array($targetDashboard, ['customer', 'student', 'agent', 'instructor'], true) ? 'portal' : 'console'),
             'mode' => $mode,
             'config' => $config,
             'academy_preview' => $academyPreview,

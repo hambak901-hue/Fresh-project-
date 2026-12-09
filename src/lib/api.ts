@@ -2900,9 +2900,18 @@ export const api = {
     }
   },
 
-  async verifyStudentById(studentId: string): Promise<import('../types').StudentVerificationResult> {
-    const q = new URLSearchParams({ student_id: studentId }).toString();
+  async verifyStudentById(lookup: string): Promise<import('../types').StudentVerificationResult> {
+    const clean = lookup.trim();
+    if (/^HTDA-CERT-/i.test(clean)) {
+      const q = new URLSearchParams({ certificate_no: clean.toUpperCase() }).toString();
+      return request(`/api/academy/verify?${q}`);
+    }
+    const q = new URLSearchParams({ student_id: clean }).toString();
     return request(`/api/academy/verify?${q}`);
+  },
+
+  async verifyCredential(lookup: string): Promise<import('../types').StudentVerificationResult> {
+    return this.verifyStudentById(lookup);
   },
 
   async getAdminAcademy(): Promise<{
@@ -7491,6 +7500,738 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  // =========================================================================
+  // HAMBAK TECH DIGITAL TRAINING ACADEMY (HTDA LMS)
+  // =========================================================================
+
+  // --- Student LMS Endpoints ---
+  async getStudentLmsWorkspace(studentId?: string): Promise<{
+    success: boolean;
+    enrolled: boolean;
+    message?: string;
+    students: import('../types').AcademyStudent[];
+    active_student?: import('../types').AcademyStudent & {
+      cohort?: import('../types').AcademyCohort | null;
+      instructor?: import('../types').AcademyInstructor | null;
+      instructor_whatsapp_url?: string | null;
+      lesson_completion_percent?: number;
+      lessons_completed?: number;
+      lessons_total?: number;
+    };
+    eligibility?: import('../types').AcademyEligibilityStatus;
+    modules?: import('../types').AcademyModule[];
+    lessons?: Array<
+      import('../types').AcademyLesson & {
+        has_resource?: boolean;
+        resource_download_url?: string | null;
+      }
+    >;
+    timetable?: import('../types').AcademyTimetableSession[];
+    attendance?: import('../types').AcademyAttendanceRecord[];
+    labs?: import('../types').AcademyLab[];
+    workstations?: import('../types').AcademyWorkstation[];
+    practical_bookings?: import('../types').AcademyPracticalBooking[];
+    assessments?: Array<
+      import('../types').AcademyAssessment & {
+        questions?: import('../types').AcademyAssessmentQuestion[];
+        submission?: (import('../types').AcademySubmission & {
+          attachment_download_url?: string | null;
+          answers?: Record<string, string>;
+        }) | null;
+      }
+    >;
+    invoice?: import('../types').AcademyTuitionInvoice;
+    payments?: Array<
+      import('../types').AcademyPayment & {
+        has_proof?: boolean;
+        receipt_download_url?: string | null;
+        proof_download_url?: string | null;
+      }
+    >;
+    certificates?: Array<
+      import('../types').AcademyCertificate & {
+        pdf_download_url?: string;
+      }
+    >;
+    announcements?: import('../types').AcademyAnnouncement[];
+    academy_settings?: import('../types').AcademySettings & { whatsapp_url?: string | null };
+    bank_transfer_details?: {
+      bank_name?: string;
+      account_name?: string;
+      account_number?: string;
+    };
+  }> {
+    const qs = studentId ? `?student_id=${encodeURIComponent(studentId)}` : '';
+    return request(`/api/student/academy/workspace${qs}`);
+  },
+
+  async toggleStudentLessonProgress(
+    lessonId: string,
+    payload: {
+      student_id?: string;
+      status: 'not_started' | 'in_progress' | 'completed';
+      progress_percent?: number;
+      time_spent_mins?: number;
+    }
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    eligibility?: import('../types').AcademyEligibilityStatus;
+  }> {
+    return request(`/api/student/academy/lessons/${encodeURIComponent(lessonId)}/progress`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async bookStudentPracticalSlot(payload: {
+    student_id?: string;
+    lab_id: string;
+    workstation_id: string;
+    booking_date: string;
+    slot_label: string;
+    purpose?: string;
+    lesson_id?: string;
+  }): Promise<{
+    success: boolean;
+    message?: string;
+    booking?: import('../types').AcademyPracticalBooking;
+  }> {
+    return request('/api/student/academy/practicals/book', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async cancelStudentPracticalBooking(bookingId: string): Promise<{
+    success: boolean;
+    message?: string;
+  }> {
+    return request(`/api/student/academy/practicals/${encodeURIComponent(bookingId)}/cancel`, {
+      method: 'POST',
+    });
+  },
+
+  async uploadStudentAssessmentFile(
+    file: File,
+    studentId?: string
+  ): Promise<{
+    success: boolean;
+    stored_name: string;
+    original_name: string;
+    mime: string;
+    size: number;
+  }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (studentId) formData.append('student_id', studentId);
+    return request('/api/student/academy/assessments/upload', {
+      method: 'POST',
+      body: formData,
+    });
+  },
+
+  async submitStudentAssessment(
+    assessmentId: string,
+    payload: {
+      student_id?: string;
+      answers?: Record<string, string>;
+      text_response?: string;
+      attachment_path?: string;
+      attachment_name?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    submission?: import('../types').AcademySubmission;
+    eligibility?: import('../types').AcademyEligibilityStatus;
+  }> {
+    return request(`/api/student/academy/assessments/${encodeURIComponent(assessmentId)}/submit`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async payStudentTuitionWithWallet(payload: {
+    student_id?: string;
+    amount: number;
+    pin: string;
+    idempotency_key?: string;
+  }): Promise<{
+    success: boolean;
+    message?: string;
+    payment?: import('../types').AcademyPayment;
+    invoice?: import('../types').AcademyTuitionInvoice;
+    wallet_balance?: number;
+    receipt_download_url?: string;
+    eligibility?: import('../types').AcademyEligibilityStatus;
+    idempotent_replay?: boolean;
+  }> {
+    const idem = payload.idempotency_key || `htda_tuition_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    return request('/api/student/academy/tuition/pay-wallet', {
+      method: 'POST',
+      headers: { 'X-Idempotency-Key': idem },
+      body: JSON.stringify({ ...payload, idempotency_key: idem }),
+    });
+  },
+
+  async initStudentTuitionPaystack(payload: {
+    student_id?: string;
+    amount: number;
+    callback_url?: string;
+  }): Promise<{
+    success: boolean;
+    message?: string;
+    payment_id: string;
+    reference: string;
+    authorization_url: string;
+    access_code?: string | null;
+    amount: number;
+  }> {
+    return request('/api/student/academy/tuition/pay-paystack/init', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async verifyStudentTuitionPaystack(reference: string): Promise<{
+    success: boolean;
+    message?: string;
+    payment?: import('../types').AcademyPayment;
+    invoice?: import('../types').AcademyTuitionInvoice;
+    receipt_download_url?: string;
+  }> {
+    return request('/api/student/academy/tuition/pay-paystack/verify', {
+      method: 'POST',
+      body: JSON.stringify({ reference }),
+    });
+  },
+
+  async uploadStudentTuitionProof(
+    file: File,
+    studentId?: string
+  ): Promise<{
+    success: boolean;
+    stored_name: string;
+    original_name: string;
+    mime: string;
+    size: number;
+  }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (studentId) formData.append('student_id', studentId);
+    return request('/api/student/academy/tuition/upload-proof', {
+      method: 'POST',
+      body: formData,
+    });
+  },
+
+  async submitStudentTuitionBankTransfer(payload: {
+    student_id?: string;
+    amount: number;
+    payer_name: string;
+    gateway_reference: string;
+    proof_file_path?: string;
+    notes?: string;
+  }): Promise<{
+    success: boolean;
+    message?: string;
+    payment?: import('../types').AcademyPayment;
+  }> {
+    return request('/api/student/academy/tuition/submit-transfer', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // --- Instructor LMS Endpoints ---
+  async getInstructorLmsOverview(): Promise<{
+    success: boolean;
+    instructor: import('../types').AcademyInstructor | null;
+    is_admin: boolean;
+    courses: import('../types').AcademyCourse[];
+    cohorts: import('../types').AcademyCohort[];
+    students: import('../types').AcademyStudent[];
+    modules: import('../types').AcademyModule[];
+    lessons: Array<
+      import('../types').AcademyLesson & {
+        has_resource?: boolean;
+        resource_download_url?: string | null;
+      }
+    >;
+    timetable: import('../types').AcademyTimetableSession[];
+    attendance: import('../types').AcademyAttendanceRecord[];
+    assessments: Array<
+      import('../types').AcademyAssessment & {
+        questions?: import('../types').AcademyAssessmentQuestion[];
+      }
+    >;
+    submissions: Array<
+      import('../types').AcademySubmission & {
+        assessment_title?: string;
+        assessment_type?: string;
+        attachment_download_url?: string | null;
+        answers?: Record<string, string>;
+      }
+    >;
+    practical_bookings: import('../types').AcademyPracticalBooking[];
+    announcements: import('../types').AcademyAnnouncement[];
+  }> {
+    return request('/api/instructor/academy/overview');
+  },
+
+  async updateInstructorLmsProfile(payload: Partial<import('../types').AcademyInstructor>): Promise<{
+    success: boolean;
+    message?: string;
+    instructor: import('../types').AcademyInstructor;
+  }> {
+    return request('/api/instructor/academy/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateInstructorCohort(
+    cohortId: string,
+    payload: Partial<import('../types').AcademyCohort>
+  ): Promise<{ success: boolean; message?: string; cohort: import('../types').AcademyCohort }> {
+    return request(`/api/instructor/academy/cohorts/${encodeURIComponent(cohortId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async saveLmsModule(
+    payload: Partial<import('../types').AcademyModule>,
+    id?: string
+  ): Promise<{ success: boolean; message?: string; module: import('../types').AcademyModule }> {
+    if (id) {
+      return request(`/api/instructor/academy/modules/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    }
+    return request('/api/instructor/academy/modules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteLmsModule(id: string): Promise<{ success: boolean; message?: string }> {
+    return request(`/api/instructor/academy/modules/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async uploadLmsLessonMaterial(file: File): Promise<{
+    success: boolean;
+    stored_name: string;
+    original_name: string;
+    mime: string;
+    size: number;
+  }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    return request('/api/instructor/academy/lessons/upload', {
+      method: 'POST',
+      body: formData,
+    });
+  },
+
+  async saveLmsLesson(
+    payload: Partial<import('../types').AcademyLesson>,
+    id?: string
+  ): Promise<{ success: boolean; message?: string; lesson: import('../types').AcademyLesson }> {
+    if (id) {
+      return request(`/api/instructor/academy/lessons/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    }
+    return request('/api/instructor/academy/lessons', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteLmsLesson(id: string): Promise<{ success: boolean; message?: string }> {
+    return request(`/api/instructor/academy/lessons/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async saveLmsTimetableSession(
+    payload: Partial<import('../types').AcademyTimetableSession>,
+    id?: string
+  ): Promise<{ success: boolean; message?: string; session: import('../types').AcademyTimetableSession }> {
+    if (id) {
+      return request(`/api/instructor/academy/timetable/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    }
+    return request('/api/instructor/academy/timetable', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteLmsTimetableSession(id: string): Promise<{ success: boolean; message?: string }> {
+    return request(`/api/instructor/academy/timetable/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async markLmsAttendance(payload: {
+    cohort_id: string;
+    class_date: string;
+    session_topic?: string;
+    records: Array<{
+      student_id: string;
+      status: 'present' | 'absent' | 'late' | 'excused';
+      notes?: string;
+    }>;
+  }): Promise<{ success: boolean; message?: string }> {
+    return request('/api/instructor/academy/attendance/mark', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async verifyLmsPracticalBooking(
+    bookingId: string,
+    payload: {
+      status: 'checked_in' | 'completed' | 'no_show' | 'cancelled';
+      completion_notes?: string;
+    }
+  ): Promise<{ success: boolean; message?: string }> {
+    return request(`/api/instructor/academy/practicals/${encodeURIComponent(bookingId)}/verify`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async saveLmsAssessment(
+    payload: Partial<import('../types').AcademyAssessment> & {
+      questions?: import('../types').AcademyAssessmentQuestion[];
+    },
+    id?: string
+  ): Promise<{ success: boolean; message?: string; assessment: import('../types').AcademyAssessment }> {
+    if (id) {
+      return request(`/api/instructor/academy/assessments/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    }
+    return request('/api/instructor/academy/assessments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteLmsAssessment(id: string): Promise<{ success: boolean; message?: string }> {
+    return request(`/api/instructor/academy/assessments/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async gradeLmsSubmission(
+    submissionId: string,
+    payload: {
+      score: number;
+      status?: 'graded' | 'returned';
+      feedback?: string;
+    }
+  ): Promise<{ success: boolean; message?: string; submission?: import('../types').AcademySubmission }> {
+    return request(`/api/instructor/academy/submissions/${encodeURIComponent(submissionId)}/grade`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async postInstructorAnnouncement(payload: {
+    course_id?: string | null;
+    cohort_id?: string | null;
+    target_role?: 'all' | 'student' | 'instructor';
+    title: string;
+    message: string;
+    priority?: 'normal' | 'important' | 'urgent';
+    send_email?: boolean;
+  }): Promise<{ success: boolean; message?: string; announcement?: import('../types').AcademyAnnouncement }> {
+    return request('/api/instructor/academy/announcements', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // --- Admin LMS Endpoints ---
+  async getAdminAcademyLmsOverview(): Promise<{
+    success: boolean;
+    instructors: import('../types').AcademyInstructor[];
+    cohorts: import('../types').AcademyCohort[];
+    timetable: import('../types').AcademyTimetableSession[];
+    modules: import('../types').AcademyModule[];
+    lessons: Array<
+      import('../types').AcademyLesson & {
+        has_resource?: boolean;
+        resource_download_url?: string | null;
+      }
+    >;
+    labs: import('../types').AcademyLab[];
+    workstations: import('../types').AcademyWorkstation[];
+    practical_bookings: import('../types').AcademyPracticalBooking[];
+    assessments: Array<
+      import('../types').AcademyAssessment & {
+        questions?: import('../types').AcademyAssessmentQuestion[];
+      }
+    >;
+    submissions: Array<
+      import('../types').AcademySubmission & {
+        assessment_title?: string;
+        assessment_type?: string;
+        attachment_download_url?: string | null;
+        answers?: Record<string, string>;
+      }
+    >;
+    invoices: import('../types').AcademyTuitionInvoice[];
+    payments: Array<
+      import('../types').AcademyPayment & {
+        has_proof?: boolean;
+        receipt_download_url?: string | null;
+        proof_download_url?: string | null;
+      }
+    >;
+    certificates: Array<
+      import('../types').AcademyCertificate & {
+        pdf_download_url?: string;
+      }
+    >;
+    announcements: import('../types').AcademyAnnouncement[];
+    portal_users: Array<{
+      id: string;
+      full_name: string;
+      email: string;
+      phone_number?: string;
+      role: string;
+      assigned_dashboard?: string;
+      status: string;
+    }>;
+    reports: import('../types').AcademyReportSummary;
+  }> {
+    return request('/api/admin/academy/lms/overview');
+  },
+
+  async saveAdminLmsInstructor(
+    payload: Partial<import('../types').AcademyInstructor>,
+    id?: string
+  ): Promise<{ success: boolean; message?: string; instructor: import('../types').AcademyInstructor }> {
+    if (id) {
+      return request(`/api/admin/academy/lms/instructors/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    }
+    return request('/api/admin/academy/lms/instructors', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteAdminLmsInstructor(id: string): Promise<{ success: boolean; message?: string }> {
+    return request(`/api/admin/academy/lms/instructors/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async saveAdminLmsCohort(
+    payload: Partial<import('../types').AcademyCohort>,
+    id?: string
+  ): Promise<{ success: boolean; message?: string; cohort: import('../types').AcademyCohort }> {
+    if (id) {
+      return request(`/api/admin/academy/lms/cohorts/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    }
+    return request('/api/admin/academy/lms/cohorts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteAdminLmsCohort(id: string): Promise<{ success: boolean; message?: string }> {
+    return request(`/api/admin/academy/lms/cohorts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async assignAdminLmsStudentCohort(
+    studentRecordId: string,
+    payload: {
+      cohort_id?: string | null;
+      instructor_id?: string | null;
+      delivery_mode?: string;
+    }
+  ): Promise<{ success: boolean; message?: string; student?: import('../types').AcademyStudent }> {
+    return request(`/api/admin/academy/lms/students/${encodeURIComponent(studentRecordId)}/assign-cohort`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async saveAdminLmsLab(
+    payload: Partial<import('../types').AcademyLab>,
+    id?: string
+  ): Promise<{ success: boolean; message?: string; lab: import('../types').AcademyLab }> {
+    if (id) {
+      return request(`/api/admin/academy/lms/labs/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    }
+    return request('/api/admin/academy/lms/labs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteAdminLmsLab(id: string): Promise<{ success: boolean; message?: string }> {
+    return request(`/api/admin/academy/lms/labs/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async saveAdminLmsWorkstation(
+    payload: Partial<import('../types').AcademyWorkstation>,
+    id?: string
+  ): Promise<{ success: boolean; message?: string; workstation: import('../types').AcademyWorkstation }> {
+    if (id) {
+      return request(`/api/admin/academy/lms/workstations/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    }
+    return request('/api/admin/academy/lms/workstations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteAdminLmsWorkstation(id: string): Promise<{ success: boolean; message?: string }> {
+    return request(`/api/admin/academy/lms/workstations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async adjustAdminLmsInvoice(
+    invoiceId: string,
+    payload: {
+      total_amount?: number;
+      waived?: boolean;
+      installment_allowed?: boolean;
+      min_initial_amount?: number;
+      due_date?: string | null;
+      notes?: string;
+    }
+  ): Promise<{ success: boolean; message?: string; invoice: import('../types').AcademyTuitionInvoice }> {
+    return request(`/api/admin/academy/lms/invoices/${encodeURIComponent(invoiceId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async verifyAdminLmsPayment(
+    paymentId: string,
+    payload: { action: 'confirm' | 'reject'; notes?: string }
+  ): Promise<{ success: boolean; message?: string }> {
+    return request(`/api/admin/academy/lms/payments/${encodeURIComponent(paymentId)}/verify`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async recordAdminLmsManualPayment(payload: {
+    student_id: string;
+    amount: number;
+    channel?: 'manual' | 'bank_transfer';
+    payer_name?: string;
+    notes?: string;
+  }): Promise<{
+    success: boolean;
+    message?: string;
+    payment?: import('../types').AcademyPayment;
+    invoice?: import('../types').AcademyTuitionInvoice;
+  }> {
+    return request('/api/admin/academy/lms/payments/manual', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async checkAdminLmsStudentEligibility(studentRecordId: string): Promise<{
+    success: boolean;
+    student?: import('../types').AcademyStudent;
+    eligibility: import('../types').AcademyEligibilityStatus;
+  }> {
+    return request(`/api/admin/academy/lms/students/${encodeURIComponent(studentRecordId)}/eligibility`);
+  },
+
+  async issueAdminLmsCertificate(
+    studentRecordId: string,
+    payload: {
+      override_eligibility?: boolean;
+      override_reason?: string;
+      grade_label?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    certificate?: import('../types').AcademyCertificate & { pdf_download_url?: string };
+  }> {
+    return request(`/api/admin/academy/lms/students/${encodeURIComponent(studentRecordId)}/issue-certificate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async toggleAdminLmsCertificateStatus(
+    certificateId: string,
+    payload: { status: 'active' | 'revoked'; reason?: string }
+  ): Promise<{ success: boolean; message?: string; certificate?: import('../types').AcademyCertificate }> {
+    return request(`/api/admin/academy/lms/certificates/${encodeURIComponent(certificateId)}/status`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async postAdminLmsAnnouncement(payload: {
+    course_id?: string | null;
+    cohort_id?: string | null;
+    target_role?: 'all' | 'student' | 'instructor';
+    title: string;
+    message: string;
+    priority?: 'normal' | 'important' | 'urgent';
+    send_email?: boolean;
+  }): Promise<{ success: boolean; message?: string; announcement?: import('../types').AcademyAnnouncement }> {
+    return request('/api/admin/academy/lms/announcements', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteAdminLmsAnnouncement(id: string): Promise<{ success: boolean; message?: string }> {
+    return request(`/api/admin/academy/lms/announcements/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getAdminLmsReports(): Promise<{
+    success: boolean;
+    reports: import('../types').AcademyReportSummary;
+  }> {
+    return request('/api/admin/academy/lms/reports');
   },
 };
 

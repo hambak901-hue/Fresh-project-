@@ -267,6 +267,14 @@ class AcademyService
         $course['price'] = ($course['price'] !== null && $course['price'] !== '') ? (float)$course['price'] : null;
         $course['is_available'] = isset($course['is_available']) ? (bool)$course['is_available'] : (($course['status'] ?? 'draft') !== 'draft');
         $course['display_order'] = (int)($course['display_order'] ?? 1);
+        $course['delivery_modes'] = !empty($course['delivery_modes']) ? (string)$course['delivery_modes'] : 'physical,online,hybrid';
+        $course['prerequisites'] = isset($course['prerequisites']) && $course['prerequisites'] !== '' ? (string)$course['prerequisites'] : null;
+        $course['requirements_text'] = isset($course['requirements_text']) && $course['requirements_text'] !== '' ? (string)$course['requirements_text'] : null;
+        $course['passing_score_percent'] = isset($course['passing_score_percent']) ? (float)$course['passing_score_percent'] : 60.0;
+        $course['min_attendance_percent'] = isset($course['min_attendance_percent']) ? (float)$course['min_attendance_percent'] : 75.0;
+        $course['min_lesson_completion_percent'] = isset($course['min_lesson_completion_percent']) ? (float)$course['min_lesson_completion_percent'] : 80.0;
+        $course['installment_allowed'] = isset($course['installment_allowed']) ? (bool)$course['installment_allowed'] : true;
+        $course['installment_min_percent'] = isset($course['installment_min_percent']) ? (float)$course['installment_min_percent'] : 50.0;
         return $course;
     }
 

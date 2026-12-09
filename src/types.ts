@@ -7,6 +7,7 @@ export type UserRole =
   | 'customer'
   | 'student'
   | 'agent'
+  | 'instructor'
   | 'support'
   | 'staff'
   | 'manager'
@@ -17,6 +18,7 @@ export type DashboardKey =
   | 'customer'
   | 'student'
   | 'agent'
+  | 'instructor'
   | 'support'
   | 'staff'
   | 'manager'
@@ -1031,6 +1033,14 @@ export interface AcademyCourse {
   price: number | null;
   description: string;
   curriculum_outline?: string | null;
+  delivery_modes?: string;
+  prerequisites?: string | null;
+  requirements_text?: string | null;
+  passing_score_percent?: number;
+  min_attendance_percent?: number;
+  min_lesson_completion_percent?: number;
+  installment_allowed?: boolean;
+  installment_min_percent?: number;
   is_available?: boolean;
   admission_start_date?: string | null;
   admission_end_date?: string | null;
@@ -1145,6 +1155,12 @@ export interface AcademyStudent {
   application_id: string;
   user_id?: string | null;
   course_id: string;
+  cohort_id?: string | null;
+  cohort_title?: string | null;
+  cohort_code?: string | null;
+  instructor_id?: string | null;
+  instructor_name?: string | null;
+  delivery_mode?: string;
   course_title?: string;
   course_duration?: string;
   course_category?: string;
@@ -1155,6 +1171,12 @@ export interface AcademyStudent {
   enrollment_date: string;
   completion_date?: string | null;
   academic_status: 'active' | 'graduated' | 'suspended' | 'withdrawn';
+  tuition_total?: number;
+  tuition_paid?: number;
+  overall_progress_percent?: number;
+  attendance_percent?: number;
+  assessment_average_percent?: number;
+  certificate_eligible?: boolean;
   id_card_issued_at?: string | null;
   withdrawn_at?: string | null;
   withdrawal_reason?: string | null;
@@ -1165,7 +1187,9 @@ export interface AcademyStudent {
 export interface StudentVerificationResult {
   success: boolean;
   valid: boolean;
+  verification_type?: 'student' | 'certificate';
   student_id: string;
+  certificate_no?: string;
   full_name?: string;
   course_title?: string;
   course_duration?: string;
@@ -1173,6 +1197,11 @@ export interface StudentVerificationResult {
   enrollment_date?: string;
   completion_date?: string | null;
   id_card_issued_at?: string | null;
+  grade_label?: string | null;
+  final_score?: number | null;
+  attendance_rate?: number | null;
+  issued_at?: string | null;
+  certificate_status?: 'active' | 'revoked' | null;
   message?: string;
   academy?: {
     name: string;
@@ -1181,6 +1210,321 @@ export interface StudentVerificationResult {
     business_reg_number: string;
     motto: string;
   };
+}
+
+export interface AcademyInstructor {
+  id: string;
+  user_id?: string | null;
+  instructor_code: string;
+  full_name: string;
+  email: string;
+  phone?: string | null;
+  whatsapp_number?: string | null;
+  specialization?: string | null;
+  qualifications?: string | null;
+  bio?: string | null;
+  avatar_url?: string | null;
+  status: 'active' | 'inactive';
+  cohorts_count?: number;
+  students_count?: number;
+  created_at?: string;
+}
+
+export interface AcademyCohort {
+  id: string;
+  course_id: string;
+  course_title?: string;
+  instructor_id?: string | null;
+  instructor_name?: string | null;
+  instructor_whatsapp?: string | null;
+  cohort_code: string;
+  title: string;
+  delivery_mode: 'physical' | 'online' | 'hybrid';
+  campus_venue?: string | null;
+  online_meeting_link?: string | null;
+  schedule_summary?: string | null;
+  timetable_json?: Array<{ day: string; start: string; end: string; topic?: string }> | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  capacity: number;
+  enrolled_count?: number;
+  status: 'upcoming' | 'active' | 'completed' | 'archived';
+  created_at?: string;
+}
+
+export interface AcademyTimetableSession {
+  id: string;
+  cohort_id: string;
+  cohort_code?: string;
+  cohort_title?: string;
+  course_id: string;
+  course_title?: string;
+  instructor_id?: string | null;
+  instructor_name?: string | null;
+  day_of_week: 'Monday' | 'Tuesday' | 'Wednesday' | 'Thursday' | 'Friday' | 'Saturday' | 'Sunday';
+  session_date?: string | null;
+  start_time: string;
+  end_time: string;
+  topic: string;
+  delivery_mode: 'physical' | 'online' | 'hybrid';
+  venue_or_link?: string | null;
+}
+
+export interface AcademyLesson {
+  id: string;
+  module_id: string;
+  course_id: string;
+  title: string;
+  topic_name?: string | null;
+  content_type: 'text' | 'video' | 'pdf' | 'practical' | 'mixed';
+  body_content?: string | null;
+  video_url?: string | null;
+  resource_file_path?: string | null;
+  resource_file_name?: string | null;
+  has_resource_file?: boolean;
+  duration_mins: number;
+  sort_order: number;
+  is_published: boolean;
+  progress_status?: 'not_started' | 'in_progress' | 'completed';
+  progress_percent?: number;
+  completed_at?: string | null;
+  created_at?: string;
+}
+
+export interface AcademyModule {
+  id: string;
+  course_id: string;
+  course_title?: string;
+  title: string;
+  subject_area?: string | null;
+  description?: string | null;
+  sort_order: number;
+  is_published: boolean;
+  lessons: AcademyLesson[];
+}
+
+export interface AcademyLab {
+  id: string;
+  name: string;
+  room_code: string;
+  location?: string | null;
+  capacity: number;
+  equipment_summary?: string | null;
+  status: 'active' | 'maintenance' | 'inactive';
+  workstations_count?: number;
+  available_workstations_count?: number;
+}
+
+export interface AcademyWorkstation {
+  id: string;
+  lab_id: string;
+  lab_name?: string;
+  room_code?: string;
+  asset_tag: string;
+  label: string;
+  specs?: string | null;
+  status: 'available' | 'maintenance' | 'retired';
+}
+
+export interface AcademyPracticalBooking {
+  id: string;
+  workstation_id: string;
+  workstation_label?: string;
+  asset_tag?: string;
+  lab_id: string;
+  lab_name?: string;
+  room_code?: string;
+  student_id: string;
+  student_code?: string;
+  student_name?: string;
+  cohort_id?: string | null;
+  lesson_id?: string | null;
+  booking_date: string;
+  slot_label: string;
+  purpose?: string | null;
+  status: 'booked' | 'checked_in' | 'completed' | 'cancelled' | 'no_show';
+  completion_notes?: string | null;
+  verified_at?: string | null;
+  created_at?: string;
+}
+
+export interface AcademyAssessmentQuestion {
+  id: string;
+  question: string;
+  type: 'mcq' | 'short_text';
+  options?: string[];
+  correct_option?: string;
+  points: number;
+}
+
+export interface AcademySubmission {
+  id: string;
+  assessment_id: string;
+  student_id: string;
+  student_code?: string;
+  student_name?: string;
+  answers_json?: Record<string, string> | null;
+  text_response?: string | null;
+  attachment_path?: string | null;
+  attachment_name?: string | null;
+  has_attachment?: boolean;
+  auto_score?: number | null;
+  manual_score?: number | null;
+  final_score?: number | null;
+  max_score: number;
+  feedback?: string | null;
+  status: 'draft' | 'submitted' | 'graded' | 'returned';
+  submitted_at?: string | null;
+  graded_at?: string | null;
+}
+
+export interface AcademyAssessment {
+  id: string;
+  course_id: string;
+  course_title?: string;
+  cohort_id?: string | null;
+  cohort_title?: string | null;
+  module_id?: string | null;
+  instructor_id?: string | null;
+  assessment_type: 'assignment' | 'quiz' | 'exam';
+  title: string;
+  instructions?: string | null;
+  questions_json?: AcademyAssessmentQuestion[] | null;
+  max_score: number;
+  passing_score: number;
+  weight_percent: number;
+  duration_mins?: number | null;
+  due_at?: string | null;
+  is_published: boolean;
+  allow_resubmit: boolean;
+  submission?: AcademySubmission | null;
+  submissions_count?: number;
+  graded_count?: number;
+}
+
+export interface AcademyAttendanceRecord {
+  id: string;
+  cohort_id: string;
+  cohort_title?: string;
+  course_title?: string;
+  class_date: string;
+  session_topic?: string | null;
+  student_id: string;
+  student_code?: string;
+  student_name?: string;
+  status: 'present' | 'absent' | 'late' | 'excused';
+  notes?: string | null;
+  marked_at?: string | null;
+}
+
+export interface AcademyTuitionInvoice {
+  id: string;
+  invoice_no: string;
+  student_id: string;
+  student_code?: string;
+  student_name?: string;
+  course_id: string;
+  course_title?: string;
+  cohort_id?: string | null;
+  total_amount: number;
+  paid_amount: number;
+  balance_due: number;
+  installment_allowed: boolean;
+  min_initial_amount: number;
+  due_date?: string | null;
+  status: 'unpaid' | 'partially_paid' | 'paid' | 'waived';
+  notes?: string | null;
+}
+
+export interface AcademyPayment {
+  id: string;
+  invoice_id: string;
+  student_id: string;
+  student_code?: string;
+  student_name?: string;
+  course_id: string;
+  course_title?: string;
+  payment_ref: string;
+  receipt_no: string;
+  amount: number;
+  channel: 'wallet' | 'paystack' | 'bank_transfer' | 'manual';
+  gateway_reference?: string | null;
+  proof_file_path?: string | null;
+  payer_name?: string | null;
+  notes?: string | null;
+  status: 'pending' | 'confirmed' | 'rejected' | 'refunded';
+  verified_at?: string | null;
+  created_at: string;
+}
+
+export interface AcademyCertificate {
+  id: string;
+  certificate_no: string;
+  student_id: string;
+  student_code?: string;
+  course_id: string;
+  cohort_id?: string | null;
+  qr_token: string;
+  student_name_snapshot: string;
+  course_title_snapshot: string;
+  grade_label: string;
+  final_score: number;
+  attendance_rate: number;
+  completion_rate: number;
+  issued_at: string;
+  status: 'active' | 'revoked';
+  revoked_at?: string | null;
+  revoke_reason?: string | null;
+  override_eligibility?: boolean;
+  override_reason?: string | null;
+}
+
+export interface AcademyEligibilityStatus {
+  eligible: boolean;
+  lesson_completion_percent: number;
+  required_lesson_completion_percent: number;
+  attendance_percent: number;
+  required_attendance_percent: number;
+  assessment_average_percent: number;
+  required_passing_score_percent: number;
+  tuition_paid: number;
+  tuition_total: number;
+  tuition_cleared: boolean;
+  unmet_reasons: string[];
+  grade_label: string;
+}
+
+export interface AcademyAnnouncement {
+  id: string;
+  course_id?: string | null;
+  course_title?: string | null;
+  cohort_id?: string | null;
+  cohort_title?: string | null;
+  target_role: 'all' | 'student' | 'instructor';
+  title: string;
+  message: string;
+  priority: 'normal' | 'important' | 'urgent';
+  send_in_app: boolean;
+  send_email: boolean;
+  whatsapp_broadcast_text?: string | null;
+  created_by_name?: string | null;
+  created_at: string;
+}
+
+export interface AcademyReportSummary {
+  admissions_by_status: Array<{ status: string; count: number }>;
+  enrollment_by_course: Array<{ course_id: string; title: string; enrolled_count: number; active_count: number; graduated_count: number }>;
+  tuition_summary: {
+    total_billed: number;
+    total_collected: number;
+    total_outstanding: number;
+    pending_verifications: number;
+  };
+  attendance_average_percent: number;
+  progress_average_percent: number;
+  certificates_issued: number;
+  certificates_revoked: number;
+  practical_bookings_completed: number;
 }
 
 export interface AuditLogItem {

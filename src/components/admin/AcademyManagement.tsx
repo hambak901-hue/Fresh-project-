@@ -39,15 +39,36 @@ import {
   Play,
   Ban,
   CheckSquare,
+  Award,
+  BarChart3,
+  Building2,
+  CreditCard,
+  Layers,
+  UserCog,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import {
+  AcademyAnnouncement,
   AcademyApplication,
+  AcademyCertificate,
+  AcademyCohort,
   AcademyCourse,
+  AcademyInstructor,
+  AcademyLab,
+  AcademyPayment,
+  AcademyPracticalBooking,
+  AcademyReportSummary,
   AcademySettings,
   AcademyStudent,
+  AcademyTuitionInvoice,
+  AcademyWorkstation,
 } from '../../types';
 import { StudentIdCardModal } from '../academy/StudentIdCardModal';
+import { AdminLmsFacultyTab } from './academy/AdminLmsFacultyTab';
+import { AdminLmsCohortsLabsTab } from './academy/AdminLmsCohortsLabsTab';
+import { AdminLmsTuitionCertsTab } from './academy/AdminLmsTuitionCertsTab';
+import { AdminLmsReportsTab } from './academy/AdminLmsReportsTab';
+import { InstructorDashboard, InstructorSectionKey } from '../instructor/InstructorDashboard';
 
 const DEFAULT_ACADEMY_SETTINGS: AcademySettings = {
   academy_name: 'HAMBAK TECH & SERVICES DIGITAL TRAINING ACADEMY',
@@ -77,7 +98,16 @@ const DEFAULT_ACADEMY_SETTINGS: AcademySettings = {
   banner_url: '',
 };
 
-type AdminAcademyTab = 'courses' | 'applications' | 'students' | 'settings';
+type AdminAcademyTab =
+  | 'courses'
+  | 'applications'
+  | 'students'
+  | 'faculty'
+  | 'cohorts_labs'
+  | 'curriculum'
+  | 'tuition_certs'
+  | 'reports_comms'
+  | 'settings';
 
 function formatPriceLabel(price: number | null | undefined): string {
   if (price === null || price === undefined) return 'Contact Academy';
@@ -138,11 +168,61 @@ export const AcademyManagement: React.FC = () => {
     price: 0,
     description: '',
     curriculum_outline: '',
+    delivery_modes: 'Physical / Online / Hybrid',
+    prerequisites: '',
+    requirements_text: '',
+    passing_score_percent: 60,
+    min_attendance_percent: 75,
+    min_lesson_completion_percent: 80,
+    installment_allowed: true,
+    installment_min_percent: 50,
     is_available: true,
     admission_start_date: '2026-01-01',
     admission_end_date: '2026-12-31',
     display_order: 1,
     status: 'active' as 'draft' | 'enrolling' | 'active',
+  });
+
+  // LMS Admin Overview State
+  const [lmsSection, setLmsSection] = useState<InstructorSectionKey>('instructor_courses');
+  const [lmsData, setLmsData] = useState<{
+    instructors: AcademyInstructor[];
+    cohorts: AcademyCohort[];
+    labs: AcademyLab[];
+    workstations: AcademyWorkstation[];
+    practical_bookings: AcademyPracticalBooking[];
+    invoices: AcademyTuitionInvoice[];
+    payments: Array<
+      AcademyPayment & {
+        has_proof?: boolean;
+        receipt_download_url?: string | null;
+        proof_download_url?: string | null;
+      }
+    >;
+    certificates: Array<AcademyCertificate & { pdf_download_url?: string }>;
+    announcements: AcademyAnnouncement[];
+    portal_users: Array<{
+      id: string;
+      full_name: string;
+      email: string;
+      phone_number?: string;
+      role: string;
+      assigned_dashboard?: string;
+      status: string;
+    }>;
+    reports: AcademyReportSummary | null;
+  }>({
+    instructors: [],
+    cohorts: [],
+    labs: [],
+    workstations: [],
+    practical_bookings: [],
+    invoices: [],
+    payments: [],
+    certificates: [],
+    announcements: [],
+    portal_users: [],
+    reports: null,
   });
 
   // Application Inspect / Review Modal
@@ -159,16 +239,25 @@ export const AcademyManagement: React.FC = () => {
     academic_status: 'active' | 'graduated' | 'suspended' | 'withdrawn';
     completion_date: string;
     course_id: string;
+    cohort_id: string;
+    instructor_id: string;
+    delivery_mode: string;
   }>({
     academic_status: 'active',
     completion_date: '',
     course_id: '',
+    cohort_id: '',
+    instructor_id: '',
+    delivery_mode: 'hybrid',
   });
 
   const loadAcademyData = async () => {
     setLoading(true);
     try {
-      const res = await api.getAdminAcademy();
+      const [res, lmsRes] = await Promise.all([
+        api.getAdminAcademy(),
+        api.getAdminAcademyLmsOverview().catch(() => null),
+      ]);
       if (res.success) {
         setCourses(res.courses || []);
         setApplications(res.applications || []);
@@ -176,6 +265,21 @@ export const AcademyManagement: React.FC = () => {
         if (res.settings) {
           setSettings({ ...DEFAULT_ACADEMY_SETTINGS, ...res.settings });
         }
+      }
+      if (lmsRes?.success) {
+        setLmsData({
+          instructors: lmsRes.instructors || [],
+          cohorts: lmsRes.cohorts || [],
+          labs: lmsRes.labs || [],
+          workstations: lmsRes.workstations || [],
+          practical_bookings: lmsRes.practical_bookings || [],
+          invoices: lmsRes.invoices || [],
+          payments: lmsRes.payments || [],
+          certificates: lmsRes.certificates || [],
+          announcements: lmsRes.announcements || [],
+          portal_users: lmsRes.portal_users || [],
+          reports: lmsRes.reports || null,
+        });
       }
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to load academy data' });
@@ -262,6 +366,14 @@ export const AcademyManagement: React.FC = () => {
       price: 0,
       description: '',
       curriculum_outline: '',
+      delivery_modes: 'Physical / Online / Hybrid',
+      prerequisites: '',
+      requirements_text: '',
+      passing_score_percent: 60,
+      min_attendance_percent: 75,
+      min_lesson_completion_percent: 80,
+      installment_allowed: true,
+      installment_min_percent: 50,
       is_available: true,
       admission_start_date: settings.admission_start_date || '2026-01-01',
       admission_end_date: settings.admission_end_date || '2026-12-31',
@@ -283,6 +395,14 @@ export const AcademyManagement: React.FC = () => {
       price: course.price ?? 0,
       description: course.description || '',
       curriculum_outline: course.curriculum_outline || '',
+      delivery_modes: course.delivery_modes || 'Physical / Online / Hybrid',
+      prerequisites: course.prerequisites || '',
+      requirements_text: course.requirements_text || '',
+      passing_score_percent: course.passing_score_percent ?? 60,
+      min_attendance_percent: course.min_attendance_percent ?? 75,
+      min_lesson_completion_percent: course.min_lesson_completion_percent ?? 80,
+      installment_allowed: course.installment_allowed !== false,
+      installment_min_percent: course.installment_min_percent ?? 50,
       is_available: course.is_available !== false,
       admission_start_date: course.admission_start_date || '',
       admission_end_date: course.admission_end_date || '',
@@ -469,6 +589,9 @@ export const AcademyManagement: React.FC = () => {
       academic_status: st.academic_status || 'active',
       completion_date: st.completion_date ? st.completion_date.slice(0, 10) : '',
       course_id: st.course_id,
+      cohort_id: st.cohort_id || '',
+      instructor_id: st.instructor_id || '',
+      delivery_mode: st.delivery_mode || 'hybrid',
     });
   };
 
@@ -482,6 +605,11 @@ export const AcademyManagement: React.FC = () => {
         academic_status: studentStatusForm.academic_status,
         completion_date: studentStatusForm.completion_date || null,
         course_id: studentStatusForm.course_id || undefined,
+      });
+      await api.assignAdminLmsStudentCohort(editingStudent.id, {
+        cohort_id: studentStatusForm.cohort_id || null,
+        instructor_id: studentStatusForm.instructor_id || null,
+        delivery_mode: studentStatusForm.delivery_mode || 'hybrid',
       });
       if (res.success) {
         setFeedback({
@@ -612,12 +740,17 @@ export const AcademyManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* 4-Tab Bar */}
+      {/* LMS Management Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
         {[
           { key: 'courses', label: `Courses (${courses.length})`, icon: BookOpen },
           { key: 'applications', label: `Admissions Queue (${pendingCount + approvedAwaitingCount})`, icon: ClipboardList },
           { key: 'students', label: `Enrolled Students (${students.length})`, icon: Users },
+          { key: 'faculty', label: `Faculty (${lmsData.instructors.length})`, icon: UserCog },
+          { key: 'cohorts_labs', label: `Cohorts & Labs (${lmsData.cohorts.length})`, icon: Building2 },
+          { key: 'curriculum', label: 'Curriculum & Grading', icon: Layers },
+          { key: 'tuition_certs', label: `Tuition & Certificates (${lmsData.certificates.length})`, icon: Award },
+          { key: 'reports_comms', label: 'Reports & Comms', icon: BarChart3 },
           { key: 'settings', label: 'Academy Settings', icon: Settings },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -627,7 +760,7 @@ export const AcademyManagement: React.FC = () => {
               key={tab.key}
               type="button"
               onClick={() => setActiveTab(tab.key as AdminAcademyTab)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
                 active
                   ? 'bg-blue-700 text-white shadow-sm'
                   : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -974,7 +1107,8 @@ export const AcademyManagement: React.FC = () => {
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-semibold">
                   <th className="pb-3 pl-2">Student ID</th>
                   <th className="pb-3">Full Name &amp; Contact</th>
-                  <th className="pb-3">Course Track</th>
+                  <th className="pb-3">Course / Cohort / Faculty</th>
+                  <th className="pb-3">LMS Progress</th>
                   <th className="pb-3">Enrolled / Completion</th>
                   <th className="pb-3">Academic Status</th>
                   <th className="pb-3 pr-2 text-right">Actions</th>
@@ -983,7 +1117,7 @@ export const AcademyManagement: React.FC = () => {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                 {filteredStudents.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-slate-500">
+                    <td colSpan={7} className="py-10 text-center text-slate-500">
                       No enrolled students yet. Approve an application and complete enrollment to issue an official Student ID.
                     </td>
                   </tr>
@@ -999,8 +1133,22 @@ export const AcademyManagement: React.FC = () => {
                           {st.email} &bull; {st.phone}
                         </div>
                       </td>
-                      <td className="py-3 font-medium text-slate-800 dark:text-slate-200">
-                        {st.course_title || st.course_id}
+                      <td className="py-3">
+                        <div className="font-medium text-slate-800 dark:text-slate-200">
+                          {st.course_title || st.course_id}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {st.cohort_title ? `${st.cohort_title}` : 'Unassigned Cohort'}
+                          {st.instructor_name ? ` • ${st.instructor_name}` : ''}
+                        </div>
+                      </td>
+                      <td className="py-3 font-mono text-[11px] tabular-nums text-slate-700 dark:text-slate-300">
+                        <div>
+                          Lessons {Math.round(st.overall_progress_percent ?? 0)}% &bull; Att {Math.round(st.attendance_percent ?? 0)}%
+                        </div>
+                        <div className="text-slate-500">
+                          Paid ₦{Number(st.tuition_paid ?? 0).toLocaleString('en-NG')} / ₦{Number(st.tuition_total ?? 0).toLocaleString('en-NG')}
+                        </div>
                       </td>
                       <td className="py-3 font-mono text-[11px] text-slate-600 dark:text-slate-400">
                         <div>In: {st.enrollment_date ? st.enrollment_date.slice(0, 10) : '-'}</div>
@@ -1034,7 +1182,7 @@ export const AcademyManagement: React.FC = () => {
                             type="button"
                             onClick={() => handleOpenEditStudent(st)}
                             className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-blue-700 dark:hover:text-white"
-                            title="Update Student Status & Completion Date"
+                            title="Update Student Status, Cohort & Instructor"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
@@ -1047,6 +1195,85 @@ export const AcademyManagement: React.FC = () => {
             </table>
           </div>
         </div>
+      )}
+
+      {/* TAB 4: FACULTY & INSTRUCTORS */}
+      {activeTab === 'faculty' && (
+        <AdminLmsFacultyTab
+          instructors={lmsData.instructors}
+          portalUsers={lmsData.portal_users}
+          onRefresh={loadAcademyData}
+          onFeedback={setFeedback}
+        />
+      )}
+
+      {/* TAB 5: COHORTS & PRACTICAL LABS */}
+      {activeTab === 'cohorts_labs' && (
+        <AdminLmsCohortsLabsTab
+          courses={courses}
+          instructors={lmsData.instructors}
+          cohorts={lmsData.cohorts}
+          labs={lmsData.labs}
+          workstations={lmsData.workstations}
+          bookings={lmsData.practical_bookings}
+          onRefresh={loadAcademyData}
+          onFeedback={setFeedback}
+        />
+      )}
+
+      {/* TAB 6: CURRICULUM, TIMETABLE, ATTENDANCE & GRADING OVERSIGHT */}
+      {activeTab === 'curriculum' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: 'instructor_courses' as const, label: 'Modules & Lessons' },
+              { id: 'instructor_classes' as const, label: 'Class Timetable' },
+              { id: 'instructor_attendance' as const, label: 'Attendance Register' },
+              { id: 'instructor_practicals' as const, label: 'Practical Verification' },
+              { id: 'instructor_assessments' as const, label: 'Assessments & Grading' },
+              { id: 'instructor_overview' as const, label: 'Faculty Overview' },
+              { id: 'instructor_announcements' as const, label: 'Course Notices' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setLmsSection(item.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  lmsSection === item.id
+                    ? 'bg-blue-700 text-white'
+                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <InstructorDashboard activeSection={lmsSection} onSelectSection={setLmsSection} />
+        </div>
+      )}
+
+      {/* TAB 7: TUITION & CERTIFICATES */}
+      {activeTab === 'tuition_certs' && (
+        <AdminLmsTuitionCertsTab
+          students={students}
+          invoices={lmsData.invoices}
+          payments={lmsData.payments}
+          certificates={lmsData.certificates}
+          onRefresh={loadAcademyData}
+          onFeedback={setFeedback}
+        />
+      )}
+
+      {/* TAB 8: REPORTS & COMMUNICATIONS */}
+      {activeTab === 'reports_comms' && (
+        <AdminLmsReportsTab
+          reports={lmsData.reports}
+          courses={courses}
+          cohorts={lmsData.cohorts}
+          announcements={lmsData.announcements}
+          onRefresh={loadAcademyData}
+          onFeedback={setFeedback}
+        />
       )}
 
       {/* TAB 4: ACADEMY SETTINGS */}
@@ -1436,6 +1663,108 @@ export const AcademyManagement: React.FC = () => {
                   onChange={(e) => setCourseForm({ ...courseForm, curriculum_outline: e.target.value })}
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                 />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-400 mb-1 font-semibold">Delivery Modes</label>
+                  <input
+                    type="text"
+                    value={courseForm.delivery_modes}
+                    onChange={(e) => setCourseForm({ ...courseForm, delivery_modes: e.target.value })}
+                    placeholder="Physical / Online / Hybrid"
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-400 mb-1 font-semibold">Prerequisites</label>
+                  <input
+                    type="text"
+                    value={courseForm.prerequisites}
+                    onChange={(e) => setCourseForm({ ...courseForm, prerequisites: e.target.value })}
+                    placeholder="Optional e.g. Basic PC Literacy"
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-slate-600 dark:text-slate-400 mb-1 font-semibold">
+                    Student Equipment / Requirements
+                  </label>
+                  <input
+                    type="text"
+                    value={courseForm.requirements_text}
+                    onChange={(e) => setCourseForm({ ...courseForm, requirements_text: e.target.value })}
+                    placeholder="e.g. Laptop optional (workstations provided in lab)"
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+                  <div>
+                    <label className="block text-slate-500 mb-1">Pass Score %</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={courseForm.passing_score_percent}
+                      onChange={(e) =>
+                        setCourseForm({ ...courseForm, passing_score_percent: Number(e.target.value) })
+                      }
+                      className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl font-mono tabular-nums text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-1">Min Attend %</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={courseForm.min_attendance_percent}
+                      onChange={(e) =>
+                        setCourseForm({ ...courseForm, min_attendance_percent: Number(e.target.value) })
+                      }
+                      className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl font-mono tabular-nums text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-1">Min Lessons %</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={courseForm.min_lesson_completion_percent}
+                      onChange={(e) =>
+                        setCourseForm({ ...courseForm, min_lesson_completion_percent: Number(e.target.value) })
+                      }
+                      className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl font-mono tabular-nums text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={courseForm.installment_allowed}
+                      onChange={(e) => setCourseForm({ ...courseForm, installment_allowed: e.target.checked })}
+                      className="rounded border-slate-300 text-blue-600"
+                    />
+                    <span>Allow Tuition Installments</span>
+                  </label>
+                  {courseForm.installment_allowed && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-slate-500">Min Deposit %:</span>
+                      <input
+                        type="number"
+                        min="10"
+                        max="100"
+                        value={courseForm.installment_min_percent}
+                        onChange={(e) =>
+                          setCourseForm({ ...courseForm, installment_min_percent: Number(e.target.value) })
+                        }
+                        className="w-20 px-2.5 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl font-mono tabular-nums text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
@@ -1854,6 +2183,52 @@ export const AcademyManagement: React.FC = () => {
                       {c.title}
                     </option>
                   ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-400 mb-1 font-semibold">Cohort</label>
+                  <select
+                    value={studentStatusForm.cohort_id}
+                    onChange={(e) => setStudentStatusForm({ ...studentStatusForm, cohort_id: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
+                  >
+                    <option value="">Unassigned</option>
+                    {lmsData.cohorts.map((coh) => (
+                      <option key={coh.id} value={coh.id}>
+                        {coh.cohort_code} — {coh.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-400 mb-1 font-semibold">Assigned Instructor</label>
+                  <select
+                    value={studentStatusForm.instructor_id}
+                    onChange={(e) => setStudentStatusForm({ ...studentStatusForm, instructor_id: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
+                  >
+                    <option value="">Unassigned</option>
+                    {lmsData.instructors.map((inst) => (
+                      <option key={inst.id} value={inst.id}>
+                        {inst.full_name} ({inst.instructor_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-600 dark:text-slate-400 mb-1 font-semibold">Delivery Mode</label>
+                <select
+                  value={studentStatusForm.delivery_mode}
+                  onChange={(e) => setStudentStatusForm({ ...studentStatusForm, delivery_mode: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
+                >
+                  <option value="physical">Physical (In-Person Lab)</option>
+                  <option value="online">Online / Live Class</option>
+                  <option value="hybrid">Hybrid (In-Person + Online)</option>
                 </select>
               </div>
 

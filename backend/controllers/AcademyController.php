@@ -17,6 +17,7 @@ use HambakTech\Core\Request;
 use HambakTech\Core\Response;
 use HambakTech\Core\SchemaSync;
 use HambakTech\Core\Security;
+use HambakTech\Services\AcademyLmsService;
 use HambakTech\Services\AcademyService;
 use HambakTech\Services\FootprintService;
 use HambakTech\Services\MailService;
@@ -31,7 +32,7 @@ class AcademyController
     public function __construct()
     {
         $this->db = Database::getInstance();
-        SchemaSync::syncAcademyPhase1Schema($this->db);
+        SchemaSync::syncAcademyLmsSchema($this->db);
     }
 
     // -------------------------------------------------------------------------
@@ -46,7 +47,10 @@ class AcademyController
         AcademyService::ensureSeeded($this->db);
         $courses = $this->db->fetchAll(
             'SELECT id, title, category, level, duration, modules_count, price, description, curriculum_outline,
-                    is_available, admission_start_date, admission_end_date, display_order, status
+                    delivery_modes, prerequisites, requirements_text, passing_score_percent,
+                    min_attendance_percent, min_lesson_completion_percent, installment_allowed,
+                    installment_min_percent, is_available, admission_start_date, admission_end_date,
+                    display_order, status
              FROM academy_courses
              WHERE status != "draft"
              ORDER BY display_order ASC, title ASC'
@@ -505,53 +509,122 @@ class AcademyController
     }
 
     /**
-     * GET /api/academy/verify/:student_id  or  GET /api/academy/verify?student_id=...
-     * Public verification endpoint — exposes ONLY safe verification fields (ZERO PII).
+     * GET /api/academy/verify/:student_id  or  /api/academy/verify/:p1/:p2/:p3  or  ?student_id=... / ?certificate_no=...
+     * Public verification endpoint — resolves Student IDs AND Certificates with ZERO PII.
      */
     public function verifyStudent(Request $request, array $params = []): void
     {
         $rawId = (string)($params['student_id'] ?? '');
         if ($rawId === '' && isset($params['p1'], $params['p2'], $params['p3'])) {
             $rawId = $params['p1'] . '/' . $params['p2'] . '/' . $params['p3'];
+        } elseif ($rawId === '' && isset($params['p1'], $params['p2'])) {
+            $rawId = $params['p1'] . '/' . $params['p2'];
         }
+        $certParam = trim((string)$request->query('certificate_no', ''));
         if ($rawId === '') {
             $rawId = (string)$request->query('student_id', '');
         }
-        $studentId = strtoupper(trim(urldecode($rawId)));
+        if ($rawId === '' && $certParam !== '') {
+            $rawId = $certParam;
+        }
+        $lookup = strtoupper(trim(urldecode($rawId)));
 
-        if ($studentId === '') {
-            Response::error('Student ID is required for verification.', 422);
+        if ($lookup === '') {
+            Response::error('Student ID or Certificate Number is required for verification.', 422);
         }
 
+        $settings = AcademyService::getSettings($this->db);
+        $academyMeta = [
+            'name' => $settings['academy_name'],
+            'email' => $settings['email'],
+            'address' => $settings['address'],
+            'business_reg_number' => $settings['business_reg_number'],
+            'motto' => $settings['motto'],
+        ];
+
+        // 1. Check Certificate lookup (HTDA-CERT-* or ?certificate_no= or qr_token match)
+        $cert = null;
+        try {
+            $cert = $this->db->fetchOne(
+                'SELECT ac.*, s.student_id AS student_code, s.academic_status, s.enrollment_date,
+                        s.completion_date, s.id_card_issued_at, c.duration AS course_duration
+                 FROM academy_certificates ac
+                 JOIN academy_students s ON s.id = ac.student_id
+                 LEFT JOIN academy_courses c ON c.id = ac.course_id
+                 WHERE (UPPER(ac.certificate_no) = :cno OR UPPER(ac.qr_token) = :cno2)
+                   AND s.deleted_at IS NULL
+                 LIMIT 1',
+                ['cno' => $certParam !== '' ? strtoupper($certParam) : $lookup, 'cno2' => $lookup]
+            );
+        } catch (Throwable) {
+        }
+
+        if ($cert && ($certParam !== '' || str_starts_with($lookup, 'HTDA-CERT-') || strlen($lookup) >= 24)) {
+            $isActiveCert = strtolower((string)$cert['status']) === 'active';
+            Response::success([
+                'valid' => $isActiveCert,
+                'verification_type' => 'certificate',
+                'student_id' => $cert['student_code'],
+                'full_name' => $cert['student_name_snapshot'],
+                'course_title' => $cert['course_title_snapshot'],
+                'course_duration' => $cert['course_duration'] ?? '',
+                'academic_status' => $cert['academic_status'],
+                'enrollment_date' => $cert['enrollment_date'],
+                'completion_date' => $cert['completion_date'],
+                'id_card_issued_at' => $cert['id_card_issued_at'],
+                'certificate_no' => $cert['certificate_no'],
+                'certificate_status' => $cert['status'],
+                'grade_label' => $cert['grade_label'],
+                'final_score' => (float)$cert['final_score'],
+                'attendance_rate' => (float)$cert['attendance_rate'],
+                'completion_rate' => (float)$cert['completion_rate'],
+                'issued_at' => $cert['issued_at'],
+                'revoke_reason' => $cert['status'] === 'revoked' ? ($cert['revoke_reason'] ?? 'Revoked by Academy administration.') : null,
+                'message' => $isActiveCert
+                    ? 'Verified official HAMBAK TECH ACADEMY completion certificate.'
+                    : 'This certificate has been revoked by HAMBAK TECH ACADEMY administration.',
+                'academy' => $academyMeta,
+            ]);
+        }
+
+        // 2. Check Student ID lookup
         $student = $this->db->fetchOne(
-            'SELECT s.student_id, s.full_name, s.academic_status, s.enrollment_date, s.completion_date,
+            'SELECT s.id, s.student_id, s.full_name, s.academic_status, s.enrollment_date, s.completion_date,
                     s.id_card_issued_at, c.title AS course_title, c.duration AS course_duration
              FROM academy_students s
              LEFT JOIN academy_courses c ON c.id = s.course_id
-             WHERE UPPER(s.student_id) = :sid AND s.deleted_at IS NULL
+             WHERE (UPPER(s.student_id) = :sid OR UPPER(s.qr_token) = :sid2) AND s.deleted_at IS NULL
              LIMIT 1',
-            ['sid' => $studentId]
+            ['sid' => $lookup, 'sid2' => $lookup]
         );
-
-        $settings = AcademyService::getSettings($this->db);
 
         if (!$student) {
             Response::success([
                 'valid' => false,
-                'student_id' => $studentId,
-                'message' => 'No registered student record matches this ID in the official Academy registry.',
-                'academy' => [
-                    'name' => $settings['academy_name'],
-                    'email' => $settings['email'],
-                    'address' => $settings['address'],
-                    'business_reg_number' => $settings['business_reg_number'],
-                    'motto' => $settings['motto'],
-                ],
+                'verification_type' => str_starts_with($lookup, 'HTDA-CERT-') ? 'certificate' : 'student',
+                'student_id' => $lookup,
+                'message' => 'No registered student or certificate record matches this identifier in the official Academy registry.',
+                'academy' => $academyMeta,
             ]);
+        }
+
+        // Attach latest active certificate if student has graduated / been issued one
+        $latestCert = null;
+        try {
+            $latestCert = $this->db->fetchOne(
+                'SELECT certificate_no, grade_label, final_score, attendance_rate, completion_rate, issued_at, status
+                 FROM academy_certificates
+                 WHERE student_id = :sid
+                 ORDER BY CASE WHEN status = "active" THEN 0 ELSE 1 END, issued_at DESC
+                 LIMIT 1',
+                ['sid' => $student['id']]
+            );
+        } catch (Throwable) {
         }
 
         Response::success([
             'valid' => true,
+            'verification_type' => 'student',
             'student_id' => $student['student_id'],
             'full_name' => $student['full_name'],
             'course_title' => $student['course_title'] ?? 'Digital Training Program',
@@ -560,13 +633,13 @@ class AcademyController
             'enrollment_date' => $student['enrollment_date'],
             'completion_date' => $student['completion_date'],
             'id_card_issued_at' => $student['id_card_issued_at'],
-            'academy' => [
-                'name' => $settings['academy_name'],
-                'email' => $settings['email'],
-                'address' => $settings['address'],
-                'business_reg_number' => $settings['business_reg_number'],
-                'motto' => $settings['motto'],
-            ],
+            'certificate_no' => $latestCert['certificate_no'] ?? null,
+            'certificate_status' => $latestCert['status'] ?? null,
+            'grade_label' => $latestCert['grade_label'] ?? null,
+            'final_score' => isset($latestCert['final_score']) ? (float)$latestCert['final_score'] : null,
+            'attendance_rate' => isset($latestCert['attendance_rate']) ? (float)$latestCert['attendance_rate'] : null,
+            'issued_at' => $latestCert['issued_at'] ?? null,
+            'academy' => $academyMeta,
         ]);
     }
 
@@ -1262,6 +1335,11 @@ class AcademyController
             return $studentRow;
         });
 
+        try {
+            AcademyLmsService::ensureStudentInvoice($this->db, $student);
+        } catch (Throwable) {
+        }
+
         AcademyService::recordEvent(
             $this->db,
             (string)$app['id'],
@@ -1542,6 +1620,23 @@ class AcademyController
 
         $existing = $this->db->fetchOne('SELECT * FROM academy_courses WHERE id = :id', ['id' => $id]);
 
+        $deliveryModes = array_key_exists('delivery_modes', $body)
+            ? (trim((string)$body['delivery_modes']) ?: 'physical,online,hybrid')
+            : (string)($existing['delivery_modes'] ?? 'physical,online,hybrid');
+        $prerequisites = array_key_exists('prerequisites', $body)
+            ? (trim((string)$body['prerequisites']) ?: null)
+            : ($existing['prerequisites'] ?? null);
+        $requirementsText = array_key_exists('requirements_text', $body)
+            ? (trim((string)$body['requirements_text']) ?: null)
+            : ($existing['requirements_text'] ?? null);
+        $passingScore = max(1.0, min(100.0, (float)($body['passing_score_percent'] ?? ($existing['passing_score_percent'] ?? 60.0))));
+        $minAttendance = max(0.0, min(100.0, (float)($body['min_attendance_percent'] ?? ($existing['min_attendance_percent'] ?? 75.0))));
+        $minLessonPct = max(0.0, min(100.0, (float)($body['min_lesson_completion_percent'] ?? ($existing['min_lesson_completion_percent'] ?? 80.0))));
+        $installmentAllowed = array_key_exists('installment_allowed', $body)
+            ? ((bool)$body['installment_allowed'] ? 1 : 0)
+            : (int)($existing['installment_allowed'] ?? 1);
+        $installmentMinPct = max(10.0, min(100.0, (float)($body['installment_min_percent'] ?? ($existing['installment_min_percent'] ?? 50.0))));
+
         if ($existing) {
             $this->db->execute(
                 'UPDATE academy_courses SET
@@ -1553,6 +1648,14 @@ class AcademyController
                     price = :price,
                     description = :description,
                     curriculum_outline = :curriculum_outline,
+                    delivery_modes = :delivery_modes,
+                    prerequisites = :prerequisites,
+                    requirements_text = :requirements_text,
+                    passing_score_percent = :passing_score_percent,
+                    min_attendance_percent = :min_attendance_percent,
+                    min_lesson_completion_percent = :min_lesson_completion_percent,
+                    installment_allowed = :installment_allowed,
+                    installment_min_percent = :installment_min_percent,
                     is_available = :is_available,
                     admission_start_date = :admission_start_date,
                     admission_end_date = :admission_end_date,
@@ -1570,6 +1673,14 @@ class AcademyController
                     'price' => array_key_exists('price', $body) ? $priceVal : $existing['price'],
                     'description' => (string)($body['description'] ?? $existing['description']),
                     'curriculum_outline' => array_key_exists('curriculum_outline', $body) ? ($body['curriculum_outline'] ?: null) : $existing['curriculum_outline'],
+                    'delivery_modes' => $deliveryModes,
+                    'prerequisites' => $prerequisites,
+                    'requirements_text' => $requirementsText,
+                    'passing_score_percent' => $passingScore,
+                    'min_attendance_percent' => $minAttendance,
+                    'min_lesson_completion_percent' => $minLessonPct,
+                    'installment_allowed' => $installmentAllowed,
+                    'installment_min_percent' => $installmentMinPct,
                     'is_available' => isset($body['is_available']) ? ((bool)$body['is_available'] ? 1 : 0) : (int)($existing['is_available'] ?? 1),
                     'admission_start_date' => array_key_exists('admission_start_date', $body) ? ($body['admission_start_date'] ?: null) : $existing['admission_start_date'],
                     'admission_end_date' => array_key_exists('admission_end_date', $body) ? ($body['admission_end_date'] ?: null) : $existing['admission_end_date'],
@@ -1581,9 +1692,13 @@ class AcademyController
             $this->db->execute(
                 'INSERT INTO academy_courses
                     (id, title, category, level, duration, modules_count, price, description, curriculum_outline,
+                     delivery_modes, prerequisites, requirements_text, passing_score_percent, min_attendance_percent,
+                     min_lesson_completion_percent, installment_allowed, installment_min_percent,
                      is_available, admission_start_date, admission_end_date, display_order, status)
                  VALUES
                     (:id, :title, :category, :level, :duration, :modules_count, :price, :description, :curriculum_outline,
+                     :delivery_modes, :prerequisites, :requirements_text, :passing_score_percent, :min_attendance_percent,
+                     :min_lesson_completion_percent, :installment_allowed, :installment_min_percent,
                      :is_available, :admission_start_date, :admission_end_date, :display_order, :status)',
                 [
                     'id' => $id,
@@ -1595,6 +1710,14 @@ class AcademyController
                     'price' => $priceVal,
                     'description' => (string)($body['description'] ?? ''),
                     'curriculum_outline' => !empty($body['curriculum_outline']) ? (string)$body['curriculum_outline'] : null,
+                    'delivery_modes' => $deliveryModes,
+                    'prerequisites' => $prerequisites,
+                    'requirements_text' => $requirementsText,
+                    'passing_score_percent' => $passingScore,
+                    'min_attendance_percent' => $minAttendance,
+                    'min_lesson_completion_percent' => $minLessonPct,
+                    'installment_allowed' => $installmentAllowed,
+                    'installment_min_percent' => $installmentMinPct,
                     'is_available' => isset($body['is_available']) ? ((bool)$body['is_available'] ? 1 : 0) : 1,
                     'admission_start_date' => !empty($body['admission_start_date']) ? (string)$body['admission_start_date'] : null,
                     'admission_end_date' => !empty($body['admission_end_date']) ? (string)$body['admission_end_date'] : null,

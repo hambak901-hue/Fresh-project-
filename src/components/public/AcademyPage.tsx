@@ -751,6 +751,20 @@ export const AcademyPage: React.FC<AcademyPageProps> = ({
                         {course.description}
                       </p>
 
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-1">
+                        <div>
+                          Mode: <span className="font-medium text-slate-700 dark:text-slate-300 capitalize">{course.delivery_modes || 'physical, online, hybrid'}</span>
+                          {course.price !== null && course.price > 0 && course.installment_allowed !== false && (
+                            <span> &middot; Installments from {course.installment_min_percent ?? 50}%</span>
+                          )}
+                        </div>
+                        {course.prerequisites && (
+                          <div className="line-clamp-1">
+                            Prerequisite: <span className="text-slate-700 dark:text-slate-300">{course.prerequisites}</span>
+                          </div>
+                        )}
+                      </div>
+
                       {(course.admission_start_date || course.admission_end_date) && (
                         <div className="flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-400 pt-1">
                           <Calendar className="w-3.5 h-3.5 shrink-0" />
@@ -763,7 +777,7 @@ export const AcademyPage: React.FC<AcademyPageProps> = ({
                     </div>
 
                     <div className="pt-5 mt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                      <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center justify-between text-xs tabular-nums">
                         <span className="text-slate-500 dark:text-slate-400">
                           {course.modules_count} Modules
                         </span>
@@ -1432,7 +1446,7 @@ export const AcademyPage: React.FC<AcademyPageProps> = ({
             </div>
 
             <div className="space-y-3 text-xs">
-              <div className="grid grid-cols-3 gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <div className="grid grid-cols-3 gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 tabular-nums">
                 <div>
                   <div className="text-[10px] text-slate-500">Duration</div>
                   <div className="font-bold text-slate-900 dark:text-white">
@@ -1453,6 +1467,31 @@ export const AcademyPage: React.FC<AcademyPageProps> = ({
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] tabular-nums">
+                <div>
+                  <span className="text-slate-500 block">Delivery Modes</span>
+                  <span className="font-semibold text-slate-900 dark:text-white capitalize">
+                    {syllabusCourse.delivery_modes || 'physical, online, hybrid'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Graduation Criteria</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    Pass {syllabusCourse.passing_score_percent ?? 60}% &middot; Att. {syllabusCourse.min_attendance_percent ?? 75}% &middot; Lessons {syllabusCourse.min_lesson_completion_percent ?? 80}%
+                  </span>
+                </div>
+                {syllabusCourse.price !== null && syllabusCourse.price > 0 && (
+                  <div className="sm:col-span-2">
+                    <span className="text-slate-500 block">Tuition Payment Policy</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {syllabusCourse.installment_allowed !== false
+                        ? `Installment allowed (minimum ${syllabusCourse.installment_min_percent ?? 50}% initial deposit)`
+                        : 'Full payment required prior to clearance'}
+                    </span>
+                  </div>
+                )}
+              </div>
+
               <div>
                 <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Course Overview
@@ -1462,12 +1501,29 @@ export const AcademyPage: React.FC<AcademyPageProps> = ({
                 </p>
               </div>
 
+              {(syllabusCourse.prerequisites || syllabusCourse.requirements_text) && (
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5 text-[11px]">
+                  {syllabusCourse.prerequisites && (
+                    <div>
+                      <strong className="text-slate-700 dark:text-slate-200">Prerequisites:</strong>{' '}
+                      <span className="text-slate-600 dark:text-slate-300">{syllabusCourse.prerequisites}</span>
+                    </div>
+                  )}
+                  {syllabusCourse.requirements_text && (
+                    <div>
+                      <strong className="text-slate-700 dark:text-slate-200">Practical Requirements:</strong>{' '}
+                      <span className="text-slate-600 dark:text-slate-300">{syllabusCourse.requirements_text}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {syllabusCourse.curriculum_outline && (
                 <div>
                   <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Curriculum Outline
                   </div>
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 whitespace-pre-line">
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 whitespace-pre-line max-h-44 overflow-y-auto">
                     {syllabusCourse.curriculum_outline}
                   </div>
                 </div>

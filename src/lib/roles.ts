@@ -13,12 +13,13 @@ import {
   UserRole,
 } from '../types';
 
-export const PORTAL_ROLES: readonly UserRole[] = ['customer', 'student', 'agent'];
+export const PORTAL_ROLES: readonly UserRole[] = ['customer', 'student', 'agent', 'instructor'];
 export const CONSOLE_ROLES: readonly UserRole[] = ['support', 'staff', 'manager', 'admin', 'superadmin'];
 export const ALL_ROLES: readonly UserRole[] = [
   'customer',
   'student',
   'agent',
+  'instructor',
   'support',
   'staff',
   'manager',
@@ -30,6 +31,7 @@ export const DASHBOARD_KEYS: readonly DashboardKey[] = [
   'customer',
   'student',
   'agent',
+  'instructor',
   'support',
   'staff',
   'manager',
@@ -64,6 +66,8 @@ export function normalizeDashboardKey(
     student_dashboard: 'student',
     agent: 'agent',
     agent_dashboard: 'agent',
+    instructor: 'instructor',
+    instructor_dashboard: 'instructor',
     support: 'support',
     support_dashboard: 'support',
     staff: 'staff',
@@ -106,6 +110,8 @@ export function getRoleLabel(role?: string | null): string {
       return 'Student';
     case 'agent':
       return 'Agent / Reseller';
+    case 'instructor':
+      return 'Academy Instructor';
     case 'support':
       return 'Support Agent';
     case 'staff':
@@ -127,6 +133,8 @@ export function getDashboardLabel(dashboardKey?: string | null): string {
       return 'Student Portal (Academy)';
     case 'agent':
       return 'Agent / Reseller Portal';
+    case 'instructor':
+      return 'Instructor Portal (Academy LMS)';
     case 'support':
       return 'Support Agent Console';
     case 'staff':
@@ -150,6 +158,8 @@ export function getRoleBadgeClasses(role?: string | null): string {
       return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
     case 'support':
       return 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30';
+    case 'instructor':
+      return 'bg-teal-500/15 text-teal-400 border-teal-500/30';
     case 'agent':
       return 'bg-sky-500/15 text-sky-300 border-sky-500/30';
     case 'student':
@@ -185,6 +195,15 @@ export const ROLE_CATALOG_FALLBACK: RoleCatalogItem[] = [
     category: 'portal',
     default_dashboard: 'agent',
     description: 'Partner reseller workspace with wholesale VTU/identity access, referrals, and sub-customer tools.',
+    default_permissions: [],
+    requires_superadmin: false,
+  },
+  {
+    slug: 'instructor',
+    name: 'Academy Instructor',
+    category: 'portal',
+    default_dashboard: 'instructor',
+    description: 'HAMBAK Tech Academy faculty portal for assigned cohorts, lessons, practical labs, attendance, and grading.',
     default_permissions: [],
     requires_superadmin: false,
   },
@@ -247,6 +266,7 @@ export const DASHBOARD_CATALOG_FALLBACK: DashboardCatalogItem[] = [
   { key: 'customer', name: 'Customer Portal', category: 'portal', description: 'Self-service customer workspace for telecom, NIN/BVN, printing, and wallet.' },
   { key: 'student', name: 'Student Portal (Academy)', category: 'portal', description: 'Academy student workspace showcasing enrolled programs, QR Student ID Card, and wallet tools.' },
   { key: 'agent', name: 'Agent / Reseller Portal', category: 'portal', description: 'Partner reseller workspace with bulk telecom/identity tools and referral growth features.' },
+  { key: 'instructor', name: 'Instructor Portal (Academy LMS)', category: 'portal', description: 'Academy faculty workspace for course lessons, timetables, attendance, assessments, and grading.' },
   { key: 'support', name: 'Support Agent Console', category: 'console', description: 'Dedicated helpdesk console for resolving customer tickets and checking account summaries.' },
   { key: 'staff', name: 'Operations Staff Console', category: 'console', description: 'Permission-scoped operations console for assigned staff workflows.' },
   { key: 'manager', name: 'Operations Manager Console', category: 'console', description: 'Operations management console with KPIs, reporting, printing, and reconciliation access.' },

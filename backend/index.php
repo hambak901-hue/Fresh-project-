@@ -29,6 +29,7 @@ use HambakTech\Controllers\SupportController;
 use HambakTech\Controllers\SettingsController;
 use HambakTech\Controllers\NotificationController;
 use HambakTech\Controllers\AcademyController;
+use HambakTech\Controllers\AcademyLmsController;
 use HambakTech\Controllers\ModificationController;
 use HambakTech\Controllers\EnrolmentController;
 use HambakTech\Controllers\ReferralController;
@@ -306,6 +307,8 @@ $router->post('/api/academy/applications/:id/resubmit', [AcademyController::clas
 $router->post('/api/academy/upload-passport', [AcademyController::class, 'uploadPassport']);
 $router->get('/api/academy/passport/:filename', [AcademyController::class, 'servePassport']);
 $router->get('/api/academy/verify', [AcademyController::class, 'verifyStudent']);
+$router->get('/api/academy/verify/:p1/:p2/:p3', [AcademyController::class, 'verifyStudent']);
+$router->get('/api/academy/verify/:p1/:p2', [AcademyController::class, 'verifyStudent']);
 $router->get('/api/academy/verify/:student_id', [AcademyController::class, 'verifyStudent']);
 
 // Customer KYC & Purchase Authorization
@@ -470,9 +473,9 @@ $router->post('/api/admin/additional-services/:id/review-info', [AdditionalServi
 $router->post('/api/admin/services/store', [AdminController::class, 'saveStoreItem']);
 $router->put('/api/admin/services/store/:id', [AdminController::class, 'saveStoreItem']);
 $router->delete('/api/admin/services/store/:id', [AdminController::class, 'deleteStoreItem']);
-$router->post('/api/admin/services/academy', [AdminController::class, 'saveAcademyCourse']);
-$router->put('/api/admin/services/academy/:id', [AdminController::class, 'saveAcademyCourse']);
-$router->delete('/api/admin/services/academy/:id', [AdminController::class, 'deleteAcademyCourse']);
+$router->post('/api/admin/services/academy', [AcademyController::class, 'saveCourse']);
+$router->put('/api/admin/services/academy/:id', [AcademyController::class, 'saveCourse']);
+$router->delete('/api/admin/services/academy/:id', [AcademyController::class, 'deleteCourse']);
 
 // Provider Gateways & Logs
 $router->get('/api/admin/providers', [AdminController::class, 'providers']);
@@ -553,6 +556,72 @@ $router->delete('/api/admin/academy/applications/:id', [AcademyController::class
 $router->post('/api/admin/academy/applications/:id/review', [AcademyController::class, 'reviewApplication']);
 $router->get('/api/admin/academy/students', [AcademyController::class, 'students']);
 $router->put('/api/admin/academy/students/:id', [AcademyController::class, 'updateStudent']);
+
+// Student Academy LMS Portal (Phase 2)
+$router->get('/api/student/academy/workspace', [AcademyLmsController::class, 'studentWorkspace']);
+$router->post('/api/student/academy/lessons/:id/progress', [AcademyLmsController::class, 'toggleLessonProgress']);
+$router->get('/api/student/academy/lessons/:id/resource', [AcademyLmsController::class, 'downloadLessonResource']);
+$router->post('/api/student/academy/practicals/book', [AcademyLmsController::class, 'bookPracticalSlot']);
+$router->post('/api/student/academy/practicals/:id/cancel', [AcademyLmsController::class, 'cancelPracticalBooking']);
+$router->post('/api/student/academy/assessments/upload', [AcademyLmsController::class, 'uploadSubmissionFile']);
+$router->post('/api/student/academy/assessments/:id/submit', [AcademyLmsController::class, 'submitAssessment']);
+$router->get('/api/student/academy/submissions/:id/attachment', [AcademyLmsController::class, 'downloadSubmissionAttachment']);
+$router->post('/api/student/academy/tuition/pay-wallet', [AcademyLmsController::class, 'payTuitionWithWallet']);
+$router->post('/api/student/academy/tuition/pay-paystack/init', [AcademyLmsController::class, 'initiateTuitionPaystack']);
+$router->post('/api/student/academy/tuition/pay-paystack/verify', [AcademyLmsController::class, 'verifyTuitionPaystack']);
+$router->post('/api/student/academy/tuition/upload-proof', [AcademyLmsController::class, 'uploadTuitionProof']);
+$router->post('/api/student/academy/tuition/submit-transfer', [AcademyLmsController::class, 'submitBankTransferTuition']);
+$router->get('/api/student/academy/payments/:id/receipt', [AcademyLmsController::class, 'downloadTuitionReceipt']);
+$router->get('/api/student/academy/payments/:id/proof', [AcademyLmsController::class, 'downloadPaymentProof']);
+$router->get('/api/student/academy/certificates/:id/pdf', [AcademyLmsController::class, 'downloadCertificatePdf']);
+
+// Instructor Academy LMS Portal (Phase 2)
+$router->get('/api/instructor/academy/overview', [AcademyLmsController::class, 'instructorOverview']);
+$router->put('/api/instructor/academy/profile', [AcademyLmsController::class, 'updateInstructorProfile']);
+$router->put('/api/instructor/academy/cohorts/:id', [AcademyLmsController::class, 'updateCohortLink']);
+$router->post('/api/instructor/academy/modules', [AcademyLmsController::class, 'saveModule']);
+$router->put('/api/instructor/academy/modules/:id', [AcademyLmsController::class, 'saveModule']);
+$router->delete('/api/instructor/academy/modules/:id', [AcademyLmsController::class, 'deleteModule']);
+$router->post('/api/instructor/academy/lessons/upload', [AcademyLmsController::class, 'uploadLessonMaterial']);
+$router->post('/api/instructor/academy/lessons', [AcademyLmsController::class, 'saveLesson']);
+$router->put('/api/instructor/academy/lessons/:id', [AcademyLmsController::class, 'saveLesson']);
+$router->delete('/api/instructor/academy/lessons/:id', [AcademyLmsController::class, 'deleteLesson']);
+$router->post('/api/instructor/academy/timetable', [AcademyLmsController::class, 'saveTimetableSession']);
+$router->put('/api/instructor/academy/timetable/:id', [AcademyLmsController::class, 'saveTimetableSession']);
+$router->delete('/api/instructor/academy/timetable/:id', [AcademyLmsController::class, 'deleteTimetableSession']);
+$router->post('/api/instructor/academy/attendance/mark', [AcademyLmsController::class, 'markAttendanceBatch']);
+$router->post('/api/instructor/academy/practicals/:id/verify', [AcademyLmsController::class, 'verifyPracticalBooking']);
+$router->post('/api/instructor/academy/assessments', [AcademyLmsController::class, 'saveAssessment']);
+$router->put('/api/instructor/academy/assessments/:id', [AcademyLmsController::class, 'saveAssessment']);
+$router->delete('/api/instructor/academy/assessments/:id', [AcademyLmsController::class, 'deleteAssessment']);
+$router->post('/api/instructor/academy/submissions/:id/grade', [AcademyLmsController::class, 'gradeSubmission']);
+$router->post('/api/instructor/academy/announcements', [AcademyLmsController::class, 'postInstructorAnnouncement']);
+
+// Admin Academy LMS Management (Phase 2)
+$router->get('/api/admin/academy/lms/overview', [AcademyLmsController::class, 'adminLmsOverview']);
+$router->post('/api/admin/academy/lms/instructors', [AcademyLmsController::class, 'adminSaveInstructor']);
+$router->put('/api/admin/academy/lms/instructors/:id', [AcademyLmsController::class, 'adminSaveInstructor']);
+$router->delete('/api/admin/academy/lms/instructors/:id', [AcademyLmsController::class, 'adminDeleteInstructor']);
+$router->post('/api/admin/academy/lms/cohorts', [AcademyLmsController::class, 'adminSaveCohort']);
+$router->put('/api/admin/academy/lms/cohorts/:id', [AcademyLmsController::class, 'adminSaveCohort']);
+$router->delete('/api/admin/academy/lms/cohorts/:id', [AcademyLmsController::class, 'adminDeleteCohort']);
+$router->post('/api/admin/academy/lms/students/:id/assign-cohort', [AcademyLmsController::class, 'adminAssignStudentCohort']);
+$router->post('/api/admin/academy/lms/labs', [AcademyLmsController::class, 'adminSaveLab']);
+$router->put('/api/admin/academy/lms/labs/:id', [AcademyLmsController::class, 'adminSaveLab']);
+$router->delete('/api/admin/academy/lms/labs/:id', [AcademyLmsController::class, 'adminDeleteLab']);
+$router->post('/api/admin/academy/lms/workstations', [AcademyLmsController::class, 'adminSaveWorkstation']);
+$router->put('/api/admin/academy/lms/workstations/:id', [AcademyLmsController::class, 'adminSaveWorkstation']);
+$router->delete('/api/admin/academy/lms/workstations/:id', [AcademyLmsController::class, 'adminDeleteWorkstation']);
+$router->post('/api/admin/academy/lms/practicals/:id/verify', [AcademyLmsController::class, 'verifyPracticalBooking']);
+$router->put('/api/admin/academy/lms/invoices/:id', [AcademyLmsController::class, 'adminAdjustInvoice']);
+$router->post('/api/admin/academy/lms/payments/:id/verify', [AcademyLmsController::class, 'adminVerifyPayment']);
+$router->post('/api/admin/academy/lms/payments/manual', [AcademyLmsController::class, 'adminRecordManualPayment']);
+$router->get('/api/admin/academy/lms/students/:id/eligibility', [AcademyLmsController::class, 'adminCheckStudentEligibility']);
+$router->post('/api/admin/academy/lms/students/:id/issue-certificate', [AcademyLmsController::class, 'adminIssueCertificate']);
+$router->post('/api/admin/academy/lms/certificates/:id/status', [AcademyLmsController::class, 'adminToggleCertificateStatus']);
+$router->post('/api/admin/academy/lms/announcements', [AcademyLmsController::class, 'adminPostAnnouncement']);
+$router->delete('/api/admin/academy/lms/announcements/:id', [AcademyLmsController::class, 'adminDeleteAnnouncement']);
+$router->get('/api/admin/academy/lms/reports', [AcademyLmsController::class, 'adminReports']);
 
 // SMTP Server & Email Delivery
 $router->get('/api/admin/smtp', [AdminController::class, 'smtpConfig']);

@@ -43,6 +43,7 @@ import {
   AcademyStudent,
 } from '../../types';
 import { StudentIdCardModal } from '../academy/StudentIdCardModal';
+import { StudentLmsWorkspace } from '../academy/student/StudentLmsWorkspace';
 
 function computeAgeFromDob(dob: string): number | null {
   if (!dob) return null;
@@ -172,6 +173,9 @@ export function AcademyComingSoonPage() {
         setApplications(res.applications || []);
         setEnrollments(res.students || []);
         setAccess(res.access || null);
+        if (res.access?.can_access_student_hub || (res.students || []).some((s) => s.academic_status === 'active' || s.academic_status === 'graduated')) {
+          setTab((prev) => (prev === 'courses' ? 'enrolled' : prev));
+        }
         if (list.length > 0 && !form.course_id) {
           const avail = list.find((c) => c.is_available !== false) || list[0];
           setForm((prev) => ({ ...prev, course_id: avail.id }));
@@ -1109,32 +1113,10 @@ export function AcademyComingSoonPage() {
               </button>
             </div>
           ) : (
-            activeOrGraduatedEnrollments.map((st) => (
-              <div
-                key={st.id}
-                className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs shadow-sm"
-              >
-                <div className="space-y-1">
-                  <div className="font-mono text-sm font-extrabold text-blue-700 dark:text-amber-400">
-                    {st.student_id}
-                  </div>
-                  <div className="text-base font-bold text-slate-900 dark:text-white">
-                    {st.course_title || st.course_id}
-                  </div>
-                  <div className="text-slate-500 dark:text-slate-400 capitalize">
-                    Status: <strong>{st.academic_status}</strong> &bull; Enrolled: {st.enrollment_date}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIdCardStudent(st)}
-                  className="px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-600 text-white font-bold flex items-center gap-2 transition self-start sm:self-center"
-                >
-                  <QrCode className="w-4 h-4" />
-                  <span>View &amp; Print Student ID Card</span>
-                </button>
-              </div>
-            ))
+            <StudentLmsWorkspace
+              onOpenIdCard={(st) => setIdCardStudent(st)}
+              onRefreshWallet={refreshUser}
+            />
           )}
         </div>
       )}

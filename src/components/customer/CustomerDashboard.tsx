@@ -52,11 +52,19 @@ import {
   AlertCircle,
   CheckCircle2,
   Lock,
+  BookOpen,
+  Calendar,
+  ClipboardCheck,
+  Laptop,
+  FileText,
+  Megaphone,
 } from 'lucide-react';
 import { RoleDashboardConfig, User } from '../../types';
+import type { InstructorSectionKey } from '../instructor/InstructorDashboard';
 
 // Code-split portal child modules so each section loads cleanly on demand
 const DashboardOverview = lazyRetry(() => import('./DashboardOverview'), 'DashboardOverview');
+const InstructorDashboard = lazyRetry(() => import('../instructor/InstructorDashboard'), 'InstructorDashboard');
 const NinServicesPage = lazyRetry(() => import('./NinServicesPage'), 'NinServicesPage');
 const TelecomPage = lazyRetry(() => import('./TelecomPage'), 'TelecomPage');
 const WalletPage = lazyRetry(() => import('./WalletPage'), 'WalletPage');
@@ -92,6 +100,13 @@ interface CustomerDashboardProps {
 
 export type CustomerPageKey =
   | 'overview'
+  | 'instructor_overview'
+  | 'instructor_courses'
+  | 'instructor_classes'
+  | 'instructor_attendance'
+  | 'instructor_practicals'
+  | 'instructor_assessments'
+  | 'instructor_announcements'
   | 'nin'
   | 'neco_ncee'
   | 'telecom'
@@ -145,9 +160,19 @@ export function CustomerDashboard({
   );
   const resolveConfiguredCustomerPage = (defaultTab?: string): CustomerPageKey => {
     const raw = (defaultTab || '').trim().toLowerCase();
+    if (effectiveDashboardKey === 'instructor' && (!raw || raw === 'dashboard' || raw === 'overview')) {
+      return 'instructor_overview';
+    }
     const map: Record<string, CustomerPageKey> = {
       dashboard: 'overview',
       overview: 'overview',
+      instructor_overview: 'instructor_overview',
+      instructor_courses: 'instructor_courses',
+      instructor_classes: 'instructor_classes',
+      instructor_attendance: 'instructor_attendance',
+      instructor_practicals: 'instructor_practicals',
+      instructor_assessments: 'instructor_assessments',
+      instructor_announcements: 'instructor_announcements',
       nin: 'nin',
       neco: 'neco_ncee',
       neco_ncee: 'neco_ncee',
@@ -172,47 +197,83 @@ export function CustomerDashboard({
     return map[raw] || 'overview';
   };
 
-  const baseNavSections: NavSection[] = [
-    {
-      title: 'Main Services',
-      items: [
-        { id: 'overview', label: 'Dashboard Overview', icon: LayoutDashboard },
-        { id: 'nin', label: 'NIN & Identity Services', icon: ShieldCheck, badge: 'Official' },
-        { id: 'neco_ncee', label: 'NECO NCEE Registration', icon: GraduationCap, badge: 'NCEE' },
-        { id: 'telecom', label: 'Telecom & VTU Services', icon: Smartphone },
-        { id: 'printing', label: 'Printing & Document Services', icon: Printer, badge: 'Print' },
-        { id: 'wallet', label: 'My Wallet', icon: Wallet },
-        { id: 'referrals', label: 'Referrals & Rewards', icon: Gift, badge: 'Earn' },
-      ],
-    },
-    {
-      title: 'Digital Utilities',
-      items: [
-        { id: 'store', label: 'HambakTech Store', icon: ShoppingBag, isComingSoon: true },
-        { id: 'digital', label: 'Digital Services', icon: Zap },
-        { id: 'academy', label: effectiveDashboardKey === 'student' ? 'My Academy & ID Card' : 'HambakTech Academy', icon: GraduationCap, badge: effectiveDashboardKey === 'student' ? 'Student' : 'Apply / Track' },
-        { id: 'reports', label: 'Reports & Audits', icon: BarChart3, isComingSoon: true },
-      ],
-    },
-    {
-      title: 'History & Audits',
-      items: [
-        { id: 'transactions', label: 'Transactions', icon: Receipt },
-        { id: 'orders', label: 'Order History', icon: Package },
-        { id: 'notifications', label: 'Notifications', icon: Bell },
-        { id: 'messages', label: 'Delivered Messages', icon: Inbox },
-      ],
-    },
-    {
-      title: 'Account & Security',
-      items: [
-        { id: 'kyc', label: 'Identity & KYC', icon: ShieldCheck, badge: user?.kyc_status === 'verified' ? 'Verified' : 'Required' },
-        { id: 'profile', label: 'My Profile', icon: UserIcon },
-        { id: 'settings', label: 'Security & PIN', icon: Settings },
-        { id: 'support', label: 'Help & Support Desk', icon: HelpCircle },
-      ],
-    },
-  ];
+  const baseNavSections: NavSection[] =
+    effectiveDashboardKey === 'instructor'
+      ? [
+          {
+            title: 'Academy Faculty Desk',
+            items: [
+              { id: 'instructor_overview', label: 'Faculty Overview', icon: GraduationCap },
+              { id: 'instructor_courses', label: 'Courses & Lessons', icon: BookOpen },
+              { id: 'instructor_classes', label: 'Classes & Timetable', icon: Calendar },
+              { id: 'instructor_attendance', label: 'Attendance Register', icon: ClipboardCheck },
+              { id: 'instructor_practicals', label: 'Practical Lab Sessions', icon: Laptop },
+              { id: 'instructor_assessments', label: 'Assessments & Grading', icon: FileText },
+              { id: 'instructor_announcements', label: 'Announcements & Faculty', icon: Megaphone },
+            ],
+          },
+          {
+            title: 'Account & Communication',
+            items: [
+              { id: 'notifications', label: 'Notifications', icon: Bell },
+              { id: 'messages', label: 'Messages', icon: Inbox },
+              { id: 'profile', label: 'My Profile', icon: UserIcon },
+              { id: 'settings', label: 'Security & Password', icon: Settings },
+              { id: 'support', label: 'Help & Support Desk', icon: HelpCircle },
+            ],
+          },
+        ]
+      : [
+          {
+            title: 'Main Services',
+            items: [
+              { id: 'overview', label: 'Dashboard Overview', icon: LayoutDashboard },
+              { id: 'nin', label: 'NIN & Identity Services', icon: ShieldCheck, badge: 'Official' },
+              { id: 'neco_ncee', label: 'NECO NCEE Registration', icon: GraduationCap, badge: 'NCEE' },
+              { id: 'telecom', label: 'Telecom & VTU Services', icon: Smartphone },
+              { id: 'printing', label: 'Printing & Document Services', icon: Printer, badge: 'Print' },
+              { id: 'wallet', label: 'My Wallet', icon: Wallet },
+              { id: 'referrals', label: 'Referrals & Rewards', icon: Gift, badge: 'Earn' },
+            ],
+          },
+          {
+            title: 'Digital Utilities',
+            items: [
+              { id: 'store', label: 'HambakTech Store', icon: ShoppingBag, isComingSoon: true },
+              { id: 'digital', label: 'Digital Services', icon: Zap },
+              {
+                id: 'academy',
+                label: effectiveDashboardKey === 'student' ? 'My Academy & ID Card' : 'HambakTech Academy',
+                icon: GraduationCap,
+                badge: effectiveDashboardKey === 'student' ? 'Student' : 'Apply / Track',
+              },
+              { id: 'reports', label: 'Reports & Audits', icon: BarChart3, isComingSoon: true },
+            ],
+          },
+          {
+            title: 'History & Audits',
+            items: [
+              { id: 'transactions', label: 'Transactions', icon: Receipt },
+              { id: 'orders', label: 'Order History', icon: Package },
+              { id: 'notifications', label: 'Notifications', icon: Bell },
+              { id: 'messages', label: 'Delivered Messages', icon: Inbox },
+            ],
+          },
+          {
+            title: 'Account & Security',
+            items: [
+              {
+                id: 'kyc',
+                label: 'Identity & KYC',
+                icon: ShieldCheck,
+                badge: user?.kyc_status === 'verified' ? 'Verified' : 'Required',
+              },
+              { id: 'profile', label: 'My Profile', icon: UserIcon },
+              { id: 'settings', label: 'Security & PIN', icon: Settings },
+              { id: 'support', label: 'Help & Support Desk', icon: HelpCircle },
+            ],
+          },
+        ];
 
   // Apply dynamic role dashboard config overrides (labels, order, visibility, coming_soon, disabled)
   const moduleOverrides = new Map(
@@ -953,6 +1014,13 @@ export function CustomerDashboard({
                 </div>
               }
             >
+              {safeCurrentPage.startsWith('instructor_') && (
+                <InstructorDashboard
+                  activeSection={safeCurrentPage as InstructorSectionKey}
+                  onSelectSection={(sec) => handleSelectPage(sec)}
+                />
+              )}
+
               {safeCurrentPage === 'overview' && (
                 <DashboardOverview
                   onNavigateToPage={page => handleSelectPage(page)}

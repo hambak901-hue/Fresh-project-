@@ -1804,6 +1804,15 @@ class SchemaSync
             $errors[] = 'syncNecoNceeSchema => ' . $e->getMessage();
         }
 
+        // Ensure HAMBAK Tech Academy LMS Phase 2 tables & additive columns exist
+        try {
+            $acadSync = self::syncAcademyLmsSchema($db, true);
+            $applied = array_merge($applied, $acadSync['applied'] ?? []);
+            $errors = array_merge($errors, $acadSync['errors'] ?? []);
+        } catch (Throwable $e) {
+            $errors[] = 'syncAcademyLmsSchema => ' . $e->getMessage();
+        }
+
         return [
             'applied_count' => count($applied),
             'applied' => $applied,
@@ -5262,6 +5271,401 @@ class SchemaSync
             }
         } catch (Throwable) {
         }
+    }
+
+    /**
+     * Synchronizes HAMBAK Tech Academy (HTDA) Complete LMS Phase 2 tables and additive columns.
+     * Procedure-free, idempotent, zero destructive operations.
+     */
+    public static function syncAcademyLmsSchema(Database $db, bool $force = false): array
+    {
+        static $syncedLms = false;
+        if ($syncedLms && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $syncedLms = true;
+
+        self::syncAcademyPhase1Schema($db, $force);
+
+        $applied = [];
+        $errors = [];
+
+        $courseCols = [
+            'delivery_modes' => 'VARCHAR(120) NOT NULL DEFAULT "physical,online,hybrid" AFTER curriculum_outline',
+            'prerequisites' => 'TEXT NULL AFTER delivery_modes',
+            'requirements_text' => 'TEXT NULL AFTER prerequisites',
+            'passing_score_percent' => 'DECIMAL(5,2) NOT NULL DEFAULT 60.00 AFTER requirements_text',
+            'min_attendance_percent' => 'DECIMAL(5,2) NOT NULL DEFAULT 75.00 AFTER passing_score_percent',
+            'min_lesson_completion_percent' => 'DECIMAL(5,2) NOT NULL DEFAULT 80.00 AFTER min_attendance_percent',
+            'installment_allowed' => 'TINYINT(1) NOT NULL DEFAULT 1 AFTER min_lesson_completion_percent',
+            'installment_min_percent' => 'DECIMAL(5,2) NOT NULL DEFAULT 50.00 AFTER installment_allowed',
+        ];
+        foreach ($courseCols as $col => $def) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "academy_courses" AND COLUMN_NAME = :c',
+                    ['c' => $col]
+                );
+                if (!$exists) {
+                    $db->execute("ALTER TABLE `academy_courses` ADD COLUMN `{$col}` {$def}");
+                    $applied[] = 'col:academy_courses.' . $col;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'col:academy_courses.' . $col . ' => ' . $e->getMessage();
+            }
+        }
+
+        $stuCols = [
+            'cohort_id' => 'VARCHAR(36) NULL AFTER course_id',
+            'instructor_id' => 'VARCHAR(36) NULL AFTER cohort_id',
+            'delivery_mode' => 'VARCHAR(32) NOT NULL DEFAULT "physical" AFTER instructor_id',
+            'tuition_total' => 'DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER delivery_mode',
+            'tuition_paid' => 'DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER tuition_total',
+            'overall_progress_percent' => 'DECIMAL(5,2) NOT NULL DEFAULT 0.00 AFTER tuition_paid',
+            'attendance_percent' => 'DECIMAL(5,2) NOT NULL DEFAULT 0.00 AFTER overall_progress_percent',
+            'assessment_average_percent' => 'DECIMAL(5,2) NOT NULL DEFAULT 0.00 AFTER attendance_percent',
+            'certificate_eligible' => 'TINYINT(1) NOT NULL DEFAULT 0 AFTER assessment_average_percent',
+        ];
+        foreach ($stuCols as $col => $def) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "academy_students" AND COLUMN_NAME = :c',
+                    ['c' => $col]
+                );
+                if (!$exists) {
+                    $db->execute("ALTER TABLE `academy_students` ADD COLUMN `{$col}` {$def}");
+                    $applied[] = 'col:academy_students.' . $col;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'col:academy_students.' . $col . ' => ' . $e->getMessage();
+            }
+        }
+
+        $tables = [
+            'academy_instructors' => 'CREATE TABLE IF NOT EXISTS academy_instructors (
+                id VARCHAR(36) PRIMARY KEY,
+                user_id VARCHAR(36) NULL,
+                instructor_code VARCHAR(40) NOT NULL UNIQUE,
+                full_name VARCHAR(191) NOT NULL,
+                email VARCHAR(191) NOT NULL,
+                phone VARCHAR(32) NULL,
+                whatsapp_number VARCHAR(32) NULL,
+                specialization VARCHAR(191) NULL,
+                qualifications TEXT NULL,
+                bio TEXT NULL,
+                avatar_url VARCHAR(500) NULL,
+                status ENUM("active", "inactive") NOT NULL DEFAULT "active",
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uk_ai_user (user_id),
+                INDEX idx_ai_email (email),
+                INDEX idx_ai_status (status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_cohorts' => 'CREATE TABLE IF NOT EXISTS academy_cohorts (
+                id VARCHAR(36) PRIMARY KEY,
+                course_id VARCHAR(36) NOT NULL,
+                instructor_id VARCHAR(36) NULL,
+                cohort_code VARCHAR(64) NOT NULL UNIQUE,
+                title VARCHAR(191) NOT NULL,
+                delivery_mode ENUM("physical", "online", "hybrid") NOT NULL DEFAULT "physical",
+                campus_venue VARCHAR(255) NULL,
+                online_meeting_link VARCHAR(500) NULL,
+                schedule_summary VARCHAR(255) NULL,
+                timetable_json JSON NULL,
+                start_date DATE NULL,
+                end_date DATE NULL,
+                capacity INT NOT NULL DEFAULT 30,
+                status ENUM("upcoming", "active", "completed", "archived") NOT NULL DEFAULT "active",
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_acoh_course (course_id, status),
+                INDEX idx_acoh_instr (instructor_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_timetable_sessions' => 'CREATE TABLE IF NOT EXISTS academy_timetable_sessions (
+                id VARCHAR(36) PRIMARY KEY,
+                cohort_id VARCHAR(36) NOT NULL,
+                course_id VARCHAR(36) NOT NULL,
+                instructor_id VARCHAR(36) NULL,
+                day_of_week ENUM("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday") NOT NULL DEFAULT "Monday",
+                session_date DATE NULL,
+                start_time VARCHAR(16) NOT NULL DEFAULT "09:00",
+                end_time VARCHAR(16) NOT NULL DEFAULT "12:00",
+                topic VARCHAR(255) NOT NULL,
+                delivery_mode ENUM("physical", "online", "hybrid") NOT NULL DEFAULT "physical",
+                venue_or_link VARCHAR(500) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_ats_cohort (cohort_id, day_of_week),
+                INDEX idx_ats_instr (instructor_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_modules' => 'CREATE TABLE IF NOT EXISTS academy_modules (
+                id VARCHAR(36) PRIMARY KEY,
+                course_id VARCHAR(36) NOT NULL,
+                title VARCHAR(191) NOT NULL,
+                subject_area VARCHAR(120) NULL,
+                description TEXT NULL,
+                sort_order INT NOT NULL DEFAULT 1,
+                is_published TINYINT(1) NOT NULL DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_am_course (course_id, sort_order)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_lessons' => 'CREATE TABLE IF NOT EXISTS academy_lessons (
+                id VARCHAR(36) PRIMARY KEY,
+                module_id VARCHAR(36) NOT NULL,
+                course_id VARCHAR(36) NOT NULL,
+                title VARCHAR(191) NOT NULL,
+                topic_name VARCHAR(191) NULL,
+                content_type ENUM("text", "video", "pdf", "practical", "mixed") NOT NULL DEFAULT "text",
+                body_content MEDIUMTEXT NULL,
+                video_url VARCHAR(500) NULL,
+                resource_file_path VARCHAR(500) NULL,
+                resource_file_name VARCHAR(255) NULL,
+                duration_mins INT NOT NULL DEFAULT 45,
+                sort_order INT NOT NULL DEFAULT 1,
+                is_published TINYINT(1) NOT NULL DEFAULT 1,
+                created_by VARCHAR(36) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_al_module (module_id, sort_order),
+                INDEX idx_al_course (course_id, is_published)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_lesson_progress' => 'CREATE TABLE IF NOT EXISTS academy_lesson_progress (
+                id VARCHAR(36) PRIMARY KEY,
+                student_id VARCHAR(36) NOT NULL,
+                lesson_id VARCHAR(36) NOT NULL,
+                course_id VARCHAR(36) NOT NULL,
+                status ENUM("not_started", "in_progress", "completed") NOT NULL DEFAULT "not_started",
+                progress_percent DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+                time_spent_mins INT NOT NULL DEFAULT 0,
+                completed_at DATETIME NULL,
+                last_accessed_at DATETIME NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uk_alp_student_lesson (student_id, lesson_id),
+                INDEX idx_alp_student_course (student_id, course_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_labs' => 'CREATE TABLE IF NOT EXISTS academy_labs (
+                id VARCHAR(36) PRIMARY KEY,
+                name VARCHAR(150) NOT NULL,
+                room_code VARCHAR(40) NOT NULL UNIQUE,
+                location VARCHAR(191) NULL,
+                capacity INT NOT NULL DEFAULT 20,
+                equipment_summary TEXT NULL,
+                status ENUM("active", "maintenance", "inactive") NOT NULL DEFAULT "active",
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_workstations' => 'CREATE TABLE IF NOT EXISTS academy_workstations (
+                id VARCHAR(36) PRIMARY KEY,
+                lab_id VARCHAR(36) NOT NULL,
+                asset_tag VARCHAR(64) NOT NULL UNIQUE,
+                label VARCHAR(120) NOT NULL,
+                specs VARCHAR(255) NULL,
+                status ENUM("available", "maintenance", "retired") NOT NULL DEFAULT "available",
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_aw_lab (lab_id, status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_practical_bookings' => 'CREATE TABLE IF NOT EXISTS academy_practical_bookings (
+                id VARCHAR(36) PRIMARY KEY,
+                workstation_id VARCHAR(36) NOT NULL,
+                lab_id VARCHAR(36) NOT NULL,
+                student_id VARCHAR(36) NOT NULL,
+                cohort_id VARCHAR(36) NULL,
+                lesson_id VARCHAR(36) NULL,
+                booking_date DATE NOT NULL,
+                slot_label VARCHAR(64) NOT NULL,
+                purpose VARCHAR(255) NULL,
+                status ENUM("booked", "checked_in", "completed", "cancelled", "no_show") NOT NULL DEFAULT "booked",
+                completion_notes TEXT NULL,
+                verified_by VARCHAR(36) NULL,
+                verified_at DATETIME NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_apb_student (student_id, booking_date),
+                INDEX idx_apb_slot (workstation_id, booking_date, slot_label, status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_assessments' => 'CREATE TABLE IF NOT EXISTS academy_assessments (
+                id VARCHAR(36) PRIMARY KEY,
+                course_id VARCHAR(36) NOT NULL,
+                cohort_id VARCHAR(36) NULL,
+                module_id VARCHAR(36) NULL,
+                instructor_id VARCHAR(36) NULL,
+                assessment_type ENUM("assignment", "quiz", "exam") NOT NULL DEFAULT "assignment",
+                title VARCHAR(191) NOT NULL,
+                instructions TEXT NULL,
+                questions_json JSON NULL,
+                max_score DECIMAL(8,2) NOT NULL DEFAULT 100.00,
+                passing_score DECIMAL(8,2) NOT NULL DEFAULT 60.00,
+                weight_percent DECIMAL(5,2) NOT NULL DEFAULT 100.00,
+                duration_mins INT NULL,
+                due_at DATETIME NULL,
+                is_published TINYINT(1) NOT NULL DEFAULT 1,
+                allow_resubmit TINYINT(1) NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_aa_course (course_id, cohort_id, is_published)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_submissions' => 'CREATE TABLE IF NOT EXISTS academy_submissions (
+                id VARCHAR(36) PRIMARY KEY,
+                assessment_id VARCHAR(36) NOT NULL,
+                student_id VARCHAR(36) NOT NULL,
+                answers_json JSON NULL,
+                text_response MEDIUMTEXT NULL,
+                attachment_path VARCHAR(500) NULL,
+                attachment_name VARCHAR(255) NULL,
+                auto_score DECIMAL(8,2) NULL,
+                manual_score DECIMAL(8,2) NULL,
+                final_score DECIMAL(8,2) NULL,
+                max_score DECIMAL(8,2) NOT NULL DEFAULT 100.00,
+                feedback TEXT NULL,
+                status ENUM("draft", "submitted", "graded", "returned") NOT NULL DEFAULT "submitted",
+                started_at DATETIME NULL,
+                submitted_at DATETIME NULL,
+                graded_by VARCHAR(36) NULL,
+                graded_at DATETIME NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uk_as_assess_student (assessment_id, student_id),
+                INDEX idx_as_student (student_id, status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_attendance' => 'CREATE TABLE IF NOT EXISTS academy_attendance (
+                id VARCHAR(36) PRIMARY KEY,
+                cohort_id VARCHAR(36) NOT NULL,
+                class_date DATE NOT NULL,
+                session_topic VARCHAR(255) NULL,
+                student_id VARCHAR(36) NOT NULL,
+                status ENUM("present", "absent", "late", "excused") NOT NULL DEFAULT "present",
+                notes VARCHAR(255) NULL,
+                marked_by VARCHAR(36) NULL,
+                marked_at DATETIME NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uk_aatt_session_student (cohort_id, class_date, student_id),
+                INDEX idx_aatt_student (student_id, class_date)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_tuition_invoices' => 'CREATE TABLE IF NOT EXISTS academy_tuition_invoices (
+                id VARCHAR(36) PRIMARY KEY,
+                invoice_no VARCHAR(64) NOT NULL UNIQUE,
+                student_id VARCHAR(36) NOT NULL,
+                application_id VARCHAR(36) NULL,
+                course_id VARCHAR(36) NOT NULL,
+                cohort_id VARCHAR(36) NULL,
+                total_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+                paid_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+                balance_due DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+                installment_allowed TINYINT(1) NOT NULL DEFAULT 1,
+                min_initial_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+                due_date DATE NULL,
+                status ENUM("unpaid", "partially_paid", "paid", "waived") NOT NULL DEFAULT "unpaid",
+                notes TEXT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uk_ati_student_course (student_id, course_id),
+                INDEX idx_ati_status (status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_payments' => 'CREATE TABLE IF NOT EXISTS academy_payments (
+                id VARCHAR(36) PRIMARY KEY,
+                invoice_id VARCHAR(36) NOT NULL,
+                student_id VARCHAR(36) NOT NULL,
+                user_id VARCHAR(36) NULL,
+                course_id VARCHAR(36) NOT NULL,
+                payment_ref VARCHAR(100) NOT NULL UNIQUE,
+                receipt_no VARCHAR(64) NOT NULL UNIQUE,
+                idempotency_key VARCHAR(120) NULL,
+                amount DECIMAL(15,2) NOT NULL,
+                channel ENUM("wallet", "paystack", "bank_transfer", "manual") NOT NULL DEFAULT "wallet",
+                wallet_transaction_id VARCHAR(64) NULL,
+                gateway_reference VARCHAR(120) NULL,
+                proof_file_path VARCHAR(500) NULL,
+                payer_name VARCHAR(191) NULL,
+                notes TEXT NULL,
+                status ENUM("pending", "confirmed", "rejected", "refunded") NOT NULL DEFAULT "pending",
+                verified_by VARCHAR(36) NULL,
+                verified_at DATETIME NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uk_apay_idem (idempotency_key),
+                INDEX idx_apay_student (student_id, created_at),
+                INDEX idx_apay_invoice (invoice_id, status),
+                INDEX idx_apay_status (status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_certificates' => 'CREATE TABLE IF NOT EXISTS academy_certificates (
+                id VARCHAR(36) PRIMARY KEY,
+                certificate_no VARCHAR(64) NOT NULL UNIQUE,
+                student_id VARCHAR(36) NOT NULL,
+                course_id VARCHAR(36) NOT NULL,
+                cohort_id VARCHAR(36) NULL,
+                qr_token VARCHAR(128) NOT NULL UNIQUE,
+                student_name_snapshot VARCHAR(191) NOT NULL,
+                course_title_snapshot VARCHAR(191) NOT NULL,
+                grade_label VARCHAR(40) NOT NULL DEFAULT "Pass",
+                final_score DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+                attendance_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+                completion_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+                issued_by VARCHAR(36) NULL,
+                issued_at DATETIME NOT NULL,
+                status ENUM("active", "revoked") NOT NULL DEFAULT "active",
+                revoked_by VARCHAR(36) NULL,
+                revoked_at DATETIME NULL,
+                revoke_reason TEXT NULL,
+                override_eligibility TINYINT(1) NOT NULL DEFAULT 0,
+                override_reason TEXT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_acert_student (student_id, status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+
+            'academy_announcements' => 'CREATE TABLE IF NOT EXISTS academy_announcements (
+                id VARCHAR(36) PRIMARY KEY,
+                course_id VARCHAR(36) NULL,
+                cohort_id VARCHAR(36) NULL,
+                target_role ENUM("all", "student", "instructor") NOT NULL DEFAULT "all",
+                title VARCHAR(191) NOT NULL,
+                message TEXT NOT NULL,
+                priority ENUM("normal", "important", "urgent") NOT NULL DEFAULT "normal",
+                send_in_app TINYINT(1) NOT NULL DEFAULT 1,
+                send_email TINYINT(1) NOT NULL DEFAULT 0,
+                whatsapp_broadcast_text TEXT NULL,
+                created_by VARCHAR(36) NULL,
+                created_by_name VARCHAR(191) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_aann_scope (course_id, cohort_id, created_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+        ];
+
+        foreach ($tables as $tbl => $ddl) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t',
+                    ['t' => $tbl]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute($ddl);
+                    $applied[] = 'table:' . $tbl;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'table:' . $tbl . ' => ' . $e->getMessage();
+            }
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
     }
 
     public static function syncProviderServiceMapping(
