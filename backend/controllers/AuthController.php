@@ -19,6 +19,7 @@ use HambakTech\Services\MailService;
 use HambakTech\Services\MfaService;
 use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\ReferralEngineService;
+use HambakTech\Services\SmsService;
 use HambakTech\Services\AcademyService;
 use HambakTech\Services\DashboardConfigService;
 use HambakTech\Services\AdminAuditService;
@@ -975,183 +976,581 @@ class AuthController
         Response::success(['valid' => true, 'verified' => true], 'Transaction PIN verified');
     }
 
+    private function resolveUserByRecoveryIdentifier(string $identifier): ?array
+    {
+        $trimmed = trim($identifier);
+        if ($trimmed === '') {
+            return null;
+        }
+        $lower = strtolower($trimmed);
+        $phoneDigits = preg_replace('/[^0-9]/', '', $trimmed) ?? '';
+        $normPhone = ReferralEngineService::normalizePhone($trimmed);
+
+        try {
+            $user = $this->db->fetchOne(
+                'SELECT id, email, full_name, phone_number, phone_normalized, role, status
+                 FROM users
+                 WHERE LOWER(email) = :email
+                    OR phone_number = :ident
+                    OR (:nphone != "" AND phone_normalized = :nphone2)
+                    OR (:phone != "" AND REPLACE(REPLACE(REPLACE(phone_number, " ", ""), "-", ""), "+234", "0") = :phone2)
+                 ORDER BY (role = "superadmin") DESC, created_at ASC LIMIT 1',
+                [
+                    'email' => $lower,
+                    'ident' => $trimmed,
+                    'nphone' => $normPhone,
+                    'nphone2' => $normPhone,
+                    'phone' => $phoneDigits,
+                    'phone2' => $phoneDigits,
+                ]
+            );
+            return $user ?: null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private function normalizeRecoveryCooldownKey(string $identifier): string
+    {
+        $trimmed = strtolower(trim($identifier));
+        if (str_contains($trimmed, '@')) {
+            return hash('sha256', 'email:' . $trimmed);
+        }
+        $normPhone = ReferralEngineService::normalizePhone($trimmed);
+        return hash('sha256', 'ident:' . ($normPhone !== '' ? $normPhone : $trimmed));
+    }
+
+    private function getPasswordPolicyMinLength(): int
+    {
+        try {
+            $row = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "auth_settings" LIMIT 1');
+            if ($row && !empty($row['setting_value'])) {
+                $decoded = json_decode((string)$row['setting_value'], true);
+                if (is_array($decoded) && isset($decoded['min_password_length'])) {
+                    return max(8, min(64, (int)$decoded['min_password_length']));
+                }
+            }
+        } catch (Throwable) {
+        }
+        return 8;
+    }
+
+    private function verifyOtpHash(string $plainOtp, ?string $otpHash): bool
+    {
+        if ($plainOtp === '' || !$otpHash) {
+            return false;
+        }
+        if (str_starts_with($otpHash, '$2y$') || str_starts_with($otpHash, '$2a$') || str_starts_with($otpHash, '$argon2')) {
+            return password_verify($plainOtp, $otpHash);
+        }
+        return hash_equals($otpHash, hash('sha256', $plainOtp));
+    }
+
+    private function checkRecoveryCooldown(string $cooldownHash, int $cooldownSeconds = 45): int
+    {
+        try {
+            $this->db->execute('DELETE FROM password_reset_cooldowns WHERE expires_at < NOW()');
+            $row = $this->db->fetchOne(
+                'SELECT TIMESTAMPDIFF(SECOND, last_requested_at, NOW()) AS elapsed_seconds
+                 FROM password_reset_cooldowns
+                 WHERE identifier_hash = :h AND expires_at >= NOW()
+                 LIMIT 1',
+                ['h' => $cooldownHash]
+            );
+            if ($row && $row['elapsed_seconds'] !== null) {
+                $elapsed = max(0, (int)$row['elapsed_seconds']);
+                if ($elapsed < $cooldownSeconds) {
+                    return max(1, $cooldownSeconds - $elapsed);
+                }
+            }
+        } catch (Throwable) {
+        }
+        return 0;
+    }
+
+    private function markRecoveryCooldown(string $cooldownHash, int $cooldownSeconds = 45): void
+    {
+        try {
+            $this->db->execute(
+                'INSERT INTO password_reset_cooldowns (identifier_hash, last_requested_at, request_count, expires_at)
+                 VALUES (:h, NOW(), 1, DATE_ADD(NOW(), INTERVAL :sec SECOND))
+                 ON DUPLICATE KEY UPDATE
+                    last_requested_at = NOW(),
+                    request_count = request_count + 1,
+                    expires_at = DATE_ADD(NOW(), INTERVAL :sec2 SECOND)',
+                ['h' => $cooldownHash, 'sec' => $cooldownSeconds, 'sec2' => $cooldownSeconds]
+            );
+        } catch (Throwable) {
+        }
+    }
+
+    private function handlePasswordResetOtpDispatch(Request $request, bool $isResend = false): void
+    {
+        $rawIdent = trim((string)$request->input('identifier', $request->input('email', '')));
+        $neutralMsg = 'If a registered account matches the provided contact details, a 6-digit verification code has been dispatched.';
+        $cooldownSeconds = 45;
+        $expiryMinutes = 15;
+
+        if ($rawIdent === '') {
+            Response::error('Please provide an email address or registered phone number.', 422);
+        }
+
+        // Fail closed BEFORE any user lookup if zero OTP delivery providers are configured globally (zero enumeration)
+        $mailService = new MailService();
+        $smsService = new SmsService($this->db);
+        $emailReady = $mailService->isConfigured();
+        $smsReady = $smsService->isOtpEnabled();
+
+        if (!$emailReady && !$smsReady) {
+            Security::logPrivateError(
+                'PasswordResetProviderUnconfigured',
+                'Password reset OTP requested while both SMTP and SMS OTP providers are unconfigured.',
+                ['email_diag' => $mailService->getDiagnosticsSummary(), 'sms_diag' => $smsService->getDiagnosticsSummary()]
+            );
+            try {
+                $this->db->execute(
+                    'INSERT INTO audit_logs (id, user_id, user_email, action, entity_type, outcome, details, ip_address, created_at)
+                     VALUES (:id, NULL, NULL, "PASSWORD_RESET_PROVIDER_UNCONFIGURED", "auth", "failed", :details, :ip, NOW())',
+                    [
+                        'id' => Security::generateUuid(),
+                        'details' => json_encode([
+                            'email_configured' => false,
+                            'sms_configured' => $smsService->isConfigured(),
+                            'sms_otp_enabled' => false,
+                        ]),
+                        'ip' => $request->getIp(),
+                    ]
+                );
+            } catch (Throwable) {
+            }
+            Response::error(
+                'Password recovery delivery service is not configured on this environment. Please configure SMTP or SMS credentials in System Settings.',
+                503,
+                ['delivery_configured' => false],
+                'OTP_DELIVERY_UNCONFIGURED'
+            );
+        }
+
+        // Anti-enumeration uniform cooldown (applies identically to known and unknown identifiers)
+        $cooldownHash = $this->normalizeRecoveryCooldownKey($rawIdent);
+        $waitSeconds = $this->checkRecoveryCooldown($cooldownHash, $cooldownSeconds);
+        if ($waitSeconds > 0) {
+            Response::error(
+                "Please wait {$waitSeconds} second(s) before requesting another verification code.",
+                429,
+                ['retry_after_seconds' => $waitSeconds],
+                'OTP_COOLDOWN_ACTIVE'
+            );
+        }
+
+        $user = $this->resolveUserByRecoveryIdentifier($rawIdent);
+        $acctStatus = strtolower(trim((string)($user['status'] ?? 'active')));
+        if (!$user || $acctStatus === 'suspended' || $acctStatus !== 'active') {
+            // Record uniform cooldown so probing unknown identifiers reveals nothing
+            $this->markRecoveryCooldown($cooldownHash, $cooldownSeconds);
+            Response::success([
+                'expires_in_minutes' => $expiryMinutes,
+                'cooldown_seconds' => $cooldownSeconds,
+            ], $neutralMsg);
+            return;
+        }
+
+        $email = strtolower(trim((string)$user['email']));
+        $phone = trim((string)($user['phone_number'] ?? ''));
+        $otp = str_pad((string)random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
+        $otpHash = password_hash($otp, PASSWORD_BCRYPT, ['cost' => 10]);
+        $resetToken = bin2hex(random_bytes(32));
+        $tokenHash = hash('sha256', $resetToken);
+        $resetId = Security::generateUuid();
+
+        // Mark existing active reset requests unused/superseded only once the fresh dispatch succeeds;
+        // insert new record now with hashed OTP + hashed token (NEVER store plaintext OTP)
+        $this->db->execute(
+            'INSERT INTO password_resets
+             (id, email, otp_code, otp_hash, token, token_hash, otp_verified, attempts, max_attempts, delivery_channel, resent_count, is_used, expires_at, created_at)
+             VALUES (:id, :email, "******", :ohash, :tokmarker, :thash, 0, 0, 5, :dchan, :rcnt, 0, DATE_ADD(NOW(), INTERVAL 15 MINUTE), NOW())',
+            [
+                'id' => $resetId,
+                'email' => $email,
+                'ohash' => $otpHash,
+                'tokmarker' => substr($tokenHash, 0, 32),
+                'thash' => $tokenHash,
+                'dchan' => $emailReady ? 'email' : 'sms',
+                'rcnt' => $isResend ? 1 : 0,
+            ]
+        );
+
+        $emailSent = false;
+        $smsSent = false;
+        $channelsDelivered = [];
+        $deliveryErrors = [];
+
+        if ($emailReady) {
+            try {
+                $mailRes = $mailService->sendPasswordResetOtp($email, (string)($user['full_name'] ?? 'Customer'), $otp, $resetToken);
+                $emailSent = !empty($mailRes['sent']);
+                if ($emailSent) {
+                    $channelsDelivered[] = 'email';
+                } elseif (!empty($mailRes['error'])) {
+                    $deliveryErrors['email'] = (string)$mailRes['error'];
+                }
+            } catch (Throwable $e) {
+                $deliveryErrors['email'] = $e->getMessage();
+                Security::logPrivateError('ForgotPasswordMail', $e, ['user_id' => $user['id']]);
+            }
+        }
+
+        if ($smsReady && $phone !== '') {
+            try {
+                $smsRes = $smsService->sendPasswordResetOtp($phone, $otp, $expiryMinutes);
+                $smsSent = !empty($smsRes['sent']);
+                if ($smsSent) {
+                    $channelsDelivered[] = 'sms';
+                } elseif (!empty($smsRes['error'])) {
+                    $deliveryErrors['sms'] = (string)$smsRes['error'];
+                }
+            } catch (Throwable $e) {
+                $deliveryErrors['sms'] = $e->getMessage();
+                Security::logPrivateError('ForgotPasswordSms', $e, ['user_id' => $user['id']]);
+            }
+        }
+
+        if (!$emailSent && !$smsSent) {
+            // Remove undelivered record so user is not locked behind a cooldown or stuck with dead code
+            try {
+                $this->db->execute('DELETE FROM password_resets WHERE id = :id', ['id' => $resetId]);
+            } catch (Throwable) {
+            }
+            Security::logPrivateError(
+                'PasswordResetDeliveryFailed',
+                'All enabled OTP delivery channels failed.',
+                ['user_id' => $user['id'], 'errors' => $deliveryErrors]
+            );
+            try {
+                $this->db->execute(
+                    'INSERT INTO audit_logs (id, user_id, user_email, action, entity_type, entity_id, outcome, details, ip_address, created_at)
+                     VALUES (:id, :uid, :email, "PASSWORD_RESET_DELIVERY_FAILED", "user", :eid, "failed", :details, :ip, NOW())',
+                    [
+                        'id' => Security::generateUuid(),
+                        'uid' => $user['id'],
+                        'email' => $email,
+                        'eid' => $user['id'],
+                        'details' => json_encode(['is_resend' => $isResend, 'errors' => $deliveryErrors]),
+                        'ip' => $request->getIp(),
+                    ]
+                );
+            } catch (Throwable) {
+            }
+
+            Response::error(
+                'Unable to deliver your verification code right now. Please verify mail/SMS provider configuration or try again shortly.',
+                502,
+                ['delivery_failed' => true],
+                'OTP_DELIVERY_FAILED'
+            );
+        }
+
+        // Invalidate older unused password_resets for this user & record delivery channel + uniform cooldown
+        $channelStr = implode('+', $channelsDelivered);
+        try {
+            $this->db->execute(
+                'UPDATE password_resets SET is_used = 1 WHERE LOWER(email) = LOWER(:email) AND id != :rid AND is_used = 0',
+                ['email' => $email, 'rid' => $resetId]
+            );
+            $this->db->execute(
+                'UPDATE password_resets SET delivery_channel = :chan, delivered_at = NOW(), last_sent_at = NOW() WHERE id = :id',
+                ['chan' => $channelStr, 'id' => $resetId]
+            );
+        } catch (Throwable) {
+        }
+
+        $this->markRecoveryCooldown($cooldownHash, $cooldownSeconds);
+        // Also stamp canonical email cooldown when user started via phone (or vice versa)
+        $emailCooldownHash = $this->normalizeRecoveryCooldownKey($email);
+        if ($emailCooldownHash !== $cooldownHash) {
+            $this->markRecoveryCooldown($emailCooldownHash, $cooldownSeconds);
+        }
+
+        try {
+            $this->db->execute(
+                'INSERT INTO audit_logs (id, user_id, user_email, action, entity_type, entity_id, outcome, details, ip_address, created_at)
+                 VALUES (:id, :uid, :email, :act, "user", :eid, "success", :details, :ip, NOW())',
+                [
+                    'id' => Security::generateUuid(),
+                    'uid' => $user['id'],
+                    'email' => $email,
+                    'act' => $isResend ? 'PASSWORD_RESET_OTP_RESENT' : 'PASSWORD_RESET_OTP_REQUESTED',
+                    'eid' => $user['id'],
+                    'details' => json_encode(['channels' => $channelsDelivered, 'expires_in_minutes' => $expiryMinutes]),
+                    'ip' => $request->getIp(),
+                ]
+            );
+        } catch (Throwable) {
+        }
+
+        Response::success([
+            'expires_in_minutes' => $expiryMinutes,
+            'cooldown_seconds' => $cooldownSeconds,
+            'channels' => $channelsDelivered,
+        ], $neutralMsg);
+    }
+
     /**
      * POST /api/auth/forgot-password
      * Dispatches secure 6-digit OTP code without leaking whether account exists (anti-enumeration).
      */
     public function forgotPassword(Request $request): void
     {
-        $inputEmail = strtolower(trim((string)$request->input('email', '')));
-        $phoneDigits = preg_replace('/[^0-9]/', '', $inputEmail);
-        $normPhone = ReferralEngineService::normalizePhone($inputEmail);
-        $neutralMsg = 'If a registered account matches the provided contact details, a 6-digit verification code has been dispatched.';
+        $this->handlePasswordResetOtpDispatch($request, false);
+    }
 
-        if ($inputEmail === '') {
-            Response::error('Please provide an email address or registered phone number.', 422);
-        }
-
-        $user = $this->db->fetchOne(
-            'SELECT id, email, full_name, role, status FROM users 
-             WHERE LOWER(email) = :email 
-                OR phone_number = :ident 
-                OR (:nphone != "" AND phone_normalized = :nphone2)
-                OR (:phone != "" AND REPLACE(REPLACE(REPLACE(phone_number, " ", ""), "-", ""), "+234", "0") = :phone)
-             ORDER BY (role = "superadmin") DESC, created_at ASC LIMIT 1',
-            [
-                'email' => $inputEmail,
-                'ident' => $inputEmail,
-                'nphone' => $normPhone,
-                'nphone2' => $normPhone,
-                'phone' => $phoneDigits,
-            ]
-        );
-
-        if (!$user || ($user['status'] ?? 'active') === 'suspended') {
-            Response::success(['expires_in_minutes' => 15], $neutralMsg);
-            return;
-        }
-
-        $email = strtolower($user['email']);
-        $otp = str_pad((string)random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
-        $resetToken = bin2hex(random_bytes(24));
-        $resetId = Security::generateUuid();
-
-        $this->db->execute('DELETE FROM password_resets WHERE LOWER(email) = LOWER(:email)', ['email' => $email]);
-
-        $this->db->execute(
-            'INSERT INTO password_resets (id, email, otp_code, token, attempts, is_used, expires_at, created_at)
-             VALUES (:id, :email, :otp, :tok, 0, 0, DATE_ADD(NOW(), INTERVAL 15 MINUTE), NOW())',
-            [
-                'id' => $resetId,
-                'email' => $email,
-                'otp' => $otp,
-                'tok' => $resetToken,
-            ]
-        );
-
-        try {
-            $mailService = new MailService();
-            $mailService->sendPasswordResetOtp($email, (string)($user['full_name'] ?? 'Customer'), $otp, $resetToken);
-        } catch (Throwable $e) {
-            error_log('[ForgotPassword Mail Error] ' . $e->getMessage());
-        }
-
-        Response::success([
-            'expires_in_minutes' => 15,
-        ], $neutralMsg);
+    /**
+     * POST /api/auth/resend-otp
+     * Re-dispatches password reset OTP honoring uniform resend cooldown and replay invalidation.
+     */
+    public function resendOtp(Request $request): void
+    {
+        $this->handlePasswordResetOtpDispatch($request, true);
     }
 
     /**
      * POST /api/auth/verify-otp
-     * Validates 6-digit verification code
+     * Validates 6-digit verification code against hashed OTP, enforcing expiration and brute-force lockout.
      */
     public function verifyOtp(Request $request): void
     {
-        $email = strtolower(trim((string)$request->input('email', '')));
+        $ident = trim((string)$request->input('identifier', $request->input('email', '')));
         $otp = preg_replace('/\s+/', '', trim((string)$request->input('otp_code', $request->input('otp', ''))));
 
-        if (empty($email) || empty($otp)) {
-            Response::error('Email address and 6-digit verification code are required.', 422);
+        if ($ident === '' || $otp === '') {
+            Response::error('Account email/phone and 6-digit verification code are required.', 422);
         }
 
+        if (!preg_match('/^\d{6}$/', $otp)) {
+            Response::error('Verification code must be a 6-digit number.', 422);
+        }
+
+        $user = $this->resolveUserByRecoveryIdentifier($ident);
+        $canonicalEmail = $user ? strtolower(trim((string)$user['email'])) : strtolower($ident);
+
         $record = $this->db->fetchOne(
-            'SELECT id, email, otp_code, token, attempts, is_used, expires_at 
-             FROM password_resets 
-             WHERE LOWER(email) = LOWER(:email) AND is_used = 0 
+            'SELECT id, email, otp_code, otp_hash, token, token_hash, otp_verified, attempts, max_attempts, is_used, expires_at
+             FROM password_resets
+             WHERE LOWER(email) = LOWER(:email) AND is_used = 0
              ORDER BY created_at DESC LIMIT 1',
-            ['email' => $email]
+            ['email' => $canonicalEmail]
         );
 
         if (!$record) {
             Response::error('No active password reset request found. Please request a new verification code.', 404);
         }
 
-        if (strtotime($record['expires_at']) < time()) {
-            Response::error('Verification code has expired. Please request a new one.', 400);
+        if (strtotime((string)$record['expires_at']) < time()) {
+            $this->db->execute('UPDATE password_resets SET is_used = 1 WHERE id = :id', ['id' => $record['id']]);
+            Response::error('Verification code has expired. Please request a new one.', 400, ['expired' => true], 'OTP_EXPIRED');
         }
 
-        if ((int)$record['attempts'] >= 5) {
-            Response::error('Too many incorrect verification attempts. Please request a fresh code.', 429);
+        $maxAttempts = max(1, (int)($record['max_attempts'] ?? 5));
+        $attempts = (int)($record['attempts'] ?? 0);
+        if ($attempts >= $maxAttempts) {
+            $this->db->execute('UPDATE password_resets SET is_used = 1 WHERE id = :id', ['id' => $record['id']]);
+            Response::error('Too many incorrect verification attempts. Please request a fresh code.', 429, ['attempts_remaining' => 0], 'OTP_LOCKED');
         }
 
-        if ($record['otp_code'] !== $otp) {
-            $this->db->execute('UPDATE password_resets SET attempts = attempts + 1 WHERE id = :id', ['id' => $record['id']]);
-            Response::error('Invalid verification code. Please check and try again.', 400);
+        $otpMatch = false;
+        if (!empty($record['otp_hash'])) {
+            $otpMatch = $this->verifyOtpHash($otp, (string)$record['otp_hash']);
+        } elseif (!empty($record['otp_code']) && preg_match('/^\d{6}$/', (string)$record['otp_code'])) {
+            $otpMatch = hash_equals((string)$record['otp_code'], $otp);
+        }
+
+        if (!$otpMatch) {
+            $nextAttempts = $attempts + 1;
+            $remaining = max(0, $maxAttempts - $nextAttempts);
+            if ($remaining === 0) {
+                $this->db->execute(
+                    'UPDATE password_resets SET attempts = :att, is_used = 1 WHERE id = :id',
+                    ['att' => $nextAttempts, 'id' => $record['id']]
+                );
+                try {
+                    $this->db->execute(
+                        'INSERT INTO audit_logs (id, user_id, user_email, action, entity_type, outcome, details, ip_address, created_at)
+                         VALUES (:id, :uid, :email, "PASSWORD_RESET_OTP_LOCKED", "user", "failed", :details, :ip, NOW())',
+                        [
+                            'id' => Security::generateUuid(),
+                            'uid' => $user['id'] ?? null,
+                            'email' => $canonicalEmail,
+                            'details' => json_encode(['attempts' => $nextAttempts]),
+                            'ip' => $request->getIp(),
+                        ]
+                    );
+                } catch (Throwable) {
+                }
+                Response::error('Maximum verification attempts exceeded. Please request a fresh code.', 429, ['attempts_remaining' => 0], 'OTP_LOCKED');
+            }
+
+            $this->db->execute(
+                'UPDATE password_resets SET attempts = :att WHERE id = :id',
+                ['att' => $nextAttempts, 'id' => $record['id']]
+            );
+            Response::error("Invalid verification code. {$remaining} attempt(s) remaining.", 400, ['attempts_remaining' => $remaining], 'INVALID_OTP');
+        }
+
+        // Rotate a fresh verified reset token bound to this verified OTP record
+        $verifiedToken = bin2hex(random_bytes(32));
+        $verifiedTokenHash = hash('sha256', $verifiedToken);
+        $this->db->execute(
+            'UPDATE password_resets
+             SET otp_verified = 1,
+                 otp_verified_at = NOW(),
+                 token = :tokmarker,
+                 token_hash = :thash
+             WHERE id = :id',
+            [
+                'tokmarker' => substr($verifiedTokenHash, 0, 32),
+                'thash' => $verifiedTokenHash,
+                'id' => $record['id'],
+            ]
+        );
+
+        try {
+            $this->db->execute(
+                'INSERT INTO audit_logs (id, user_id, user_email, action, entity_type, outcome, details, ip_address, created_at)
+                 VALUES (:id, :uid, :email, "PASSWORD_RESET_OTP_VERIFIED", "user", "success", :details, :ip, NOW())',
+                [
+                    'id' => Security::generateUuid(),
+                    'uid' => $user['id'] ?? null,
+                    'email' => $canonicalEmail,
+                    'details' => json_encode(['reset_id' => $record['id']]),
+                    'ip' => $request->getIp(),
+                ]
+            );
+        } catch (Throwable) {
         }
 
         Response::success([
             'valid' => true,
-            'email' => $email,
-            'token' => $record['token'],
+            'email' => $canonicalEmail,
+            'token' => $verifiedToken,
         ], 'Verification code verified successfully. You may now enter your new password.');
     }
 
     /**
      * POST /api/auth/reset-password
-     * Resets account password and issues authenticated session
+     * Resets account password (enforcing attempt lockout, expiration, single-use, and full session revocation)
      */
     public function resetPassword(Request $request): void
     {
-        $email = strtolower(trim((string)$request->input('email', '')));
+        $ident = trim((string)$request->input('identifier', $request->input('email', '')));
         $otp = preg_replace('/\s+/', '', trim((string)$request->input('otp_code', $request->input('otp', ''))));
         $token = trim((string)$request->input('token', ''));
         $newPassword = (string)$request->input('new_password', $request->input('password', ''));
 
-        if (empty($email) || empty($newPassword)) {
-            Response::error('Email and new password are required.', 422);
+        if ($ident === '' || $newPassword === '') {
+            Response::error('Account email/phone and new password are required.', 422);
         }
 
-        if (strlen($newPassword) < 8) {
-            Response::error('New password must be at least 8 characters long.', 422);
+        $minLen = $this->getPasswordPolicyMinLength();
+        if (strlen($newPassword) < $minLen) {
+            Response::error("New password must be at least {$minLen} characters long.", 422);
         }
 
-        // Validate via either OTP or Token
-        $record = null;
-        if (!empty($otp)) {
-            $record = $this->db->fetchOne(
-                'SELECT id, email, token, expires_at FROM password_resets WHERE LOWER(email) = LOWER(:email) AND otp_code = :otp AND is_used = 0 ORDER BY created_at DESC LIMIT 1',
-                ['email' => $email, 'otp' => $otp]
-            );
-        } elseif (!empty($token)) {
-            $record = $this->db->fetchOne(
-                'SELECT id, email, token, expires_at FROM password_resets WHERE LOWER(email) = LOWER(:email) AND token = :tok AND is_used = 0 ORDER BY created_at DESC LIMIT 1',
-                ['email' => $email, 'tok' => $token]
-            );
+        if ($otp === '' && $token === '') {
+            Response::error('A verified reset token or valid 6-digit OTP code is required.', 422);
         }
+
+        $targetUser = $this->resolveUserByRecoveryIdentifier($ident);
+        if (!$targetUser) {
+            Response::error('Invalid or expired password reset authorization. Please request a new code.', 400);
+        }
+
+        $userStatus = strtolower(trim((string)($targetUser['status'] ?? 'active')));
+        if ($userStatus !== 'active') {
+            Response::error('Your account is inactive or suspended. Please contact support.', 403);
+        }
+
+        $email = strtolower(trim((string)$targetUser['email']));
+
+        $record = $this->db->fetchOne(
+            'SELECT id, email, otp_code, otp_hash, token, token_hash, otp_verified, attempts, max_attempts, delivery_channel, is_used, expires_at
+             FROM password_resets
+             WHERE LOWER(email) = LOWER(:email) AND is_used = 0
+             ORDER BY created_at DESC LIMIT 1',
+            ['email' => $email]
+        );
 
         if (!$record) {
             Response::error('Invalid or expired password reset authorization. Please request a new code.', 400);
         }
 
-        if (strtotime($record['expires_at']) < time()) {
+        if (strtotime((string)$record['expires_at']) < time()) {
+            $this->db->execute('UPDATE password_resets SET is_used = 1 WHERE id = :id', ['id' => $record['id']]);
             Response::error('Reset session has expired. Please request a new code.', 400);
         }
 
-        $targetUser = $this->db->fetchOne(
-            'SELECT id, email, status FROM users WHERE LOWER(email) = LOWER(:email) ORDER BY (role = "superadmin") DESC, created_at ASC LIMIT 1',
-            ['email' => $email]
-        );
-        if (!$targetUser) {
-            Response::error('Account not found for this email address.', 404);
+        $maxAttempts = max(1, (int)($record['max_attempts'] ?? 5));
+        $attempts = (int)($record['attempts'] ?? 0);
+        if ($attempts >= $maxAttempts) {
+            $this->db->execute('UPDATE password_resets SET is_used = 1 WHERE id = :id', ['id' => $record['id']]);
+            Response::error('Too many failed reset attempts. Please request a fresh verification code.', 429);
+        }
+
+        $authorized = false;
+        if ($token !== '') {
+            if (!empty($record['otp_verified']) || ($record['delivery_channel'] ?? '') === 'admin_onboarding') {
+                if (!empty($record['token_hash'])) {
+                    $authorized = hash_equals((string)$record['token_hash'], hash('sha256', $token));
+                } elseif (!empty($record['token'])) {
+                    $authorized = hash_equals((string)$record['token'], $token);
+                }
+            }
+        } elseif ($otp !== '' && preg_match('/^\d{6}$/', $otp)) {
+            // OTP-only reset path when no reset token was provided
+            if (!empty($record['otp_hash'])) {
+                $authorized = $this->verifyOtpHash($otp, (string)$record['otp_hash']);
+            } elseif (!empty($record['otp_code']) && preg_match('/^\d{6}$/', (string)$record['otp_code'])) {
+                $authorized = hash_equals((string)$record['otp_code'], $otp);
+            }
+        }
+
+        if (!$authorized) {
+            $nextAttempts = $attempts + 1;
+            $remaining = max(0, $maxAttempts - $nextAttempts);
+            if ($remaining === 0) {
+                $this->db->execute(
+                    'UPDATE password_resets SET attempts = :att, is_used = 1 WHERE id = :id',
+                    ['att' => $nextAttempts, 'id' => $record['id']]
+                );
+                Response::error('Maximum verification attempts exceeded. Please request a fresh code.', 429);
+            }
+            $this->db->execute(
+                'UPDATE password_resets SET attempts = :att WHERE id = :id',
+                ['att' => $nextAttempts, 'id' => $record['id']]
+            );
+            Response::error("Invalid or expired password reset authorization. {$remaining} attempt(s) remaining.", 400);
         }
 
         // Hash new password using standard Bcrypt
         $newHash = Security::hashPassword($newPassword);
 
-        // Update user password and clear reset state + failed login lockouts
+        // Update user password, invalidate ALL password reset tokens for user, and clear failed login lockouts
         $this->db->execute(
             'UPDATE users SET password_hash = :hash, updated_at = NOW() WHERE id = :id',
             ['hash' => $newHash, 'id' => $targetUser['id']]
         );
+        $this->db->execute('UPDATE password_resets SET is_used = 1 WHERE LOWER(email) = LOWER(:email) AND is_used = 0', ['email' => $email]);
 
-        $this->db->execute('UPDATE password_resets SET is_used = 1 WHERE id = :id', ['id' => $record['id']]);
         try {
             $this->db->execute('DELETE FROM login_attempts WHERE LOWER(identifier) = LOWER(:ident)', ['ident' => substr($email, 0, 190)]);
+            if (strtolower($ident) !== $email) {
+                $this->db->execute('DELETE FROM login_attempts WHERE LOWER(identifier) = LOWER(:ident)', ['ident' => substr(strtolower($ident), 0, 190)]);
+            }
         } catch (Throwable) {
         }
 
-        // Revoke all previously issued sessions before issuing fresh session token
+        // Revoke all previously issued sessions & bump token_version BEFORE re-fetching user + generating new session
         Auth::revokeAllUserSessions((string)$targetUser['id'], 'password_reset', true);
+
         try {
             $user = $this->db->fetchOne(
                 'SELECT u.*, (u.transaction_pin_hash IS NOT NULL AND u.transaction_pin_hash != "") AS has_transaction_pin,
@@ -1215,18 +1614,37 @@ class AuthController
         $user['dashboard_config'] = DashboardConfigService::getConfig($this->db, (string)$user['assigned_dashboard'], 'published');
         unset($user['password_hash'], $user['transaction_pin_hash'], $user['live_balance'], $user['assigned_permissions'], $user['profile_permissions']);
 
+        // Record in-app security alert (NO password or OTP included)
+        try {
+            $this->db->execute(
+                'INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
+                 VALUES (:id, :uid, "Password Changed Successfully", :msg, "security", 0, NOW())',
+                [
+                    'id' => Security::generateUuid(),
+                    'uid' => $user['id'],
+                    'msg' => 'Your account password was reset and all previous active sessions were signed out for your security.',
+                ]
+            );
+        } catch (Throwable) {
+        }
+
         // Log audit event
-        $this->db->execute(
-            'INSERT INTO audit_logs (id, user_id, user_email, action, details, ip_address, created_at)
-             VALUES (:id, :uid, :email, "PASSWORD_RESET_SUCCESS", :details, :ip, NOW())',
-            [
-                'id' => Security::generateUuid(),
-                'uid' => $user['id'],
-                'email' => $user['email'],
-                'details' => json_encode(['role' => $user['role']]),
-                'ip' => $request->getIp(),
-            ]
-        );
+        try {
+            $this->db->execute(
+                'INSERT INTO audit_logs (id, user_id, user_email, actor_role, action, entity_type, entity_id, outcome, details, ip_address, created_at)
+                 VALUES (:id, :uid, :email, :arole, "PASSWORD_RESET_SUCCESS", "user", :eid, "success", :details, :ip, NOW())',
+                [
+                    'id' => Security::generateUuid(),
+                    'uid' => $user['id'],
+                    'email' => $user['email'],
+                    'arole' => $user['role'],
+                    'eid' => $user['id'],
+                    'details' => json_encode(['role' => $user['role'], 'sessions_revoked' => true, 'token_version' => (int)($user['token_version'] ?? 1)]),
+                    'ip' => $request->getIp(),
+                ]
+            );
+        } catch (Throwable) {
+        }
 
         Response::success([
             'user' => $user,

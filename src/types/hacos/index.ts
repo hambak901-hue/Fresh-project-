@@ -12,6 +12,8 @@ export type HacosSectionKey =
   | 'ai_tools'
   | 'approvals'
   | 'budgets_usage'
+  | 'commercial_admin'
+  | 'developer_workforce'
   | 'settings'
   | 'audit_preview';
 
@@ -49,6 +51,12 @@ export type HacosPermissionKey =
   | 'hacos.budgets.view'
   | 'hacos.budgets.manage'
   | 'hacos.usage.view'
+  | 'hacos.developer.view'
+  | 'hacos.developer.audit'
+  | 'hacos.developer.execute'
+  | 'hacos.developer.escalate'
+  | 'hacos.commercial.view'
+  | 'hacos.commercial.manage'
   | 'hacos.settings.view'
   | 'hacos.audit.read'
   | 'hacos.ceo.governance'
@@ -73,6 +81,8 @@ export interface HacosFeatureFlags {
     ai_tools: boolean;
     approvals: boolean;
     budgets_usage: boolean;
+    commercial_admin?: boolean;
+    developer_workforce?: boolean;
     settings: boolean;
     audit_preview: boolean;
   };
@@ -139,6 +149,12 @@ export interface HacosCapabilities {
   can_view_budgets?: boolean;
   can_manage_budgets?: boolean;
   can_view_usage?: boolean;
+  can_view_developer?: boolean;
+  can_audit_developer?: boolean;
+  can_execute_developer?: boolean;
+  can_escalate_developer?: boolean;
+  can_view_commercial?: boolean;
+  can_manage_commercial?: boolean;
   can_view_settings: boolean;
   can_read_audit: boolean;
   can_manage_ceo_governance: boolean;
@@ -632,6 +648,17 @@ export interface HacosAiModel {
   avg_latency_ms?: number;
   total_requests?: number;
   total_failures?: number;
+  description?: string | null;
+  model_schema?: Record<string, unknown> | null;
+  supported_parameters?: string[];
+  schema_pricing_rules?: Record<string, unknown> | null;
+  cost_currency?: string;
+  pricing_basis?: string;
+  pricing_source?: string;
+  pricing_version?: number;
+  pricing_effective_date?: string | null;
+  last_synced_at?: string | null;
+  provider_sync_source?: string | null;
   status: 'active' | 'paused' | 'disabled';
 }
 
@@ -1088,5 +1115,364 @@ export interface HacosBudgetAlert {
   acknowledged_at?: string | null;
   created_at: string;
 }
+
+export interface HacosDeveloperWorkflowStepDef {
+  step: number;
+  code: string;
+  title: string;
+  phase: string;
+  status?: 'pending' | 'in_progress' | 'done' | 'blocked';
+  notes?: string;
+  updated_at?: string | null;
+  updated_by?: string | null;
+}
+
+export interface HacosDeveloperTask {
+  id: string;
+  task_code: string;
+  title: string;
+  objective: string;
+  target_area: string;
+  target_environment: 'local' | 'staging' | 'production_plan_only';
+  risk_level: 'low' | 'medium' | 'high' | 'critical';
+  current_step: number;
+  step_states: HacosDeveloperWorkflowStepDef[];
+  affected_files: string[];
+  status: 'open' | 'in_progress' | 'awaiting_approval' | 'escalated' | 'verified' | 'closed' | 'blocked';
+  escalation_reason?: string | null;
+  assigned_name?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HacosDeveloperEscalation {
+  id: string;
+  task_id?: string | null;
+  task_code?: string | null;
+  task_title?: string | null;
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  category: string;
+  title: string;
+  summary: string;
+  recommended_action?: string | null;
+  escalated_to_role: string;
+  status: 'open' | 'acknowledged' | 'resolved' | 'rejected';
+  resolution_notes?: string | null;
+  creator_name?: string | null;
+  resolver_name?: string | null;
+  created_at: string;
+  resolved_at?: string | null;
+}
+
+export interface HacosDeveloperAuditSnapshot {
+  id: string;
+  audit_type: string;
+  total_files_scanned: number;
+  code_files_count: number;
+  docs_files_count: number;
+  secrets_excluded_count: number;
+  coverage_score: number;
+  findings: Array<{ check: string; status: string; detail: string }>;
+  summary: Record<string, any>;
+  auditor_name?: string | null;
+  created_at: string;
+}
+
+export interface HacosDeveloperOverviewResponse {
+  success: boolean;
+  system_knowledge: {
+    platform_name: string;
+    architecture_stack: Record<string, string>;
+    live_metrics: Record<string, number>;
+    domains: Array<{
+      domain: string;
+      stack: string;
+      key_tables: string[];
+      security_controls: string;
+    }>;
+    database_tables: Array<{ table: string; approx_rows: number; engine: string }>;
+  };
+  project_knowledge: {
+    scannable_roots: Record<string, { files_count: number; bytes: number }>;
+    indexed_files_total: number;
+    excluded_sensitive_files_count: number;
+    hacos_runtime_phase: string;
+    migrations_inventory: Array<{
+      migration_key: string;
+      upgrade_file: string;
+      has_rollback: boolean;
+      rollback_file?: string | null;
+    }>;
+    documentation_inventory: Array<{ path: string; size_bytes: number; status: string }>;
+    truthfulness_rule: string;
+  };
+  environments: {
+    current_runtime: Record<string, any>;
+    environments: Array<{
+      name: string;
+      domain: string;
+      web_docroot: string;
+      api_path: string;
+      env_isolation: string;
+      developer_policy: string;
+    }>;
+    deployment_checklists: Record<string, string[]>;
+  };
+  workflow_steps: HacosDeveloperWorkflowStepDef[];
+  escalation_rules: Array<{
+    id: string;
+    category: string;
+    severity: string;
+    trigger: string;
+    escalates_to: string;
+    mandatory_action: string;
+  }>;
+  tasks: HacosDeveloperTask[];
+  escalations: HacosDeveloperEscalation[];
+  audit_snapshots: HacosDeveloperAuditSnapshot[];
+}
+
+export interface HacosDeveloperSourceSearchResponse {
+  success: boolean;
+  query: string;
+  root_filter: string;
+  scanned_roots: string[];
+  total_safe_files_indexed: number;
+  excluded_sensitive_files_count: number;
+  results: Array<{
+    path: string;
+    root: string;
+    ext: string;
+    size_bytes: number;
+    mtime: string;
+    line_hits: Array<{ line: number; preview: string }>;
+  }>;
+}
+
+// ---- PHASE F/G — COMMERCIAL AI ADMINISTRATION ----
+
+export interface HacosCommercialAuthorizationGate {
+  id: string;
+  policy_key: string;
+  customer_api_access_enabled: boolean;
+  live_wallet_billing_enabled: boolean;
+  runware_standalone_api_blocked: boolean;
+  runware_written_permission_verified: boolean;
+  written_permission_reference?: string | null;
+  terms_review_notes?: string | null;
+  approved_by_ceo_user_id?: string | null;
+  approved_by_ceo_name?: string | null;
+  approved_at?: string | null;
+}
+
+export interface HacosProviderCostSnapshot {
+  id: string;
+  model_id: string;
+  model_name?: string;
+  provider_model_id?: string;
+  provider_id: string;
+  provider_code?: string;
+  version_number: number;
+  cost_currency: string;
+  pricing_unit: string;
+  pricing_basis: string;
+  input_cost_usd: number;
+  output_cost_usd: number;
+  unit_cost_usd: number;
+  schema_pricing_rules?: Record<string, unknown> | null;
+  pricing_source: string;
+  pricing_notes?: string | null;
+  pricing_verified: boolean;
+  effective_date: string;
+  created_at: string;
+}
+
+export interface HacosStaffModelAssignment {
+  id: string;
+  assignment_code: string;
+  assignment_scope: 'department' | 'role' | 'human_user' | 'ai_employee';
+  department_code: string;
+  department_name?: string | null;
+  role_slug?: string | null;
+  user_id?: string | null;
+  user_name?: string | null;
+  user_email?: string | null;
+  ai_employee_id?: string | null;
+  ai_employee_name?: string | null;
+  ai_employee_code?: string | null;
+  task_category: string;
+  provider_id?: string | null;
+  provider_code?: string | null;
+  primary_model_id: string;
+  primary_model_name?: string | null;
+  primary_provider_model_id?: string | null;
+  fallback_model_ids: string[];
+  required_capabilities: string[];
+  max_tokens_cap: number;
+  temperature_cap: number;
+  budget_daily_usd?: number | null;
+  budget_monthly_usd?: number | null;
+  daily_request_limit?: number | null;
+  require_human_review: boolean;
+  workflow_step: 'catalogue' | 'model_selected' | 'department_assigned' | 'employee_assigned' | 'budget_configured' | 'activated';
+  status: 'draft' | 'active' | 'paused' | 'disabled';
+  notes?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface HacosCommercialService {
+  id: string;
+  service_code: string;
+  service_name: string;
+  description?: string | null;
+  category: 'text' | 'image' | 'video' | 'audio_tts' | 'audio_stt' | 'embedding' | 'multimodal';
+  provider_id?: string | null;
+  provider_code?: string | null;
+  vendor_type?: string | null;
+  model_id?: string | null;
+  model_name?: string | null;
+  provider_model_id?: string | null;
+  plan_tier: string;
+  package_name?: string | null;
+  pricing_unit: string;
+  internal_provider_cost_usd: number;
+  customer_price_usd: number;
+  customer_price_ngn: number;
+  min_charge_usd: number;
+  gross_margin_usd: number;
+  margin_pct: number;
+  usage_allowance: number;
+  usage_limit?: number | null;
+  currency_code: string;
+  availability_status: 'available' | 'paused' | 'disabled';
+  current_version: number;
+  effective_date: string;
+}
+
+export interface HacosCommercialPricingVersion {
+  id: string;
+  service_id: string;
+  service_code?: string;
+  service_name?: string;
+  version_number: number;
+  pricing_unit: string;
+  internal_provider_cost_usd: number;
+  customer_price_usd: number;
+  customer_price_ngn: number;
+  min_charge_usd: number;
+  usage_allowance: number;
+  usage_limit?: number | null;
+  effective_date: string;
+  change_reason?: string | null;
+  created_at: string;
+}
+
+export interface HacosCommercialCustomerOverride {
+  id: string;
+  user_id: string;
+  customer_name?: string;
+  customer_email?: string;
+  service_id: string;
+  service_code?: string;
+  service_name?: string;
+  custom_price_usd?: number | null;
+  custom_price_ngn?: number | null;
+  custom_min_charge_usd?: number | null;
+  custom_usage_allowance?: number | null;
+  custom_usage_limit?: number | null;
+  discount_pct: number;
+  effective_date: string;
+  expires_at?: string | null;
+  status: 'active' | 'paused' | 'revoked';
+  notes?: string | null;
+}
+
+export interface HacosCustomerApiAccount {
+  id: string;
+  user_id: string;
+  customer_name?: string;
+  customer_email?: string;
+  user_wallet_balance: number;
+  account_code: string;
+  plan_tier: string;
+  allowed_service_codes: string[];
+  rpm_limit: number;
+  daily_request_limit: number;
+  monthly_request_limit: number;
+  monthly_spend_cap_ngn: number;
+  status: 'disabled' | 'active' | 'suspended' | 'revoked';
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface HacosCustomerApiKey {
+  id: string;
+  api_account_id: string;
+  account_code?: string;
+  user_id: string;
+  customer_email?: string;
+  key_label: string;
+  key_prefix: string;
+  secret_masked: string;
+  allowed_service_codes?: string[] | null;
+  rpm_limit_override?: number | null;
+  status: 'active' | 'revoked' | 'expired';
+  last_used_at?: string | null;
+  expires_at?: string | null;
+  revoked_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosCustomerApiUsageLog {
+  id: string;
+  request_id: string;
+  idempotency_key?: string | null;
+  api_account_id: string;
+  account_code?: string;
+  user_id: string;
+  customer_name?: string;
+  customer_email?: string;
+  service_id: string;
+  service_code?: string;
+  service_name?: string;
+  provider_code?: string | null;
+  model_name?: string | null;
+  units_consumed: number;
+  internal_provider_cost_usd: number;
+  customer_selling_price_usd: number;
+  customer_charged_amount_ngn: number;
+  actual_provider_cost_usd?: number | null;
+  gross_margin_usd: number;
+  wallet_transaction_id?: string | null;
+  status: 'success' | 'blocked' | 'failed' | 'dry_run';
+  block_reason?: string | null;
+  created_at: string;
+}
+
+export interface HacosCommercialOverviewResponse {
+  success: boolean;
+  authorizations: HacosCommercialAuthorizationGate;
+  providers: HacosAiProvider[];
+  models: HacosAiModel[];
+  cost_snapshots: HacosProviderCostSnapshot[];
+  staff_assignments: HacosStaffModelAssignment[];
+  services: HacosCommercialService[];
+  pricing_versions: HacosCommercialPricingVersion[];
+  customer_overrides: HacosCommercialCustomerOverride[];
+  api_accounts: HacosCustomerApiAccount[];
+  api_keys: HacosCustomerApiKey[];
+  usage_logs: HacosCustomerApiUsageLog[];
+  reference_lists: {
+    departments: Array<{ dept_code: string; name: string; status: string }>;
+    roles: Array<{ role_slug: string; display_name: string; actor_class: string }>;
+    console_users: Array<{ id: string; full_name: string; email: string; role: string }>;
+    ai_employees: Array<{ id: string; employee_code: string; display_name: string; department_code: string; status: string }>;
+    customer_users: Array<{ id: string; full_name: string; email: string; role: string; wallet_balance: number }>;
+    workflow_steps: string[];
+  };
+}
+
+
 
 

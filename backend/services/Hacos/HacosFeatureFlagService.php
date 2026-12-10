@@ -28,6 +28,8 @@ class HacosFeatureFlagService
         'ai_tools',
         'approvals',
         'budgets_usage',
+        'commercial_admin',
+        'developer_workforce',
         'settings',
         'audit_preview',
     ];
@@ -81,6 +83,8 @@ class HacosFeatureFlagService
                 'ai_tools' => true,
                 'approvals' => true,
                 'budgets_usage' => true,
+                'commercial_admin' => true,
+                'developer_workforce' => true,
                 'settings' => true,
                 'audit_preview' => true,
             ],

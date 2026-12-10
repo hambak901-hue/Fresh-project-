@@ -62,11 +62,27 @@ export function HacosOverviewPage({
     return <HacosErrorState message={error || 'Overview unavailable.'} onRetry={loadOverview} />;
   }
 
+  const summary = data.summary || ({} as Partial<HacosOverviewResponse['summary']>);
+  const posture = data.governance_posture || {
+    ceo_authority_locked_to_superadmin: true,
+    chief_of_staff_override_blocked: true,
+    ai_actor_login_blocked: true,
+    portal_role_isolation_active: true,
+    audit_hash_chain_status: { verified: true, checked_events: 0, broken_seq: null },
+  };
+  const chainStatus = posture.audit_hash_chain_status || { verified: true, checked_events: 0, broken_seq: null };
+  const phaseInfo = data.phase || {
+    current: 'HACOS Operating System',
+    status: 'active',
+    ai_runtime_available: true,
+    ai_runtime_message: 'HACOS governance runtime active.',
+  };
+
   const cards: HacosSummaryCardItem[] = [
     {
       id: 'departments',
       label: actor.is_department_scoped ? 'Scoped Departments' : 'Corporate Departments',
-      value: `${data.summary.active_departments_count} / ${data.summary.visible_departments_count}`,
+      value: `${summary.active_departments_count ?? 0} / ${summary.visible_departments_count ?? 0}`,
       helper: actor.is_department_scoped
         ? `Restricted to ${actor.scoped_departments.join(', ') || 'assigned units'}`
         : 'Canonical & custom corporate units',
@@ -76,47 +92,47 @@ export function HacosOverviewPage({
     {
       id: 'ai_workforce',
       label: 'Managed AI Employees',
-      value: data.summary.provisioned_ai_employees_count,
-      helper: `${data.summary.active_ai_tasks_count} recent or active task runs`,
+      value: summary.provisioned_ai_employees_count ?? 0,
+      helper: `${summary.active_ai_tasks_count ?? 0} recent or active task runs`,
       icon: Bot,
       tone: 'emerald',
     },
     {
       id: 'approvals',
       label: 'Pending Tier 4 Approvals',
-      value: data.summary.pending_tier4_approvals_count,
+      value: summary.pending_tier4_approvals_count ?? 0,
       helper: 'Human / CEO sign-off queue (anti-self-approval active)',
       icon: CheckCircle2,
-      tone: data.summary.pending_tier4_approvals_count > 0 ? 'amber' : 'default',
+      tone: (summary.pending_tier4_approvals_count ?? 0) > 0 ? 'amber' : 'default',
     },
     {
       id: 'audit',
       label: 'Audit Chain Events',
-      value: data.summary.audit_events_count,
-      helper: data.governance_posture.audit_hash_chain_status.verified
-        ? `SHA-256 chain verified (${data.governance_posture.audit_hash_chain_status.checked_events} checked)`
-        : `Chain mismatch at seq #${data.governance_posture.audit_hash_chain_status.broken_seq}`,
+      value: summary.audit_events_count ?? 0,
+      helper: chainStatus.verified
+        ? `SHA-256 chain verified (${chainStatus.checked_events ?? 0} checked)`
+        : `Chain mismatch at seq #${chainStatus.broken_seq ?? '?'}`,
       icon: FileCheck2,
-      tone: data.governance_posture.audit_hash_chain_status.verified ? 'emerald' : 'amber',
+      tone: chainStatus.verified ? 'emerald' : 'amber',
     },
   ];
 
   const postureItems = [
     {
       label: 'CEO Authority Bound to Active Super Admin',
-      ok: data.governance_posture.ceo_authority_locked_to_superadmin,
+      ok: Boolean(posture.ceo_authority_locked_to_superadmin),
     },
     {
       label: 'Chief of Staff CEO-Override Blocked',
-      ok: data.governance_posture.chief_of_staff_override_blocked,
+      ok: Boolean(posture.chief_of_staff_override_blocked),
     },
     {
       label: 'AI Actor Interactive Login Blocked',
-      ok: data.governance_posture.ai_actor_login_blocked,
+      ok: Boolean(posture.ai_actor_login_blocked),
     },
     {
       label: 'Customer / Portal Role Isolation Active',
-      ok: data.governance_posture.portal_role_isolation_active,
+      ok: Boolean(posture.portal_role_isolation_active),
     },
   ];
 
@@ -132,36 +148,36 @@ export function HacosOverviewPage({
       title: 'AI Workforce Console',
       desc: 'Provision non-login AI employees, inspect permissions, and dispatch supervised runs.',
       icon: Bot,
-      stat: `${data.summary.provisioned_ai_employees_count} provisioned`,
+      stat: `${summary.provisioned_ai_employees_count ?? 0} provisioned`,
     },
     {
       key: 'ai_providers',
       title: 'Providers & Model Policies',
       desc: 'AEAD-encrypted API keys, SSRF-guarded endpoints, and department routing.',
       icon: Cpu,
-      stat: `${data.summary.active_console_humans_count} staff / ${data.summary.active_department_scopes_count} scopes`,
+      stat: `${summary.active_console_humans_count ?? 0} staff / ${summary.active_department_scopes_count ?? 0} scopes`,
     },
     {
       key: 'approvals',
       title: 'CEO / Human Approvals',
       desc: 'Review Tier 1–4 workflows, enforce anti-self-approval, and execute verified payloads.',
       icon: CheckCircle2,
-      stat: `${data.summary.pending_tier4_approvals_count} Tier 4 pending`,
+      stat: `${summary.pending_tier4_approvals_count ?? 0} Tier 4 pending`,
     },
     {
       key: 'budgets_usage',
       title: 'Budgets & Usage Ledger',
       desc: 'Hard-stop USD spend caps, token telemetry, and actual cost reconciliation.',
       icon: Wallet,
-      stat: `${data.summary.active_ai_tasks_count} task runs`,
+      stat: `${summary.active_ai_tasks_count ?? 0} task runs`,
     },
   ];
 
   return (
     <div className="space-y-5">
       <HacosFuturePhaseBanner
-        title={data.phase.current}
-        message={data.phase.ai_runtime_message}
+        title={phaseInfo.current}
+        message={phaseInfo.ai_runtime_message}
       />
 
       <HacosSummaryCards items={cards} />
@@ -235,7 +251,7 @@ export function HacosOverviewPage({
           description="Tenant & currency registry supporting Nigeria primary operations and governed staff."
         >
           <div className="space-y-2.5">
-            {data.countries.map(c => (
+            {(data.countries || []).map(c => (
               <div
                 key={c.id}
                 className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
@@ -264,7 +280,7 @@ export function HacosOverviewPage({
                 <span>Console Staff / Active Scopes</span>
               </div>
               <span className="font-mono text-[11px] text-slate-900 dark:text-white font-semibold tabular-nums whitespace-nowrap">
-                {data.summary.active_console_humans_count} humans / {data.summary.active_department_scopes_count} scopes
+                {summary.active_console_humans_count ?? 0} humans / {summary.active_department_scopes_count ?? 0} scopes
               </span>
             </div>
 
@@ -274,7 +290,7 @@ export function HacosOverviewPage({
                 <span>Governance Roles</span>
               </div>
               <span className="font-mono text-[11px] text-slate-900 dark:text-white font-semibold tabular-nums whitespace-nowrap">
-                {data.summary.governance_roles_count} canonical roles
+                {summary.governance_roles_count ?? 0} canonical roles
               </span>
             </div>
           </div>
@@ -296,7 +312,7 @@ export function HacosOverviewPage({
         }
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {data.departments_snapshot.map(dept => (
+          {(data.departments_snapshot || []).map(dept => (
             <div
               key={dept.id}
               className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2"

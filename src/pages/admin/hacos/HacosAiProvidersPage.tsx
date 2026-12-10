@@ -22,6 +22,10 @@ import {
   Route,
   Trash2,
   ArrowUp,
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  Code2,
 } from 'lucide-react';
 import { hacosApi } from '../../../lib/hacos/api';
 import { hasHacosPermission } from '../../../lib/hacos/permissions';
@@ -41,7 +45,12 @@ import type {
 } from '../../../types/hacos';
 import { HacosDataPanel } from '../../../components/hacos/HacosDataPanel';
 import { HacosStatusBadge } from '../../../components/hacos/HacosStatusBadge';
-import { HacosEmptyState, HacosErrorState, HacosLoadingState } from '../../../components/hacos/HacosStateViews';
+import {
+  HacosAccessDeniedView,
+  HacosEmptyState,
+  HacosErrorState,
+  HacosLoadingState,
+} from '../../../components/hacos/HacosStateViews';
 
 interface HacosAiProvidersPageProps {
   actor: HacosActorContext;
@@ -69,8 +78,21 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testingModelId, setTestingModelId] = useState<string | null>(null);
 
+  const canViewModels = hasHacosPermission(actor, 'hacos.models.view');
   const canManageProviders = hasHacosPermission(actor, 'hacos.providers.manage');
   const canManageModels = hasHacosPermission(actor, 'hacos.models.manage');
+
+  // Paginated Model Catalogue filters & schema inspector
+  const [modelSearch, setModelSearch] = useState('');
+  const [modelCatFilter, setModelCatFilter] = useState('');
+  const [modelProvFilter, setModelProvFilter] = useState('');
+  const [modelPage, setModelPage] = useState(1);
+  const [modelLimit, setModelLimit] = useState(10);
+  const [pagedModels, setPagedModels] = useState<HacosAiModel[]>([]);
+  const [modelsTotal, setModelsTotal] = useState(0);
+  const [modelsTotalPages, setModelsTotalPages] = useState(1);
+  const [modelsPageLoading, setModelsPageLoading] = useState(false);
+  const [expandedSchemaId, setExpandedSchemaId] = useState<string | null>(null);
 
   // Provider Modal
   const [provModalOpen, setProvModalOpen] = useState(false);
@@ -189,13 +211,38 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
   const [gwPollingUuid, setGwPollingUuid] = useState<string | null>(null);
   const [gwResult, setGwResult] = useState<HacosGatewayExecuteResponse | null>(null);
 
+  const loadPagedModels = useCallback(async () => {
+    if (!canViewModels) return;
+    setModelsPageLoading(true);
+    try {
+      const res = await hacosApi.getModels({
+        category: modelCatFilter || undefined,
+        provider_id: modelProvFilter || undefined,
+        q: modelSearch.trim() || undefined,
+        page: modelPage,
+        limit: modelLimit,
+      });
+      setPagedModels(res.models || []);
+      setModelsTotal(res.total ?? (res.models || []).length);
+      setModelsTotalPages(res.total_pages ?? 1);
+    } catch {
+      // Fall back to already loaded list cleanly
+    } finally {
+      setModelsPageLoading(false);
+    }
+  }, [canViewModels, modelCatFilter, modelProvFilter, modelSearch, modelPage, modelLimit]);
+
   const loadAll = useCallback(async () => {
+    if (!canViewModels) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       const [provRes, mdlRes, polRes, ruleRes, empRes, orgRes, adapterRes, jobRes] = await Promise.all([
         hacosApi.getProviders(),
-        hacosApi.getModels(),
+        hacosApi.getModels({ limit: 200 }),
         hacosApi.getModelPolicies(),
         hacosApi.getRoutingRules().catch(() => ({ routing_rules: [] as HacosAiRoutingRule[] })),
         hacosApi.getAiEmployees({ page: 1 }).catch(() => ({ ai_employees: [] as HacosAiEmployee[] })),
@@ -223,11 +270,15 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canViewModels]);
 
   useEffect(() => {
     loadAll();
   }, [loadAll, refreshSignal]);
+
+  useEffect(() => {
+    loadPagedModels();
+  }, [loadPagedModels, refreshSignal]);
 
   const openProviderModal = (p?: HacosAiProvider) => {
     setPApiKey(''); // Never pre-fill or display stored credentials
@@ -430,7 +481,7 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
       );
       setMdlModalOpen(false);
       setFeedback({ type: 'success', text: `Model ${mDisplayName.trim()} saved to catalogue.` });
-      await loadAll();
+      await Promise.all([loadAll(), loadPagedModels()]);
     } catch (err: any) {
       setFeedback({ type: 'error', text: err?.message || 'Failed to save model.' });
     } finally {
@@ -462,7 +513,7 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
         type: res.health_status === 'unhealthy' ? 'error' : 'success',
         text: `${res.model.display_name}: ${res.health_status} (${res.latency_ms}ms) — ${res.message}`,
       });
-      await loadAll();
+      await Promise.all([loadAll(), loadPagedModels()]);
     } catch (err: any) {
       setFeedback({ type: 'error', text: err?.message || 'Model health check failed.' });
     } finally {
@@ -712,6 +763,15 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
     }
   };
 
+  if (!canViewModels) {
+    return (
+      <HacosAccessDeniedView
+        title="AI Providers & Models Restricted"
+        message="Your governance role does not include permission to inspect registered AI providers, model capabilities, or routing policies."
+      />
+    );
+  }
+
   if (loading) return <HacosLoadingState label="Loading AI providers, model catalog, and department policies..." />;
   if (error) return <HacosErrorState message={error} onRetry={loadAll} />;
 
@@ -727,7 +787,7 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
       <div className="flex flex-wrap items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2 text-xs">
         {[
           { id: 'providers' as const, label: `AI Providers (${providers.length})`, icon: Server },
-          { id: 'models' as const, label: `Model Catalogue (${models.length})`, icon: Cpu },
+          { id: 'models' as const, label: `Model Catalogue (${modelsTotal || models.length})`, icon: Cpu },
           { id: 'policies' as const, label: `Routing & Policies (${routingRules.length + policies.length})`, icon: Layers },
           { id: 'gateway' as const, label: `AI Gateway & Runware (${gatewayJobs.length})`, icon: Zap },
         ].map(t => {
@@ -879,7 +939,7 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
       {subTab === 'models' && (
         <HacosDataPanel
           title="Administrator-Controlled Model Catalogue"
-          description="Explicit capabilities, input/output modalities, RPM/daily/monthly limits, verified USD rates, and per-model health probes. No capabilities or prices are assumed."
+          description="Explicit capabilities, input/output modalities, synced schemas, RPM/daily/monthly limits, verified USD rates, and per-model health probes. No capabilities or prices are assumed."
           actions={
             canManageModels ? (
               <button
@@ -894,127 +954,291 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
             ) : undefined
           }
         >
-          {models.length === 0 ? (
+          {/* Search, Filter & Page Size Controls */}
+          <div className="mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={modelSearch}
+                onChange={e => {
+                  setModelSearch(e.target.value);
+                  setModelPage(1);
+                }}
+                placeholder="Search model ID, name, or provider..."
+                aria-label="Search model catalogue"
+                className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+              />
+            </div>
+            <select
+              value={modelCatFilter}
+              onChange={e => {
+                setModelCatFilter(e.target.value);
+                setModelPage(1);
+              }}
+              aria-label="Filter models by category"
+              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+            >
+              <option value="">All Categories</option>
+              <option value="text">Text</option>
+              <option value="image">Image</option>
+              <option value="video">Video</option>
+              <option value="audio_tts">Audio TTS</option>
+              <option value="audio_stt">Audio STT</option>
+              <option value="embedding">Embedding</option>
+              <option value="multimodal">Multimodal</option>
+            </select>
+            <select
+              value={modelProvFilter}
+              onChange={e => {
+                setModelProvFilter(e.target.value);
+                setModelPage(1);
+              }}
+              aria-label="Filter models by provider"
+              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+            >
+              <option value="">All Providers</option>
+              {providers.map(p => (
+                <option key={p.id} value={p.id}>
+                  {p.display_name} ({p.provider_code})
+                </option>
+              ))}
+            </select>
+            <div className="flex items-center justify-between sm:justify-end gap-2">
+              <span className="text-[11px] text-slate-500">Per page</span>
+              <select
+                value={modelLimit}
+                onChange={e => {
+                  setModelLimit(Number(e.target.value));
+                  setModelPage(1);
+                }}
+                aria-label="Models per page"
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+              >
+                <option value={10}>10</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+              </select>
+            </div>
+          </div>
+
+          {modelsPageLoading && pagedModels.length === 0 ? (
+            <HacosLoadingState label="Filtering model catalogue..." />
+          ) : pagedModels.length === 0 ? (
             <HacosEmptyState
-              title="No AI Models Registered"
-              description="Register at least one AI provider first, then register approved models under that provider."
+              title="No AI Models Match Filter"
+              description={
+                models.length === 0
+                  ? 'Register at least one AI provider first, then register or sync approved models under that provider.'
+                  : 'Clear or adjust your search query, category, or provider filter to view registered models.'
+              }
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-mono uppercase tracking-wider text-slate-500">
-                    <th className="py-2.5 pr-4">Model &amp; Provider</th>
-                    <th className="py-2.5 pr-4">Modalities &amp; Capabilities</th>
-                    <th className="py-2.5 pr-4">Pricing &amp; Request Limits</th>
-                    <th className="py-2.5 pr-4">Health &amp; Availability</th>
-                    {canManageModels && <th className="py-2.5 text-right">Actions</th>}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
-                  {models.map(m => (
-                    <tr key={m.id}>
-                      <td className="py-3 pr-4">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-900 dark:text-white">{m.display_name}</span>
-                          {m.is_default_for_category && <HacosStatusBadge label="Default" tone="indigo" />}
-                        </div>
-                        <p className="text-[10px] font-mono text-slate-500">
-                          {m.provider_model_id} &bull; {m.provider_name || m.provider_code}
-                        </p>
-                        <p className="text-[10px] text-slate-500 font-mono">
-                          <span className="uppercase font-semibold">{m.category}</span> &bull; {m.context_window_tokens.toLocaleString()} ctx
-                        </p>
-                      </td>
-                      <td className="py-3 pr-4 space-y-1">
-                        <div className="flex flex-wrap gap-1 text-[10px] font-mono">
-                          <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                            in:[{(m.input_modalities || []).join(',') || 'unset'}]
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                            out:[{(m.output_modalities || []).join(',') || 'unset'}]
-                          </span>
-                          {m.supports_tool_calling && <HacosStatusBadge label="tools" tone="indigo" />}
-                          {m.supports_structured_output && <HacosStatusBadge label="json" tone="indigo" />}
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {(m.capabilities || []).length > 0 ? (
-                            m.capabilities.map(cap => (
-                              <span key={cap} className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-mono text-[10px]">
-                                {cap}
-                              </span>
-                            ))
-                          ) : (
-                            <span className="text-[10px] text-slate-400 italic">No capabilities declared</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-3 pr-4 font-mono text-[11px] space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span>
-                            In ${m.input_cost_usd} &bull; Out ${m.output_cost_usd} &bull; Unit ${m.unit_cost_usd}
-                            <span className="text-slate-500"> ({m.pricing_unit})</span>
-                          </span>
-                          <HacosStatusBadge
-                            label={m.pricing_verified ? 'Verified' : 'Unverified'}
-                            tone={m.pricing_verified ? 'emerald' : 'amber'}
-                          />
-                        </div>
-                        <p className="text-[10px] text-slate-500">
-                          RPM: {m.rpm_limit ?? '∞'} &bull; Day: {m.daily_request_limit ?? '∞'} &bull; Mo: {m.monthly_request_limit ?? '∞'}
-                        </p>
-                        {m.pricing_notes && <p className="text-[10px] text-slate-500 font-sans truncate max-w-[220px]">{m.pricing_notes}</p>}
-                      </td>
-                      <td className="py-3 pr-4 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <HacosStatusBadge
-                            label={m.health_status || 'unknown'}
-                            tone={
-                              m.health_status === 'healthy'
-                                ? 'emerald'
-                                : m.health_status === 'degraded'
-                                ? 'amber'
-                                : m.health_status === 'unhealthy'
-                                ? 'red'
-                                : 'slate'
-                            }
-                          />
-                          <HacosStatusBadge label={m.availability_status} tone={m.availability_status === 'available' ? 'emerald' : 'amber'} />
-                          <HacosStatusBadge label={m.status} tone={m.status === 'active' ? 'emerald' : 'red'} />
-                        </div>
-                        <p className="text-[10px] font-mono text-slate-500">
-                          {m.total_requests ?? 0} reqs &bull; {m.total_failures ?? 0} fails &bull; {m.avg_latency_ms ?? 0}ms
-                        </p>
-                        {m.last_health_message && (
-                          <p className="text-[10px] text-slate-500 truncate max-w-[200px]">{m.last_health_message}</p>
-                        )}
-                      </td>
-                      {canManageModels && (
-                        <td className="py-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={testingModelId === m.id}
-                              onClick={() => handleModelHealthTest(m.id)}
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-                            >
-                              {testingModelId === m.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Activity className="w-3 h-3" />}
-                              <span>Health Test</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openModelModal(m)}
-                              className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold"
-                            >
-                              Edit
-                            </button>
-                          </div>
-                        </td>
-                      )}
+            <div className="space-y-4">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-mono uppercase tracking-wider text-slate-500">
+                      <th className="py-2.5 pr-4">Model &amp; Provider</th>
+                      <th className="py-2.5 pr-4">Modalities &amp; Capabilities</th>
+                      <th className="py-2.5 pr-4">Pricing &amp; Request Limits</th>
+                      <th className="py-2.5 pr-4">Health &amp; Availability</th>
+                      <th className="py-2.5 text-right">Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
+                    {pagedModels.map(m => {
+                      const schemaOpen = expandedSchemaId === m.id;
+                      const paramCount = m.supported_parameters?.length ?? 0;
+                      const hasSchema = Boolean(m.model_schema && Object.keys(m.model_schema).length > 0);
+                      return (
+                        <React.Fragment key={m.id}>
+                          <tr>
+                            <td className="py-3 pr-4">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-bold text-slate-900 dark:text-white">{m.display_name}</span>
+                                {m.is_default_for_category && <HacosStatusBadge label="Default" tone="indigo" />}
+                              </div>
+                              <p className="text-[10px] font-mono text-slate-500">
+                                {m.provider_model_id} &bull; {m.provider_name || m.provider_code}
+                              </p>
+                              <p className="text-[10px] text-slate-500 font-mono">
+                                <span className="uppercase font-semibold">{m.category}</span> &bull; {m.context_window_tokens.toLocaleString()} ctx
+                                {m.provider_sync_source ? ` • sync:${m.provider_sync_source}` : ''}
+                              </p>
+                            </td>
+                            <td className="py-3 pr-4 space-y-1">
+                              <div className="flex flex-wrap gap-1 text-[10px] font-mono">
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                                  in:[{(m.input_modalities || []).join(',') || 'unset'}]
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                                  out:[{(m.output_modalities || []).join(',') || 'unset'}]
+                                </span>
+                                {m.supports_tool_calling && <HacosStatusBadge label="tools" tone="indigo" />}
+                                {m.supports_structured_output && <HacosStatusBadge label="json" tone="indigo" />}
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {(m.capabilities || []).length > 0 ? (
+                                  m.capabilities.map(cap => (
+                                    <span key={cap} className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-mono text-[10px]">
+                                      {cap}
+                                    </span>
+                                  ))
+                                ) : (
+                                  <span className="text-[10px] text-slate-400 italic">No capabilities declared</span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 pr-4 font-mono text-[11px] space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span>
+                                  In ${m.input_cost_usd} &bull; Out ${m.output_cost_usd} &bull; Unit ${m.unit_cost_usd}
+                                  <span className="text-slate-500"> ({m.pricing_unit})</span>
+                                </span>
+                                <HacosStatusBadge
+                                  label={m.pricing_verified ? 'Verified' : 'Unverified'}
+                                  tone={m.pricing_verified ? 'emerald' : 'amber'}
+                                />
+                              </div>
+                              <p className="text-[10px] text-slate-500">
+                                RPM: {m.rpm_limit ?? '∞'} &bull; Day: {m.daily_request_limit ?? '∞'} &bull; Mo: {m.monthly_request_limit ?? '∞'}
+                              </p>
+                              {m.pricing_notes && <p className="text-[10px] text-slate-500 font-sans truncate max-w-[220px]">{m.pricing_notes}</p>}
+                            </td>
+                            <td className="py-3 pr-4 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <HacosStatusBadge
+                                  label={m.health_status || 'unknown'}
+                                  tone={
+                                    m.health_status === 'healthy'
+                                      ? 'emerald'
+                                      : m.health_status === 'degraded'
+                                      ? 'amber'
+                                      : m.health_status === 'unhealthy'
+                                      ? 'red'
+                                      : 'slate'
+                                  }
+                                />
+                                <HacosStatusBadge label={m.availability_status} tone={m.availability_status === 'available' ? 'emerald' : 'amber'} />
+                                <HacosStatusBadge label={m.status} tone={m.status === 'active' ? 'emerald' : 'red'} />
+                              </div>
+                              <p className="text-[10px] font-mono text-slate-500">
+                                {m.total_requests ?? 0} reqs &bull; {m.total_failures ?? 0} fails &bull; {m.avg_latency_ms ?? 0}ms
+                              </p>
+                              {m.last_health_message && (
+                                <p className="text-[10px] text-slate-500 truncate max-w-[200px]">{m.last_health_message}</p>
+                              )}
+                            </td>
+                            <td className="py-3 text-right">
+                              <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedSchemaId(schemaOpen ? null : m.id)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <Code2 className="w-3 h-3" />
+                                  <span>{schemaOpen ? 'Hide Schema' : `Schema (${paramCount})`}</span>
+                                </button>
+                                {canManageModels && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={testingModelId === m.id}
+                                      onClick={() => handleModelHealthTest(m.id)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                                    >
+                                      {testingModelId === m.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Activity className="w-3 h-3" />}
+                                      <span>Health Test</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openModelModal(m)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold"
+                                    >
+                                      Edit
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                          {schemaOpen && (
+                            <tr className="bg-slate-50 dark:bg-slate-950/70">
+                              <td colSpan={5} className="p-4 text-[11px] space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="font-semibold text-slate-900 dark:text-white">
+                                    Synced Metadata &amp; Supported Parameters — {m.provider_model_id}
+                                  </div>
+                                  <div className="font-mono text-[10px] text-slate-500">
+                                    Source: {m.pricing_source || 'manual_verified'} &bull; Basis: {m.pricing_basis || m.pricing_unit} &bull; Synced:{' '}
+                                    {m.last_synced_at || 'manual'}
+                                  </div>
+                                </div>
+                                {m.description && (
+                                  <p className="text-slate-600 dark:text-slate-300">{m.description}</p>
+                                )}
+                                <div className="space-y-1">
+                                  <p className="text-[10px] font-mono uppercase text-slate-500">Supported Parameters ({paramCount})</p>
+                                  {paramCount > 0 ? (
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {m.supported_parameters!.map(param => (
+                                        <span
+                                          key={param}
+                                          className="px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 font-mono text-[10px] text-slate-800 dark:text-slate-200"
+                                        >
+                                          {param}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <p className="text-slate-500 italic">No explicit parameter schema synced yet.</p>
+                                  )}
+                                </div>
+                                {hasSchema && (
+                                  <div className="space-y-1">
+                                    <p className="text-[10px] font-mono uppercase text-slate-500">Provider Model Schema</p>
+                                    <pre className="p-3 rounded-xl bg-slate-900 text-emerald-300 font-mono text-[10px] overflow-x-auto max-h-52">
+                                      {JSON.stringify(m.model_schema, null, 2)}
+                                    </pre>
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Pagination Footer */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs">
+                <p className="text-slate-600 dark:text-slate-400 font-mono text-[11px]">
+                  Showing {(modelPage - 1) * modelLimit + 1}–{Math.min(modelPage * modelLimit, modelsTotal)} of {modelsTotal} models (Page {modelPage} of {modelsTotalPages})
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={modelPage <= 1 || modelsPageLoading}
+                    onClick={() => setModelPage(p => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1 font-semibold"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Previous</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={modelPage >= modelsTotalPages || modelsPageLoading}
+                    onClick={() => setModelPage(p => Math.min(modelsTotalPages, p + 1))}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1 font-semibold"
+                  >
+                    <span>Next</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </HacosDataPanel>

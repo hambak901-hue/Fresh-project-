@@ -250,6 +250,7 @@ class HacosAiProviderService
 
         $cat = strtolower(trim((string)($filters['category'] ?? '')));
         $providerId = trim((string)($filters['provider_id'] ?? ''));
+        $q = trim((string)($filters['q'] ?? ''));
 
         $sql = 'SELECT m.*, p.provider_code, p.display_name AS provider_name, p.status AS provider_status
                 FROM hacos_ai_models m
@@ -264,6 +265,15 @@ class HacosAiProviderService
             $sql .= ' AND m.provider_id = :pid';
             $params['pid'] = $providerId;
         }
+        if ($q !== '') {
+            $sql .= ' AND (m.display_name LIKE :q1 OR m.provider_model_id LIKE :q2 OR m.description LIKE :q3 OR p.provider_code LIKE :q4 OR p.display_name LIKE :q5)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+            $params['q4'] = $like;
+            $params['q5'] = $like;
+        }
         $sql .= ' ORDER BY m.category ASC, m.is_default_for_category DESC, m.display_name ASC';
 
         $rows = $db->fetchAll($sql, $params);
@@ -272,6 +282,72 @@ class HacosAiProviderService
         }
         unset($r);
         return $rows;
+    }
+
+    public static function listModelsPaginated(Database $db, array $ctx, Request $request, array $filters = []): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.models.view', $db, $request);
+
+        $cat = strtolower(trim((string)($filters['category'] ?? '')));
+        $providerId = trim((string)($filters['provider_id'] ?? ''));
+        $q = trim((string)($filters['q'] ?? ''));
+        $page = max(1, (int)($filters['page'] ?? 1));
+        $limit = max(1, min(200, (int)($filters['limit'] ?? 50)));
+        $offset = ($page - 1) * $limit;
+
+        $where = ' WHERE 1=1';
+        $params = [];
+        if ($cat !== '') {
+            $where .= ' AND m.category = :cat';
+            $params['cat'] = $cat;
+        }
+        if ($providerId !== '') {
+            $where .= ' AND m.provider_id = :pid';
+            $params['pid'] = $providerId;
+        }
+        if ($q !== '') {
+            $where .= ' AND (m.display_name LIKE :q1 OR m.provider_model_id LIKE :q2 OR m.description LIKE :q3 OR p.provider_code LIKE :q4 OR p.display_name LIKE :q5)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+            $params['q4'] = $like;
+            $params['q5'] = $like;
+        }
+
+        $countRow = $db->fetchOne(
+            'SELECT COUNT(*) AS cnt
+             FROM hacos_ai_models m
+             INNER JOIN hacos_ai_providers p ON p.id = m.provider_id' . $where,
+            $params
+        );
+        $total = (int)($countRow['cnt'] ?? 0);
+        $totalPages = max(1, (int)ceil($total / $limit));
+        if ($page > $totalPages) {
+            $page = $totalPages;
+            $offset = ($page - 1) * $limit;
+        }
+
+        $sql = 'SELECT m.*, p.provider_code, p.display_name AS provider_name, p.status AS provider_status
+                FROM hacos_ai_models m
+                INNER JOIN hacos_ai_providers p ON p.id = m.provider_id' . $where .
+               ' ORDER BY m.category ASC, m.is_default_for_category DESC, m.display_name ASC
+                LIMIT ' . (int)$limit . ' OFFSET ' . (int)$offset;
+
+        $rows = $db->fetchAll($sql, $params);
+        foreach ($rows as &$r) {
+            $r = self::hydrateModelRow($r);
+        }
+        unset($r);
+
+        return [
+            'models' => $rows,
+            'total' => $total,
+            'page' => $page,
+            'limit' => $limit,
+            'total_pages' => $totalPages,
+        ];
     }
 
     public static function saveModel(Database $db, array $ctx, array $payload, Request $request, ?string $modelId = null): array
@@ -848,6 +924,9 @@ class HacosAiProviderService
         $r['capabilities'] = json_decode((string)($r['capabilities_json'] ?? '[]'), true) ?: [];
         $r['input_modalities'] = json_decode((string)($r['input_modalities_json'] ?? '[]'), true) ?: [];
         $r['output_modalities'] = json_decode((string)($r['output_modalities_json'] ?? '[]'), true) ?: [];
+        $r['model_schema'] = json_decode((string)($r['model_schema_json'] ?? 'null'), true);
+        $r['supported_parameters'] = json_decode((string)($r['supported_parameters_json'] ?? '[]'), true) ?: [];
+        $r['schema_pricing_rules'] = json_decode((string)($r['schema_pricing_rules_json'] ?? 'null'), true);
         $r['supports_tool_calling'] = (bool)($r['supports_tool_calling'] ?? false);
         $r['supports_structured_output'] = (bool)($r['supports_structured_output'] ?? false);
         $r['is_default_for_category'] = (bool)($r['is_default_for_category'] ?? false);
@@ -855,6 +934,10 @@ class HacosAiProviderService
         $r['output_cost_usd'] = (float)($r['output_cost_usd'] ?? 0);
         $r['unit_cost_usd'] = (float)($r['unit_cost_usd'] ?? 0);
         $r['pricing_verified'] = (bool)($r['pricing_verified'] ?? false);
+        $r['pricing_version'] = (int)($r['pricing_version'] ?? 1);
+        $r['cost_currency'] = (string)($r['cost_currency'] ?? 'USD');
+        $r['pricing_basis'] = (string)($r['pricing_basis'] ?? ($r['pricing_unit'] ?? 'per_1m_tokens'));
+        $r['pricing_source'] = (string)($r['pricing_source'] ?? 'manual_verified');
         $r['rpm_limit'] = isset($r['rpm_limit']) && $r['rpm_limit'] !== null ? (int)$r['rpm_limit'] : null;
         $r['tpm_limit'] = isset($r['tpm_limit']) && $r['tpm_limit'] !== null ? (int)$r['tpm_limit'] : null;
         $r['daily_request_limit'] = isset($r['daily_request_limit']) && $r['daily_request_limit'] !== null ? (int)$r['daily_request_limit'] : null;
@@ -864,7 +947,14 @@ class HacosAiProviderService
         $r['avg_latency_ms'] = (int)($r['avg_latency_ms'] ?? 0);
         $r['total_requests'] = (int)($r['total_requests'] ?? 0);
         $r['total_failures'] = (int)($r['total_failures'] ?? 0);
-        unset($r['capabilities_json'], $r['input_modalities_json'], $r['output_modalities_json']);
+        unset(
+            $r['capabilities_json'],
+            $r['input_modalities_json'],
+            $r['output_modalities_json'],
+            $r['model_schema_json'],
+            $r['supported_parameters_json'],
+            $r['schema_pricing_rules_json']
+        );
         return $r;
     }
 

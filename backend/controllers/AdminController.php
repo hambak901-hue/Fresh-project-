@@ -20,6 +20,7 @@ use HambakTech\Services\WalletService;
 use HambakTech\Services\FootprintService;
 use HambakTech\Services\MailService;
 use HambakTech\Services\ReferralEngineService;
+use HambakTech\Services\SmsService;
 use HambakTech\Services\DashboardConfigService;
 use HambakTech\Services\AdminAuditService;
 use HambakTech\Services\IdentityNormalizationService;
@@ -5624,74 +5625,21 @@ class AdminController
             return;
         }
 
-        $existingRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "sms_config"');
-        $existing = $existingRow ? json_decode((string)$existingRow['setting_value'], true) : [];
-        if (!is_array($existing)) {
-            $existing = [];
-        }
-        $config = array_merge($this->defaultSmsConfig(), $existing);
-        $apiKey = trim((string)($config['api_key'] ?? (getenv('TERMII_API_KEY') ?: '')));
-
-        if ($apiKey === '') {
+        $smsService = new SmsService($this->db);
+        if (!$smsService->isConfigured()) {
             Response::error('SMS Gateway API key is not configured. Save a valid Termii API key first.', 400);
             return;
         }
 
-        $senderId = trim((string)($config['sender_id'] ?? 'HAMBAKTECH'));
-        $route = trim((string)($config['route'] ?? 'generic'));
-        $units = max(1, (int)ceil(strlen($message) / 160));
-        $normalizedPhone = ltrim($recipient, '+');
-        if (str_starts_with($normalizedPhone, '0')) {
-            $normalizedPhone = '234' . substr($normalizedPhone, 1);
-        }
-
-        $ch = curl_init('https://api.ng.termii.com/api/sms/send');
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode([
-                'to' => $normalizedPhone,
-                'from' => $senderId,
-                'sms' => $message,
-                'type' => 'plain',
-                'channel' => $route === 'dnd' ? 'dnd' : 'generic',
-                'api_key' => $apiKey,
-            ]),
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json'],
-            CURLOPT_TIMEOUT => 15,
-            CURLOPT_SSL_VERIFYPEER => true,
-        ]);
-        $raw = curl_exec($ch);
-        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $curlErr = curl_error($ch);
-        curl_close($ch);
-
-        $decoded = is_string($raw) ? json_decode($raw, true) : null;
-        $ok = ($raw !== false && $code >= 200 && $code < 300 && (isset($decoded['message_id']) || ($decoded['code'] ?? '') === 'ok'));
-        $providerRef = (string)($decoded['message_id'] ?? $decoded['message_id_str'] ?? '');
-        $errMsg = $ok ? null : (string)($decoded['message'] ?? $curlErr ?: "Termii HTTP {$code}");
-        $logId = Security::generateUuid();
-
-        try {
-            $this->db->execute(
-                'INSERT INTO sms_logs (id, recipient, message, units, status, provider, provider_reference, error, created_at)
-                 VALUES (:id, :rec, :msg, :units, :st, :prov, :ref, :err, NOW())',
-                [
-                    'id' => $logId,
-                    'rec' => $recipient,
-                    'msg' => $message,
-                    'units' => $units,
-                    'st' => $ok ? 'delivered' : 'failed',
-                    'prov' => (string)($config['provider'] ?? 'termii'),
-                    'ref' => $providerRef ?: null,
-                    'err' => $errMsg,
-                ]
-            );
-        } catch (Throwable) {
-        }
+        $config = $smsService->getConfig();
+        $res = $smsService->send($recipient, $message);
+        $ok = !empty($res['sent']);
+        $units = (int)($res['units'] ?? 1);
+        $providerRef = (string)($res['provider_reference'] ?? '');
+        $errMsg = (string)($res['error'] ?? '');
 
         $logEntry = [
-            'id' => $logId,
+            'id' => (string)($res['log_id'] ?? Security::generateUuid()),
             'timestamp' => date('c'),
             'recipient' => $recipient,
             'message' => $message,
@@ -7777,18 +7725,21 @@ class AdminController
             error_log('[createCustomer Admin Email Error] ' . $e->getMessage());
         }
 
-        // Create one-time password setup token (valid 24 hours) whenever password wasn't explicitly set, or to allow immediate self-service password setup without exposing plaintext passwords
+        // Create one-time password setup token (valid 24 hours) with hashed OTP/token (never store plaintext OTP)
         $setupTokenPersisted = false;
         try {
-            $this->db->execute('DELETE FROM password_resets WHERE email = :email', ['email' => strtolower($email)]);
+            $setupOtpHash = password_hash($setupOtp, PASSWORD_BCRYPT, ['cost' => 10]);
+            $setupTokenHash = hash('sha256', $setupToken);
+            $this->db->execute('DELETE FROM password_resets WHERE LOWER(email) = LOWER(:email)', ['email' => strtolower($email)]);
             $this->db->execute(
-                'INSERT INTO password_resets (id, email, otp_code, token, attempts, is_used, expires_at, created_at)
-                 VALUES (:id, :email, :otp, :tok, 0, 0, DATE_ADD(NOW(), INTERVAL 24 HOUR), NOW())',
+                'INSERT INTO password_resets (id, email, otp_code, otp_hash, token, token_hash, otp_verified, attempts, max_attempts, delivery_channel, is_used, expires_at, created_at)
+                 VALUES (:id, :email, "******", :ohash, :tokmarker, :thash, 0, 0, 5, "admin_onboarding", 0, DATE_ADD(NOW(), INTERVAL 24 HOUR), NOW())',
                 [
                     'id' => Security::generateUuid(),
                     'email' => strtolower($email),
-                    'otp' => $setupOtp,
-                    'tok' => $setupToken,
+                    'ohash' => $setupOtpHash,
+                    'tokmarker' => substr($setupTokenHash, 0, 32),
+                    'thash' => $setupTokenHash,
                 ]
             );
             $setupTokenPersisted = true;
@@ -7819,7 +7770,7 @@ class AdminController
                     <p><a href='https://hambaktech.com.ng/#login' style='display: inline-block; padding: 10px 20px; background: #1d4ed8; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: bold;'>Open HambakTech Portal</a></p>
                     <p style='font-size: 12px; color: #64748b; margin-top: 24px;'>Never share your password or setup code with anyone.</p>
                 </div>";
-                $mailService->send($email, $fullName, 'Welcome to HAMBAKTECH — Complete Your Account Setup', $body, null, MailService::NOTIFICATION_OPTIONS + ['audit_action' => 'ADMIN_CUSTOMER_WELCOME_EMAIL']);
+                $mailService->send($email, $fullName, 'Welcome to HAMBAKTECH — Complete Your Account Setup', $body, null, MailService::NOTIFICATION_OPTIONS + ['is_otp' => $passwordAutoGenerated, 'audit_action' => 'ADMIN_CUSTOMER_WELCOME_EMAIL']);
             } catch (Throwable $e) {
                 error_log('[createCustomer Mail Error] ' . $e->getMessage());
             }

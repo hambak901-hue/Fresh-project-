@@ -139,7 +139,7 @@ class MfaService
                          <p>Your HAMBAKTECH security login verification code is:</p>
                          <p style='font-size:22px;font-weight:bold;letter-spacing:4px;'>{$code}</p>
                          <p>Expires in {$expMin} minutes. If you did not attempt this sign-in, change your password immediately.</p>";
-                $mail->send((string)$user['email'], (string)($user['full_name'] ?? 'User'), 'HAMBAKTECH Sign-In Verification Code', $html);
+                $mail->send((string)$user['email'], (string)($user['full_name'] ?? 'User'), 'HAMBAKTECH Sign-In Verification Code', $html, null, ['is_otp' => true, 'audit_action' => 'MFA_EMAIL_OTP_DISPATCHED']);
             } catch (\Throwable) {
             }
         }

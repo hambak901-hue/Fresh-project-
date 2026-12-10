@@ -15,6 +15,8 @@ import {
   SlidersHorizontal,
   FileCheck2,
   Lock,
+  Terminal,
+  Store,
 } from 'lucide-react';
 import type { HacosActorContext, HacosCapabilities, HacosFeatureFlags, HacosSectionKey } from '../../types/hacos';
 
@@ -40,6 +42,8 @@ const NAV_ITEMS: Array<{
   { key: 'ai_tools', label: 'AI Tools', icon: Wrench, capKey: 'can_view_tools' },
   { key: 'approvals', label: 'Approvals', icon: CheckCircle2, capKey: 'can_view_approvals' },
   { key: 'budgets_usage', label: 'Budgets & Usage', icon: Wallet, capKey: 'can_view_budgets' },
+  { key: 'commercial_admin', label: 'Commercial AI & Billing', icon: Store, capKey: 'can_view_commercial' },
+  { key: 'developer_workforce', label: 'Developer Workforce', icon: Terminal, capKey: 'can_view_developer' },
   { key: 'settings', label: 'Settings & Flags', icon: SlidersHorizontal, capKey: 'can_view_settings' },
   { key: 'audit_preview', label: 'Audit Ledger', icon: FileCheck2, capKey: 'can_read_audit' },
 ];

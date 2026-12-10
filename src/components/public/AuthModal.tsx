@@ -398,21 +398,47 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleSendOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setError(null);
-    const targetEmail = email.trim().toLowerCase();
-    if (!targetEmail || !targetEmail.includes('@')) {
-      setError('Please enter a valid email address to receive your verification code.');
+    setSuccessMsg(null);
+    const targetIdent = email.trim();
+    if (!targetIdent || targetIdent.length < 4) {
+      setError('Please enter your registered email address or phone number.');
       return;
     }
 
     try {
       setLoading(true);
-      const res = await api.forgotPassword(targetEmail);
+      const res = await api.forgotPassword(targetIdent);
       setResetToken(res.token || '');
-      setSuccessMsg(res.message || 'A 6-digit verification code has been dispatched to your email.');
+      setSuccessMsg(res.message || 'A 6-digit verification code has been dispatched.');
       setMode('verify_otp');
-      setResendCooldown(45);
+      setResendCooldown(res.cooldown_seconds || 45);
     } catch (err: any) {
-      setError(err.message || 'Unable to send verification code. Please check your email.');
+      const waitSec = Number(err?.payload?.errors?.retry_after_seconds || 0);
+      if (waitSec > 0) setResendCooldown(waitSec);
+      setError(err.message || 'Unable to send verification code. Please check your contact details.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendRecoveryOtp = async () => {
+    setError(null);
+    setSuccessMsg(null);
+    const targetIdent = email.trim();
+    if (!targetIdent) {
+      setError('Registered email or phone number is required.');
+      return;
+    }
+    try {
+      setLoading(true);
+      const res = await api.resendOtp(targetIdent);
+      setResendCooldown(res.cooldown_seconds || 45);
+      setOtpCode('');
+      setSuccessMsg(res.message || 'A fresh 6-digit verification code has been dispatched.');
+    } catch (err: any) {
+      const waitSec = Number(err?.payload?.errors?.retry_after_seconds || 0);
+      if (waitSec > 0) setResendCooldown(waitSec);
+      setError(err.message || 'Unable to resend verification code right now.');
     } finally {
       setLoading(false);
     }
@@ -421,15 +447,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const code = otpCode.trim();
-    if (!code || code.length < 4) {
-      setError('Please enter the verification code sent to your email.');
+    const code = otpCode.replace(/\s+/g, '').trim();
+    if (!/^\d{6}$/.test(code)) {
+      setError('Please enter the 6-digit verification code.');
       return;
     }
 
     try {
       setLoading(true);
-      const res = await api.verifyOtp(email.trim().toLowerCase(), code);
+      const res = await api.verifyOtp(email.trim(), code);
+      if (res.email) setEmail(res.email);
       if (res.token) {
         setResetToken(res.token);
       }
@@ -517,8 +544,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <p className="text-xs text-slate-600 dark:text-slate-400">
             {mode === 'login' && 'Access your Naira wallet, identity verification, telecom bundles, and Academy dashboard.'}
             {mode === 'register' && 'Quickly create your KYC Level 1 starter account. No identity documents required to get started.'}
-            {mode === 'forgot' && 'Enter your registered email to receive a 6-digit password recovery code.'}
-            {mode === 'verify_otp' && `Enter the 6-digit OTP dispatched to ${email || 'your email'}.`}
+            {mode === 'forgot' && 'Enter your registered email address or phone number to receive a 6-digit password recovery code.'}
+            {mode === 'verify_otp' && `Enter the 6-digit verification code dispatched for ${email || 'your account'}.`}
             {mode === 'reset_password' && 'Choose a strong password of at least 8 characters.'}
             {mode === 'verify_email' && `Confirm ${pendingVerifyUser?.email || email || 'your email'} to unlock wallet funding, NIN/BVN verification, and telecom purchases.`}
             {mode === 'mfa_challenge' && (
@@ -892,22 +919,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <form onSubmit={handleSendOtp} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Registered Email Address
+                Registered Email Address or Phone Number
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 <input
-                  type="email"
+                  type="text"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
+                  placeholder="you@example.com or 08012345678"
                   className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-600"
                   required
                   autoFocus
                 />
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
-                We will send a 6-digit recovery code valid for 15 minutes.
+                We will dispatch a 6-digit recovery code valid for 15 minutes via configured email/SMS channels.
               </p>
             </div>
 
@@ -940,7 +967,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   onClick={() => setMode('forgot')}
                   className="text-[11px] text-blue-700 dark:text-amber-400 hover:underline"
                 >
-                  Change Email
+                  Change Contact
                 </button>
               </div>
               <div className="relative">
@@ -971,7 +998,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <button
                 type="button"
                 disabled={loading || resendCooldown > 0}
-                onClick={() => handleSendOtp()}
+                onClick={handleResendRecoveryOtp}
                 className="text-blue-700 dark:text-amber-400 disabled:text-slate-400 flex items-center gap-1 font-medium"
               >
                 <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />

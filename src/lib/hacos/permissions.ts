@@ -35,6 +35,12 @@ export const HACOS_PERMISSION_DEFINITIONS: ReadonlyArray<{
   { id: 'hacos.budgets.view', label: 'HACOS: View AI Budgets', description: 'Inspect global, department, AI employee, provider, and model spend ceilings' },
   { id: 'hacos.budgets.manage', label: 'HACOS: Manage AI Budgets & Cost Reconciliation', description: 'Create/edit AI budgets and reconcile provider-reported actual costs' },
   { id: 'hacos.usage.view', label: 'HACOS: AI Usage & Performance Analytics', description: 'Inspect token telemetry, estimated vs actual USD costs, and AI performance metrics' },
+  { id: 'hacos.developer.view', label: 'HACOS: Developer Workforce & Architecture Knowledge', description: 'Inspect grounded system knowledge, source intelligence, and staging/production topology' },
+  { id: 'hacos.developer.audit', label: 'HACOS: Run Automated Knowledge & Codebase Audits', description: 'Execute live repository coverage, secret-exclusion, and doc-drift audits' },
+  { id: 'hacos.developer.execute', label: 'HACOS: Manage 16-Step Developer Execution Tasks', description: 'Create and advance engineering tasks through the 16-step verification workflow' },
+  { id: 'hacos.developer.escalate', label: 'HACOS: Raise & Triage Developer Escalations', description: 'Submit security, migration, or production-boundary escalations to Super Admin' },
+  { id: 'hacos.commercial.view', label: 'HACOS: View Commercial AI & Pricing Engine', description: 'Inspect provider cost snapshots, internal staff assignments, customer tariffs, and API safeguards' },
+  { id: 'hacos.commercial.manage', label: 'HACOS: Manage Commercial AI, Snapshots & Customer Keys', description: 'Record provider cost snapshots, assign internal models, configure customer tariffs, and issue API keys' },
   { id: 'hacos.settings.view', label: 'HACOS: Feature Flags & Governance Settings', description: 'Inspect master kill switch, subsection flags, and Phase F lock posture' },
   { id: 'hacos.audit.read', label: 'HACOS: Immutable Audit Ledger', description: 'Inspect hash-chained HACOS governance audit events and integrity verification' },
   { id: 'hacos.role.chief_of_staff', label: 'HACOS Role Marker: Chief of Staff', description: 'Cross-department executive coordination visibility (cannot override CEO locks)' },
@@ -67,6 +73,8 @@ export const SECTION_REQUIRED_PERMISSION: Record<HacosSectionKey, string> = {
   ai_tools: 'hacos.tools.view',
   approvals: 'hacos.approvals.view',
   budgets_usage: 'hacos.budgets.view',
+  commercial_admin: 'hacos.commercial.view',
+  developer_workforce: 'hacos.developer.view',
   settings: 'hacos.settings.view',
   audit_preview: 'hacos.audit.read',
 };
@@ -85,6 +93,9 @@ const READ_ONLY_BLOCKED_PERMISSIONS = new Set([
   'hacos.tools.execute',
   'hacos.approvals.decide',
   'hacos.budgets.manage',
+  'hacos.developer.execute',
+  'hacos.developer.escalate',
+  'hacos.commercial.manage',
 ]);
 
 export function hasAnyHacosAccess(user: { role?: string; permissions?: string[] } | null | undefined): boolean {
@@ -175,6 +186,24 @@ export function hasHacosPermission(
   if (
     permission === 'hacos.usage.view' &&
     (perms.includes('hacos.budgets.view') || perms.includes('hacos.budgets.manage') || perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.developer.view' &&
+    (perms.includes('hacos.developer.audit') ||
+      perms.includes('hacos.developer.execute') ||
+      perms.includes('hacos.developer.escalate') ||
+      perms.includes('hacos.role.developer') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.commercial.view' &&
+    (perms.includes('hacos.commercial.manage') || perms.includes('hacos.audit.read'))
   ) {
     return true;
   }

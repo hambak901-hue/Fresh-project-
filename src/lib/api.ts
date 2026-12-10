@@ -531,21 +531,36 @@ export const api = {
     });
   },
 
-  async forgotPassword(email: string): Promise<{
+  async forgotPassword(identifier: string): Promise<{
     success: boolean;
     message: string;
     email?: string;
     token?: string;
     expires_in_minutes?: number;
+    cooldown_seconds?: number;
+    channels?: string[];
     delivery?: any;
   }> {
     return request('/api/auth/forgot-password', {
       method: 'POST',
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email: identifier, identifier }),
     });
   },
 
-  async verifyOtp(email: string, otp_code: string): Promise<{
+  async resendOtp(identifier: string): Promise<{
+    success: boolean;
+    message: string;
+    expires_in_minutes?: number;
+    cooldown_seconds?: number;
+    channels?: string[];
+  }> {
+    return request('/api/auth/resend-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email: identifier, identifier }),
+    });
+  },
+
+  async verifyOtp(identifier: string, otp_code: string): Promise<{
     success: boolean;
     message: string;
     valid?: boolean;
@@ -554,12 +569,13 @@ export const api = {
   }> {
     return request('/api/auth/verify-otp', {
       method: 'POST',
-      body: JSON.stringify({ email, otp_code }),
+      body: JSON.stringify({ email: identifier, identifier, otp_code }),
     });
   },
 
   async resetPassword(data: {
     email: string;
+    identifier?: string;
     otp_code?: string;
     token?: string;
     new_password: string;
@@ -571,7 +587,7 @@ export const api = {
   }> {
     const res = await request<any>('/api/auth/reset-password', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({ ...data, identifier: data.identifier || data.email }),
     });
     const token = res.token || res.data?.token || '';
     if (token && token !== 'undefined') {

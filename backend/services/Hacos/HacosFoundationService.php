@@ -35,6 +35,7 @@ class HacosFoundationService
         SchemaSync::syncHacosIdentityPhaseDSchema($db);
         SchemaSync::syncHacosPhaseESchema($db);
         SchemaSync::syncHacosCommercialPhaseFGSchema($db);
+        SchemaSync::syncHacosDeveloperWorkforceSchema($db);
     }
 
     /**

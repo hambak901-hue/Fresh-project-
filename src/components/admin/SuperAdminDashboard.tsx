@@ -626,6 +626,15 @@ export function SuperAdminDashboard({
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [recoveryMsg, setRecoveryMsg] = useState<string | null>(null);
+  const [recoveryCooldown, setRecoveryCooldown] = useState(0);
+
+  useEffect(() => {
+    if (recoveryCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setRecoveryCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [recoveryCooldown]);
 
   const handleAdminLogout = () => {
     setActiveTab('overview');
@@ -690,16 +699,43 @@ export function SuperAdminDashboard({
     setAuthLoading(true);
     setAuthError(null);
     setRecoveryMsg(null);
+    const identifier = adminEmail.trim().toLowerCase();
     try {
-      const res = await api.forgotPassword(adminEmail.trim().toLowerCase());
+      const res = await api.forgotPassword(identifier);
       setResetToken(res.token || '');
       setOtpCode('');
       setNewPassword('');
       setConfirmNewPassword('');
-      setRecoveryMsg(res.message || 'Recovery OTP sent to administrator email.');
+      setRecoveryCooldown(Number(res.cooldown_seconds || 45));
+      setRecoveryMsg(res.message || 'If the account exists, a recovery verification code has been dispatched.');
       setAuthMode('verify_otp');
     } catch (err: any) {
+      if (typeof err?.retry_after_seconds === 'number' && err.retry_after_seconds > 0) {
+        setRecoveryCooldown(err.retry_after_seconds);
+      }
       setAuthError(err?.message || 'Unable to send administrator recovery code.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleAdminResendOtp = async () => {
+    const identifier = adminEmail.trim().toLowerCase();
+    if (!identifier || recoveryCooldown > 0 || authLoading) return;
+    setAuthLoading(true);
+    setAuthError(null);
+    setRecoveryMsg(null);
+    try {
+      const res = await api.resendOtp(identifier);
+      setResetToken('');
+      setOtpCode('');
+      setRecoveryCooldown(Number(res.cooldown_seconds || 45));
+      setRecoveryMsg(res.message || 'If the account exists, a new verification code has been dispatched.');
+    } catch (err: any) {
+      if (typeof err?.retry_after_seconds === 'number' && err.retry_after_seconds > 0) {
+        setRecoveryCooldown(err.retry_after_seconds);
+      }
+      setAuthError(err?.message || 'Unable to resend verification code.');
     } finally {
       setAuthLoading(false);
     }
@@ -950,12 +986,12 @@ export function SuperAdminDashboard({
             <form onSubmit={handleAdminSendOtp} className="space-y-4">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Administrator Email
+                  Administrator Email or Phone
                 </label>
                 <input
-                  type="email"
+                  type="text"
                   required
-                  placeholder="admin@hambaktech.com.ng"
+                  placeholder="admin@hambaktech.com.ng or 080..."
                   value={adminEmail}
                   onChange={e => setAdminEmail(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-600 font-mono"
@@ -963,7 +999,7 @@ export function SuperAdminDashboard({
               </div>
               <button
                 type="submit"
-                disabled={authLoading || !adminEmail}
+                disabled={authLoading || !adminEmail.trim()}
                 className="w-full py-2.5 bg-blue-700 hover:bg-blue-600 disabled:opacity-50 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-2 transition"
               >
                 {authLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
@@ -998,6 +1034,26 @@ export function SuperAdminDashboard({
               >
                 {authLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <span>Verify OTP</span>}
               </button>
+              <div className="flex items-center justify-between pt-1 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('forgot');
+                    setAuthError(null);
+                  }}
+                  className="text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition"
+                >
+                  Change identifier
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAdminResendOtp}
+                  disabled={authLoading || recoveryCooldown > 0}
+                  className="font-semibold text-blue-700 dark:text-amber-400 disabled:text-slate-400 dark:disabled:text-slate-600 hover:underline transition tabular-nums"
+                >
+                  {recoveryCooldown > 0 ? `Resend OTP in ${recoveryCooldown}s` : 'Resend OTP'}
+                </button>
+              </div>
             </form>
           )}
 

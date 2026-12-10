@@ -28,6 +28,8 @@ const SUBSECTION_META: Array<{ key: keyof HacosFeatureFlags['subsections']; labe
   { key: 'ai_tools', label: 'AI Tool Registry & Logs', desc: 'Risk-classified AI tool allowlists, hard-blocked safety locks, and tool execution audit trail.' },
   { key: 'approvals', label: 'Human / CEO Approval Queue', desc: 'Anti-self-approval & SHA-256 tamper-protected Tier 1–4 governance workflows.' },
   { key: 'budgets_usage', label: 'AI Budgets & Usage Ledger', desc: 'Hard-stop USD spend limits, estimated vs actual cost tracking, and performance analytics.' },
+  { key: 'commercial_admin', label: 'Commercial AI, Catalog & Billing', desc: 'Provider catalogue sync, immutable cost snapshots, staff assignments, customer tariffs, and CEO API safeguards.' },
+  { key: 'developer_workforce', label: 'Developer Workforce & Code Intelligence', desc: 'Grounded architecture knowledge, secret-excluded source search, 16-step workflows, escalations, and quality audits.' },
   { key: 'settings', label: 'Governance Settings', desc: 'Feature flags and immutable security locks (CEO always retains recovery access).' },
   { key: 'audit_preview', label: 'Audit Ledger', desc: 'Hash-chained append-only governance audit stream.' },
 ];

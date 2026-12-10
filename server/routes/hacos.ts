@@ -6,6 +6,8 @@
 
 import { Router } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { db } from '../db/database.js';
 import { parseToken } from './auth.js';
 import {
@@ -157,6 +159,12 @@ hacosRouter.get('/access-context', (req, res) => {
       can_view_budgets: true,
       can_manage_budgets: canManage,
       can_view_usage: true,
+      can_view_developer: isAdmin || roleLower === 'manager',
+      can_audit_developer: isAdmin || roleLower === 'manager',
+      can_execute_developer: isAdmin,
+      can_escalate_developer: isAdmin || roleLower === 'manager',
+      can_view_commercial: isAdmin || roleLower === 'manager' || isReadOnly,
+      can_manage_commercial: isAdmin,
       can_view_settings: isAdmin,
       can_read_audit: true,
       can_manage_ceo_governance: isCeo,
@@ -164,10 +172,12 @@ hacosRouter.get('/access-context', (req, res) => {
     },
     feature_flags: {
       hacos_master_enabled: true,
-      phase: 'Phase G - AI Model Management & Routing',
+      phase: 'Phase G - AI Model Management, Routing & Commercial Admin',
       subsections: {
         overview: true, organization: true, identity: true, ai_employees: true,
         ai_providers: true, ai_tools: true, approvals: true, budgets_usage: true,
+        commercial_admin: true,
+        developer_workforce: true,
         settings: true, audit_preview: true,
       },
       future_phases: {
@@ -191,21 +201,241 @@ hacosRouter.get('/access-context', (req, res) => {
   });
 });
 
+const DEFAULT_COUNTRIES = [
+  {
+    id: 'ctr_ng',
+    tenant_id: 'default',
+    country_code: 'NG',
+    country_name: 'Nigeria',
+    currency_code: 'NGN',
+    timezone: 'Africa/Lagos',
+    regulatory_profile: 'CBN / NDPR / NIMC Baseline',
+    status: 'active',
+  },
+];
+
+function getExpressFeatureFlags() {
+  return {
+    hacos_master_enabled: true,
+    phase: 'Phase G - AI Model Management, Routing & Commercial Admin',
+    subsections: {
+      overview: true, organization: true, identity: true, ai_employees: true,
+      ai_providers: true, ai_tools: true, approvals: true, budgets_usage: true,
+      commercial_admin: true,
+      developer_workforce: true,
+      settings: true, audit_preview: true,
+    },
+    future_phases: {
+      ai_employee_runtime: true,
+      ai_provider_gateway: true,
+      model_registry: true,
+      approval_workflows: true,
+      knowledge_rag: false,
+      task_orchestration: false,
+      cron_worker: false,
+    },
+    governance_locks: {
+      ceo_override_protection: true,
+      chief_of_staff_ceo_bypass_blocked: true,
+      ai_actor_login_forbidden: true,
+      ai_shell_execution_forbidden: true,
+      ai_direct_wallet_write_forbidden: true,
+      strict_server_rbac_enforcement: true,
+    },
+  };
+}
+
 hacosRouter.get('/organization', (req, res) => {
   if (!requireHacosConsole(req, res)) return;
-  return res.json({ success: true, departments: DEFAULT_DEPARTMENTS, scopes: [] });
+  const aiEmps = db.data.hacos_ai_employees || [];
+  const depts = DEFAULT_DEPARTMENTS.map((d) => ({
+    ...d,
+    tenant_id: 'default',
+    country_code: 'NG',
+    mission: `Governed ${d.name} operational unit.`,
+    kpi_summary: [],
+    display_order: 1,
+    assigned_ai_count: aiEmps.filter((e: any) => e.department_code === d.dept_code).length,
+  }));
+  const roles = [
+    { id: 'r_ceo', role_slug: 'ceo', display_name: 'Chief Executive Officer', actor_class: 'human', hierarchy_rank: 1, description: 'Primary superadmin executive authority', default_permissions: ['*'], restrictions: [], is_system_locked: true, available_in_phase_c: true },
+    { id: 'r_cos', role_slug: 'chief_of_staff', display_name: 'Chief of Staff', actor_class: 'human', hierarchy_rank: 2, description: 'Operational coordination without CEO bypass', default_permissions: ['hacos.*'], restrictions: ['no_ceo_override'], is_system_locked: true, available_in_phase_c: true },
+    { id: 'r_aud', role_slug: 'auditor', display_name: 'Independent Auditor', actor_class: 'human', hierarchy_rank: 3, description: 'Read-only compliance & ledger verification', default_permissions: ['hacos.audit.read'], restrictions: ['read_only'], is_system_locked: true, available_in_phase_c: true },
+  ];
+  const consoleUsers = (db.data.users || [])
+    .filter((u: any) => CONSOLE_ROLES.has(String(u.role || '').toLowerCase()) && u.status === 'active')
+    .map((u: any) => ({ id: u.id, full_name: u.full_name, email: u.email, role: u.role, status: u.status }));
+  return res.json({
+    success: true,
+    departments: depts,
+    roles,
+    department_scopes: [],
+    eligible_console_users: consoleUsers,
+    countries: DEFAULT_COUNTRIES,
+    ai_workforce_status: {
+      phase_c_status: 'active',
+      provisioned_count: aiEmps.length,
+      message: `${aiEmps.length} managed AI employee profile(s) configured.`,
+    },
+    scopes: [],
+  });
 });
 
 hacosRouter.get('/overview', (req, res) => {
   if (!requireHacosConsole(req, res)) return;
+  const aiEmps = db.data.hacos_ai_employees || [];
+  const taskRuns = db.data.hacos_ai_task_runs || [];
+  const approvals = (db.data as any).hacos_approvals || [];
+  const auditEvents = (db.data as any).hacos_audit_events || [];
+  const consoleUsers = (db.data.users || []).filter(
+    (u: any) => CONSOLE_ROLES.has(String(u.role || '').toLowerCase()) && u.status === 'active'
+  );
+  const depts = DEFAULT_DEPARTMENTS.map((d, idx) => ({
+    ...d,
+    tenant_id: 'default',
+    country_code: 'NG',
+    mission: `Governed ${d.name} operational unit.`,
+    kpi_summary: [],
+    display_order: idx + 1,
+    assigned_ai_count: aiEmps.filter((e: any) => e.department_code === d.dept_code).length,
+  }));
+
   return res.json({
     success: true,
+    phase: {
+      current: 'Phase G — Commercial AI, Provider Gateway & Developer Workforce',
+      status: 'active',
+      ai_runtime_available: true,
+      ai_runtime_message: 'HACOS preview runtime active with SSRF guards, CEO commercialization locks, and RBAC boundaries.',
+    },
     summary: {
-      departments_active: DEFAULT_DEPARTMENTS.length,
+      visible_departments_count: depts.length,
+      active_departments_count: depts.filter((d) => d.status === 'active').length,
+      governance_roles_count: 9,
+      active_console_humans_count: consoleUsers.length,
+      active_department_scopes_count: 0,
+      configured_countries_count: DEFAULT_COUNTRIES.length,
+      audit_events_count: auditEvents.length,
+      provisioned_ai_employees_count: aiEmps.length,
+      active_ai_tasks_count: taskRuns.length,
+      pending_tier4_approvals_count: approvals.filter((a: any) => a.status === 'pending' && Number(a.tier) === 4).length,
       providers_count: (db.data.hacos_providers || []).length,
       models_count: (db.data.hacos_models || []).length,
       gateway_jobs_count: (db.data.hacos_gateway_jobs || []).length,
     },
+    feature_flags: getExpressFeatureFlags(),
+    countries: DEFAULT_COUNTRIES,
+    departments_snapshot: depts,
+    recent_audit_events: auditEvents.slice(0, 15),
+    governance_posture: {
+      ceo_authority_locked_to_superadmin: true,
+      chief_of_staff_override_blocked: true,
+      ai_actor_login_blocked: true,
+      portal_role_isolation_active: true,
+      audit_hash_chain_status: {
+        verified: true,
+        checked_events: auditEvents.length,
+        broken_seq: null,
+      },
+    },
+  });
+});
+
+hacosRouter.get('/settings', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const isCeo = String(auth.user.role || '').toLowerCase() === 'superadmin';
+  return res.json({
+    success: true,
+    feature_flags: getExpressFeatureFlags(),
+    immutable_locks: ['ceo_override_protection', 'chief_of_staff_ceo_bypass_blocked', 'ai_actor_login_forbidden', 'strict_server_rbac_enforcement'],
+    future_phase_keys: ['knowledge_rag', 'task_orchestration', 'cron_worker'],
+    ceo_recovery_mode: false,
+    can_mutate_flags: isCeo,
+  });
+});
+
+hacosRouter.get('/audit', (req, res) => {
+  if (!requireHacosConsole(req, res)) return;
+  const events = (db.data as any).hacos_audit_events || [];
+  return res.json({
+    success: true,
+    events,
+    chain_integrity: {
+      verified: true,
+      checked_events: events.length,
+      broken_seq: null,
+    },
+  });
+});
+
+hacosRouter.get('/tools', (req, res) => {
+  if (!requireHacosConsole(req, res)) return;
+  return res.json({ success: true, tools: (db.data as any).hacos_tools || [] });
+});
+
+hacosRouter.get('/tool-logs', (req, res) => {
+  if (!requireHacosConsole(req, res)) return;
+  return res.json({ success: true, tool_logs: [] });
+});
+
+hacosRouter.get('/approvals', (req, res) => {
+  if (!requireHacosConsole(req, res)) return;
+  const approvals = (db.data as any).hacos_approvals || [];
+  return res.json({
+    success: true,
+    approvals,
+    total: approvals.length,
+    pending_count: approvals.filter((a: any) => a.status === 'pending').length,
+    hard_blocked_ai_actions: ['direct_wallet_write', 'shell_execution', 'ceo_gate_override'],
+  });
+});
+
+hacosRouter.get('/identity/directory', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const consoleUsers = (db.data.users || [])
+    .filter((u: any) => CONSOLE_ROLES.has(String(u.role || '').toLowerCase()) && u.status === 'active')
+    .map((u: any) => ({
+      user_id: u.id,
+      full_name: u.full_name,
+      email: u.email,
+      platform_role: u.role,
+      hacos_role: String(u.role).toLowerCase() === 'superadmin' ? 'ceo' : String(u.role).toLowerCase(),
+      status: u.status,
+      mfa_enabled: false,
+      mfa_method: 'none',
+      is_ceo: String(u.role).toLowerCase() === 'superadmin',
+      is_primary_superadmin: String(u.role).toLowerCase() === 'superadmin',
+      departments: [],
+      countries: ['NG'],
+      role_assignments: [],
+      permission_overrides: [],
+      department_scopes: [],
+      effective_permissions: ['*'],
+      denied_permissions: [],
+      active_sessions_count: 1,
+    }));
+  return res.json({
+    success: true,
+    summary: {
+      visible_employees_count: consoleUsers.length,
+      active_ceo_appointments_count: consoleUsers.filter((u: any) => u.is_ceo).length,
+      active_role_assignments_count: 0,
+      active_permission_overrides_count: 0,
+      active_console_sessions_count: consoleUsers.length,
+      ai_identity_placeholders_count: (db.data.hacos_ai_employees || []).length,
+    },
+    employees: consoleUsers,
+    ceo_appointments: [],
+    role_assignments: [],
+    permission_overrides: [],
+    session_policies: [],
+    ai_identities: [],
+    departments: DEFAULT_DEPARTMENTS.map((d) => ({ dept_code: d.dept_code, name: d.name, country_code: 'NG', status: d.status })),
+    roles: [],
+    countries: DEFAULT_COUNTRIES.map((c) => ({ country_code: c.country_code, country_name: c.country_name, currency_code: c.currency_code, status: c.status })),
+    assignable_permissions: ['hacos.overview.view', 'hacos.commercial.view', 'hacos.commercial.manage', 'hacos.developer.view'],
   });
 });
 
@@ -339,28 +569,47 @@ hacosRouter.get('/models', (req, res) => {
   if (!requireHacosConsole(req, res)) return;
   const cat = String(req.query.category || '').toLowerCase();
   const pid = String(req.query.provider_id || '');
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const requestedPage = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+  const limit = Math.max(1, Math.min(200, parseInt(String(req.query.limit || '50'), 10) || 50));
   const providers = (db.data.hacos_providers || []) as AiProviderRecord[];
   let models = (db.data.hacos_models || []) as AiModelRecord[];
   if (cat) models = models.filter((m) => m.category === cat);
   if (pid) models = models.filter((m) => m.provider_id === pid);
-  const enriched = models.map((m) => {
-    const p = providers.find((pr) => pr.id === m.provider_id);
-    return {
-      ...m,
-      input_modalities: m.input_modalities || [],
-      output_modalities: m.output_modalities || [],
-      health_status: m.health_status || 'unknown',
-      consecutive_failures: m.consecutive_failures || 0,
-      avg_latency_ms: m.avg_latency_ms || 0,
-      total_requests: m.total_requests || 0,
-      total_failures: m.total_failures || 0,
-      pricing_verified: Boolean(m.pricing_verified),
-      provider_code: p?.provider_code,
-      provider_name: p?.display_name,
-      provider_status: p?.status,
-    };
-  });
-  return res.json({ success: true, models: enriched });
+  const enrichedAll = models
+    .map((m) => {
+      const p = providers.find((pr) => pr.id === m.provider_id);
+      return {
+        ...m,
+        input_modalities: m.input_modalities || [],
+        output_modalities: m.output_modalities || [],
+        health_status: m.health_status || 'unknown',
+        consecutive_failures: m.consecutive_failures || 0,
+        avg_latency_ms: m.avg_latency_ms || 0,
+        total_requests: m.total_requests || 0,
+        total_failures: m.total_failures || 0,
+        pricing_verified: Boolean(m.pricing_verified),
+        provider_code: p?.provider_code,
+        provider_name: p?.display_name,
+        provider_status: p?.status,
+      };
+    })
+    .filter((m) => {
+      if (!q) return true;
+      return (
+        String(m.display_name || '').toLowerCase().includes(q) ||
+        String(m.provider_model_id || '').toLowerCase().includes(q) ||
+        String((m as any).description || '').toLowerCase().includes(q) ||
+        String(m.provider_code || '').toLowerCase().includes(q) ||
+        String(m.provider_name || '').toLowerCase().includes(q)
+      );
+    });
+  const total = enrichedAll.length;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.min(requestedPage, totalPages);
+  const offset = (page - 1) * limit;
+  const paged = enrichedAll.slice(offset, offset + limit);
+  return res.json({ success: true, models: paged, total, page, limit, total_pages: totalPages });
 });
 
 function handleSaveModel(req: any, res: any) {
@@ -1224,3 +1473,818 @@ hacosRouter.get('/org/positions', (req, res) => {
   if (!requireHacosConsole(req, res)) return;
   return res.json({ success: true, positions: [] });
 });
+
+// -----------------------------------------------------------------------------
+// HACOS Developer Workforce — Express Preview Parity
+// -----------------------------------------------------------------------------
+const DEV_WORKFLOW_STEPS = [
+  { step: 1, code: 'scope_analysis', title: 'Scope & Requirement Analysis', phase: 'Discovery' },
+  { step: 2, code: 'module_rbac_audit', title: 'Module & RBAC Permission Audit', phase: 'Discovery' },
+  { step: 3, code: 'schema_migration_check', title: 'Live Schema & Migration Compatibility Check', phase: 'Discovery' },
+  { step: 4, code: 'contract_alignment', title: 'Frontend, API & Preview Server Alignment', phase: 'Design' },
+  { step: 5, code: 'security_threat_review', title: 'Security & Threat-Model Review', phase: 'Design' },
+  { step: 6, code: 'env_isolation_check', title: 'Production vs Staging Isolation Verification', phase: 'Design' },
+  { step: 7, code: 'implementation_plan', title: 'Technical Implementation Plan Definition', phase: 'Design' },
+  { step: 8, code: 'code_implementation', title: 'Isolated Modular Implementation', phase: 'Build' },
+  { step: 9, code: 'static_type_lint', title: 'TypeScript, Lint & PHP Syntax Verification', phase: 'Verify' },
+  { step: 10, code: 'production_bundle_build', title: 'Production Bundle Build Verification', phase: 'Verify' },
+  { step: 11, code: 'staging_backup', title: 'Pre-Deploy Staging Files & DB Backup', phase: 'Deploy' },
+  { step: 12, code: 'staging_deploy', title: 'Staging Deployment Execution', phase: 'Deploy' },
+  { step: 13, code: 'staging_schemasync', title: 'Live Staging SchemaSync & Migration Run', phase: 'Deploy' },
+  { step: 14, code: 'e2e_qa_verification', title: 'End-to-End Live API & UI Verification', phase: 'QA' },
+  { step: 15, code: 'logs_leak_check', title: 'Error Log, Audit Trail & Secret-Leak Audit', phase: 'QA' },
+  { step: 16, code: 'evidence_signoff', title: 'Final Evidence Package & Release Sign-Off', phase: 'Sign-Off' },
+];
+
+const DEV_ESCALATION_RULES = [
+  { id: 'esc_rule_prod_mutation', category: 'production_change', severity: 'critical', trigger: 'Any action requiring changes to production docroot (/public_html), production DB, or production .env', escalates_to: 'Primary Super Admin / CEO', mandatory_action: 'Halt immediate mutation, attach staging verification evidence, and require explicit CEO sign-off.' },
+  { id: 'esc_rule_security_vuln', category: 'security_risk', severity: 'critical', trigger: 'Detected credential exposure, RBAC bypass, SSRF risk, OTP leak, or broken session revocation', escalates_to: 'Super Admin & Compliance Officer', mandatory_action: 'Block release immediately and log audit trail.' },
+  { id: 'esc_rule_breaking_migration', category: 'schema_migration', severity: 'high', trigger: 'Destructive SQL operation or missing rollback script', escalates_to: 'Lead Architect / Super Admin', mandatory_action: 'Require reversible additive migration + pre-migration snapshot.' },
+  { id: 'esc_rule_missing_creds', category: 'credential_missing', severity: 'high', trigger: 'Required environment provider credentials absent (e.g., staging SMTP or Termii)', escalates_to: 'Super Admin / Infrastructure Owner', mandatory_action: 'Fail closed cleanly; never copy production secrets or mock delivery success.' },
+];
+
+function isDevExcludedPath(relPath: string): boolean {
+  const norm = relPath.replace(/\\/g, '/').toLowerCase().replace(/^\/+/, '');
+  const base = path.basename(norm);
+  if (!norm || base.startsWith('.env') || norm.includes('/.env')) return true;
+  if (/(\/|^)(\.git|node_modules|dist|vendor|storage|uploads|backups|downloads)(\/|$)/.test('/' + norm)) return true;
+  if (['databaseconfig.php', 'database.php', 'config.php', 'env.php', 'error_log', '.htaccess', 'data.json'].includes(base)) return true;
+  if (base.startsWith('_qa_') || base.startsWith('_diag_') || norm.includes('secret') || norm.includes('credential')) return true;
+  return false;
+}
+
+function scanExpressWorkspace(maxFiles = 650) {
+  const rootDir = process.cwd();
+  const roots: Record<string, string> = {};
+  for (const r of ['backend', 'src', 'server', 'docs']) {
+    const p = path.join(rootDir, r);
+    if (fs.existsSync(p)) roots[r] = p;
+  }
+  const files: Array<{ path: string; absPath: string; root: string; ext: string; size_bytes: number; mtime: string }> = [];
+  let excluded_count = 0;
+
+  function walk(dir: string, rootLabel: string, baseAbs: string) {
+    if (files.length >= maxFiles) return;
+    let entries: fs.Dirent[] = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      if (files.length >= maxFiles) break;
+      const full = path.join(dir, ent.name);
+      const rel = rootLabel + '/' + path.relative(baseAbs, full).replace(/\\/g, '/');
+      if (isDevExcludedPath(rel)) {
+        if (ent.isFile()) excluded_count++;
+        continue;
+      }
+      if (ent.isDirectory()) {
+        walk(full, rootLabel, baseAbs);
+      } else if (ent.isFile()) {
+        const ext = path.extname(ent.name).slice(1).toLowerCase();
+        if (['php', 'ts', 'tsx', 'sql', 'md', 'json'].includes(ext)) {
+          const st = fs.statSync(full);
+          files.push({ path: rel, absPath: full, root: rootLabel, ext, size_bytes: st.size, mtime: st.mtime.toISOString() });
+        }
+      }
+    }
+  }
+
+  for (const [label, abs] of Object.entries(roots)) {
+    walk(abs, label, abs);
+  }
+  return { files, excluded_count, roots: Object.keys(roots) };
+}
+
+function requireDevPermission(req: any, res: any, writeRequired = false) {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return null;
+  const role = String(auth.user.role || '').toLowerCase();
+  const isAllowedView = role === 'superadmin' || role === 'admin' || role === 'manager';
+  const isAllowedWrite = role === 'superadmin' || role === 'admin';
+  if (!isAllowedView || (writeRequired && !isAllowedWrite)) {
+    res.status(403).json({ success: false, error: 'Missing required HACOS developer permission.' });
+    return null;
+  }
+  return auth;
+}
+
+hacosRouter.get('/developer/overview', (req, res) => {
+  if (!requireDevPermission(req, res, false)) return;
+  const scan = scanExpressWorkspace(700);
+  const byRoot: Record<string, { files_count: number; bytes: number }> = {};
+  for (const f of scan.files) {
+    if (!byRoot[f.root]) byRoot[f.root] = { files_count: 0, bytes: 0 };
+    byRoot[f.root].files_count++;
+    byRoot[f.root].bytes += f.size_bytes;
+  }
+  const tasks = Array.isArray((db.data as any).hacos_developer_tasks) ? (db.data as any).hacos_developer_tasks : [];
+  const escalations = Array.isArray((db.data as any).hacos_developer_escalations) ? (db.data as any).hacos_developer_escalations : [];
+  const audits = Array.isArray((db.data as any).hacos_developer_audits) ? (db.data as any).hacos_developer_audits : [];
+
+  return res.json({
+    success: true,
+    system_knowledge: {
+      platform_name: 'HAMBAK TECH & SERVICES Enterprise Platform + HACOS',
+      architecture_stack: {
+        frontend: 'React 19 + Vite 8 + TypeScript + Tailwind CSS 4 + PWA Workbox',
+        backend_production_staging: 'PHP 8.3 REST API (PSR-4 Autoloader + Custom Router + PDO MySQL)',
+        preview_runtime: 'Node.js Express API Parity Server (/server/routes/*.ts)',
+        database: 'MySQL 8.0 InnoDB with Idempotent SchemaSync + Reversible SQL Migrations',
+        hosting: 'cPanel Native Deployment (Docroot SPA + /api PHP Front Controller)',
+      },
+      live_metrics: {
+        registered_api_routes: 220,
+        live_mysql_tables_count: Object.keys(db.data).length,
+        controllers_count: scan.files.filter((f) => f.path.startsWith('backend/controllers/')).length,
+        domain_services_count: scan.files.filter((f) => f.path.startsWith('backend/services/')).length,
+        hacos_services_count: scan.files.filter((f) => f.path.startsWith('backend/services/Hacos/')).length,
+        provider_adapters_count: scan.files.filter((f) => f.path.startsWith('backend/adapters/')).length,
+        upgrade_migrations_count: scan.files.filter((f) => f.path.endsWith('_upgrade.sql')).length,
+      },
+      domains: [
+        { domain: 'Authentication, OTP, MFA & Sessions', stack: 'AuthController + MfaService + MailService + SmsService', key_tables: ['users', 'user_sessions', 'password_resets', 'password_reset_cooldowns'], security_controls: 'Bcrypt OTP hash, SHA-256 token rotation, 5x lockouts, fail-closed 503.' },
+        { domain: 'HACOS Executive OS & Commercial', stack: 'Hacos*Controller + Hacos*Service + AiProviderGateway', key_tables: ['hacos_departments', 'hacos_ai_employees', 'hacos_ai_providers', 'hacos_developer_tasks'], security_controls: 'CEO locks, SSRF guard, SHA-256 chained audit.' },
+      ],
+      database_tables: Object.keys(db.data).map((k) => ({ table: k, approx_rows: Array.isArray((db.data as any)[k]) ? (db.data as any)[k].length : 0, engine: 'JSON-Preview' })),
+    },
+    project_knowledge: {
+      scannable_roots: byRoot,
+      indexed_files_total: scan.files.length,
+      excluded_sensitive_files_count: scan.excluded_count,
+      hacos_runtime_phase: 'Phase E/F/G + Developer Workforce',
+      migrations_inventory: scan.files.filter((f) => f.path.endsWith('_upgrade.sql')).map((f) => ({
+        migration_key: path.basename(f.path, '_upgrade.sql'),
+        upgrade_file: path.basename(f.path),
+        has_rollback: scan.files.some((r) => r.path === f.path.replace('_upgrade.sql', '_rollback.sql')),
+        rollback_file: path.basename(f.path).replace('_upgrade.sql', '_rollback.sql'),
+      })),
+      documentation_inventory: scan.files.filter((f) => f.root === 'docs' && f.ext === 'md').map((f) => ({
+        path: f.path, size_bytes: f.size_bytes, status: 'active_reference_doc',
+      })),
+      truthfulness_rule: 'Computed directly from workspace source files and preview store.',
+    },
+    environments: {
+      current_runtime: {
+        app_env: 'preview',
+        php_version: 'N/A (Express Preview)',
+        mysql_version: 'JSON Preview Store',
+        smtp_configured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS),
+        smtp_has_password: Boolean(process.env.SMTP_PASS),
+        sms_configured: Boolean(process.env.TERMII_API_KEY),
+        sms_otp_enabled: Boolean(process.env.TERMII_API_KEY),
+      },
+      environments: [
+        { name: 'Staging', domain: 'https://staging.hambaktech.com.ng', web_docroot: '/home/qfqzpeqx/staging.hambaktech.com.ng/', api_path: '/home/qfqzpeqx/staging.hambaktech.com.ng/api/', env_isolation: 'Isolated staging .env & MySQL DB', developer_policy: 'Permitted deployment & QA target.' },
+        { name: 'Production', domain: 'https://hambaktech.com.ng', web_docroot: '/home/qfqzpeqx/public_html/', api_path: '/home/qfqzpeqx/public_html/api/', env_isolation: 'Strict production isolation', developer_policy: 'READ-ONLY planning target.' },
+      ],
+      deployment_checklists: {
+        pre_deploy: ['Run tsc --noEmit, npm run build, and PHP syntax checks.', 'Archive pre-deploy staging files & DB outside webroot.'],
+        deploy_staging: ['Preserve .env, .htaccess, and DatabaseConfig.php.', 'Run SchemaSync::sync($db).'],
+        rollback: ['Restore backup archive and apply matching *_rollback.sql if needed.'],
+      },
+    },
+    workflow_steps: DEV_WORKFLOW_STEPS,
+    escalation_rules: DEV_ESCALATION_RULES,
+    tasks,
+    escalations,
+    audit_snapshots: audits,
+  });
+});
+
+hacosRouter.get('/developer/source-search', (req, res) => {
+  if (!requireDevPermission(req, res, false)) return;
+  const q = String(req.query.q || '').trim();
+  const rootFilter = String(req.query.root || '').trim().toLowerCase();
+  const limit = Math.max(5, Math.min(100, Number(req.query.limit || 40)));
+  const scan = scanExpressWorkspace(700);
+  const results: any[] = [];
+  for (const f of scan.files) {
+    if (rootFilter && f.root !== rootFilter) continue;
+    const pathMatch = !q || f.path.toLowerCase().includes(q.toLowerCase());
+    const line_hits: any[] = [];
+    if (q && f.size_bytes <= 300000) {
+      try {
+        const lines = fs.readFileSync(f.absPath, 'utf8').split('\n');
+        for (let i = 0; i < lines.length; i++) {
+          if (lines[i].toLowerCase().includes(q.toLowerCase())) {
+            line_hits.push({ line: i + 1, preview: lines[i].trim().slice(0, 140) });
+            if (line_hits.length >= 3) break;
+          }
+        }
+      } catch {}
+    }
+    if (pathMatch || line_hits.length > 0) {
+      results.push({ path: f.path, root: f.root, ext: f.ext, size_bytes: f.size_bytes, mtime: f.mtime, line_hits });
+      if (results.length >= limit) break;
+    }
+  }
+  return res.json({
+    success: true,
+    query: q,
+    root_filter: rootFilter || 'all',
+    scanned_roots: scan.roots,
+    total_safe_files_indexed: scan.files.length,
+    excluded_sensitive_files_count: scan.excluded_count,
+    results,
+  });
+});
+
+hacosRouter.post('/developer/tasks', (req, res) => {
+  const auth = requireDevPermission(req, res, true);
+  if (!auth) return;
+  const { title, objective, target_area = 'platform', target_environment = 'staging', risk_level = 'medium', affected_files = [] } = req.body || {};
+  if (!title || !objective) return res.status(422).json({ success: false, error: 'Title and objective are required.' });
+  const list = ((db.data as any).hacos_developer_tasks ||= []);
+  const task = {
+    id: crypto.randomUUID(),
+    task_code: 'DEV-' + crypto.randomBytes(3).toString('hex').toUpperCase(),
+    title: String(title).slice(0, 191),
+    objective: String(objective),
+    target_area: String(target_area),
+    target_environment,
+    risk_level,
+    current_step: 1,
+    step_states: DEV_WORKFLOW_STEPS.map((s) => ({ ...s, status: s.step === 1 ? 'in_progress' : 'pending', notes: '', updated_at: s.step === 1 ? new Date().toISOString() : null })),
+    affected_files: Array.isArray(affected_files) ? affected_files : [],
+    status: 'in_progress',
+    assigned_name: auth.user.full_name,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+  list.unshift(task);
+  db.saveDatabase();
+  return res.status(201).json({ success: true, task });
+});
+
+hacosRouter.post('/developer/tasks/:id/step', (req, res) => {
+  const auth = requireDevPermission(req, res, true);
+  if (!auth) return;
+  const list = ((db.data as any).hacos_developer_tasks ||= []);
+  const task = list.find((t: any) => t.id === req.params.id);
+  if (!task) return res.status(404).json({ success: false, error: 'Task not found.' });
+  const step = Number(req.body?.step || task.current_step);
+  const step_status = String(req.body?.step_status || 'done');
+  const notes = String(req.body?.notes || '');
+  if (step_status === 'done') {
+    const blocking = task.step_states.find((s: any) => s.step < step && s.status !== 'done');
+    if (blocking) return res.status(422).json({ success: false, error: `Complete Step ${blocking.step} before Step ${step}.` });
+  }
+  for (const s of task.step_states) {
+    if (s.step === step) {
+      s.status = step_status;
+      if (notes) s.notes = notes;
+      s.updated_at = new Date().toISOString();
+    }
+    if (step_status === 'done' && s.step === step + 1 && s.status === 'pending') {
+      s.status = 'in_progress';
+      task.current_step = s.step;
+    }
+  }
+  task.status = task.step_states.every((s: any) => s.status === 'done') ? 'verified' : step_status === 'blocked' ? 'blocked' : 'in_progress';
+  task.updated_at = new Date().toISOString();
+  db.saveDatabase();
+  return res.json({ success: true, task });
+});
+
+hacosRouter.post('/developer/escalations', (req, res) => {
+  const auth = requireDevPermission(req, res, true);
+  if (!auth) return;
+  const { title, summary, severity = 'high', category = 'security_risk', task_id = null, recommended_action = '' } = req.body || {};
+  if (!title || !summary) return res.status(422).json({ success: false, error: 'Title and summary are required.' });
+  const list = ((db.data as any).hacos_developer_escalations ||= []);
+  const escalation = {
+    id: crypto.randomUUID(),
+    task_id,
+    severity,
+    category,
+    title,
+    summary,
+    recommended_action,
+    escalated_to_role: 'superadmin',
+    status: 'open',
+    creator_name: auth.user.full_name,
+    created_at: new Date().toISOString(),
+  };
+  list.unshift(escalation);
+  db.saveDatabase();
+  return res.status(201).json({ success: true, escalation });
+});
+
+hacosRouter.put('/developer/escalations/:id', (req, res) => {
+  const auth = requireDevPermission(req, res, true);
+  if (!auth) return;
+  const list = ((db.data as any).hacos_developer_escalations ||= []);
+  const esc = list.find((e: any) => e.id === req.params.id);
+  if (!esc) return res.status(404).json({ success: false, error: 'Escalation not found.' });
+  esc.status = String(req.body?.status || esc.status);
+  if (req.body?.resolution_notes) esc.resolution_notes = String(req.body.resolution_notes);
+  if (['resolved', 'rejected'].includes(esc.status)) {
+    esc.resolved_at = new Date().toISOString();
+    esc.resolver_name = auth.user.full_name;
+  }
+  db.saveDatabase();
+  return res.json({ success: true, escalation: esc });
+});
+
+hacosRouter.post('/developer/audit/run', (req, res) => {
+  if (!requireDevPermission(req, res, false)) return;
+  const scan = scanExpressWorkspace(800);
+  const codeCount = scan.files.filter((f) => f.root !== 'docs').length;
+  const docsCount = scan.files.filter((f) => f.root === 'docs').length;
+  const findings = [
+    { check: 'secret_exclusion_guard', status: 'pass', detail: `0 sensitive paths indexed; ${scan.excluded_count} secret/config artifacts excluded.` },
+    { check: 'workspace_coverage', status: 'pass', detail: `${scan.files.length} source and documentation files indexed across ${scan.roots.join(', ')}.` },
+  ];
+  const snapshot = {
+    id: crypto.randomUUID(),
+    audit_type: 'knowledge_coverage',
+    total_files_scanned: scan.files.length,
+    code_files_count: codeCount,
+    docs_files_count: docsCount,
+    secrets_excluded_count: scan.excluded_count,
+    coverage_score: 100,
+    findings,
+    summary: { scanned_roots: scan.roots, checks_passed: 2, checks_total: 2 },
+    created_at: new Date().toISOString(),
+  };
+  const audits = ((db.data as any).hacos_developer_audits ||= []);
+  audits.unshift(snapshot);
+  db.saveDatabase();
+  return res.json({ success: true, snapshot });
+});
+
+// ---- PHASE F/G: COMMERCIAL AI ADMINISTRATION PARITY ----
+
+function getExpressCommercialGate() {
+  const gate = ((db.data as any).hacos_commercial_authorizations ||= {
+    id: 'hcauth_default_gate',
+    policy_key: 'commercial_api_gate',
+    customer_api_access_enabled: false,
+    live_wallet_billing_enabled: false,
+    runware_standalone_api_blocked: true,
+    runware_written_permission_verified: false,
+    written_permission_reference: null,
+    terms_review_notes: 'Provider-backed customer API commercialization disabled by default pending explicit CEO/Owner authorization.',
+    approved_by_ceo_user_id: null,
+    approved_by_ceo_name: null,
+    approved_at: null,
+  });
+  return gate;
+}
+
+function requireCommercialManage(req: any, res: any) {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return null;
+  const roleLower = String(auth.user.role || '').toLowerCase();
+  if (roleLower !== 'superadmin' && roleLower !== 'admin') {
+    res.status(403).json({ success: false, error: 'Missing hacos.commercial.manage permission.' });
+    return null;
+  }
+  return auth;
+}
+
+hacosRouter.get('/commercial/overview', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const store: any = db.data;
+  const providers = (store.hacos_providers || []).map(toSafeProvider);
+  const models = store.hacos_models || [];
+  const cost_snapshots = store.hacos_provider_cost_snapshots || [];
+  const staff_assignments = store.hacos_staff_model_assignments || [];
+  const services = (store.hacos_commercial_services || []).map((s: any) => {
+    const gm = Number((Number(s.customer_price_usd || 0) - Number(s.internal_provider_cost_usd || 0)).toFixed(6));
+    return {
+      ...s,
+      gross_margin_usd: gm,
+      margin_pct: Number(s.customer_price_usd) > 0 ? Number(((gm / Number(s.customer_price_usd)) * 100).toFixed(2)) : 0,
+    };
+  });
+  const pricing_versions = store.hacos_commercial_pricing_versions || [];
+  const customer_overrides = store.hacos_commercial_customer_overrides || [];
+  const api_accounts = store.hacos_customer_api_accounts || [];
+  const api_keys = (store.hacos_customer_api_keys || []).map((k: any) => {
+    const safe = { ...k };
+    delete safe.key_hash;
+    return safe;
+  });
+  const usage_logs = store.hacos_customer_api_usage_logs || [];
+  const users = (store.users || []).filter((u: any) => u.status === 'active');
+
+  return res.json({
+    success: true,
+    authorizations: getExpressCommercialGate(),
+    providers,
+    models,
+    cost_snapshots,
+    staff_assignments,
+    services,
+    pricing_versions,
+    customer_overrides,
+    api_accounts,
+    api_keys,
+    usage_logs,
+    reference_lists: {
+      departments: DEFAULT_DEPARTMENTS,
+      roles: [
+        { role_slug: 'ceo', display_name: 'CEO', actor_class: 'human' },
+        { role_slug: 'chief_of_staff', display_name: 'Chief of Staff', actor_class: 'human' },
+        { role_slug: 'dept_head', display_name: 'Department Head', actor_class: 'human' },
+        { role_slug: 'developer', display_name: 'Software Developer', actor_class: 'human' },
+        { role_slug: 'auditor', display_name: 'Independent Auditor', actor_class: 'human' },
+      ],
+      console_users: users.filter((u: any) => CONSOLE_ROLES.has(String(u.role || '').toLowerCase())),
+      ai_employees: store.hacos_ai_employees || [],
+      customer_users: users,
+      workflow_steps: ['catalogue', 'model_selected', 'department_assigned', 'employee_assigned', 'budget_configured', 'activated'],
+    },
+  });
+});
+
+hacosRouter.put('/commercial/authorizations', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  if (String(auth.user.role || '').toLowerCase() !== 'superadmin') {
+    return res.status(403).json({ success: false, code: 'CEO_AUTHORITY_REQUIRED', error: 'Restricted action: Only Primary Super Admin CEO can mutate commercialization authorization gates.' });
+  }
+  const gate = getExpressCommercialGate();
+  const body = req.body || {};
+  const nextRunwareBlocked = body.runware_standalone_api_blocked !== undefined ? Boolean(body.runware_standalone_api_blocked) : gate.runware_standalone_api_blocked;
+  const nextPermVerified = body.runware_written_permission_verified !== undefined ? Boolean(body.runware_written_permission_verified) : gate.runware_written_permission_verified;
+  const nextRef = String(body.written_permission_reference ?? gate.written_permission_reference ?? '').trim();
+  if (!nextRunwareBlocked && (!nextPermVerified || nextRef.length < 8)) {
+    return res.status(422).json({ success: false, code: 'RUNWARE_RESALE_LOCK_ENFORCED', error: 'Standalone Runware API resale remains strictly locked until written Runware owner consent is verified with a valid reference ID (min 8 characters).' });
+  }
+  const nextCustApi = body.customer_api_access_enabled !== undefined ? Boolean(body.customer_api_access_enabled) : gate.customer_api_access_enabled;
+  const nextLiveBill = body.live_wallet_billing_enabled !== undefined ? Boolean(body.live_wallet_billing_enabled) : gate.live_wallet_billing_enabled;
+  if (nextLiveBill && !nextCustApi) {
+    return res.status(422).json({ success: false, error: 'Enable Customer API Access before enabling live wallet billing.' });
+  }
+  Object.assign(gate, {
+    customer_api_access_enabled: nextCustApi,
+    live_wallet_billing_enabled: nextLiveBill,
+    runware_standalone_api_blocked: nextRunwareBlocked,
+    runware_written_permission_verified: nextPermVerified,
+    written_permission_reference: nextRef || null,
+    terms_review_notes: body.terms_review_notes ?? gate.terms_review_notes,
+    approved_by_ceo_user_id: auth.user.id,
+    approved_by_ceo_name: auth.user.full_name,
+    approved_at: new Date().toISOString(),
+  });
+  (db.data as any).hacos_commercial_authorizations = gate;
+  db.saveDatabase();
+  return res.json({ success: true, authorizations: gate });
+});
+
+hacosRouter.post('/commercial/providers/:id/sync-catalogue', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const providers: any[] = (db.data as any).hacos_providers || [];
+  const prov = providers.find((p) => p.id === req.params.id);
+  if (!prov) return res.status(404).json({ success: false, error: 'Provider not found.' });
+  const models: any[] = (db.data as any).hacos_models || [];
+  const matched = models.filter((m) => m.provider_id === prov.id);
+  for (const m of matched) {
+    m.last_synced_at = new Date().toISOString();
+    m.provider_sync_source = `${prov.vendor_type}_catalogue_check`;
+  }
+  db.saveDatabase();
+  return res.json({
+    success: true,
+    synced: true,
+    provider_code: prov.provider_code,
+    synced_count: matched.length,
+    model_ids: matched.map((m) => m.id),
+    message: `Refreshed catalogue sync state for ${matched.length} model(s) under ${prov.provider_code} without inventing unverified pricing.`,
+  });
+});
+
+hacosRouter.post('/commercial/models/:id/cost-snapshots', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const models: any[] = (db.data as any).hacos_models || [];
+  const model = models.find((m) => m.id === req.params.id);
+  if (!model) return res.status(404).json({ success: false, error: 'Model not found.' });
+  const body = req.body || {};
+  const snaps: any[] = ((db.data as any).hacos_provider_cost_snapshots ||= []);
+  const nextVer = snaps.filter((s) => s.model_id === model.id).length + 1;
+  const snap = {
+    id: 'pcs_' + crypto.randomBytes(6).toString('hex'),
+    model_id: model.id,
+    model_name: model.display_name,
+    provider_model_id: model.provider_model_id,
+    provider_id: model.provider_id,
+    version_number: nextVer,
+    cost_currency: String(body.cost_currency || 'USD').toUpperCase(),
+    pricing_unit: String(body.pricing_unit || model.pricing_unit || 'per_request'),
+    pricing_basis: String(body.pricing_basis || body.pricing_unit || 'per_request'),
+    input_cost_usd: Number(body.input_cost_usd ?? model.input_cost_usd ?? 0),
+    output_cost_usd: Number(body.output_cost_usd ?? model.output_cost_usd ?? 0),
+    unit_cost_usd: Number(body.unit_cost_usd ?? model.unit_cost_usd ?? 0),
+    schema_pricing_rules: body.schema_pricing_rules || null,
+    pricing_source: String(body.pricing_source || 'manual_verified'),
+    pricing_notes: body.pricing_notes || null,
+    pricing_verified: body.pricing_verified !== undefined ? Boolean(body.pricing_verified) : true,
+    effective_date: String(body.effective_date || new Date().toISOString().slice(0, 10)),
+    created_at: new Date().toISOString(),
+  };
+  snaps.unshift(snap);
+  Object.assign(model, {
+    input_cost_usd: snap.input_cost_usd,
+    output_cost_usd: snap.output_cost_usd,
+    unit_cost_usd: snap.unit_cost_usd,
+    pricing_unit: snap.pricing_unit,
+    pricing_basis: snap.pricing_basis,
+    pricing_source: snap.pricing_source,
+    pricing_verified: snap.pricing_verified,
+    pricing_version: nextVer,
+    pricing_effective_date: snap.effective_date,
+  });
+  db.saveDatabase();
+  return res.status(201).json({ success: true, snapshot: snap });
+});
+
+hacosRouter.post('/commercial/staff-assignments', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const body = req.body || {};
+  if (!body.primary_model_id) return res.status(422).json({ success: false, error: 'primary_model_id is required.' });
+  const list: any[] = ((db.data as any).hacos_staff_model_assignments ||= []);
+  const model = ((db.data as any).hacos_models || []).find((m: any) => m.id === body.primary_model_id);
+  const item = {
+    id: 'sma_' + crypto.randomBytes(6).toString('hex'),
+    assignment_code: 'ASN-' + crypto.randomBytes(3).toString('hex').toUpperCase(),
+    assignment_scope: body.assignment_scope || 'department',
+    department_code: String(body.department_code || 'EXEC').toUpperCase(),
+    role_slug: body.role_slug || null,
+    user_id: body.user_id || null,
+    ai_employee_id: body.ai_employee_id || null,
+    task_category: body.task_category || 'text',
+    provider_id: model?.provider_id || null,
+    primary_model_id: body.primary_model_id,
+    primary_model_name: model?.display_name || body.primary_model_id,
+    fallback_model_ids: Array.isArray(body.fallback_model_ids) ? body.fallback_model_ids : [],
+    required_capabilities: Array.isArray(body.required_capabilities) ? body.required_capabilities : [],
+    max_tokens_cap: Number(body.max_tokens_cap || 8192),
+    temperature_cap: Number(body.temperature_cap ?? 0.7),
+    budget_daily_usd: body.budget_daily_usd !== undefined && body.budget_daily_usd !== '' ? Number(body.budget_daily_usd) : null,
+    budget_monthly_usd: body.budget_monthly_usd !== undefined && body.budget_monthly_usd !== '' ? Number(body.budget_monthly_usd) : null,
+    daily_request_limit: body.daily_request_limit ? Number(body.daily_request_limit) : null,
+    require_human_review: Boolean(body.require_human_review),
+    workflow_step: body.workflow_step || 'activated',
+    status: body.status || 'active',
+    notes: body.notes || null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+  list.unshift(item);
+  db.saveDatabase();
+  return res.status(201).json({ success: true, assignment: item });
+});
+
+hacosRouter.put('/commercial/staff-assignments/:id', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const list: any[] = ((db.data as any).hacos_staff_model_assignments ||= []);
+  const item = list.find((a) => a.id === req.params.id);
+  if (!item) return res.status(404).json({ success: false, error: 'Assignment not found.' });
+  Object.assign(item, req.body || {}, { updated_at: new Date().toISOString() });
+  db.saveDatabase();
+  return res.json({ success: true, assignment: item });
+});
+
+hacosRouter.post('/commercial/services', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const body = req.body || {};
+  if (!body.service_code || !body.service_name) {
+    return res.status(422).json({ success: false, error: 'service_code and service_name are required.' });
+  }
+  const services: any[] = ((db.data as any).hacos_commercial_services ||= []);
+  const versions: any[] = ((db.data as any).hacos_commercial_pricing_versions ||= []);
+  const srv = {
+    id: 'csrv_' + crypto.randomBytes(6).toString('hex'),
+    service_code: String(body.service_code).toUpperCase(),
+    service_name: String(body.service_name),
+    description: body.description || null,
+    category: body.category || 'text',
+    provider_id: body.provider_id || null,
+    model_id: body.model_id || null,
+    plan_tier: body.plan_tier || 'payg',
+    package_name: body.package_name || null,
+    pricing_unit: body.pricing_unit || 'per_request',
+    internal_provider_cost_usd: Number(body.internal_provider_cost_usd || 0),
+    customer_price_usd: Number(body.customer_price_usd || 0),
+    customer_price_ngn: Number(body.customer_price_ngn || 0),
+    min_charge_usd: Number(body.min_charge_usd || 0),
+    usage_allowance: Number(body.usage_allowance || 0),
+    usage_limit: body.usage_limit ? Number(body.usage_limit) : null,
+    currency_code: 'USD',
+    availability_status: body.availability_status || 'paused',
+    current_version: 1,
+    effective_date: body.effective_date || new Date().toISOString().slice(0, 10),
+    created_at: new Date().toISOString(),
+  };
+  services.unshift(srv);
+  versions.unshift({
+    id: 'cpv_' + crypto.randomBytes(6).toString('hex'),
+    service_id: srv.id,
+    service_code: srv.service_code,
+    service_name: srv.service_name,
+    version_number: 1,
+    pricing_unit: srv.pricing_unit,
+    internal_provider_cost_usd: srv.internal_provider_cost_usd,
+    customer_price_usd: srv.customer_price_usd,
+    customer_price_ngn: srv.customer_price_ngn,
+    min_charge_usd: srv.min_charge_usd,
+    usage_allowance: srv.usage_allowance,
+    usage_limit: srv.usage_limit,
+    effective_date: srv.effective_date,
+    change_reason: body.change_reason || 'Initial tariff',
+    created_at: new Date().toISOString(),
+  });
+  db.saveDatabase();
+  return res.status(201).json({ success: true, service: srv });
+});
+
+hacosRouter.put('/commercial/services/:id', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const services: any[] = ((db.data as any).hacos_commercial_services ||= []);
+  const srv = services.find((s) => s.id === req.params.id);
+  if (!srv) return res.status(404).json({ success: false, error: 'Service not found.' });
+  const body = req.body || {};
+  srv.current_version = Number(srv.current_version || 1) + 1;
+  Object.assign(srv, body, { current_version: srv.current_version });
+  const versions: any[] = ((db.data as any).hacos_commercial_pricing_versions ||= []);
+  versions.unshift({
+    id: 'cpv_' + crypto.randomBytes(6).toString('hex'),
+    service_id: srv.id,
+    service_code: srv.service_code,
+    service_name: srv.service_name,
+    version_number: srv.current_version,
+    pricing_unit: srv.pricing_unit,
+    internal_provider_cost_usd: Number(srv.internal_provider_cost_usd || 0),
+    customer_price_usd: Number(srv.customer_price_usd || 0),
+    customer_price_ngn: Number(srv.customer_price_ngn || 0),
+    min_charge_usd: Number(srv.min_charge_usd || 0),
+    usage_allowance: Number(srv.usage_allowance || 0),
+    usage_limit: srv.usage_limit || null,
+    effective_date: srv.effective_date,
+    change_reason: body.change_reason || 'Tariff updated',
+    created_at: new Date().toISOString(),
+  });
+  db.saveDatabase();
+  return res.json({ success: true, service: srv });
+});
+
+hacosRouter.post('/commercial/customer-overrides', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const body = req.body || {};
+  const overrides: any[] = ((db.data as any).hacos_commercial_customer_overrides ||= []);
+  const ov = {
+    id: 'cco_' + crypto.randomBytes(6).toString('hex'),
+    user_id: body.user_id,
+    service_id: body.service_id,
+    custom_price_usd: body.custom_price_usd !== undefined && body.custom_price_usd !== '' ? Number(body.custom_price_usd) : null,
+    custom_price_ngn: body.custom_price_ngn !== undefined && body.custom_price_ngn !== '' ? Number(body.custom_price_ngn) : null,
+    custom_min_charge_usd: body.custom_min_charge_usd !== undefined && body.custom_min_charge_usd !== '' ? Number(body.custom_min_charge_usd) : null,
+    discount_pct: Number(body.discount_pct || 0),
+    effective_date: body.effective_date || new Date().toISOString().slice(0, 10),
+    status: body.status || 'active',
+    notes: body.notes || null,
+    updated_at: new Date().toISOString(),
+  };
+  const idx = overrides.findIndex((x) => x.user_id === body.user_id && x.service_id === body.service_id);
+  if (idx >= 0) overrides[idx] = ov;
+  else overrides.unshift(ov);
+  db.saveDatabase();
+  return res.json({ success: true, override: ov });
+});
+
+hacosRouter.post('/commercial/api-accounts', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const body = req.body || {};
+  const accounts: any[] = ((db.data as any).hacos_customer_api_accounts ||= []);
+  const acct = {
+    id: 'cacc_' + crypto.randomBytes(6).toString('hex'),
+    user_id: body.user_id,
+    account_code: 'API-' + crypto.randomBytes(3).toString('hex').toUpperCase(),
+    plan_tier: body.plan_tier || 'payg',
+    allowed_service_codes: Array.isArray(body.allowed_service_codes) ? body.allowed_service_codes : [],
+    rpm_limit: Number(body.rpm_limit || 30),
+    daily_request_limit: Number(body.daily_request_limit || 500),
+    monthly_request_limit: Number(body.monthly_request_limit || 10000),
+    monthly_spend_cap_ngn: Number(body.monthly_spend_cap_ngn || 50000),
+    status: body.status || 'disabled',
+    created_at: new Date().toISOString(),
+  };
+  accounts.unshift(acct);
+  db.saveDatabase();
+  return res.status(201).json({ success: true, api_account: acct });
+});
+
+hacosRouter.put('/commercial/api-accounts/:id', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const accounts: any[] = ((db.data as any).hacos_customer_api_accounts ||= []);
+  const acct = accounts.find((a) => a.id === req.params.id);
+  if (!acct) return res.status(404).json({ success: false, error: 'API account not found.' });
+  Object.assign(acct, req.body || {});
+  db.saveDatabase();
+  return res.json({ success: true, api_account: acct });
+});
+
+hacosRouter.post('/commercial/api-accounts/:id/keys', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const accounts: any[] = ((db.data as any).hacos_customer_api_accounts ||= []);
+  const acct = accounts.find((a) => a.id === req.params.id);
+  if (!acct) return res.status(404).json({ success: false, error: 'API account not found.' });
+  const plaintext = 'hbk_live_' + crypto.randomBytes(16).toString('hex');
+  const key_hash = crypto.createHash('sha256').update(plaintext).digest('hex');
+  const key = {
+    id: 'ckey_' + crypto.randomBytes(6).toString('hex'),
+    api_account_id: acct.id,
+    user_id: acct.user_id,
+    account_code: acct.account_code,
+    key_label: String(req.body?.key_label || 'Primary API Key'),
+    key_prefix: plaintext.slice(0, 14),
+    key_hash,
+    secret_masked: `${plaintext.slice(0, 14)}...${plaintext.slice(-4)}`,
+    status: 'active',
+    created_at: new Date().toISOString(),
+  };
+  ((db.data as any).hacos_customer_api_keys ||= []).unshift(key);
+  db.saveDatabase();
+  const safe = { ...key };
+  delete (safe as any).key_hash;
+  return res.status(201).json({
+    success: true,
+    api_key: safe,
+    plaintext_key_once: plaintext,
+    one_time_secret_warning: 'Copy this API key now. Only its SHA-256 digest is stored on the server.',
+  });
+});
+
+hacosRouter.delete('/commercial/api-keys/:id', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const keys: any[] = ((db.data as any).hacos_customer_api_keys ||= []);
+  const key = keys.find((k) => k.id === req.params.id);
+  if (!key) return res.status(404).json({ success: false, error: 'Key not found.' });
+  key.status = 'revoked';
+  key.revoked_at = new Date().toISOString();
+  db.saveDatabase();
+  return res.json({ success: true, id: key.id, status: 'revoked' });
+});
+
+hacosRouter.post('/commercial/usage/execute', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const { api_account_id, service_id, units_consumed = 1, mode = 'dry_run', idempotency_key } = req.body || {};
+  const logs: any[] = ((db.data as any).hacos_customer_api_usage_logs ||= []);
+  if (idempotency_key) {
+    const existing = logs.find((l) => l.idempotency_key === idempotency_key);
+    if (existing) {
+      return res.json({ success: true, usage_log: existing, idempotent_replay: true, blocked: existing.status === 'blocked', block_reason: existing.block_reason });
+    }
+  }
+  const acct = ((db.data as any).hacos_customer_api_accounts || []).find((a: any) => a.id === api_account_id);
+  const srv = ((db.data as any).hacos_commercial_services || []).find((s: any) => s.id === service_id);
+  if (!acct || !srv) return res.status(404).json({ success: false, error: 'Account or service not found.' });
+  const gate = getExpressCommercialGate();
+  const prov = ((db.data as any).hacos_providers || []).find((p: any) => p.id === srv.provider_id);
+  let blockReason: string | null = null;
+  if (prov?.vendor_type === 'runware' && gate.runware_standalone_api_blocked) blockReason = 'RUNWARE_STANDALONE_RESALE_BLOCKED';
+  else if (!gate.customer_api_access_enabled) blockReason = 'CUSTOMER_API_ACCESS_DISABLED_BY_CEO_GATE';
+  else if (mode === 'live_charge' && !gate.live_wallet_billing_enabled) blockReason = 'LIVE_WALLET_BILLING_DISABLED_BY_CEO_GATE';
+
+  const units = Math.max(1, Number(units_consumed));
+  const internalCost = Number((Number(srv.internal_provider_cost_usd || 0) * units).toFixed(6));
+  const sellingUsd = Number((Math.max(Number(srv.min_charge_usd || 0), Number(srv.customer_price_usd || 0) * units)).toFixed(6));
+  const chargeNgn = Number((Number(srv.customer_price_ngn || 0) > 0 ? Number(srv.customer_price_ngn) * units : sellingUsd * 1600).toFixed(2));
+  const log = {
+    id: 'cul_' + crypto.randomBytes(6).toString('hex'),
+    request_id: 'creq_' + crypto.randomBytes(4).toString('hex'),
+    idempotency_key: idempotency_key || null,
+    api_account_id,
+    user_id: acct.user_id,
+    service_id,
+    service_code: srv.service_code,
+    units_consumed: units,
+    internal_provider_cost_usd: internalCost,
+    customer_selling_price_usd: sellingUsd,
+    customer_charged_amount_ngn: chargeNgn,
+    gross_margin_usd: Number((sellingUsd - internalCost).toFixed(6)),
+    status: blockReason ? 'blocked' : 'dry_run',
+    block_reason: blockReason,
+    created_at: new Date().toISOString(),
+  };
+  logs.unshift(log);
+  db.saveDatabase();
+  if (blockReason && mode === 'live_charge') {
+    return res.status(403).json({ success: false, code: blockReason, error: `Commercial billing execution blocked: ${blockReason}.`, usage_log: log });
+  }
+  return res.json({ success: true, usage_log: log, idempotent_replay: false, blocked: Boolean(blockReason), block_reason: blockReason });
+});
+

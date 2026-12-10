@@ -15,6 +15,8 @@ const SECTION_TITLES: Record<HacosSectionKey, string> = {
   ai_tools: 'AI Tool Registry',
   approvals: 'Governance Approvals',
   budgets_usage: 'Budgets & Usage',
+  commercial_admin: 'Commercial AI & Billing',
+  developer_workforce: 'Developer Workforce',
   settings: 'Settings & Feature Flags',
   audit_preview: 'Audit Ledger',
 };

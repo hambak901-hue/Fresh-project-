@@ -23,9 +23,21 @@ import type {
   HacosBudget,
   HacosBudgetAlert,
   HacosCeoAppointment,
+  HacosCommercialAuthorizationGate,
+  HacosCommercialCustomerOverride,
+  HacosCommercialOverviewResponse,
+  HacosCommercialService,
+  HacosCustomerApiAccount,
+  HacosCustomerApiKey,
+  HacosCustomerApiUsageLog,
   HacosDepartment,
   HacosDepartmentDetailResponse,
   HacosDepartmentModelPolicy,
+  HacosDeveloperAuditSnapshot,
+  HacosDeveloperEscalation,
+  HacosDeveloperOverviewResponse,
+  HacosDeveloperSourceSearchResponse,
+  HacosDeveloperTask,
   HacosEmployeeTransfer,
   HacosFeatureFlags,
   HacosGatewayAdapterCapability,
@@ -41,10 +53,12 @@ import type {
   HacosPermissionHistoryResponse,
   HacosPermissionOverride,
   HacosPosition,
+  HacosProviderCostSnapshot,
   HacosRoutingSimulationResult,
   HacosSessionPolicy,
   HacosSessionsResponse,
   HacosSettingsResponse,
+  HacosStaffModelAssignment,
   HacosUserDepartmentScope,
   HacosUserIdentityInspectionResponse,
   HacosUserRoleAssignment,
@@ -493,10 +507,30 @@ export const hacosApi = {
     return hacosRequest(`/api/v1/hacos/providers/${encodeURIComponent(providerId)}/health-test`, { method: 'POST' });
   },
 
-  getModels(category?: string, providerId?: string): Promise<{ success: boolean; models: HacosAiModel[] }> {
+  getModels(
+    filtersOrCategory?:
+      | string
+      | { category?: string; provider_id?: string; q?: string; page?: number; limit?: number },
+    providerId?: string
+  ): Promise<{
+    success: boolean;
+    models: HacosAiModel[];
+    total?: number;
+    page?: number;
+    limit?: number;
+    total_pages?: number;
+  }> {
     const p = new URLSearchParams();
-    if (category) p.set('category', category);
-    if (providerId) p.set('provider_id', providerId);
+    if (typeof filtersOrCategory === 'object' && filtersOrCategory !== null) {
+      if (filtersOrCategory.category) p.set('category', filtersOrCategory.category);
+      if (filtersOrCategory.provider_id) p.set('provider_id', filtersOrCategory.provider_id);
+      if (filtersOrCategory.q) p.set('q', filtersOrCategory.q);
+      if (filtersOrCategory.page) p.set('page', String(filtersOrCategory.page));
+      if (filtersOrCategory.limit) p.set('limit', String(filtersOrCategory.limit));
+    } else {
+      if (filtersOrCategory) p.set('category', filtersOrCategory);
+      if (providerId) p.set('provider_id', providerId);
+    }
     const qs = p.toString();
     return hacosRequest(`/api/v1/hacos/models${qs ? `?${qs}` : ''}`);
   },
@@ -779,6 +813,296 @@ export const hacosApi = {
 
   acknowledgeBudgetAlert(alertId: string): Promise<{ success: boolean; alert: HacosBudgetAlert }> {
     return hacosRequest(`/api/v1/hacos/budgets/alerts/${encodeURIComponent(alertId)}/ack`, { method: 'POST' });
+  },
+
+  // Developer Workforce
+  getDeveloperOverview(): Promise<HacosDeveloperOverviewResponse> {
+    return hacosRequest<HacosDeveloperOverviewResponse>('/api/v1/hacos/developer/overview');
+  },
+
+  searchDeveloperSource(query = '', root = ''): Promise<HacosDeveloperSourceSearchResponse> {
+    const p = new URLSearchParams();
+    if (query.trim()) p.set('q', query.trim());
+    if (root.trim()) p.set('root', root.trim());
+    const qs = p.toString();
+    return hacosRequest<HacosDeveloperSourceSearchResponse>(`/api/v1/hacos/developer/source-search${qs ? `?${qs}` : ''}`);
+  },
+
+  createDeveloperTask(payload: {
+    title: string;
+    objective: string;
+    target_area: string;
+    target_environment: 'local' | 'staging' | 'production_plan_only';
+    risk_level: 'low' | 'medium' | 'high' | 'critical';
+    affected_files?: string[];
+  }): Promise<{ success: boolean; task: HacosDeveloperTask }> {
+    return hacosRequest('/api/v1/hacos/developer/tasks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  advanceDeveloperTaskStep(
+    taskId: string,
+    payload: { step: number; step_status: 'pending' | 'in_progress' | 'done' | 'blocked'; notes?: string }
+  ): Promise<{ success: boolean; task: HacosDeveloperTask }> {
+    return hacosRequest(`/api/v1/hacos/developer/tasks/${encodeURIComponent(taskId)}/step`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createDeveloperEscalation(payload: {
+    title: string;
+    summary: string;
+    severity: 'low' | 'medium' | 'high' | 'critical';
+    category: string;
+    task_id?: string;
+    recommended_action?: string;
+  }): Promise<{ success: boolean; escalation: HacosDeveloperEscalation }> {
+    return hacosRequest('/api/v1/hacos/developer/escalations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateDeveloperEscalation(
+    escId: string,
+    payload: { status: 'acknowledged' | 'resolved' | 'rejected'; resolution_notes?: string }
+  ): Promise<{ success: boolean; escalation: HacosDeveloperEscalation }> {
+    return hacosRequest(`/api/v1/hacos/developer/escalations/${encodeURIComponent(escId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  runDeveloperAudit(): Promise<{ success: boolean; snapshot: HacosDeveloperAuditSnapshot }> {
+    return hacosRequest('/api/v1/hacos/developer/audit/run', { method: 'POST' });
+  },
+
+  // Phase F/G — Commercial AI & Billing Administration
+  getCommercialOverview(): Promise<HacosCommercialOverviewResponse> {
+    return hacosRequest<HacosCommercialOverviewResponse>('/api/v1/hacos/commercial/overview');
+  },
+
+  updateCommercialAuthorizations(payload: {
+    customer_api_access_enabled?: boolean;
+    live_wallet_billing_enabled?: boolean;
+    runware_standalone_api_blocked?: boolean;
+    runware_written_permission_verified?: boolean;
+    written_permission_reference?: string;
+    terms_review_notes?: string;
+  }): Promise<{ success: boolean; authorizations: HacosCommercialAuthorizationGate }> {
+    return hacosRequest('/api/v1/hacos/commercial/authorizations', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  syncProviderCatalogue(
+    providerId: string,
+    payload: { search?: string; limit?: number } = {}
+  ): Promise<{
+    success: boolean;
+    synced: boolean;
+    provider_code: string;
+    synced_count: number;
+    model_ids?: string[];
+    message: string;
+  }> {
+    return hacosRequest(
+      `/api/v1/hacos/commercial/providers/${encodeURIComponent(providerId)}/sync-catalogue`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  recordCostSnapshot(
+    modelId: string,
+    payload: {
+      pricing_unit?: string;
+      pricing_basis?: string;
+      cost_currency?: string;
+      input_cost_usd?: number;
+      output_cost_usd?: number;
+      unit_cost_usd?: number;
+      pricing_source?: string;
+      pricing_notes?: string;
+      pricing_verified?: boolean;
+      effective_date?: string;
+      description?: string;
+      schema_pricing_rules?: Record<string, unknown>;
+      model_schema?: Record<string, unknown>;
+      supported_parameters?: string[];
+    }
+  ): Promise<{ success: boolean; snapshot: HacosProviderCostSnapshot }> {
+    return hacosRequest(
+      `/api/v1/hacos/commercial/models/${encodeURIComponent(modelId)}/cost-snapshots`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  saveStaffAssignment(
+    payload: {
+      assignment_code?: string;
+      assignment_scope: 'department' | 'role' | 'human_user' | 'ai_employee';
+      department_code: string;
+      role_slug?: string | null;
+      user_id?: string | null;
+      ai_employee_id?: string | null;
+      task_category: string;
+      primary_model_id: string;
+      fallback_model_ids?: string[];
+      required_capabilities?: string[];
+      max_tokens_cap?: number;
+      temperature_cap?: number;
+      budget_daily_usd?: number | null;
+      budget_monthly_usd?: number | null;
+      daily_request_limit?: number | null;
+      require_human_review?: boolean;
+      workflow_step?: HacosStaffModelAssignment['workflow_step'];
+      status?: 'draft' | 'active' | 'paused' | 'disabled';
+      notes?: string;
+    },
+    assignmentId?: string
+  ): Promise<{ success: boolean; assignment: HacosStaffModelAssignment }> {
+    const url = assignmentId
+      ? `/api/v1/hacos/commercial/staff-assignments/${encodeURIComponent(assignmentId)}`
+      : '/api/v1/hacos/commercial/staff-assignments';
+    return hacosRequest(url, {
+      method: assignmentId ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  saveCommercialService(
+    payload: {
+      service_code: string;
+      service_name: string;
+      description?: string;
+      category: 'text' | 'image' | 'video' | 'audio_tts' | 'audio_stt' | 'embedding' | 'multimodal';
+      provider_id?: string | null;
+      model_id?: string | null;
+      plan_tier?: string;
+      package_name?: string;
+      pricing_unit?: string;
+      internal_provider_cost_usd: number;
+      customer_price_usd: number;
+      customer_price_ngn: number;
+      min_charge_usd?: number;
+      usage_allowance?: number;
+      usage_limit?: number | null;
+      currency_code?: string;
+      availability_status?: 'available' | 'paused' | 'disabled';
+      effective_date?: string;
+      change_reason?: string;
+    },
+    serviceId?: string
+  ): Promise<{ success: boolean; service: HacosCommercialService }> {
+    const url = serviceId
+      ? `/api/v1/hacos/commercial/services/${encodeURIComponent(serviceId)}`
+      : '/api/v1/hacos/commercial/services';
+    return hacosRequest(url, {
+      method: serviceId ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  saveCustomerOverride(payload: {
+    user_id: string;
+    service_id: string;
+    custom_price_usd?: number | null;
+    custom_price_ngn?: number | null;
+    custom_min_charge_usd?: number | null;
+    custom_usage_allowance?: number | null;
+    custom_usage_limit?: number | null;
+    discount_pct?: number;
+    effective_date?: string;
+    expires_at?: string | null;
+    status?: 'active' | 'paused' | 'revoked';
+    notes?: string;
+  }): Promise<{ success: boolean; override: HacosCommercialCustomerOverride }> {
+    return hacosRequest('/api/v1/hacos/commercial/customer-overrides', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  saveCustomerApiAccount(
+    payload: {
+      user_id?: string;
+      plan_tier?: string;
+      allowed_service_codes?: string[];
+      rpm_limit?: number;
+      daily_request_limit?: number;
+      monthly_request_limit?: number;
+      monthly_spend_cap_ngn?: number;
+      status?: 'disabled' | 'active' | 'suspended' | 'revoked';
+      notes?: string;
+    },
+    accountId?: string
+  ): Promise<{ success: boolean; api_account: HacosCustomerApiAccount }> {
+    const url = accountId
+      ? `/api/v1/hacos/commercial/api-accounts/${encodeURIComponent(accountId)}`
+      : '/api/v1/hacos/commercial/api-accounts';
+    return hacosRequest(url, {
+      method: accountId ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  issueCustomerApiKey(
+    accountId: string,
+    payload: {
+      key_label: string;
+      allowed_service_codes?: string[];
+      rpm_limit_override?: number | null;
+      expires_at?: string | null;
+    }
+  ): Promise<{
+    success: boolean;
+    api_key: HacosCustomerApiKey;
+    plaintext_key_once: string;
+    one_time_secret_warning: string;
+  }> {
+    return hacosRequest(
+      `/api/v1/hacos/commercial/api-accounts/${encodeURIComponent(accountId)}/keys`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  revokeCustomerApiKey(keyId: string): Promise<{ success: boolean; id: string; status: string }> {
+    return hacosRequest(`/api/v1/hacos/commercial/api-keys/${encodeURIComponent(keyId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  executeCommercialUsage(payload: {
+    api_account_id: string;
+    service_id: string;
+    units_consumed: number;
+    mode: 'dry_run' | 'live_charge';
+    fx_ngn_per_usd?: number;
+    idempotency_key?: string;
+  }): Promise<{
+    success: boolean;
+    usage_log: HacosCustomerApiUsageLog;
+    idempotent_replay: boolean;
+    blocked: boolean;
+    block_reason?: string | null;
+  }> {
+    return hacosRequest('/api/v1/hacos/commercial/usage/execute', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 };
 

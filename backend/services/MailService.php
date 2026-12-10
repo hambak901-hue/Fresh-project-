@@ -82,6 +82,42 @@ class MailService
     }
 
     /**
+     * Determine whether authenticated SMTP credentials are configured on this environment.
+     */
+    public function isConfigured(): bool
+    {
+        $host = trim((string)($this->config['host'] ?? ''));
+        $username = trim((string)($this->config['user'] ?? ''));
+        $password = (string)($this->config['password'] ?? '');
+        $encryption = strtolower(trim((string)($this->config['encryption'] ?? 'ssl')));
+
+        if ($host === '') {
+            return false;
+        }
+        if ($encryption === 'none') {
+            return true;
+        }
+        return $username !== '' && $password !== '';
+    }
+
+    /**
+     * Safe non-secret SMTP configuration summary for diagnostics and preflight checks.
+     */
+    public function getDiagnosticsSummary(): array
+    {
+        return [
+            'configured' => $this->isConfigured(),
+            'host' => (string)($this->config['host'] ?? ''),
+            'port' => (int)($this->config['port'] ?? 465),
+            'encryption' => (string)($this->config['encryption'] ?? 'ssl'),
+            'has_db_override' => $this->hasDbOverride,
+            'has_username' => trim((string)($this->config['user'] ?? '')) !== '',
+            'has_password' => ((string)($this->config['password'] ?? '')) !== '',
+            'from_email' => (string)($this->config['from_email'] ?? ''),
+        ];
+    }
+
+    /**
      * Resolve effective sender identity, honoring active DB smtp_configs overrides when present.
      */
     public function getSenderIdentity(
@@ -109,19 +145,35 @@ class MailService
     }
 
     /**
-     * Send OTP Verification Email
+     * Send OTP Verification Email (never places OTP code in subject, logs, or notifications)
      */
     public function sendPasswordResetOtp(string $recipientEmail, string $recipientName, string $otpCode, string $resetToken): array
     {
-        $subject = 'Your HambakTech Verification Code: ' . $otpCode;
+        $subject = 'HAMBAKTECH Password Reset Verification Code';
         $html = $this->buildOtpHtml($recipientName, $otpCode, $resetToken);
+        $safeGreeting = !empty(trim($recipientName)) ? trim($recipientName) : 'Valued Customer';
+        $textBody = "HAMBAK TECH & SERVICES\n\n"
+            . "Hello {$safeGreeting},\n\n"
+            . "Use this 6-digit verification code to reset your password:\n\n"
+            . "{$otpCode}\n\n"
+            . "This code expires in 15 minutes. Never share this code with anyone.\n";
+        $sender = $this->getSenderIdentity(
+            'notifications@hambaktech.com.ng',
+            'HAMBAKTECH Notifications',
+            'support@hambaktech.com.ng'
+        );
+
         return $this->send(
             $recipientEmail,
             $recipientName,
             $subject,
             $html,
-            $otpCode,
-            self::NOTIFICATION_OPTIONS + ['audit_action' => 'OTP_DISPATCHED']
+            null,
+            $sender + [
+                'text_body' => $textBody,
+                'is_otp' => true,
+                'audit_action' => 'OTP_DISPATCHED',
+            ]
         );
     }
 
@@ -161,6 +213,7 @@ class MailService
             null,
             $sender + [
                 'text_body' => $textBody,
+                'is_otp' => true,
                 'audit_action' => 'EMAIL_VERIFICATION_DISPATCHED',
             ]
         );
@@ -175,6 +228,7 @@ class MailService
      *   reply_to?: string,
      *   text_body?: string,
      *   envelope_from?: string,
+     *   is_otp?: bool,
      *   audit_action?: string
      * } $options
      */
@@ -187,10 +241,10 @@ class MailService
         array $options = []
     ): array {
         $cleanEmail = strtolower(trim($toEmail));
-        $host = (string)($this->config['host'] ?? 'mail.hambaktech.com.ng');
+        $host = trim((string)($this->config['host'] ?? 'mail.hambaktech.com.ng'));
         $port = (int)($this->config['port'] ?? 465);
-        $encryption = (string)($this->config['encryption'] ?? ($port === 465 ? 'ssl' : 'tls'));
-        $username = (string)($this->config['user'] ?? '');
+        $encryption = strtolower(trim((string)($this->config['encryption'] ?? ($port === 465 ? 'ssl' : 'tls'))));
+        $username = trim((string)($this->config['user'] ?? ''));
         $password = (string)($this->config['password'] ?? '');
 
         $fromEmail = trim((string)($options['from_email'] ?? ($this->config['from_email'] ?? 'support@hambaktech.com.ng')));
@@ -201,41 +255,27 @@ class MailService
         $replyTo = trim((string)($options['reply_to'] ?? ($this->config['reply_to'] ?? $fromEmail)));
         $textBody = (string)($options['text_body'] ?? '');
         $envelopeFrom = isset($options['envelope_from']) ? trim((string)$options['envelope_from']) : null;
-        $auditAction = trim((string)($options['audit_action'] ?? ($otp ? 'OTP_DISPATCHED' : 'EMAIL_DISPATCHED')));
+        $isOtpDispatch = !empty($options['is_otp']) || !empty($otp);
+        $auditAction = trim((string)($options['audit_action'] ?? ($isOtpDispatch ? 'OTP_DISPATCHED' : 'EMAIL_DISPATCHED')));
 
         $deliverySuccess = false;
         $deliveryMessage = '';
         $messageId = '';
         $smtpResponse = '';
 
-        // 1. Log in internal notifications table if user exists and OTP is set
-        if ($otp) {
-            try {
-                $user = $this->db->fetchOne('SELECT id FROM users WHERE LOWER(email) = LOWER(:email) LIMIT 1', ['email' => $cleanEmail]);
-                if ($user) {
-                    $this->db->execute(
-                        'INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
-                         VALUES (:id, :uid, :title, :msg, "security", 0, NOW())',
-                        [
-                            'id' => Security::generateUuid(),
-                            'uid' => $user['id'],
-                            'title' => $subject,
-                            'msg' => "Your verification code is: {$otp}. Valid for 15 minutes.",
-                        ]
-                    );
-                }
-            } catch (Throwable) {
-            }
-        }
+        // NOTE: OTPs must NEVER be stored in notifications, email_logs, or audit_logs.
 
-        // 2. Attempt authenticated SMTP dispatch via SmtpTransport (with connection-only fallback if primary socket fails)
+        // Attempt authenticated SMTP dispatch via SmtpTransport (fail closed when SMTP password is missing)
         $activeHost = $host;
         try {
-            if (!class_exists(\Hambak\Services\SmtpTransport::class)) {
-                require_once __DIR__ . '/SmtpTransport.php';
-            }
-            $transport = new \Hambak\Services\SmtpTransport($host, $port, $encryption, $username, $password, 15);
-            $res = $transport->send($fromEmail, $fromName, $cleanEmail, $subject, $htmlBody, $textBody, $replyTo, $envelopeFrom);
+            if (!$this->isConfigured()) {
+                $deliveryMessage = "SMTP password is not configured for {$username}@{$host}:{$port}. Configure SMTP settings before sending email.";
+            } else {
+                if (!class_exists(\Hambak\Services\SmtpTransport::class)) {
+                    require_once __DIR__ . '/SmtpTransport.php';
+                }
+                $transport = new \Hambak\Services\SmtpTransport($host, $port, $encryption, $username, $password, 15);
+                $res = $transport->send($fromEmail, $fromName, $cleanEmail, $subject, $htmlBody, $textBody, $replyTo, $envelopeFrom);
 
             if (empty($res['success'])) {
                 $errLower = strtolower((string)($res['error'] ?? ''));
@@ -270,9 +310,10 @@ class MailService
                 $last = end($res['transcript']);
                 $smtpResponse = (string)($last['entry'] ?? '');
             }
-            $deliveryMessage = $deliverySuccess
-                ? "Email delivered via {$activeHost}:{$port} ({$encryption})"
-                : (string)($res['error'] ?? 'SMTP delivery failed');
+                $deliveryMessage = $deliverySuccess
+                    ? "Email delivered via {$activeHost}:{$port} ({$encryption})"
+                    : (string)($res['error'] ?? 'SMTP delivery failed');
+            }
         } catch (Throwable $e) {
             $deliveryMessage = 'SMTP error: ' . $e->getMessage();
         }
@@ -307,7 +348,7 @@ class MailService
                         'subject' => $subject,
                         'from_email' => $fromEmail,
                         'reply_to' => $replyTo,
-                        'otp_dispatched' => !empty($otp),
+                        'otp_dispatched' => $isOtpDispatch,
                         'smtp_delivery' => $deliverySuccess,
                         'message_id' => $messageId,
                         'smtp_response' => $smtpResponse,

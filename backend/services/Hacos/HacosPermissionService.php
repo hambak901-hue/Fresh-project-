@@ -59,6 +59,12 @@ class HacosPermissionService
         'hacos.budgets.view',
         'hacos.budgets.manage',
         'hacos.usage.view',
+        'hacos.developer.view',
+        'hacos.developer.audit',
+        'hacos.developer.execute',
+        'hacos.developer.escalate',
+        'hacos.commercial.view',
+        'hacos.commercial.manage',
     ];
 
     public const CEO_LOCKED_PERMISSIONS = [
@@ -318,6 +324,9 @@ class HacosPermissionService
             'hacos.tools.execute',
             'hacos.approvals.decide',
             'hacos.budgets.manage',
+            'hacos.developer.execute',
+            'hacos.developer.escalate',
+            'hacos.commercial.manage',
         ], true)) {
             return false;
         }
@@ -376,6 +385,23 @@ class HacosPermissionService
         if ($permission === 'hacos.usage.view' && (
             in_array('hacos.budgets.view', $perms, true)
             || in_array('hacos.budgets.manage', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.developer.view' && (
+            in_array('hacos.developer.audit', $perms, true)
+            || in_array('hacos.developer.execute', $perms, true)
+            || in_array('hacos.developer.escalate', $perms, true)
+            || in_array('hacos.role.developer', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.commercial.view' && (
+            in_array('hacos.commercial.manage', $perms, true)
             || in_array('hacos.audit.read', $perms, true)
         )) {
             return true;

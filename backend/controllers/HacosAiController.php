@@ -134,11 +134,14 @@ class HacosAiController
     public function listModels(Request $request): void
     {
         $ctx = $this->boot($request, 'ai_providers');
-        $models = HacosAiProviderService::listModels($this->db, $ctx, $request, [
+        $result = HacosAiProviderService::listModelsPaginated($this->db, $ctx, $request, [
             'category' => $request->query('category', ''),
             'provider_id' => $request->query('provider_id', ''),
+            'q' => $request->query('q', ''),
+            'page' => $request->query('page', 1),
+            'limit' => $request->query('limit', 50),
         ]);
-        Response::success(['models' => $models], 'AI models loaded');
+        Response::success($result, 'AI models loaded');
     }
 
     public function saveModel(Request $request, array $params = []): void

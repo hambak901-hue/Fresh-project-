@@ -43,6 +43,8 @@ use HambakTech\Controllers\HacosIdentityController;
 use HambakTech\Controllers\HacosOrgController;
 use HambakTech\Controllers\HacosAiController;
 use HambakTech\Controllers\HacosGovernanceController;
+use HambakTech\Controllers\HacosDeveloperController;
+use HambakTech\Controllers\HacosCommercialController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -98,6 +100,7 @@ $router->get('/api/auth/verify-email', [AuthController::class, 'verifyEmail']);
 $router->post('/api/auth/verify-email', [AuthController::class, 'verifyEmail']);
 $router->post('/api/auth/resend-verification', [AuthController::class, 'resendVerification']);
 $router->post('/api/auth/forgot-password', [AuthController::class, 'forgotPassword']);
+$router->post('/api/auth/resend-otp', [AuthController::class, 'resendOtp']);
 $router->post('/api/auth/verify-otp', [AuthController::class, 'verifyOtp']);
 $router->post('/api/auth/reset-password', [AuthController::class, 'resetPassword']);
 $router->get('/api/auth/me', [AuthController::class, 'me']);
@@ -1030,6 +1033,31 @@ $router->post('/api/v1/hacos/budgets/alerts/:id/ack', [HacosGovernanceController
 $router->get('/api/v1/hacos/usage-logs', [HacosGovernanceController::class, 'listUsageLogs']);
 $router->post('/api/v1/hacos/usage-logs/:id/reconcile', [HacosGovernanceController::class, 'reconcileUsageCost']);
 $router->get('/api/v1/hacos/performance', [HacosGovernanceController::class, 'performanceMetrics']);
+
+// HACOS Developer Workforce — Grounded System Knowledge, Source Intelligence, 16-Step Workflow & Quality Audit
+$router->get('/api/v1/hacos/developer/overview', [HacosDeveloperController::class, 'overview']);
+$router->get('/api/v1/hacos/developer/source-search', [HacosDeveloperController::class, 'sourceSearch']);
+$router->post('/api/v1/hacos/developer/tasks', [HacosDeveloperController::class, 'createTask']);
+$router->post('/api/v1/hacos/developer/tasks/:id/step', [HacosDeveloperController::class, 'advanceTaskStep']);
+$router->post('/api/v1/hacos/developer/escalations', [HacosDeveloperController::class, 'createEscalation']);
+$router->put('/api/v1/hacos/developer/escalations/:id', [HacosDeveloperController::class, 'updateEscalation']);
+$router->post('/api/v1/hacos/developer/audit/run', [HacosDeveloperController::class, 'runAudit']);
+
+// HACOS Phase F/G — Commercial AI Administration, Provider Cost Snapshots, Staff Assignments & Customer API Governance
+$router->get('/api/v1/hacos/commercial/overview', [HacosCommercialController::class, 'overview']);
+$router->put('/api/v1/hacos/commercial/authorizations', [HacosCommercialController::class, 'updateAuthorizations']);
+$router->post('/api/v1/hacos/commercial/providers/:id/sync-catalogue', [HacosCommercialController::class, 'syncProviderCatalogue']);
+$router->post('/api/v1/hacos/commercial/models/:id/cost-snapshots', [HacosCommercialController::class, 'recordCostSnapshot']);
+$router->post('/api/v1/hacos/commercial/staff-assignments', [HacosCommercialController::class, 'saveStaffAssignment']);
+$router->put('/api/v1/hacos/commercial/staff-assignments/:id', [HacosCommercialController::class, 'saveStaffAssignment']);
+$router->post('/api/v1/hacos/commercial/services', [HacosCommercialController::class, 'saveService']);
+$router->put('/api/v1/hacos/commercial/services/:id', [HacosCommercialController::class, 'saveService']);
+$router->post('/api/v1/hacos/commercial/customer-overrides', [HacosCommercialController::class, 'saveCustomerOverride']);
+$router->post('/api/v1/hacos/commercial/api-accounts', [HacosCommercialController::class, 'saveApiAccount']);
+$router->put('/api/v1/hacos/commercial/api-accounts/:id', [HacosCommercialController::class, 'saveApiAccount']);
+$router->post('/api/v1/hacos/commercial/api-accounts/:id/keys', [HacosCommercialController::class, 'issueApiKey']);
+$router->delete('/api/v1/hacos/commercial/api-keys/:id', [HacosCommercialController::class, 'revokeApiKey']);
+$router->post('/api/v1/hacos/commercial/usage/execute', [HacosCommercialController::class, 'executeUsage']);
 
 // Dispatch Request
 $router->dispatch($request);

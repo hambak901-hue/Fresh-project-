@@ -88,15 +88,25 @@ class SchemaSync
             'password_resets' => 'CREATE TABLE IF NOT EXISTS password_resets (
                 id VARCHAR(36) PRIMARY KEY,
                 email VARCHAR(191) NOT NULL,
-                otp_code VARCHAR(10) NOT NULL,
-                token VARCHAR(100) NOT NULL,
-                attempts INT DEFAULT 0,
-                is_used TINYINT(1) DEFAULT 0,
+                otp_code VARCHAR(64) NOT NULL DEFAULT "******",
+                otp_hash VARCHAR(255) NULL,
+                token VARCHAR(128) NOT NULL DEFAULT "",
+                token_hash VARCHAR(128) NULL,
+                otp_verified TINYINT(1) NOT NULL DEFAULT 0,
+                otp_verified_at DATETIME NULL,
+                attempts INT NOT NULL DEFAULT 0,
+                max_attempts INT NOT NULL DEFAULT 5,
+                delivery_channel VARCHAR(32) NULL,
+                delivered_at DATETIME NULL,
+                resent_count INT NOT NULL DEFAULT 0,
+                last_sent_at DATETIME NULL,
+                is_used TINYINT(1) NOT NULL DEFAULT 0,
                 expires_at DATETIME NOT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_pr_email (email),
                 INDEX idx_pr_token (token),
-                INDEX idx_pr_otp (email, otp_code)
+                INDEX idx_pr_token_hash (token_hash),
+                INDEX idx_pr_otp (email, is_used)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
             'staff_accounts' => 'CREATE TABLE IF NOT EXISTS staff_accounts (
@@ -1819,6 +1829,8 @@ class SchemaSync
             'syncAvailabilityNotificationSchema',
             'syncWebPushAndAnnouncementsSchema',
             'syncHacosFoundationSchema',
+            'syncHacosCommercialPhaseFGSchema',
+            'syncHacosDeveloperWorkforceSchema',
         ] as $syncMethod) {
             try {
                 $res = self::$syncMethod($db, true);
@@ -4115,6 +4127,13 @@ class SchemaSync
                 INDEX idx_wd_hash (provider_id, payload_hash),
                 INDEX idx_wd_created (created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+            'password_reset_cooldowns' => 'CREATE TABLE IF NOT EXISTS password_reset_cooldowns (
+                identifier_hash CHAR(64) PRIMARY KEY,
+                last_requested_at DATETIME NOT NULL,
+                request_count INT NOT NULL DEFAULT 1,
+                expires_at DATETIME NOT NULL,
+                INDEX idx_prc_exp (expires_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
         ];
 
         foreach ($tables as $name => $ddl) {
@@ -4124,6 +4143,47 @@ class SchemaSync
             } catch (Throwable $e) {
                 $errors[] = "table:{$name} => " . $e->getMessage();
             }
+        }
+
+        // Harden password_resets columns for hashed OTPs, hashed tokens, attempt limits, and delivery tracking
+        $passwordResetCols = [
+            'otp_hash' => 'ADD COLUMN otp_hash VARCHAR(255) NULL AFTER otp_code',
+            'token_hash' => 'ADD COLUMN token_hash VARCHAR(128) NULL AFTER token',
+            'otp_verified' => 'ADD COLUMN otp_verified TINYINT(1) NOT NULL DEFAULT 0 AFTER token_hash',
+            'otp_verified_at' => 'ADD COLUMN otp_verified_at DATETIME NULL AFTER otp_verified',
+            'max_attempts' => 'ADD COLUMN max_attempts INT NOT NULL DEFAULT 5 AFTER attempts',
+            'delivery_channel' => 'ADD COLUMN delivery_channel VARCHAR(32) NULL AFTER max_attempts',
+            'delivered_at' => 'ADD COLUMN delivered_at DATETIME NULL AFTER delivery_channel',
+            'resent_count' => 'ADD COLUMN resent_count INT NOT NULL DEFAULT 0 AFTER delivered_at',
+            'last_sent_at' => 'ADD COLUMN last_sent_at DATETIME NULL AFTER resent_count',
+        ];
+        foreach ($passwordResetCols as $col => $clause) {
+            try {
+                $colExists = $db->fetchOne(
+                    'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "password_resets" AND COLUMN_NAME = :col',
+                    ['col' => $col]
+                );
+                if (!$colExists) {
+                    $db->execute("ALTER TABLE password_resets {$clause}");
+                    $applied[] = "col:password_resets.{$col}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "col:password_resets.{$col} => " . $e->getMessage();
+            }
+        }
+        try {
+            $db->execute('ALTER TABLE password_resets MODIFY COLUMN otp_code VARCHAR(64) NOT NULL DEFAULT "******"');
+            $db->execute('ALTER TABLE password_resets MODIFY COLUMN token VARCHAR(128) NOT NULL DEFAULT ""');
+        } catch (Throwable) {
+        }
+        try {
+            $idxExists = $db->fetchOne(
+                'SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "password_resets" AND INDEX_NAME = "idx_pr_token_hash"'
+            );
+            if (!$idxExists) {
+                $db->execute('CREATE INDEX idx_pr_token_hash ON password_resets (token_hash)');
+            }
+        } catch (Throwable) {
         }
 
         // Phase 7E: Ensure audit_logs carries structured actor_role, entity, outcome, and correlation columns
@@ -9486,6 +9546,102 @@ class SchemaSync
             );
         } catch (Throwable $e) {
             $errors[] = 'seed:commercial_api_gate => ' . $e->getMessage();
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * HACOS Developer Workforce Tables (16-step Tasks, Escalations & Knowledge Quality Audit Snapshots)
+     */
+    public static function syncHacosDeveloperWorkforceSchema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        $applied = [];
+        $errors = [];
+
+        $ddls = [
+            'hacos_developer_tasks' => "CREATE TABLE IF NOT EXISTS `hacos_developer_tasks` (
+                `id` VARCHAR(36) NOT NULL,
+                `task_code` VARCHAR(32) NOT NULL,
+                `title` VARCHAR(191) NOT NULL,
+                `objective` TEXT NOT NULL,
+                `target_area` VARCHAR(80) NOT NULL DEFAULT 'platform',
+                `target_environment` ENUM('local', 'staging', 'production_plan_only') NOT NULL DEFAULT 'staging',
+                `risk_level` ENUM('low', 'medium', 'high', 'critical') NOT NULL DEFAULT 'medium',
+                `current_step` TINYINT UNSIGNED NOT NULL DEFAULT 1,
+                `step_states_json` LONGTEXT NOT NULL,
+                `affected_files_json` TEXT NULL,
+                `verification_evidence_json` LONGTEXT NULL,
+                `status` ENUM('open', 'in_progress', 'awaiting_approval', 'escalated', 'verified', 'closed', 'blocked') NOT NULL DEFAULT 'open',
+                `escalation_reason` TEXT NULL,
+                `assigned_user_id` VARCHAR(36) NULL,
+                `created_by` VARCHAR(36) NULL,
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hdw_task_code` (`task_code`),
+                KEY `idx_hdw_task_status` (`status`),
+                KEY `idx_hdw_task_env` (`target_environment`),
+                KEY `idx_hdw_task_step` (`current_step`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_developer_escalations' => "CREATE TABLE IF NOT EXISTS `hacos_developer_escalations` (
+                `id` VARCHAR(36) NOT NULL,
+                `task_id` VARCHAR(36) NULL,
+                `severity` ENUM('low', 'medium', 'high', 'critical') NOT NULL DEFAULT 'high',
+                `category` VARCHAR(64) NOT NULL,
+                `title` VARCHAR(191) NOT NULL,
+                `summary` TEXT NOT NULL,
+                `recommended_action` TEXT NULL,
+                `escalated_to_role` VARCHAR(48) NOT NULL DEFAULT 'superadmin',
+                `status` ENUM('open', 'acknowledged', 'resolved', 'rejected') NOT NULL DEFAULT 'open',
+                `resolution_notes` TEXT NULL,
+                `created_by` VARCHAR(36) NULL,
+                `resolved_by` VARCHAR(36) NULL,
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `resolved_at` DATETIME NULL,
+                PRIMARY KEY (`id`),
+                KEY `idx_hde_status` (`status`),
+                KEY `idx_hde_severity` (`severity`),
+                KEY `idx_hde_task` (`task_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_developer_audit_snapshots' => "CREATE TABLE IF NOT EXISTS `hacos_developer_audit_snapshots` (
+                `id` VARCHAR(36) NOT NULL,
+                `audit_type` VARCHAR(64) NOT NULL DEFAULT 'knowledge_coverage',
+                `total_files_scanned` INT NOT NULL DEFAULT 0,
+                `code_files_count` INT NOT NULL DEFAULT 0,
+                `docs_files_count` INT NOT NULL DEFAULT 0,
+                `secrets_excluded_count` INT NOT NULL DEFAULT 0,
+                `coverage_score` DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+                `findings_json` LONGTEXT NOT NULL,
+                `summary_json` LONGTEXT NOT NULL,
+                `created_by` VARCHAR(36) NULL,
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `idx_hda_created` (`created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+
+        foreach ($ddls as $tbl => $ddl) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                    [$tbl]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute($ddl);
+                    $applied[] = 'table:' . $tbl;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'table:' . $tbl . ' => ' . $e->getMessage();
+            }
         }
 
         return ['applied' => $applied, 'errors' => $errors];

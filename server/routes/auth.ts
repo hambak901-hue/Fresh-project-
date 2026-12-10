@@ -1128,98 +1128,194 @@ authRouter.delete('/sessions/:id', (req, res) => {
   return res.json({ success: true, message: 'Session revoked successfully.' });
 });
 
+const passwordResetCooldowns: Map<string, number> = new Map();
+
+function normalizeCooldownIdentifier(raw: string): string {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (clean.includes('@')) return `email:${clean}`;
+  const digits = clean.replace(/[^0-9]/g, '');
+  if (digits.length === 11 && digits.startsWith('0')) return `phone:234${digits.slice(1)}`;
+  return `ident:${clean}`;
+}
+
+async function handleExpressResetOtpDispatch(req: any, res: any, isResend: boolean) {
+  const rawIdent = String(req.body?.identifier ?? req.body?.email ?? '').trim();
+  const neutralMsg = 'If a registered account matches the provided contact details, a 6-digit verification code has been dispatched.';
+  const cooldownSec = 45;
+
+  if (!rawIdent) {
+    return res.status(400).json({ error: 'Email address or registered phone number is required.' });
+  }
+
+  const smtpCfg = db.data?.smtp_config;
+  const smtpPassword = String(smtpCfg?.password || CREDENTIALS.mail.pass || '').trim();
+  const smtpUser = String(smtpCfg?.username || CREDENTIALS.mail.user || '').trim();
+  const smtpHost = String(smtpCfg?.host || CREDENTIALS.mail.host || '').trim();
+  if (!smtpHost || !smtpUser || !smtpPassword) {
+    db.logAudit('PASSWORD_RESET_PROVIDER_UNCONFIGURED', { identifier: normalizeCooldownIdentifier(rawIdent) }, undefined, undefined, getClientIp(req));
+    return res.status(503).json({
+      success: false,
+      code: 'OTP_DELIVERY_UNCONFIGURED',
+      error: 'Password recovery delivery service is not configured on this environment. Please configure SMTP or SMS credentials in System Settings.',
+    });
+  }
+
+  const cdKey = normalizeCooldownIdentifier(rawIdent);
+  const nowMs = Date.now();
+  const untilMs = passwordResetCooldowns.get(cdKey) || 0;
+  if (untilMs > nowMs) {
+    const waitSeconds = Math.max(1, Math.ceil((untilMs - nowMs) / 1000));
+    return res.status(429).json({
+      success: false,
+      code: 'OTP_COOLDOWN_ACTIVE',
+      error: `Please wait ${waitSeconds} second(s) before requesting another verification code.`,
+      errors: { retry_after_seconds: waitSeconds },
+    });
+  }
+
+  const user = db.findUserByIdentifier(rawIdent);
+  if (!user || user.status !== 'active') {
+    passwordResetCooldowns.set(cdKey, nowMs + cooldownSec * 1000);
+    return res.json({
+      success: true,
+      message: neutralMsg,
+      expires_in_minutes: 15,
+      cooldown_seconds: cooldownSec,
+    });
+  }
+
+  const cleanEmail = user.email.toLowerCase();
+  const otp = String(crypto.randomInt(100000, 999999));
+  const otpHash = crypto.createHash('sha256').update(otp).digest('hex');
+  const resetToken = crypto.randomBytes(32).toString('hex');
+  const resetTokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
+  const resetExpires = new Date(nowMs + 15 * 60 * 1000).toISOString();
+
+  const mailRes = await sendEmail(
+    user.email,
+    'HAMBAKTECH Password Reset Verification Code',
+    `<div style="font-family: Arial, sans-serif; padding: 20px;">
+      <h3>Password Reset Request</h3>
+      <p>Hello ${escapeHtml(user.full_name)},</p>
+      <p>Your 6-digit verification code is: <strong style="font-size: 20px; color: #10b981; letter-spacing: 4px;">${otp}</strong></p>
+      <p>This code will expire in 15 minutes. If you did not request this, please ignore this email.</p>
+    </div>`
+  );
+
+  if (!mailRes.success || mailRes.simulated) {
+    db.logAudit('PASSWORD_RESET_DELIVERY_FAILED', { email: cleanEmail, error: mailRes.error || 'Delivery failed' }, user.id, user.email, getClientIp(req));
+    return res.status(502).json({
+      success: false,
+      code: 'OTP_DELIVERY_FAILED',
+      error: 'Unable to deliver your verification code right now. Please verify mail/SMS provider configuration or try again shortly.',
+    });
+  }
+
+  (user as any).reset_password_otp = otpHash;
+  (user as any).reset_password_token = resetTokenHash;
+  delete (user as any).reset_password_raw_token;
+  (user as any).reset_password_otp_verified = false;
+  (user as any).reset_password_expires = resetExpires;
+  (user as any).reset_password_attempts = 0;
+  db.saveDatabase();
+
+  passwordResetCooldowns.set(cdKey, nowMs + cooldownSec * 1000);
+  passwordResetCooldowns.set(`email:${cleanEmail}`, nowMs + cooldownSec * 1000);
+  db.logAudit(isResend ? 'PASSWORD_RESET_OTP_RESENT' : 'PASSWORD_RESET_OTP_REQUESTED', { email: cleanEmail, channel: 'email' }, user.id, cleanEmail, getClientIp(req));
+
+  return res.json({
+    success: true,
+    message: neutralMsg,
+    expires_in_minutes: 15,
+    cooldown_seconds: cooldownSec,
+    channels: ['email'],
+  });
+}
+
 // POST /api/auth/forgot-password
 authRouter.post('/forgot-password', async (req, res) => {
   try {
-    const rawIdent = String(req.body?.email ?? req.body?.identifier ?? '').trim();
-    if (!rawIdent) {
-      return res.status(400).json({ error: 'Email address or registered phone number is required.' });
-    }
-
-    const user = db.findUserByIdentifier(rawIdent);
-    if (!user || user.status === 'suspended') {
-      return res.json({
-        success: true,
-        message: 'If a registered account matches the provided contact details, a 6-digit verification code has been dispatched.',
-        expires_in_minutes: 15,
-      });
-    }
-
-    const cleanEmail = user.email.toLowerCase();
-    const otp = String(crypto.randomInt(100000, 999999));
-    const resetToken = crypto.randomBytes(24).toString('hex');
-    const resetTokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
-    const resetExpires = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-
-    (user as any).reset_password_otp = otp;
-    (user as any).reset_password_token = resetTokenHash;
-    (user as any).reset_password_raw_token = resetToken;
-    (user as any).reset_password_expires = resetExpires;
-    (user as any).reset_password_attempts = 0;
-    db.saveDatabase();
-
-    sendEmail(
-      user.email,
-      'HambakTech Enterprise - Password Reset Code',
-      `<div style="font-family: Arial, sans-serif; padding: 20px;">
-        <h3>Password Reset Request</h3>
-        <p>Hello ${escapeHtml(user.full_name)},</p>
-        <p>Your 6-digit verification code is: <strong style="font-size: 20px; color: #10b981; letter-spacing: 4px;">${otp}</strong></p>
-        <p>This code will expire in 15 minutes. If you did not request this, please ignore this email.</p>
-      </div>`
-    ).catch(() => {});
-
-    db.logAudit('PASSWORD_RESET_REQUESTED', { email: user.email }, user.id, user.email, getClientIp(req));
-
-    return res.json({
-      success: true,
-      message: 'If a registered account matches the provided contact details, a 6-digit verification code has been dispatched.',
-      email: cleanEmail,
-      expires_in_minutes: 15,
-    });
+    return await handleExpressResetOtpDispatch(req, res, false);
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to process password reset' });
+  }
+});
+
+// POST /api/auth/resend-otp
+authRouter.post('/resend-otp', async (req, res) => {
+  try {
+    return await handleExpressResetOtpDispatch(req, res, true);
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to resend verification code' });
   }
 });
 
 // POST /api/auth/verify-otp
 authRouter.post('/verify-otp', async (req, res) => {
   try {
-    const { email, otp_code, otp } = req.body;
-    const cleanEmail = String(email || '').trim().toLowerCase();
-    const code = String(otp_code || otp || '').replace(/\s+/g, '').trim();
+    const rawIdent = String(req.body?.identifier ?? req.body?.email ?? '').trim();
+    const code = String(req.body?.otp_code ?? req.body?.otp ?? '').replace(/\s+/g, '').trim();
 
-    if (!cleanEmail || !code) {
-      return res.status(400).json({ error: 'Email and verification code are required.' });
+    if (!rawIdent || !code) {
+      return res.status(400).json({ error: 'Account email/phone and 6-digit verification code are required.' });
+    }
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(422).json({ error: 'Verification code must be a 6-digit number.' });
     }
 
-    const user = db.findUserByEmail(cleanEmail);
+    const user = db.findUserByIdentifier(rawIdent);
     if (!user || !(user as any).reset_password_otp) {
-      return res.status(404).json({ error: 'No active password reset request found for this email.' });
+      return res.status(404).json({ error: 'No active password reset request found. Please request a new verification code.' });
     }
 
     const expires = new Date((user as any).reset_password_expires).getTime();
     if (expires < Date.now()) {
-      return res.status(400).json({ error: 'Verification code has expired. Please request a new one.' });
+      delete (user as any).reset_password_otp;
+      delete (user as any).reset_password_token;
+      db.saveDatabase();
+      return res.status(400).json({ error: 'Verification code has expired. Please request a new one.', code: 'OTP_EXPIRED' });
     }
 
     const attempts = Number((user as any).reset_password_attempts || 0);
     if (attempts >= 5) {
-      return res.status(429).json({ error: 'Too many incorrect verification attempts. Please request a fresh code.' });
+      delete (user as any).reset_password_otp;
+      delete (user as any).reset_password_token;
+      db.saveDatabase();
+      return res.status(429).json({ error: 'Too many incorrect verification attempts. Please request a fresh code.', code: 'OTP_LOCKED', errors: { attempts_remaining: 0 } });
     }
 
-    if ((user as any).reset_password_otp !== code) {
-      (user as any).reset_password_attempts = attempts + 1;
+    const expectedHash = String((user as any).reset_password_otp || '');
+    const candidateHash = crypto.createHash('sha256').update(code).digest('hex');
+    const matches = expectedHash.length === 64
+      ? crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(expectedHash))
+      : false;
+
+    if (!matches) {
+      const nextAttempts = attempts + 1;
+      const remaining = Math.max(0, 5 - nextAttempts);
+      (user as any).reset_password_attempts = nextAttempts;
+      if (remaining === 0) {
+        delete (user as any).reset_password_otp;
+        delete (user as any).reset_password_token;
+      }
       db.saveDatabase();
-      return res.status(400).json({ error: 'Invalid verification code. Please check and try again.' });
+      if (remaining === 0) {
+        return res.status(429).json({ error: 'Maximum verification attempts exceeded. Please request a fresh code.', code: 'OTP_LOCKED', errors: { attempts_remaining: 0 } });
+      }
+      return res.status(400).json({ error: `Invalid verification code. ${remaining} attempt(s) remaining.`, code: 'INVALID_OTP', errors: { attempts_remaining: remaining } });
     }
+
+    const verifiedToken = crypto.randomBytes(32).toString('hex');
+    (user as any).reset_password_token = crypto.createHash('sha256').update(verifiedToken).digest('hex');
+    (user as any).reset_password_otp_verified = true;
+    db.saveDatabase();
 
     return res.json({
       success: true,
       message: 'Verification code verified successfully. You may now enter your new password.',
       valid: true,
-      email: cleanEmail,
-      token: (user as any).reset_password_raw_token || '',
+      email: user.email.toLowerCase(),
+      token: verifiedToken,
     });
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to verify code' });
@@ -1229,56 +1325,94 @@ authRouter.post('/verify-otp', async (req, res) => {
 // POST /api/auth/reset-password
 authRouter.post('/reset-password', async (req, res) => {
   try {
-    const { token, otp_code, otp, email, new_password, password } = req.body;
+    const rawIdent = String(req.body?.identifier ?? req.body?.email ?? '').trim();
+    const { token, otp_code, otp, new_password, password } = req.body;
     const targetPassword = new_password || password;
-    const cleanEmail = String(email || '').trim().toLowerCase();
 
-    if (!cleanEmail || !targetPassword) {
-      return res.status(400).json({ error: 'Email and new password are required.' });
+    if (!rawIdent || !targetPassword) {
+      return res.status(400).json({ error: 'Account email/phone and new password are required.' });
     }
 
     if (typeof targetPassword !== 'string' || targetPassword.length < 8) {
       return res.status(400).json({ error: 'New password must be at least 8 characters in length.' });
     }
 
-    const user = db.findUserByEmail(cleanEmail);
-    if (!user) {
-      return res.status(404).json({ error: 'User not found.' });
+    const user = db.findUserByIdentifier(rawIdent);
+    if (!user || user.status !== 'active' || !(user as any).reset_password_otp) {
+      return res.status(400).json({ error: 'Invalid or expired password reset authorization.' });
     }
 
     const expires = new Date((user as any).reset_password_expires || 0).getTime();
     if (expires < Date.now()) {
+      delete (user as any).reset_password_otp;
+      delete (user as any).reset_password_token;
+      db.saveDatabase();
       return res.status(400).json({ error: 'Password reset authorization has expired. Please request a new code.' });
+    }
+
+    const attempts = Number((user as any).reset_password_attempts || 0);
+    if (attempts >= 5) {
+      delete (user as any).reset_password_otp;
+      delete (user as any).reset_password_token;
+      db.saveDatabase();
+      return res.status(429).json({ error: 'Too many failed reset attempts. Please request a fresh verification code.' });
     }
 
     const code = String(otp_code || otp || '').replace(/\s+/g, '').trim();
     let isAuthorized = false;
 
-    if (code && (user as any).reset_password_otp === code && Number((user as any).reset_password_attempts || 0) < 5) {
-      isAuthorized = true;
-    } else if (token) {
-      const tokenHash = crypto.createHash('sha256').update(String(token)).digest('hex');
-      if (tokenHash === (user as any).reset_password_token) {
+    if (token) {
+      if ((user as any).reset_password_otp_verified && (user as any).reset_password_token) {
+        const tokenHash = crypto.createHash('sha256').update(String(token)).digest('hex');
+        const expectedHash = String((user as any).reset_password_token);
+        if (tokenHash.length === expectedHash.length && crypto.timingSafeEqual(Buffer.from(tokenHash), Buffer.from(expectedHash))) {
+          isAuthorized = true;
+        }
+      }
+    } else if (/^\d{6}$/.test(code) && (user as any).reset_password_otp) {
+      const candHash = crypto.createHash('sha256').update(code).digest('hex');
+      const expectedOtpHash = String((user as any).reset_password_otp);
+      if (candHash.length === expectedOtpHash.length && crypto.timingSafeEqual(Buffer.from(candHash), Buffer.from(expectedOtpHash))) {
         isAuthorized = true;
       }
     }
 
     if (!isAuthorized) {
-      return res.status(400).json({ error: 'Invalid or expired password reset authorization.' });
+      const nextAttempts = attempts + 1;
+      const remaining = Math.max(0, 5 - nextAttempts);
+      (user as any).reset_password_attempts = nextAttempts;
+      if (remaining === 0) {
+        delete (user as any).reset_password_otp;
+        delete (user as any).reset_password_token;
+      }
+      db.saveDatabase();
+      if (remaining === 0) {
+        return res.status(429).json({ error: 'Maximum verification attempts exceeded. Please request a fresh code.' });
+      }
+      return res.status(400).json({ error: `Invalid or expired password reset authorization. ${remaining} attempt(s) remaining.` });
     }
 
     // Update password hash, clear reset state, clear lockouts, and revoke prior sessions
+    const cleanEmail = user.email.toLowerCase();
     user.password_hash = hashPassword(targetPassword);
     delete (user as any).reset_password_token;
     delete (user as any).reset_password_raw_token;
     delete (user as any).reset_password_otp;
+    delete (user as any).reset_password_otp_verified;
     delete (user as any).reset_password_expires;
     delete (user as any).reset_password_attempts;
     clearAttempts(loginAttemptsByEmail, cleanEmail);
+    clearAttempts(loginAttemptsByEmail, rawIdent.toLowerCase());
     clearAttempts(loginAttemptsByIp, getClientIp(req));
     revokeAllExpressSessionsForUser(user, 'password_reset');
 
-    db.logAudit('PASSWORD_RESET_COMPLETED', { email: user.email }, user.id, user.email, getClientIp(req));
+    db.addNotification(
+      user.id,
+      'Password Changed Successfully',
+      'Your account password was reset and all previous active sessions were signed out for your security.',
+      'alert'
+    );
+    db.logAudit('PASSWORD_RESET_COMPLETED', { email: user.email, sessions_revoked: true }, user.id, user.email, getClientIp(req));
 
     const jwtToken = recordExpressSession(user, req, 86400 * 7);
     const sanitizedUser = sanitizeUser(user, true);

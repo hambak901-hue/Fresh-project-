@@ -221,20 +221,45 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
     if (e) e.preventDefault();
     setError(null);
     setSuccessMsg(null);
-    const targetEmail = email.trim().toLowerCase();
-    if (!targetEmail || !targetEmail.includes('@')) {
-      setError('Please enter your registered email address.');
+    const targetIdent = email.trim();
+    if (!targetIdent || targetIdent.length < 4) {
+      setError('Please enter your registered email address or phone number.');
       return;
     }
     try {
       setLoading(true);
-      const res = await api.forgotPassword(targetEmail);
+      const res = await api.forgotPassword(targetIdent);
       setResetToken(res.token || '');
-      setSuccessMsg(res.message || 'A 6-digit recovery code has been sent to your email.');
+      setSuccessMsg(res.message || 'A 6-digit recovery code has been dispatched.');
       setMode('verify_otp');
-      setResendCooldown(45);
+      setResendCooldown(res.cooldown_seconds || 45);
     } catch (err: any) {
+      const waitSec = Number(err?.payload?.errors?.retry_after_seconds || 0);
+      if (waitSec > 0) setResendCooldown(waitSec);
       setError(err?.message || 'Unable to dispatch recovery code.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendRecoveryOtp = async () => {
+    setError(null);
+    setSuccessMsg(null);
+    const targetIdent = email.trim();
+    if (!targetIdent) {
+      setError('Registered email or phone number is required.');
+      return;
+    }
+    try {
+      setLoading(true);
+      const res = await api.resendOtp(targetIdent);
+      setResendCooldown(res.cooldown_seconds || 45);
+      setOtpCode('');
+      setSuccessMsg(res.message || 'A fresh 6-digit recovery code has been dispatched.');
+    } catch (err: any) {
+      const waitSec = Number(err?.payload?.errors?.retry_after_seconds || 0);
+      if (waitSec > 0) setResendCooldown(waitSec);
+      setError(err?.message || 'Unable to resend verification code.');
     } finally {
       setLoading(false);
     }
@@ -244,13 +269,15 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
     e.preventDefault();
     setError(null);
     setSuccessMsg(null);
-    if (!otpCode.trim() || otpCode.trim().length < 4) {
-      setError('Please enter the verification code sent to your email.');
+    const cleanOtp = otpCode.replace(/\s+/g, '').trim();
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      setError('Please enter the 6-digit verification code.');
       return;
     }
     try {
       setLoading(true);
-      const res = await api.verifyOtp(email.trim().toLowerCase(), otpCode.trim());
+      const res = await api.verifyOtp(email.trim(), cleanOtp);
+      if (res.email) setEmail(res.email);
       if (res.token) setResetToken(res.token);
       setSuccessMsg('Code verified. Set your new password below.');
       setMode('reset_password');
@@ -313,8 +340,8 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
           </h1>
           <p className="text-xs text-slate-600 dark:text-slate-400">
             {mode === 'login' && 'Sign in to access your Naira wallet, identity verification, telecom bundles, and Academy services.'}
-            {mode === 'forgot' && 'Enter your registered email address to receive a 6-digit recovery code.'}
-            {mode === 'verify_otp' && `Enter the 6-digit code sent to ${email || 'your email'}.`}
+            {mode === 'forgot' && 'Enter your registered email address or phone number to receive a 6-digit recovery code.'}
+            {mode === 'verify_otp' && `Enter the 6-digit code dispatched for ${email || 'your account'}.`}
             {mode === 'reset_password' && 'Choose a strong password of at least 8 characters.'}
             {mode === 'verify_email' && `Enter the 6-digit verification code sent to ${pendingVerifyUser?.email || email || 'your email'}.`}
             {mode === 'mfa_challenge' && (
@@ -465,16 +492,16 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
           <form onSubmit={handleSendOtp} className="space-y-4">
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Registered Email Address
+                Registered Email Address or Phone Number
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 <input
-                  type="email"
+                  type="text"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
+                  placeholder="you@example.com or 08012345678"
                   className="w-full pl-9 pr-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-600"
                 />
               </div>
@@ -521,7 +548,7 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
               <button
                 type="button"
                 disabled={loading || resendCooldown > 0}
-                onClick={() => handleSendOtp()}
+                onClick={handleResendRecoveryOtp}
                 className="text-blue-700 dark:text-blue-400 disabled:text-slate-400 flex items-center gap-1 font-medium"
               >
                 <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
