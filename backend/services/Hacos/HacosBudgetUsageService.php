@@ -62,8 +62,16 @@ class HacosBudgetUsageService
                      WHERE ai_employee_id = :eid AND status = "success"',
                     ['mk' => $monthKey, 'eid' => $cleanEmpId]
                 );
-                $todaySpent = (float)($empSpend['today_spend'] ?? 0);
-                $monthSpent = (float)($empSpend['month_spend'] ?? 0);
+                $empRes = $db->fetchOne(
+                    'SELECT
+                        COALESCE(SUM(CASE WHEN DATE(created_at) = UTC_DATE() THEN reserved_usd ELSE 0 END), 0) AS today_res,
+                        COALESCE(SUM(CASE WHEN DATE_FORMAT(created_at, "%Y-%m") = :mk THEN reserved_usd ELSE 0 END), 0) AS month_res
+                     FROM hacos_budget_reservations
+                     WHERE ai_employee_id = :eid AND status = "reserved"',
+                    ['mk' => $monthKey, 'eid' => $cleanEmpId]
+                );
+                $todaySpent = (float)($empSpend['today_spend'] ?? 0) + (float)($empRes['today_res'] ?? 0);
+                $monthSpent = (float)($empSpend['month_spend'] ?? 0) + (float)($empRes['month_res'] ?? 0);
 
                 if ($dailyCap > 0 && ($todaySpent + $estimatedCostUsd) > $dailyCap) {
                     $msg = sprintf(
@@ -150,7 +158,7 @@ class HacosBudgetUsageService
                 ];
             }
             $limit = (float)($b['limit_usd'] ?? 0);
-            $spent = max((float)($b['spent_estimated_usd'] ?? 0), (float)($b['spent_actual_usd'] ?? 0));
+            $spent = max((float)($b['spent_estimated_usd'] ?? 0), (float)($b['spent_actual_usd'] ?? 0)) + (float)($b['reserved_usd'] ?? 0);
             $projected = $spent + $estimatedCostUsd;
             $utilPct = $limit > 0 ? round(($projected / $limit) * 100.0, 2) : 0.0;
 
@@ -216,6 +224,547 @@ class HacosBudgetUsageService
         }
 
         return ['allowed' => true, 'code' => 'OK', 'message' => 'Budget available'];
+    }
+
+    /**
+     * Atomically lock applicable budget scopes & AI employee caps, validate hard stops,
+     * enforce optional idempotency_key, and insert an in-flight reservation inside a transaction.
+     *
+     * @return array<string, mixed>
+     */
+    public static function reserveBudgetAtomically(
+        Database $db,
+        string $requestId,
+        ?string $idempotencyKey,
+        string $aiEmployeeId,
+        string $deptCode,
+        string $providerId,
+        string $modelId,
+        float $estimatedCostUsd
+    ): array {
+        $todayKey = gmdate('Y-m-d');
+        $monthKey = gmdate('Y-m');
+        $cleanDept = strtoupper(trim($deptCode)) ?: 'EXEC';
+        $cleanEmpId = trim($aiEmployeeId);
+        $cleanIdem = $idempotencyKey !== null && trim($idempotencyKey) !== '' ? substr(trim($idempotencyKey), 0, 120) : null;
+        $reserveUsd = round(max(0.0, $estimatedCostUsd), 6);
+        $pendingAlerts = [];
+
+        $outcome = $db->withTransaction(function (Database $txDb) use (
+            $requestId,
+            $cleanIdem,
+            $cleanEmpId,
+            $cleanDept,
+            $providerId,
+            $modelId,
+            $reserveUsd,
+            $todayKey,
+            $monthKey,
+            &$pendingAlerts
+        ): array {
+            if ($cleanIdem !== null) {
+                $existingRes = $txDb->fetchOne(
+                    'SELECT * FROM hacos_budget_reservations WHERE idempotency_key = :ik LIMIT 1 FOR UPDATE',
+                    ['ik' => $cleanIdem]
+                );
+                if ($existingRes) {
+                    if (($existingRes['status'] ?? '') === 'settled') {
+                        return [
+                            'allowed' => false,
+                            'idempotent_settled' => true,
+                            'code' => 'IDEMPOTENT_ALREADY_SETTLED',
+                            'message' => 'Request already completed for this idempotency_key.',
+                            'reservation' => $existingRes,
+                        ];
+                    }
+                    if (($existingRes['status'] ?? '') === 'reserved') {
+                        return [
+                            'allowed' => false,
+                            'code' => 'DUPLICATE_INFLIGHT_REQUEST',
+                            'message' => 'A matching request with this idempotency_key is already in progress.',
+                        ];
+                    }
+                }
+            }
+
+            if ($cleanEmpId !== '') {
+                $ai = $txDb->fetchOne(
+                    'SELECT id, employee_code, department_code, budget_daily_usd, budget_monthly_usd FROM hacos_ai_employees WHERE id = :id LIMIT 1 FOR UPDATE',
+                    ['id' => $cleanEmpId]
+                );
+                if ($ai) {
+                    $dailyCap = (float)($ai['budget_daily_usd'] ?? 0);
+                    $monthlyCap = (float)($ai['budget_monthly_usd'] ?? 0);
+                    $empSpend = $txDb->fetchOne(
+                        'SELECT
+                            COALESCE(SUM(CASE WHEN DATE(created_at) = UTC_DATE() THEN COALESCE(actual_cost_usd, estimated_cost_usd) ELSE 0 END), 0) AS today_spend,
+                            COALESCE(SUM(CASE WHEN DATE_FORMAT(created_at, "%Y-%m") = :mk THEN COALESCE(actual_cost_usd, estimated_cost_usd) ELSE 0 END), 0) AS month_spend
+                         FROM hacos_ai_usage_logs
+                         WHERE ai_employee_id = :eid AND status = "success"',
+                        ['mk' => $monthKey, 'eid' => $cleanEmpId]
+                    );
+                    $empRes = $txDb->fetchOne(
+                        'SELECT
+                            COALESCE(SUM(CASE WHEN DATE(created_at) = UTC_DATE() THEN reserved_usd ELSE 0 END), 0) AS today_res,
+                            COALESCE(SUM(CASE WHEN DATE_FORMAT(created_at, "%Y-%m") = :mk THEN reserved_usd ELSE 0 END), 0) AS month_res
+                         FROM hacos_budget_reservations
+                         WHERE ai_employee_id = :eid AND status = "reserved"',
+                        ['mk' => $monthKey, 'eid' => $cleanEmpId]
+                    );
+                    $todaySpent = (float)($empSpend['today_spend'] ?? 0) + (float)($empRes['today_res'] ?? 0);
+                    $monthSpent = (float)($empSpend['month_spend'] ?? 0) + (float)($empRes['month_res'] ?? 0);
+
+                    if ($dailyCap > 0 && ($todaySpent + $reserveUsd) > $dailyCap) {
+                        $msg = sprintf('AI Employee daily budget cap exceeded ($%.4f spent/reserved + $%.4f est > $%.4f limit).', $todaySpent, $reserveUsd, $dailyCap);
+                        $pendingAlerts[] = [
+                            'scope_type' => 'ai_employee',
+                            'scope_id' => $cleanEmpId,
+                            'ai_employee_id' => $cleanEmpId,
+                            'department_code' => $cleanDept ?: (string)($ai['department_code'] ?? ''),
+                            'alert_type' => 'employee_limit_exceeded',
+                            'utilization_pct' => round((($todaySpent + $reserveUsd) / $dailyCap) * 100.0, 2),
+                            'limit_usd' => $dailyCap,
+                            'spent_usd' => $todaySpent,
+                            'message' => $msg,
+                        ];
+                        return ['allowed' => false, 'code' => 'AI_DAILY_BUDGET_EXCEEDED', 'message' => $msg];
+                    }
+                    if ($monthlyCap > 0 && ($monthSpent + $reserveUsd) > $monthlyCap) {
+                        $msg = sprintf('AI Employee monthly budget cap exceeded ($%.4f spent/reserved + $%.4f est > $%.4f limit).', $monthSpent, $reserveUsd, $monthlyCap);
+                        $pendingAlerts[] = [
+                            'scope_type' => 'ai_employee',
+                            'scope_id' => $cleanEmpId,
+                            'ai_employee_id' => $cleanEmpId,
+                            'department_code' => $cleanDept ?: (string)($ai['department_code'] ?? ''),
+                            'alert_type' => 'employee_limit_exceeded',
+                            'utilization_pct' => round((($monthSpent + $reserveUsd) / $monthlyCap) * 100.0, 2),
+                            'limit_usd' => $monthlyCap,
+                            'spent_usd' => $monthSpent,
+                            'message' => $msg,
+                        ];
+                        return ['allowed' => false, 'code' => 'AI_MONTHLY_BUDGET_EXCEEDED', 'message' => $msg];
+                    }
+                }
+            }
+
+            $budgets = $txDb->fetchAll(
+                'SELECT * FROM hacos_budgets
+                 WHERE status IN ("active", "locked")
+                   AND (
+                       (scope_type = "global" AND scope_id = "GLOBAL")
+                       OR (scope_type = "department" AND scope_id = :dc)
+                       OR (scope_type = "ai_employee" AND scope_id = :eid AND :eid2 != "")
+                       OR (scope_type = "provider" AND scope_id = :pid AND :pid2 != "")
+                       OR (scope_type = "model" AND scope_id = :mid AND :mid2 != "")
+                   )
+                   AND period_key IN (:pk_day, :pk_month)
+                 ORDER BY id ASC
+                 FOR UPDATE',
+                [
+                    'dc' => $cleanDept,
+                    'eid' => $cleanEmpId,
+                    'eid2' => $cleanEmpId,
+                    'pid' => $providerId,
+                    'pid2' => $providerId,
+                    'mid' => $modelId,
+                    'mid2' => $modelId,
+                    'pk_day' => $todayKey,
+                    'pk_month' => $monthKey,
+                ]
+            );
+
+            $activeIds = [];
+            foreach ($budgets as $b) {
+                if (($b['status'] ?? '') === 'locked') {
+                    return [
+                        'allowed' => false,
+                        'code' => 'BUDGET_SCOPE_LOCKED',
+                        'message' => sprintf("Budget '%s' (%s:%s) is locked.", $b['budget_code'], $b['scope_type'], $b['scope_id']),
+                    ];
+                }
+                $limit = (float)($b['limit_usd'] ?? 0);
+                $spent = max((float)($b['spent_estimated_usd'] ?? 0), (float)($b['spent_actual_usd'] ?? 0)) + (float)($b['reserved_usd'] ?? 0);
+                $projected = $spent + $reserveUsd;
+                $utilPct = $limit > 0 ? round(($projected / $limit) * 100.0, 2) : 0.0;
+
+                if ($limit > 0 && $projected > $limit && !empty($b['hard_stop_enabled'])) {
+                    $msg = sprintf("Hard stop enforced on budget '%s' (%s:%s): $%.4f + $%.4f exceeds $%.4f limit.", $b['budget_code'], $b['scope_type'], $b['scope_id'], $spent, $reserveUsd, $limit);
+                    $pendingAlerts[] = [
+                        'budget_id' => (string)$b['id'],
+                        'budget_code' => (string)$b['budget_code'],
+                        'scope_type' => (string)$b['scope_type'],
+                        'scope_id' => (string)$b['scope_id'],
+                        'ai_employee_id' => $cleanEmpId !== '' ? $cleanEmpId : null,
+                        'department_code' => $b['scope_type'] === 'department' ? (string)$b['scope_id'] : ($cleanDept ?: null),
+                        'alert_type' => 'hard_stop_blocked',
+                        'utilization_pct' => $utilPct,
+                        'limit_usd' => $limit,
+                        'spent_usd' => $spent,
+                        'message' => $msg,
+                    ];
+                    return ['allowed' => false, 'code' => 'BUDGET_HARD_STOP_REACHED', 'message' => $msg];
+                }
+
+                $warnPct = max(1, min(100, (int)($b['warning_threshold_pct'] ?? 80)));
+                if ($limit > 0 && $utilPct >= $warnPct) {
+                    $txDb->execute('UPDATE hacos_budgets SET last_warning_at = NOW() WHERE id = :id', ['id' => $b['id']]);
+                    $pendingAlerts[] = [
+                        'budget_id' => (string)$b['id'],
+                        'budget_code' => (string)$b['budget_code'],
+                        'scope_type' => (string)$b['scope_type'],
+                        'scope_id' => (string)$b['scope_id'],
+                        'ai_employee_id' => $cleanEmpId !== '' ? $cleanEmpId : null,
+                        'department_code' => $b['scope_type'] === 'department' ? (string)$b['scope_id'] : ($cleanDept ?: null),
+                        'alert_type' => 'warning_threshold',
+                        'utilization_pct' => $utilPct,
+                        'limit_usd' => $limit,
+                        'spent_usd' => $spent,
+                        'message' => sprintf("Budget '%s' (%s:%s) reached %.1f%% utilization ($%.4f / $%.4f).", $b['budget_code'], $b['scope_type'], $b['scope_id'], $utilPct, $projected, $limit),
+                    ];
+                }
+                $activeIds[] = (string)$b['id'];
+            }
+
+            $resId = 'bres_' . substr(bin2hex(random_bytes(8)), 0, 14);
+            $txDb->execute(
+                'INSERT INTO hacos_budget_reservations
+                 (id, request_id, idempotency_key, ai_employee_id, department_code, provider_id, model_id, reserved_usd, status)
+                 VALUES (:id, :rid, :ik, :eid, :dc, :pid, :mid, :rusd, "reserved")',
+                [
+                    'id' => $resId,
+                    'rid' => substr($requestId, 0, 120),
+                    'ik' => $cleanIdem,
+                    'eid' => $cleanEmpId !== '' ? $cleanEmpId : null,
+                    'dc' => $cleanDept,
+                    'pid' => $providerId ?: null,
+                    'mid' => $modelId ?: null,
+                    'rusd' => $reserveUsd,
+                ]
+            );
+            foreach ($activeIds as $bid) {
+                $txDb->execute(
+                    'UPDATE hacos_budgets SET reserved_usd = reserved_usd + :rusd WHERE id = :bid',
+                    ['rusd' => $reserveUsd, 'bid' => $bid]
+                );
+            }
+
+            return [
+                'allowed' => true,
+                'code' => 'OK',
+                'message' => 'Budget reserved atomically',
+                'reservation_id' => $resId,
+                'reserved_usd' => $reserveUsd,
+            ];
+        });
+
+        foreach ($pendingAlerts as $al) {
+            self::recordBudgetAlert($db, $al);
+        }
+        return $outcome;
+    }
+
+    /**
+     * Re-validate & move an active reservation to a failover candidate's provider/model/cost atomically.
+     *
+     * @return array<string, mixed>
+     */
+    public static function reallocateReservationForFailover(
+        Database $db,
+        string $reservationId,
+        string $aiEmployeeId,
+        string $deptCode,
+        string $newProviderId,
+        string $newModelId,
+        float $newEstimatedCostUsd
+    ): array {
+        $todayKey = gmdate('Y-m-d');
+        $monthKey = gmdate('Y-m');
+        $cleanDept = strtoupper(trim($deptCode)) ?: 'EXEC';
+        $cleanEmpId = trim($aiEmployeeId);
+        $newReserve = round(max(0.0, $newEstimatedCostUsd), 6);
+        $pendingAlerts = [];
+
+        $res = $db->withTransaction(function (Database $txDb) use (
+            $reservationId,
+            $cleanEmpId,
+            $cleanDept,
+            $newProviderId,
+            $newModelId,
+            $newReserve,
+            $todayKey,
+            $monthKey,
+            &$pendingAlerts
+        ): array {
+            $row = $txDb->fetchOne('SELECT * FROM hacos_budget_reservations WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $reservationId]);
+            if (!$row || ($row['status'] ?? '') !== 'reserved') {
+                return ['allowed' => false, 'code' => 'RESERVATION_NOT_ACTIVE', 'message' => 'Budget reservation is no longer active.'];
+            }
+            $oldReserve = (float)($row['reserved_usd'] ?? 0);
+            $oldPid = (string)($row['provider_id'] ?? '');
+            $oldMid = (string)($row['model_id'] ?? '');
+            $deltaReserve = $newReserve - $oldReserve;
+
+            if ($cleanEmpId !== '' && $deltaReserve > 0) {
+                $ai = $txDb->fetchOne(
+                    'SELECT id, department_code, budget_daily_usd, budget_monthly_usd FROM hacos_ai_employees WHERE id = :id LIMIT 1 FOR UPDATE',
+                    ['id' => $cleanEmpId]
+                );
+                if ($ai) {
+                    $dailyCap = (float)($ai['budget_daily_usd'] ?? 0);
+                    $monthlyCap = (float)($ai['budget_monthly_usd'] ?? 0);
+                    $empSpend = $txDb->fetchOne(
+                        'SELECT
+                            COALESCE(SUM(CASE WHEN DATE(created_at) = UTC_DATE() THEN COALESCE(actual_cost_usd, estimated_cost_usd) ELSE 0 END), 0) AS today_spend,
+                            COALESCE(SUM(CASE WHEN DATE_FORMAT(created_at, "%Y-%m") = :mk THEN COALESCE(actual_cost_usd, estimated_cost_usd) ELSE 0 END), 0) AS month_spend
+                         FROM hacos_ai_usage_logs WHERE ai_employee_id = :eid AND status = "success"',
+                        ['mk' => $monthKey, 'eid' => $cleanEmpId]
+                    );
+                    $empRes = $txDb->fetchOne(
+                        'SELECT
+                            COALESCE(SUM(CASE WHEN DATE(created_at) = UTC_DATE() THEN reserved_usd ELSE 0 END), 0) AS today_res,
+                            COALESCE(SUM(CASE WHEN DATE_FORMAT(created_at, "%Y-%m") = :mk THEN reserved_usd ELSE 0 END), 0) AS month_res
+                         FROM hacos_budget_reservations WHERE ai_employee_id = :eid AND status = "reserved"',
+                        ['mk' => $monthKey, 'eid' => $cleanEmpId]
+                    );
+                    $todayTotal = (float)($empSpend['today_spend'] ?? 0) + max(0.0, (float)($empRes['today_res'] ?? 0) - $oldReserve);
+                    $monthTotal = (float)($empSpend['month_spend'] ?? 0) + max(0.0, (float)($empRes['month_res'] ?? 0) - $oldReserve);
+
+                    if ($dailyCap > 0 && ($todayTotal + $newReserve) > $dailyCap) {
+                        $msg = sprintf('Failover candidate exceeds AI Employee daily budget cap ($%.4f + $%.4f > $%.4f).', $todayTotal, $newReserve, $dailyCap);
+                        $pendingAlerts[] = [
+                            'scope_type' => 'ai_employee', 'scope_id' => $cleanEmpId, 'ai_employee_id' => $cleanEmpId,
+                            'department_code' => $cleanDept, 'alert_type' => 'employee_limit_exceeded',
+                            'utilization_pct' => round((($todayTotal + $newReserve) / $dailyCap) * 100.0, 2),
+                            'limit_usd' => $dailyCap, 'spent_usd' => $todayTotal, 'message' => $msg,
+                        ];
+                        return ['allowed' => false, 'code' => 'AI_DAILY_BUDGET_EXCEEDED', 'message' => $msg];
+                    }
+                    if ($monthlyCap > 0 && ($monthTotal + $newReserve) > $monthlyCap) {
+                        $msg = sprintf('Failover candidate exceeds AI Employee monthly budget cap ($%.4f + $%.4f > $%.4f).', $monthTotal, $newReserve, $monthlyCap);
+                        $pendingAlerts[] = [
+                            'scope_type' => 'ai_employee', 'scope_id' => $cleanEmpId, 'ai_employee_id' => $cleanEmpId,
+                            'department_code' => $cleanDept, 'alert_type' => 'employee_limit_exceeded',
+                            'utilization_pct' => round((($monthTotal + $newReserve) / $monthlyCap) * 100.0, 2),
+                            'limit_usd' => $monthlyCap, 'spent_usd' => $monthTotal, 'message' => $msg,
+                        ];
+                        return ['allowed' => false, 'code' => 'AI_MONTHLY_BUDGET_EXCEEDED', 'message' => $msg];
+                    }
+                }
+            }
+
+            // Lock union of old and new scope budgets cleanly
+            $budgets = $txDb->fetchAll(
+                'SELECT * FROM hacos_budgets
+                 WHERE status IN ("active", "locked")
+                   AND (
+                       (scope_type = "global" AND scope_id = "GLOBAL")
+                       OR (scope_type = "department" AND scope_id = :dc)
+                       OR (scope_type = "ai_employee" AND scope_id = :eid AND :eid2 != "")
+                       OR (scope_type = "provider" AND scope_id IN (:opid, :npid))
+                       OR (scope_type = "model" AND scope_id IN (:omid, :nmid))
+                   )
+                   AND period_key IN (:pk_day, :pk_month)
+                 ORDER BY id ASC
+                 FOR UPDATE',
+                [
+                    'dc' => $cleanDept, 'eid' => $cleanEmpId, 'eid2' => $cleanEmpId,
+                    'opid' => $oldPid, 'npid' => $newProviderId, 'omid' => $oldMid, 'nmid' => $newModelId,
+                    'pk_day' => $todayKey, 'pk_month' => $monthKey,
+                ]
+            );
+
+            $oldIds = [];
+            $newIds = [];
+            foreach ($budgets as $b) {
+                $st = (string)$b['scope_type'];
+                $sid = (string)$b['scope_id'];
+                $inOld = ($st === 'global' || $st === 'department' || $st === 'ai_employee' || ($st === 'provider' && $sid === $oldPid) || ($st === 'model' && $sid === $oldMid));
+                $inNew = ($st === 'global' || $st === 'department' || $st === 'ai_employee' || ($st === 'provider' && $sid === $newProviderId) || ($st === 'model' && $sid === $newModelId));
+                if ($inOld) {
+                    $oldIds[] = (string)$b['id'];
+                }
+                if ($inNew) {
+                    if (($b['status'] ?? '') === 'locked') {
+                        return ['allowed' => false, 'code' => 'BUDGET_SCOPE_LOCKED', 'message' => sprintf("Failover scope budget '%s' is locked.", $b['budget_code'])];
+                    }
+                    $limit = (float)($b['limit_usd'] ?? 0);
+                    $baseReserved = max(0.0, (float)($b['reserved_usd'] ?? 0) - ($inOld ? $oldReserve : 0.0));
+                    $spent = max((float)($b['spent_estimated_usd'] ?? 0), (float)($b['spent_actual_usd'] ?? 0)) + $baseReserved;
+                    $projected = $spent + $newReserve;
+                    if ($limit > 0 && $projected > $limit && !empty($b['hard_stop_enabled'])) {
+                        $msg = sprintf("Failover hard stop on '%s' (%s:%s): $%.4f + $%.4f exceeds $%.4f limit.", $b['budget_code'], $st, $sid, $spent, $newReserve, $limit);
+                        $pendingAlerts[] = [
+                            'budget_id' => (string)$b['id'], 'budget_code' => (string)$b['budget_code'],
+                            'scope_type' => $st, 'scope_id' => $sid,
+                            'ai_employee_id' => $cleanEmpId !== '' ? $cleanEmpId : null,
+                            'department_code' => $st === 'department' ? $sid : ($cleanDept ?: null),
+                            'alert_type' => 'hard_stop_blocked',
+                            'utilization_pct' => round(($projected / $limit) * 100.0, 2),
+                            'limit_usd' => $limit, 'spent_usd' => $spent, 'message' => $msg,
+                        ];
+                        return ['allowed' => false, 'code' => 'BUDGET_HARD_STOP_REACHED', 'message' => $msg];
+                    }
+                    $newIds[] = (string)$b['id'];
+                }
+            }
+
+            foreach ($oldIds as $oid) {
+                $txDb->execute('UPDATE hacos_budgets SET reserved_usd = GREATEST(0, reserved_usd - :oldr) WHERE id = :id', ['oldr' => $oldReserve, 'id' => $oid]);
+            }
+            foreach ($newIds as $nid) {
+                $txDb->execute('UPDATE hacos_budgets SET reserved_usd = reserved_usd + :newr WHERE id = :id', ['newr' => $newReserve, 'id' => $nid]);
+            }
+            $txDb->execute(
+                'UPDATE hacos_budget_reservations SET provider_id = :pid, model_id = :mid, reserved_usd = :rusd WHERE id = :id',
+                ['pid' => $newProviderId ?: null, 'mid' => $newModelId ?: null, 'rusd' => $newReserve, 'id' => $reservationId]
+            );
+            return ['allowed' => true, 'code' => 'OK', 'reserved_usd' => $newReserve];
+        });
+
+        foreach ($pendingAlerts as $al) {
+            self::recordBudgetAlert($db, $al);
+        }
+        return $res;
+    }
+
+    /**
+     * Release an unused budget reservation on terminal provider failure/timeout.
+     */
+    public static function releaseBudgetReservation(Database $db, string $reservationId, string $finalStatus = 'released'): void
+    {
+        if ($reservationId === '') {
+            return;
+        }
+        $status = in_array($finalStatus, ['released', 'expired'], true) ? $finalStatus : 'released';
+        try {
+            $db->withTransaction(function (Database $txDb) use ($reservationId, $status): void {
+                $row = $txDb->fetchOne('SELECT * FROM hacos_budget_reservations WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $reservationId]);
+                if (!$row || ($row['status'] ?? '') !== 'reserved') {
+                    return;
+                }
+                $oldReserve = (float)($row['reserved_usd'] ?? 0);
+                $dayKey = substr((string)($row['created_at'] ?? gmdate('Y-m-d')), 0, 10);
+                $monthKey = substr($dayKey, 0, 7);
+
+                $txDb->execute(
+                    'UPDATE hacos_budget_reservations SET status = :st, reserved_usd = 0 WHERE id = :id',
+                    ['st' => $status, 'id' => $reservationId]
+                );
+                if ($oldReserve > 0) {
+                    $txDb->execute(
+                        'UPDATE hacos_budgets
+                         SET reserved_usd = GREATEST(0, reserved_usd - :res)
+                         WHERE (
+                             (scope_type = "global" AND scope_id = "GLOBAL")
+                             OR (scope_type = "department" AND scope_id = :dc)
+                             OR (scope_type = "ai_employee" AND scope_id = :eid AND :eid2 != "")
+                             OR (scope_type = "provider" AND scope_id = :pid AND :pid2 != "")
+                             OR (scope_type = "model" AND scope_id = :mid AND :mid2 != "")
+                         )
+                         AND period_key IN (:pk_day, :pk_month)',
+                        [
+                            'res' => $oldReserve,
+                            'dc' => (string)$row['department_code'],
+                            'eid' => (string)($row['ai_employee_id'] ?? ''),
+                            'eid2' => (string)($row['ai_employee_id'] ?? ''),
+                            'pid' => (string)($row['provider_id'] ?? ''),
+                            'pid2' => (string)($row['provider_id'] ?? ''),
+                            'mid' => (string)($row['model_id'] ?? ''),
+                            'mid2' => (string)($row['model_id'] ?? ''),
+                            'pk_day' => $dayKey,
+                            'pk_month' => $monthKey,
+                        ]
+                    );
+                }
+            });
+        } catch (Throwable $e) {
+            Security::logPrivateError('HacosReleaseBudgetReservation', $e);
+        }
+    }
+
+    /**
+     * Settle an in-flight budget reservation idempotently (supports initial settlement and async poll delta updates).
+     */
+    public static function settleBudgetReservation(
+        Database $db,
+        string $reservationId,
+        float $finalEstimatedUsd,
+        ?float $finalActualUsd
+    ): void {
+        if ($reservationId === '') {
+            return;
+        }
+        try {
+            $db->withTransaction(function (Database $txDb) use ($reservationId, $finalEstimatedUsd, $finalActualUsd): void {
+                $row = $txDb->fetchOne('SELECT * FROM hacos_budget_reservations WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $reservationId]);
+                if (!$row || in_array((string)($row['status'] ?? ''), ['released', 'expired'], true)) {
+                    return;
+                }
+                $newEst = round(max(0.0, $finalEstimatedUsd), 6);
+                $newAct = $finalActualUsd !== null ? round(max(0.0, $finalActualUsd), 6) : null;
+                $dayKey = substr((string)($row['created_at'] ?? gmdate('Y-m-d')), 0, 10);
+                $monthKey = substr($dayKey, 0, 7);
+
+                if (($row['status'] ?? '') === 'reserved') {
+                    $oldReserve = (float)($row['reserved_usd'] ?? 0);
+                    $actDelta = $newAct ?? 0.0;
+                    $estDelta = $newEst;
+                    $txDb->execute(
+                        'UPDATE hacos_budget_reservations
+                         SET status = "settled", reserved_usd = 0, settled_estimated_usd = :se, settled_actual_usd = :sa
+                         WHERE id = :id',
+                        ['se' => $newEst, 'sa' => $newAct, 'id' => $reservationId]
+                    );
+                } else {
+                    // Already settled: only apply idempotent deltas (e.g. async poll completing or reconciling actual cost)
+                    $oldReserve = 0.0;
+                    $prevEst = (float)($row['settled_estimated_usd'] ?? 0);
+                    $prevAct = $row['settled_actual_usd'] !== null ? (float)$row['settled_actual_usd'] : 0.0;
+                    $estDelta = round($newEst - $prevEst, 6);
+                    $actDelta = $newAct !== null ? round($newAct - $prevAct, 6) : 0.0;
+                    if (abs($estDelta) < 0.000001 && abs($actDelta) < 0.000001) {
+                        return;
+                    }
+                    $txDb->execute(
+                        'UPDATE hacos_budget_reservations
+                         SET settled_estimated_usd = :se, settled_actual_usd = COALESCE(:sa, settled_actual_usd)
+                         WHERE id = :id',
+                        ['se' => $newEst, 'sa' => $newAct, 'id' => $reservationId]
+                    );
+                }
+
+                $txDb->execute(
+                    'UPDATE hacos_budgets
+                     SET reserved_usd = GREATEST(0, reserved_usd - :res),
+                         spent_estimated_usd = GREATEST(0, spent_estimated_usd + :est),
+                         spent_actual_usd = GREATEST(0, spent_actual_usd + :act)
+                     WHERE (
+                         (scope_type = "global" AND scope_id = "GLOBAL")
+                         OR (scope_type = "department" AND scope_id = :dc)
+                         OR (scope_type = "ai_employee" AND scope_id = :eid AND :eid2 != "")
+                         OR (scope_type = "provider" AND scope_id = :pid AND :pid2 != "")
+                         OR (scope_type = "model" AND scope_id = :mid AND :mid2 != "")
+                     )
+                     AND period_key IN (:pk_day, :pk_month)',
+                    [
+                        'res' => $oldReserve,
+                        'est' => $estDelta,
+                        'act' => $actDelta,
+                        'dc' => (string)$row['department_code'],
+                        'eid' => (string)($row['ai_employee_id'] ?? ''),
+                        'eid2' => (string)($row['ai_employee_id'] ?? ''),
+                        'pid' => (string)($row['provider_id'] ?? ''),
+                        'pid2' => (string)($row['provider_id'] ?? ''),
+                        'mid' => (string)($row['model_id'] ?? ''),
+                        'mid2' => (string)($row['model_id'] ?? ''),
+                        'pk_day' => $dayKey,
+                        'pk_month' => $monthKey,
+                    ]
+                );
+            });
+        } catch (Throwable $e) {
+            Security::logPrivateError('HacosSettleBudgetReservation', $e);
+        }
     }
 
     /**
@@ -486,7 +1035,7 @@ class HacosBudgetUsageService
                 ? round(max(0.0, (float)$entry['actual_cost_usd']), 6)
                 : null;
             $basis = (string)($entry['cost_basis'] ?? ($act !== null ? 'provider_reported' : 'estimated'));
-            if (!in_array($basis, ['estimated', 'provider_reported', 'reconciled'], true)) {
+            if (!in_array($basis, ['estimated', 'provider_reported', 'reconciled', 'unknown'], true)) {
                 $basis = 'estimated';
             }
             $status = (string)($entry['status'] ?? 'success');
@@ -615,10 +1164,12 @@ class HacosBudgetUsageService
             $limit = (float)$r['limit_usd'];
             $est = (float)$r['spent_estimated_usd'];
             $act = (float)$r['spent_actual_usd'];
-            $effectiveSpent = max($est, $act);
+            $resUsd = (float)($r['reserved_usd'] ?? 0);
+            $effectiveSpent = max($est, $act) + $resUsd;
             $r['limit_usd'] = $limit;
             $r['spent_estimated_usd'] = $est;
             $r['spent_actual_usd'] = $act;
+            $r['reserved_usd'] = $resUsd;
             $r['warning_threshold_pct'] = (int)$r['warning_threshold_pct'];
             $r['hard_stop_enabled'] = (bool)$r['hard_stop_enabled'];
             $r['utilization_pct'] = $limit > 0 ? round(($effectiveSpent / $limit) * 100, 2) : 0.0;
@@ -879,10 +1430,55 @@ class HacosBudgetUsageService
         }
         $actualCost = round(max(0.0, (float)$payload['actual_cost_usd']), 6);
 
-        $db->execute(
-            'UPDATE hacos_ai_usage_logs SET actual_cost_usd = :act, cost_basis = "reconciled" WHERE id = :id',
-            ['act' => $actualCost, 'id' => $usageId]
-        );
+        $db->withTransaction(function (Database $txDb) use ($usageId, $actualCost): void {
+            $locked = $txDb->fetchOne('SELECT * FROM hacos_ai_usage_logs WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $usageId]);
+            if (!$locked) {
+                return;
+            }
+            $prevActual = $locked['actual_cost_usd'] !== null ? (float)$locked['actual_cost_usd'] : 0.0;
+            $delta = round($actualCost - $prevActual, 6);
+
+            $txDb->execute(
+                'UPDATE hacos_ai_usage_logs SET actual_cost_usd = :act, cost_basis = "reconciled" WHERE id = :id',
+                ['act' => $actualCost, 'id' => $usageId]
+            );
+
+            if (abs($delta) >= 0.000001) {
+                $dayKey = substr((string)($locked['created_at'] ?? gmdate('Y-m-d')), 0, 10);
+                $monthKey = substr($dayKey, 0, 7);
+                $txDb->execute(
+                    'UPDATE hacos_budgets
+                     SET spent_actual_usd = GREATEST(0, spent_actual_usd + :delta)
+                     WHERE (
+                         (scope_type = "global" AND scope_id = "GLOBAL")
+                         OR (scope_type = "department" AND scope_id = :dc)
+                         OR (scope_type = "ai_employee" AND scope_id = :eid AND :eid2 != "")
+                         OR (scope_type = "provider" AND scope_id = :pid AND :pid2 != "")
+                         OR (scope_type = "model" AND scope_id = :mid AND :mid2 != "")
+                     )
+                     AND period_key IN (:pk_day, :pk_month)',
+                    [
+                        'delta' => $delta,
+                        'dc' => (string)$locked['department_code'],
+                        'eid' => (string)($locked['ai_employee_id'] ?? ''),
+                        'eid2' => (string)($locked['ai_employee_id'] ?? ''),
+                        'pid' => (string)($locked['provider_id'] ?? ''),
+                        'pid2' => (string)($locked['provider_id'] ?? ''),
+                        'mid' => (string)($locked['model_id'] ?? ''),
+                        'mid2' => (string)($locked['model_id'] ?? ''),
+                        'pk_day' => $dayKey,
+                        'pk_month' => $monthKey,
+                    ]
+                );
+            }
+
+            if (!empty($locked['request_id'])) {
+                $txDb->execute(
+                    'UPDATE hacos_budget_reservations SET settled_actual_usd = :sa WHERE request_id = :rid AND status = "settled"',
+                    ['sa' => $actualCost, 'rid' => $locked['request_id']]
+                );
+            }
+        });
 
         HacosFoundationService::appendAuditEvent(
             $db,

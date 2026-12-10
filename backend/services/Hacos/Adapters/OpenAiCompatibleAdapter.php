@@ -56,6 +56,9 @@ class OpenAiCompatibleAdapter extends BaseHttpAiAdapter
         if ($validation !== null) {
             return $this->normalizeFailure('openai_compatible', $category, $validation['code'], $validation['message'], 422);
         }
+        if (($provider['auth_mode'] ?? 'bearer') !== 'none' && ($apiKey === null || $apiKey === '')) {
+            return $this->normalizeFailure('openai_compatible', $category, 'MISSING_CREDENTIALS', 'OpenAI-compatible provider API key is missing.', 401);
+        }
 
         $baseUrl = rtrim((string)($provider['base_url'] ?? 'https://api.openai.com/v1'), '/');
         $modelId = (string)($model['provider_model_id'] ?? '');
@@ -96,6 +99,9 @@ class OpenAiCompatibleAdapter extends BaseHttpAiAdapter
         }
 
         $http = $this->sendHttp('POST', $endpoint, $headers, json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $timeout, $httpTransport);
+        if (!empty($http['ssrf_blocked'])) {
+            return $this->normalizeFailure('openai_compatible', $category, 'SSRF_BLOCKED', $http['error'] ?: 'Blocked SSRF provider endpoint.', 422, 0, false);
+        }
         if ($http['errno'] !== 0) {
             return $this->normalizeFailure('openai_compatible', $category, 'AI_NETWORK_ERROR', $http['error'] ?: 'Transport error', 0, $http['latency_ms'], true, 1);
         }

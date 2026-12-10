@@ -60,6 +60,7 @@ export interface AiModelRecord {
   daily_request_limit?: number | null;
   monthly_request_limit?: number | null;
   pricing_notes?: string | null;
+  pricing_verified?: boolean;
   is_default_for_category: boolean;
   availability_status: 'available' | 'degraded' | 'unavailable' | 'deprecated';
   health_status?: 'unknown' | 'healthy' | 'degraded' | 'unhealthy';
@@ -110,6 +111,7 @@ export interface BudgetRecord {
   limit_usd: number;
   spent_estimated_usd: number;
   spent_actual_usd: number;
+  reserved_usd?: number;
   warning_threshold_pct: number;
   hard_stop_enabled: boolean;
   status: 'active' | 'paused' | 'locked' | 'archived';
@@ -182,6 +184,7 @@ export interface AiGatewayRequest {
   timeout_sec?: number;
   max_retries?: number;
   simulate_error?: string;
+  idempotency_key?: string;
 }
 
 export interface NormalizedMediaItem {
@@ -217,12 +220,13 @@ export interface NormalizedAiResponse {
   media_units: number;
   estimated_cost_usd?: number;
   actual_cost_usd: number | null;
-  cost_basis: 'estimated' | 'provider_reported' | 'reconciled';
+  cost_basis: 'estimated' | 'provider_reported' | 'reconciled' | 'unknown';
   latency_ms: number;
   http_status: number;
   finish_reason: string;
   retry_count?: number;
   failover_used?: boolean;
+  idempotent_replay?: boolean;
   error_code?: string;
   message?: string;
   retryable?: boolean;
@@ -249,6 +253,7 @@ export interface HttpTransportResult {
   headers: Record<string, string>;
   body: string;
   error?: string;
+  ssrf_blocked?: boolean;
   latency_ms: number;
 }
 

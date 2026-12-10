@@ -359,6 +359,7 @@ class AiProviderGateway
         $requestId = AdminAuditService::resolveRequestReference();
         $runId = $request['run_id'] ?? null;
         $explicitModelId = isset($request['model_id']) ? trim((string)$request['model_id']) : null;
+        $idempotencyKey = isset($request['idempotency_key']) ? trim((string)$request['idempotency_key']) : null;
 
         if (!in_array($category, self::VALID_CATEGORIES, true)) {
             return [
@@ -442,8 +443,10 @@ class AiProviderGateway
             : 0;
         $estimatedCostUsd = self::estimateCostUsd($selected, $estimatedInTokens, $estimatedOutTokens, $mediaUnitsRequested);
 
-        $budgetCheck = HacosBudgetUsageService::checkBudgetAvailability(
+        $budgetCheck = HacosBudgetUsageService::reserveBudgetAtomically(
             $db,
+            $requestId,
+            $idempotencyKey,
             $aiEmployeeId,
             $deptCode,
             (string)$selected['provider_id'],
@@ -451,6 +454,48 @@ class AiProviderGateway
             $estimatedCostUsd
         );
         if (!$budgetCheck['allowed']) {
+            if (!empty($budgetCheck['idempotent_settled']) && !empty($budgetCheck['reservation']['request_id'])) {
+                $cachedJob = $db->fetchOne(
+                    'SELECT j.*, p.provider_code, p.vendor_type, m.display_name AS model_display_name
+                     FROM hacos_ai_gateway_jobs j
+                     LEFT JOIN hacos_ai_providers p ON p.id = j.provider_id
+                     LEFT JOIN hacos_ai_models m ON m.id = j.model_id
+                     WHERE j.request_id = :rid
+                     ORDER BY j.created_at DESC LIMIT 1',
+                    ['rid' => $budgetCheck['reservation']['request_id']]
+                );
+                if ($cachedJob) {
+                    return [
+                        'ok' => true,
+                        'idempotent_replay' => true,
+                        'request_id' => $cachedJob['request_id'],
+                        'task_uuid' => $cachedJob['task_uuid'],
+                        'status' => $cachedJob['status'],
+                        'progress' => $cachedJob['status'] === 'completed' ? 100 : 50,
+                        'provider_id' => $cachedJob['provider_id'],
+                        'provider_code' => $cachedJob['provider_code'],
+                        'vendor_type' => $cachedJob['vendor_type'],
+                        'model_id' => $cachedJob['model_id'],
+                        'model_display_name' => $cachedJob['model_display_name'],
+                        'category' => $cachedJob['category'],
+                        'failover_used' => false,
+                        'retry_count' => (int)($cachedJob['retry_count'] ?? 0),
+                        'output_text' => (string)($cachedJob['output_preview'] ?? ''),
+                        'tool_calls' => [],
+                        'media' => json_decode((string)($cachedJob['media_metadata_json'] ?? '[]'), true) ?: [],
+                        'finish_reason' => (string)($cachedJob['finish_reason'] ?? 'stop'),
+                        'input_tokens' => (int)($cachedJob['input_tokens'] ?? 0),
+                        'output_tokens' => (int)($cachedJob['output_tokens'] ?? 0),
+                        'tokens_used' => (int)($cachedJob['input_tokens'] ?? 0) + (int)($cachedJob['output_tokens'] ?? 0),
+                        'media_units' => (int)($cachedJob['media_units'] ?? 0),
+                        'estimated_cost_usd' => (float)($cachedJob['estimated_cost_usd'] ?? 0),
+                        'actual_cost_usd' => $cachedJob['actual_cost_usd'] !== null ? (float)$cachedJob['actual_cost_usd'] : null,
+                        'cost_basis' => (string)($cachedJob['cost_basis'] ?? 'estimated'),
+                        'latency_ms' => (int)($cachedJob['latency_ms'] ?? 0),
+                        'summary' => (string)($cachedJob['output_preview'] ?: 'Idempotent replay returned settled gateway response.'),
+                    ];
+                }
+            }
             HacosBudgetUsageService::recordUsageLog($db, [
                 'request_id' => $requestId,
                 'run_id' => $runId,
@@ -463,7 +508,7 @@ class AiProviderGateway
                 'input_tokens' => $estimatedInTokens,
                 'output_tokens' => 0,
                 'estimated_cost_usd' => $estimatedCostUsd,
-                'status' => 'budget_blocked',
+                'status' => ($budgetCheck['code'] ?? '') === 'DUPLICATE_INFLIGHT_REQUEST' ? 'blocked' : 'budget_blocked',
                 'error_code' => $budgetCheck['code'],
             ]);
             return [
@@ -475,6 +520,7 @@ class AiProviderGateway
             ];
         }
 
+        $reservationId = (string)($budgetCheck['reservation_id'] ?? '');
         $lastError = 'Provider execution could not be completed.';
         $lastErrorCode = 'PROVIDER_UNAVAILABLE';
         $failoverUsed = false;
@@ -482,6 +528,21 @@ class AiProviderGateway
         foreach ($chain as $idx => $model) {
             if ($idx > 0) {
                 $failoverUsed = true;
+                $candEstUsd = self::estimateCostUsd($model, $estimatedInTokens, $estimatedOutTokens, $mediaUnitsRequested);
+                $realloc = HacosBudgetUsageService::reallocateReservationForFailover(
+                    $db,
+                    $reservationId,
+                    $aiEmployeeId,
+                    $deptCode,
+                    (string)$model['provider_id'],
+                    (string)$model['id'],
+                    $candEstUsd
+                );
+                if (empty($realloc['allowed'])) {
+                    $lastErrorCode = (string)($realloc['code'] ?? 'BUDGET_HARD_STOP_REACHED');
+                    $lastError = (string)($realloc['message'] ?? 'Failover model blocked by budget ceiling.');
+                    continue;
+                }
             }
             $providerId = (string)$model['provider_id'];
             $vendorType = strtolower((string)($model['vendor_type'] ?? 'openai_compatible'));
@@ -527,14 +588,24 @@ class AiProviderGateway
             }
 
             if ($result && !empty($result['ok'])) {
-                $inTokens = max((int)($result['input_tokens'] ?? 0), $estimatedInTokens);
-                $outTokens = (int)($result['output_tokens'] ?? 0) ?: $estimatedOutTokens;
-                $mediaUnits = max((int)($result['media_units'] ?? 0), $mediaUnitsRequested);
+                $resIn = (int)($result['input_tokens'] ?? 0);
+                $resOut = (int)($result['output_tokens'] ?? 0);
+                $inTokens = $resIn > 0 ? $resIn : $estimatedInTokens;
+                $outTokens = $resOut > 0 ? $resOut : ($category === 'embedding' ? 0 : $estimatedOutTokens);
+                $resMedia = (int)($result['media_units'] ?? 0);
+                $mediaUnits = $resMedia > 0 ? $resMedia : $mediaUnitsRequested;
                 $estUsd = self::estimateCostUsd($model, $inTokens, $outTokens, $mediaUnits);
                 $actualUsd = isset($result['actual_cost_usd']) && $result['actual_cost_usd'] !== null
                     ? round((float)$result['actual_cost_usd'], 6)
                     : null;
-                $costBasis = (string)($result['cost_basis'] ?? ($actualUsd !== null ? 'provider_reported' : 'estimated'));
+                $hasKnownRate = ((float)($model['input_cost_usd'] ?? 0) > 0)
+                    || ((float)($model['output_cost_usd'] ?? 0) > 0)
+                    || ((float)($model['unit_cost_usd'] ?? 0) > 0)
+                    || !empty($model['pricing_verified']);
+                $costBasis = (string)($result['cost_basis'] ?? ($actualUsd !== null ? 'provider_reported' : ($hasKnownRate ? 'estimated' : 'unknown')));
+                if ($actualUsd === null && !$hasKnownRate && $costBasis === 'estimated') {
+                    $costBasis = 'unknown';
+                }
                 $latencyMs = (int)($result['latency_ms'] ?? 0);
 
                 self::recordCircuitSuccess($db, $providerId, $latencyMs);
@@ -581,7 +652,7 @@ class AiProviderGateway
                     'http_status' => (int)($result['http_status'] ?? 200),
                     'status' => 'success',
                 ]);
-                HacosBudgetUsageService::incrementSpend($db, $aiEmployeeId, $deptCode, $providerId, (string)$model['id'], $estUsd, $actualUsd);
+                HacosBudgetUsageService::settleBudgetReservation($db, $reservationId, $estUsd, $actualUsd);
 
                 return [
                     'ok' => true,
@@ -629,6 +700,8 @@ class AiProviderGateway
             self::recordCircuitFailure($db, $providerId, $lastErrorCode, $lastError, (int)($result['latency_ms'] ?? 0));
             self::recordModelHealthFailure($db, (string)$model['id'], $lastError, (int)($result['latency_ms'] ?? 0));
         }
+
+        HacosBudgetUsageService::releaseBudgetReservation($db, $reservationId, 'released');
 
         HacosBudgetUsageService::recordUsageLog($db, [
             'request_id' => $requestId,
@@ -687,6 +760,15 @@ class AiProviderGateway
             $actualUsd = isset($res['actual_cost_usd']) && $res['actual_cost_usd'] !== null
                 ? round((float)$res['actual_cost_usd'], 6)
                 : ($job['actual_cost_usd'] !== null ? (float)$job['actual_cost_usd'] : null);
+            $estUsd = (float)($job['estimated_cost_usd'] ?? 0);
+            $hasKnownRate = ((float)($row['input_cost_usd'] ?? 0) > 0)
+                || ((float)($row['output_cost_usd'] ?? 0) > 0)
+                || ((float)($row['unit_cost_usd'] ?? 0) > 0)
+                || !empty($row['pricing_verified']);
+            $costBasis = $actualUsd !== null
+                ? (string)($res['cost_basis'] ?? 'provider_reported')
+                : ($hasKnownRate ? 'estimated' : 'unknown');
+
             try {
                 $db->execute(
                     'UPDATE hacos_ai_gateway_jobs
@@ -696,10 +778,42 @@ class AiProviderGateway
                     [
                         'st' => $status,
                         'act' => $actualUsd,
-                        'cb' => $res['cost_basis'] ?? ($actualUsd !== null ? 'provider_reported' : 'estimated'),
+                        'cb' => $costBasis,
                         'mm' => json_encode($res['media'] ?? []),
                         'fr' => (string)($res['finish_reason'] ?? $status),
                         'lat' => (int)($res['latency_ms'] ?? 0),
+                        'id' => $job['id'],
+                    ]
+                );
+                if (!empty($job['request_id'])) {
+                    $db->execute(
+                        'UPDATE hacos_ai_usage_logs
+                         SET actual_cost_usd = :act, cost_basis = :cb, latency_ms = :lat
+                         WHERE request_id = :rid',
+                        [
+                            'act' => $actualUsd,
+                            'cb' => $costBasis,
+                            'lat' => (int)($res['latency_ms'] ?? 0),
+                            'rid' => $job['request_id'],
+                        ]
+                    );
+                    $resRow = $db->fetchOne(
+                        'SELECT id FROM hacos_budget_reservations WHERE request_id = :rid LIMIT 1',
+                        ['rid' => $job['request_id']]
+                    );
+                    if ($resRow && !empty($resRow['id'])) {
+                        HacosBudgetUsageService::settleBudgetReservation($db, (string)$resRow['id'], $estUsd, $actualUsd);
+                    }
+                }
+            } catch (Throwable) {
+            }
+        } elseif (empty($res['retryable']) && ($job['status'] ?? '') === 'processing') {
+            try {
+                $db->execute(
+                    'UPDATE hacos_ai_gateway_jobs SET status = "failed", error_code = :ec, error_message = :em WHERE id = :id',
+                    [
+                        'ec' => substr((string)($res['error_code'] ?? 'POLL_FAILED'), 0, 64),
+                        'em' => mb_substr((string)($res['message'] ?? 'Async polling failed'), 0, 250),
                         'id' => $job['id'],
                     ]
                 );

@@ -107,6 +107,7 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
   const [mOutCost, setMOutCost] = useState(0);
   const [mUnitCost, setMUnitCost] = useState(0);
   const [mPricingNotes, setMPricingNotes] = useState('');
+  const [mPricingVerified, setMPricingVerified] = useState(false);
   const [mRpmLimit, setMRpmLimit] = useState('');
   const [mTpmLimit, setMTpmLimit] = useState('');
   const [mDailyReqLimit, setMDailyReqLimit] = useState('');
@@ -117,6 +118,14 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
   const [mAvail, setMAvail] = useState<HacosAiModel['availability_status']>('available');
   const [mStatus, setMStatus] = useState<HacosAiModel['status']>('active');
   const [mSaving, setMSaving] = useState(false);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    tone: 'red' | 'amber';
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
 
   // Routing Rule Modal (Task / Department / Employee Routing & Multi-Fallback)
   const [rrModalOpen, setRrModalOpen] = useState(false);
@@ -252,8 +261,7 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
     setProvModalOpen(true);
   };
 
-  const handleSaveProvider = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSaveProvider = async () => {
     setPSaving(true);
     setFeedback(null);
     try {
@@ -283,6 +291,21 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
     } finally {
       setPSaving(false);
     }
+  };
+
+  const handleSaveProvider = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (editingProv && editingProv.status === 'active' && pStatus !== 'active') {
+      setConfirmAction({
+        title: `Set provider ${editingProv.provider_code} to ${pStatus}?`,
+        description: `All models and routing rules depending on ${editingProv.display_name} will immediately fail over or stop accepting requests.`,
+        confirmLabel: `Confirm ${pStatus}`,
+        tone: 'amber',
+        onConfirm: executeSaveProvider,
+      });
+      return;
+    }
+    await executeSaveProvider();
   };
 
   const handleHealthTest = async (providerId: string) => {
@@ -320,6 +343,7 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
       setMOutCost(m.output_cost_usd);
       setMUnitCost(m.unit_cost_usd);
       setMPricingNotes(m.pricing_notes || '');
+      setMPricingVerified(Boolean(m.pricing_verified));
       setMRpmLimit(m.rpm_limit !== null && m.rpm_limit !== undefined ? String(m.rpm_limit) : '');
       setMTpmLimit(m.tpm_limit !== null && m.tpm_limit !== undefined ? String(m.tpm_limit) : '');
       setMDailyReqLimit(m.daily_request_limit !== null && m.daily_request_limit !== undefined ? String(m.daily_request_limit) : '');
@@ -347,6 +371,7 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
       setMOutCost(0);
       setMUnitCost(0);
       setMPricingNotes('');
+      setMPricingVerified(false);
       setMRpmLimit('');
       setMTpmLimit('');
       setMDailyReqLimit('');
@@ -365,8 +390,7 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
     setter(prev => (prev.includes(mod) ? prev.filter(x => x !== mod) : [...prev, mod]));
   };
 
-  const handleSaveModel = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSaveModel = async () => {
     setMSaving(true);
     setFeedback(null);
     const caps = mCapabilities
@@ -391,6 +415,7 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
           output_cost_usd: Number(mOutCost),
           unit_cost_usd: Number(mUnitCost),
           pricing_notes: mPricingNotes.trim() || null,
+          pricing_verified: mPricingVerified,
           rpm_limit: mRpmLimit.trim() !== '' ? Number(mRpmLimit) : null,
           tpm_limit: mTpmLimit.trim() !== '' ? Number(mTpmLimit) : null,
           daily_request_limit: mDailyReqLimit.trim() !== '' ? Number(mDailyReqLimit) : null,
@@ -411,6 +436,21 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
     } finally {
       setMSaving(false);
     }
+  };
+
+  const handleSaveModel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (editingMdl && editingMdl.status === 'active' && mStatus !== 'active') {
+      setConfirmAction({
+        title: `Change model ${editingMdl.display_name} to ${mStatus}?`,
+        description: 'Active routing rules or AI employees referencing this model will fail over or be blocked if no fallback is configured.',
+        confirmLabel: `Confirm ${mStatus}`,
+        tone: 'amber',
+        onConfirm: executeSaveModel,
+      });
+      return;
+    }
+    await executeSaveModel();
   };
 
   const handleModelHealthTest = async (modelId: string) => {
@@ -477,8 +517,7 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
     setRrModalOpen(true);
   };
 
-  const handleSaveRoutingRule = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSaveRoutingRule = async () => {
     setRrSaving(true);
     setFeedback(null);
     const splitCsv = (v: string) =>
@@ -518,6 +557,21 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
     } finally {
       setRrSaving(false);
     }
+  };
+
+  const handleSaveRoutingRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (editingRule && editingRule.status === 'active' && rrStatus !== 'active') {
+      setConfirmAction({
+        title: `Set routing rule ${editingRule.rule_code} to ${rrStatus}?`,
+        description: 'Requests matching this rule will fall back to department policy or category defaults.',
+        confirmLabel: `Confirm ${rrStatus}`,
+        tone: 'amber',
+        onConfirm: executeSaveRoutingRule,
+      });
+      return;
+    }
+    await executeSaveRoutingRule();
   };
 
   const handleDeleteRoutingRule = async (ruleId: string, code: string) => {
@@ -896,10 +950,16 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
                         </div>
                       </td>
                       <td className="py-3 pr-4 font-mono text-[11px] space-y-0.5">
-                        <p>
-                          In ${m.input_cost_usd} &bull; Out ${m.output_cost_usd} &bull; Unit ${m.unit_cost_usd}
-                          <span className="text-slate-500"> ({m.pricing_unit})</span>
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>
+                            In ${m.input_cost_usd} &bull; Out ${m.output_cost_usd} &bull; Unit ${m.unit_cost_usd}
+                            <span className="text-slate-500"> ({m.pricing_unit})</span>
+                          </span>
+                          <HacosStatusBadge
+                            label={m.pricing_verified ? 'Verified' : 'Unverified'}
+                            tone={m.pricing_verified ? 'emerald' : 'amber'}
+                          />
+                        </div>
                         <p className="text-[10px] text-slate-500">
                           RPM: {m.rpm_limit ?? '∞'} &bull; Day: {m.daily_request_limit ?? '∞'} &bull; Mo: {m.monthly_request_limit ?? '∞'}
                         </p>
@@ -1046,7 +1106,15 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleDeleteRoutingRule(rule.id, rule.rule_code)}
+                                onClick={() =>
+                                  setConfirmAction({
+                                    title: `Delete routing rule ${rule.rule_code}?`,
+                                    description: `This permanently removes "${rule.name}". Requests will fall back to remaining active rules or department policies.`,
+                                    confirmLabel: 'Delete Rule',
+                                    tone: 'red',
+                                    onConfirm: () => handleDeleteRoutingRule(rule.id, rule.rule_code),
+                                  })
+                                }
                                 className="p-1.5 rounded-lg bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-100"
                                 aria-label={`Delete ${rule.rule_code}`}
                               >
@@ -1894,6 +1962,10 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
                 <input type="checkbox" checked={mIsDefault} onChange={e => setMIsDefault(e.target.checked)} className="accent-indigo-600 rounded" />
                 <span>Default for Category</span>
               </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={mPricingVerified} onChange={e => setMPricingVerified(e.target.checked)} className="accent-emerald-600 rounded" />
+                <span>Vendor pricing verified for budget estimates</span>
+              </label>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setMdlModalOpen(false)} className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-semibold">Cancel</button>
@@ -2113,6 +2185,60 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* EXPLICIT CONFIRMATION MODAL */}
+      {confirmAction && (
+        <div className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 text-xs shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div
+                className={`p-2 rounded-xl shrink-0 ${
+                  confirmAction.tone === 'red'
+                    ? 'bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-400'
+                    : 'bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                }`}
+              >
+                <AlertTriangle className="w-4 h-4" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">{confirmAction.title}</h4>
+                <p className="text-slate-600 dark:text-slate-400 leading-relaxed">{confirmAction.description}</p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={() => setConfirmAction(null)}
+                className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={async () => {
+                  setConfirmBusy(true);
+                  try {
+                    await confirmAction.onConfirm();
+                    setConfirmAction(null);
+                  } finally {
+                    setConfirmBusy(false);
+                  }
+                }}
+                className={`px-4 py-2 rounded-xl text-white font-semibold flex items-center gap-1.5 ${
+                  confirmAction.tone === 'red'
+                    ? 'bg-red-600 hover:bg-red-500'
+                    : 'bg-amber-600 hover:bg-amber-500'
+                }`}
+              >
+                {confirmBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{confirmAction.confirmLabel}</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -297,6 +297,7 @@ class HacosAiProviderService
         $dailyReqLimit = isset($payload['daily_request_limit']) && $payload['daily_request_limit'] !== '' && $payload['daily_request_limit'] !== null ? max(1, (int)$payload['daily_request_limit']) : null;
         $monthlyReqLimit = isset($payload['monthly_request_limit']) && $payload['monthly_request_limit'] !== '' && $payload['monthly_request_limit'] !== null ? max($dailyReqLimit ?? 1, (int)$payload['monthly_request_limit']) : null;
         $pricingNotes = mb_substr(trim((string)($payload['pricing_notes'] ?? '')), 0, 255) ?: null;
+        $hasPricingVerified = array_key_exists('pricing_verified', $payload);
         $isDefault = !empty($payload['is_default_for_category']) ? 1 : 0;
         $avail = strtolower(trim((string)($payload['availability_status'] ?? 'available')));
         $status = strtolower(trim((string)($payload['status'] ?? 'active')));
@@ -354,6 +355,10 @@ class HacosAiProviderService
             );
         }
 
+        $pricingVerified = $hasPricingVerified
+            ? (!empty($payload['pricing_verified']) ? 1 : 0)
+            : ($existing ? (int)($existing['pricing_verified'] ?? 0) : 0);
+
         if ($existing) {
             $db->execute(
                 'UPDATE hacos_ai_models
@@ -363,7 +368,7 @@ class HacosAiProviderService
                      max_output_tokens = :mo, supports_tool_calling = :tc, supports_structured_output = :so,
                      pricing_unit = :pu, input_cost_usd = :ic, output_cost_usd = :oc, unit_cost_usd = :uc,
                      rpm_limit = :rpm, tpm_limit = :tpm, daily_request_limit = :drl, monthly_request_limit = :mrl,
-                     pricing_notes = :pn, is_default_for_category = :def, availability_status = :av, status = :st
+                     pricing_notes = :pn, pricing_verified = :pv, is_default_for_category = :def, availability_status = :av, status = :st
                  WHERE id = :id',
                 [
                     'pid' => $providerId, 'pmid' => $providerModelId, 'dn' => $displayName, 'cat' => $category,
@@ -372,7 +377,7 @@ class HacosAiProviderService
                     'tc' => $toolCalling, 'so' => $structOut, 'pu' => $pricingUnit,
                     'ic' => $inCost, 'oc' => $outCost, 'uc' => $unitCost,
                     'rpm' => $rpmLimit, 'tpm' => $tpmLimit, 'drl' => $dailyReqLimit, 'mrl' => $monthlyReqLimit,
-                    'pn' => $pricingNotes, 'def' => $isDefault, 'av' => $avail, 'st' => $status, 'id' => $targetId,
+                    'pn' => $pricingNotes, 'pv' => $pricingVerified, 'def' => $isDefault, 'av' => $avail, 'st' => $status, 'id' => $targetId,
                 ]
             );
             $act = 'HACOS_AI_MODEL_UPDATED';
@@ -382,13 +387,13 @@ class HacosAiProviderService
                  (id, provider_id, provider_model_id, display_name, category, capabilities_json, input_modalities_json, output_modalities_json,
                   context_window_tokens, max_input_tokens, max_output_tokens, supports_tool_calling, supports_structured_output,
                   pricing_unit, input_cost_usd, output_cost_usd, unit_cost_usd,
-                  rpm_limit, tpm_limit, daily_request_limit, monthly_request_limit, pricing_notes,
+                  rpm_limit, tpm_limit, daily_request_limit, monthly_request_limit, pricing_notes, pricing_verified,
                   is_default_for_category, availability_status, health_status, status, created_by_user_id)
                  VALUES
                  (:id, :pid, :pmid, :dn, :cat, :caps, :imod, :omod,
                   :cw, :mi, :mo, :tc, :so,
                   :pu, :ic, :oc, :uc,
-                  :rpm, :tpm, :drl, :mrl, :pn,
+                  :rpm, :tpm, :drl, :mrl, :pn, :pv,
                   :def, :av, "unknown", :st, :cby)',
                 [
                     'id' => $targetId, 'pid' => $providerId, 'pmid' => $providerModelId, 'dn' => $displayName, 'cat' => $category,
@@ -397,7 +402,7 @@ class HacosAiProviderService
                     'tc' => $toolCalling, 'so' => $structOut, 'pu' => $pricingUnit,
                     'ic' => $inCost, 'oc' => $outCost, 'uc' => $unitCost,
                     'rpm' => $rpmLimit, 'tpm' => $tpmLimit, 'drl' => $dailyReqLimit, 'mrl' => $monthlyReqLimit,
-                    'pn' => $pricingNotes, 'def' => $isDefault, 'av' => $avail, 'st' => $status, 'cby' => $ctx['user_id'],
+                    'pn' => $pricingNotes, 'pv' => $pricingVerified, 'def' => $isDefault, 'av' => $avail, 'st' => $status, 'cby' => $ctx['user_id'],
                 ]
             );
             $act = 'HACOS_AI_MODEL_CREATED';
@@ -849,6 +854,7 @@ class HacosAiProviderService
         $r['input_cost_usd'] = (float)($r['input_cost_usd'] ?? 0);
         $r['output_cost_usd'] = (float)($r['output_cost_usd'] ?? 0);
         $r['unit_cost_usd'] = (float)($r['unit_cost_usd'] ?? 0);
+        $r['pricing_verified'] = (bool)($r['pricing_verified'] ?? false);
         $r['rpm_limit'] = isset($r['rpm_limit']) && $r['rpm_limit'] !== null ? (int)$r['rpm_limit'] : null;
         $r['tpm_limit'] = isset($r['tpm_limit']) && $r['tpm_limit'] !== null ? (int)$r['tpm_limit'] : null;
         $r['daily_request_limit'] = isset($r['daily_request_limit']) && $r['daily_request_limit'] !== null ? (int)$r['daily_request_limit'] : null;
@@ -903,26 +909,108 @@ class HacosAiProviderService
     }
 
     /**
-     * Strict SSRF protection for provider URLs (requires https:// and blocks loopback/RFC1918/link-local hosts).
+     * Validate provider URL against SSRF vectors (requires https://, rejects userinfo, non-443 ports,
+     * bracketed/mapped IPv6 private/loopback ranges, internal hostnames, and optionally DNS-resolved private IPs).
+     *
+     * @throws \InvalidArgumentException
      */
-    public static function assertSafeProviderUrl(string $url): void
+    public static function validateSafeProviderUrl(string $url, bool $resolveDns = false): void
     {
-        $parts = parse_url($url);
+        $parts = parse_url(trim($url));
         if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
-            Response::error('Provider base_url must be a valid URL.', 422);
+            throw new \InvalidArgumentException('Provider base_url must be a valid URL.');
         }
         if (strtolower((string)$parts['scheme']) !== 'https') {
-            Response::error('Security policy requires HTTPS URLs for external AI providers.', 422);
+            throw new \InvalidArgumentException('Security policy requires HTTPS URLs for external AI providers.');
         }
-        $host = strtolower((string)$parts['host']);
-        if (in_array($host, ['localhost', '127.0.0.1', '::1', '0.0.0.0', 'metadata.google.internal', '169.254.169.254'], true)) {
-            Response::error('Blocked SSRF host in provider base_url.', 422, null, 'SSRF_HOST_BLOCKED');
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            throw new \InvalidArgumentException('URL userinfo credentials are not allowed in provider endpoints.');
+        }
+        if (isset($parts['port']) && (int)$parts['port'] !== 443) {
+            throw new \InvalidArgumentException('Only standard HTTPS port 443 is permitted for external AI provider endpoints.');
+        }
+
+        $rawHost = strtolower(trim((string)$parts['host']));
+        $host = trim($rawHost, '[]');
+        if (str_contains($host, '%')) {
+            // Reject IPv6 zone indices like fe80::1%eth0
+            throw new \InvalidArgumentException('Blocked SSRF host in provider base_url.');
+        }
+
+        $blockedExact = ['localhost', '127.0.0.1', '::1', '::', '0.0.0.0', 'metadata.google.internal', '169.254.169.254', 'metadata'];
+        if (
+            in_array($host, $blockedExact, true)
+            || str_ends_with($host, '.localhost')
+            || str_ends_with($host, '.local')
+            || str_ends_with($host, '.internal')
+        ) {
+            throw new \InvalidArgumentException('Blocked SSRF host in provider base_url.');
+        }
+
+        self::assertPublicIpOrDomain($host);
+
+        if ($resolveDns && !filter_var($host, FILTER_VALIDATE_IP)) {
+            $ips = [];
+            if (function_exists('dns_get_record')) {
+                $recs = @dns_get_record($host, DNS_A | DNS_AAAA);
+                if (is_array($recs)) {
+                    foreach ($recs as $rec) {
+                        if (!empty($rec['ip'])) {
+                            $ips[] = (string)$rec['ip'];
+                        }
+                        if (!empty($rec['ipv6'])) {
+                            $ips[] = (string)$rec['ipv6'];
+                        }
+                    }
+                }
+            }
+            if (empty($ips) && function_exists('gethostbynamel')) {
+                $v4s = @gethostbynamel($host);
+                if (is_array($v4s)) {
+                    $ips = $v4s;
+                }
+            }
+            foreach ($ips as $resolvedIp) {
+                self::assertPublicIpOrDomain(strtolower(trim($resolvedIp, '[]')));
+            }
+        }
+    }
+
+    private static function assertPublicIpOrDomain(string $host): void
+    {
+        if (str_starts_with($host, '::ffff:')) {
+            $mapped = substr($host, 7);
+            if (filter_var($mapped, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+                $host = $mapped;
+            } else {
+                // Convert hex mapped form ::ffff:7f00:1 if present
+                $packed = @inet_pton('::ffff:' . $mapped);
+                if ($packed !== false && strlen($packed) === 16) {
+                    $v4 = @inet_ntop(substr($packed, 12, 4));
+                    if (is_string($v4)) {
+                        $host = $v4;
+                    }
+                }
+            }
         }
         if (filter_var($host, FILTER_VALIDATE_IP)) {
             $validPublic = filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
             if ($validPublic === false) {
-                Response::error('Private or reserved IP ranges are not permitted for provider endpoints.', 422, null, 'SSRF_IP_BLOCKED');
+                throw new \InvalidArgumentException('Private or reserved IP ranges are not permitted for provider endpoints.');
             }
+        }
+    }
+
+    /**
+     * Strict SSRF protection for provider URLs (requires https:// and blocks loopback/RFC1918/link-local hosts).
+     */
+    public static function assertSafeProviderUrl(string $url): void
+    {
+        try {
+            self::validateSafeProviderUrl($url, false);
+        } catch (\InvalidArgumentException $e) {
+            $code = str_contains($e->getMessage(), 'IP') ? 'SSRF_IP_BLOCKED' : 'SSRF_HOST_BLOCKED';
+            Response::error($e->getMessage(), 422, null, $code);
         }
     }
 

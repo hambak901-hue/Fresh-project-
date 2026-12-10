@@ -15,11 +15,14 @@ import path from 'node:path';
 import { RunwareAiAdapter, RUNWARE_DEFAULT_ENDPOINT } from '../../server/services/aiGateway/runwareAdapter';
 import {
   assertSafeProviderUrl,
+  assertSafeProviderUrlAsync,
   decryptProviderSecret,
   encryptProviderSecret,
+  isPrivateOrReservedIp,
   maskSecret,
+  sanitizeTransportMessage,
 } from '../../server/services/aiGateway/cryptoAndSsrf';
-import { listAdapterCapabilities } from '../../server/services/aiGateway/providerAdapters';
+import { listAdapterCapabilities, resolveAdapter } from '../../server/services/aiGateway/providerAdapters';
 import { executeGatewayRequest, pollGatewayTask } from '../../server/services/aiGateway/gateway';
 import { db } from '../../server/db/database';
 import type { AiModelRecord, AiProviderRecord, HttpTransportFn } from '../../server/services/aiGateway/types';
@@ -266,18 +269,36 @@ test('RunwareAiAdapter normalizes textInference with tools and audioInference, w
   assert.equal(txtRes.actual_cost_usd, 0.00021);
 });
 
-test('SSRF protection blocks unsafe endpoints and AEAD secret encryption hides plaintext', () => {
+test('SSRF protection blocks IPv6/userinfo/port/private-DNS endpoints, redacts secrets, and encrypts secrets with AEAD', async () => {
   for (const unsafe of [
     'http://api.runware.ai/v1',
     'https://localhost/v1',
     'https://127.0.0.1/v1',
+    'https://[::1]/v1',
+    'https://[fe80::1]/v1',
+    'https://[::ffff:127.0.0.1]/v1',
+    'https://user:pass@api.runware.ai/v1',
+    'https://api.runware.ai:8443/v1',
+    'https://metadata.google.internal/computeMetadata/v1',
     'https://169.254.169.254/latest/meta-data',
     'https://10.0.0.5/internal',
     'https://192.168.1.10/api',
   ]) {
-    assert.throws(() => assertSafeProviderUrl(unsafe));
+    assert.throws(() => assertSafeProviderUrl(unsafe), `Expected SSRF block for ${unsafe}`);
   }
   assert.doesNotThrow(() => assertSafeProviderUrl(RUNWARE_DEFAULT_ENDPOINT));
+  assert.equal(isPrivateOrReservedIp('::ffff:10.1.2.3'), true);
+  assert.equal(isPrivateOrReservedIp('fc00::1'), true);
+  assert.equal(isPrivateOrReservedIp('8.8.8.8'), false);
+
+  await assert.rejects(
+    () => assertSafeProviderUrlAsync('https://rebind-test.example.com/v1', async () => [{ address: '10.0.0.5', family: 4 }]),
+    /private or reserved IP/i
+  );
+
+  const sanitized = sanitizeTransportMessage('Request to https://generativelanguage.googleapis.com/v1beta/models?key=AIzaSecret123 failed with Bearer sk_live_abc123');
+  assert.ok(!sanitized.includes('AIzaSecret123'));
+  assert.ok(!sanitized.includes('sk_live_abc123'));
 
   const secret = 'rw_demo_secret_token_987654';
   const encrypted = encryptProviderSecret(secret, 2);
@@ -287,6 +308,91 @@ test('SSRF protection blocks unsafe endpoints and AEAD secret encryption hides p
   const masked = maskSecret(secret);
   assert.ok(masked.includes('••••'));
   assert.ok(!masked.includes(secret));
+});
+
+test('All real vendor adapters fail fast on missing credentials and forward Gemini/Anthropic tool calls & structured JSON', async () => {
+  const neverCalled: HttpTransportFn = async () => {
+    throw new Error('Transport should not execute when credentials are missing');
+  };
+
+  for (const vendor of ['openai_compatible', 'google_gemini', 'anthropic', 'runware'] as const) {
+    const adapter = resolveAdapter(vendor);
+    const prv = makeProvider({ id: `prv_${vendor}`, vendor_type: vendor, auth_mode: vendor === 'google_gemini' || vendor === 'anthropic' ? 'header_key' : 'bearer' });
+    const mdl = makeModel({ id: `mdl_${vendor}`, provider_id: prv.id, category: 'text' });
+    const missing = await adapter.execute(prv, mdl, { category: 'text', prompt: 'Hello' }, '', neverCalled);
+    assert.equal(missing.ok, false);
+    assert.equal(missing.error_code, 'MISSING_CREDENTIALS');
+    assert.equal(missing.http_status, 401);
+  }
+
+  // Gemini tool calling & JSON output
+  const gemAdapter = resolveAdapter('google_gemini');
+  const gemPrv = makeProvider({ id: 'prv_gem', vendor_type: 'google_gemini', base_url: 'https://generativelanguage.googleapis.com/v1beta', auth_mode: 'header_key', auth_header_name: 'x-goog-api-key' });
+  const gemMdl = makeModel({ id: 'mdl_gem', provider_id: 'prv_gem', provider_model_id: 'gemini-2.5-flash', category: 'text', supports_tool_calling: true, supports_structured_output: true });
+  let gemPayload: any = null;
+  const gemRes = await gemAdapter.execute(
+    gemPrv,
+    gemMdl,
+    {
+      category: 'text',
+      prompt: 'Check status',
+      tools: [{ type: 'function', function: { name: 'get_status', description: 'Status', parameters: { type: 'object', properties: {} } } }],
+      response_format: { type: 'json_object' },
+    },
+    'gem-key-123',
+    async (_m, _u, _h, body) => {
+      gemPayload = JSON.parse(body || '{}');
+      return {
+        ok: true,
+        http_status: 200,
+        headers: {},
+        body: JSON.stringify({
+          candidates: [{ content: { parts: [{ functionCall: { name: 'get_status', args: { id: 1 } } }] }, finishReason: 'STOP' }],
+          usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 8 },
+        }),
+        latency_ms: 25,
+      };
+    }
+  );
+  assert.equal(gemPayload.generationConfig.responseMimeType, 'application/json');
+  assert.ok(Array.isArray(gemPayload.tools?.[0]?.functionDeclarations));
+  assert.equal(gemRes.ok, true);
+  assert.equal(gemRes.tool_calls.length, 1);
+
+  // Anthropic tool calling & JSON output
+  const antAdapter = resolveAdapter('anthropic');
+  const antPrv = makeProvider({ id: 'prv_ant', vendor_type: 'anthropic', base_url: 'https://api.anthropic.com/v1', auth_mode: 'header_key', auth_header_name: 'x-api-key' });
+  const antMdl = makeModel({ id: 'mdl_ant', provider_id: 'prv_ant', provider_model_id: 'claude-3-7-sonnet', category: 'text', supports_tool_calling: true, supports_structured_output: true });
+  let antPayload: any = null;
+  const antRes = await antAdapter.execute(
+    antPrv,
+    antMdl,
+    {
+      category: 'text',
+      prompt: 'Check ledger',
+      tools: [{ type: 'function', function: { name: 'read_ledger', description: 'Read ledger', parameters: { type: 'object', properties: {} } } }],
+      response_format: { type: 'json_object' },
+    },
+    'ant-key-123',
+    async (_m, _u, _h, body) => {
+      antPayload = JSON.parse(body || '{}');
+      return {
+        ok: true,
+        http_status: 200,
+        headers: {},
+        body: JSON.stringify({
+          stop_reason: 'tool_use',
+          content: [{ type: 'tool_use', id: 'tu_1', name: 'read_ledger', input: { scope: 'OPS' } }],
+          usage: { input_tokens: 30, output_tokens: 12 },
+        }),
+        latency_ms: 28,
+      };
+    }
+  );
+  assert.ok(Array.isArray(antPayload.tools));
+  assert.match(antPayload.system, /JSON/i);
+  assert.equal(antRes.ok, true);
+  assert.equal(antRes.tool_calls.length, 1);
 });
 
 test('Gateway handles 429 retries, automatic fallback across adapters, and usage/cost logging cleanly', async () => {
@@ -399,15 +505,77 @@ test('Gateway handles 429 retries, automatic fallback across adapters, and usage
     assert.equal(tooLarge.ok, false);
     assert.equal(tooLarge.error_code, 'PROMPT_TOO_LARGE');
 
-    // 4) Async video task polling via sandbox provider
+    // 4) Async video task polling via sandbox provider (plus repeated poll idempotency)
     const vidMdl = makeModel({ id: 'mdl_vid_sb', provider_id: 'prv_gw_2', category: 'video', capabilities: ['video'] });
     db.data.hacos_models.push(vidMdl);
     const vidExec = await executeGatewayRequest({ department_code: 'MKT', category: 'video', model_id: 'mdl_vid_sb', prompt: 'Promo loop' });
     assert.equal(vidExec.ok, true);
     assert.equal(vidExec.status, 'processing');
-    const vidPoll = await pollGatewayTask(vidExec.task_uuid!);
-    assert.equal(vidPoll.ok, true);
-    assert.equal(vidPoll.status, 'completed');
+    const vidPoll1 = await pollGatewayTask(vidExec.task_uuid!);
+    const vidPoll2 = await pollGatewayTask(vidExec.task_uuid!);
+    assert.equal(vidPoll1.ok, true);
+    assert.equal(vidPoll1.status, 'completed');
+    assert.equal(vidPoll2.ok, true);
+    assert.equal(vidPoll2.status, 'completed');
+
+    // 5) Zero-pricing unverified model emits unknown cost_basis (when provider omits cost) & idempotency_key prevents duplicate calls
+    const prvUnverified = makeProvider({
+      id: 'prv_unverified_oai',
+      provider_code: 'UNVERIFIED_OAI',
+      vendor_type: 'openai_compatible',
+      base_url: 'https://api.example.com/v1',
+      auth_mode: 'none',
+      api_key_encrypted: null,
+    });
+    const unverifiedMdl = makeModel({
+      id: 'mdl_unverified_txt',
+      provider_id: 'prv_unverified_oai',
+      provider_model_id: 'unverified-text-v1',
+      category: 'text',
+      capabilities: ['text'],
+      input_cost_usd: 0,
+      output_cost_usd: 0,
+      unit_cost_usd: 0,
+      pricing_verified: false,
+    });
+    db.data.hacos_providers.push(prvUnverified);
+    db.data.hacos_models.push(unverifiedMdl);
+    const noCostTransport: HttpTransportFn = async () => ({
+      ok: true,
+      http_status: 200,
+      headers: {},
+      body: JSON.stringify({
+        choices: [{ message: { content: 'Idempotent response without provider cost' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 18, completion_tokens: 7 },
+      }),
+      latency_ms: 12,
+    });
+    const idemKey = `idem_${Date.now()}`;
+    const firstExec = await executeGatewayRequest(
+      {
+        department_code: 'MKT',
+        category: 'text',
+        model_id: 'mdl_unverified_txt',
+        prompt: 'Check idempotent gateway call',
+        idempotency_key: idemKey,
+      },
+      noCostTransport
+    );
+    assert.equal(firstExec.ok, true);
+    assert.equal(firstExec.cost_basis, 'unknown');
+    const replayExec = await executeGatewayRequest(
+      {
+        department_code: 'MKT',
+        category: 'text',
+        model_id: 'mdl_unverified_txt',
+        prompt: 'Check idempotent gateway call',
+        idempotency_key: idemKey,
+      },
+      noCostTransport
+    );
+    assert.equal(replayExec.ok, true);
+    assert.equal(replayExec.idempotent_replay, true);
+    assert.equal(replayExec.request_id, firstExec.request_id);
   } finally {
     Object.assign(db.data, snapshot);
     db.saveDatabase();
@@ -439,7 +607,8 @@ test('Adapter capability registry & PHP Phase F implementation maintain security
   assert.match(basePhp, /CURLPROTO_HTTPS/);
 
   const gwPhp = fs.readFileSync(path.join(ROOT, 'backend/services/Hacos/AiProviderGateway.php'), 'utf8');
-  assert.match(gwPhp, /checkBudgetAvailability/);
+  assert.match(gwPhp, /reserveBudgetAtomically/);
+  assert.match(gwPhp, /settleBudgetReservation/);
   assert.match(gwPhp, /hacos_ai_gateway_jobs/);
   assert.match(gwPhp, /hacos_ai_provider_circuits/);
 });

@@ -1,6 +1,6 @@
 # Area R — MySQL 8.0 Database Architecture (`docs/hacos/database-architecture.md`)
 
-**Status:** Phase C + Phase D Migrations Applied to Staging (`qfqzpeqx_staging`, MySQL `8.0.42`); **Phase E Migration & Reverse Rollback Implemented Locally** (`2026_12_hacos_phase_e_org_ai_upgrade.sql` / `2026_12_hacos_phase_e_org_ai_rollback.sql` + `SchemaSync::syncHacosPhaseESchema()`, 16 additive `hacos_*` tables, awaiting staging DB execution); Production (`qfqzpeqx_hambak`) untouched.
+**Status:** Phase C + Phase D Migrations Applied to Staging (`qfqzpeqx_staging`, MySQL `8.0.42`); **Phase E, Phase F & Phase G Additive Migrations & Reverse Rollbacks Implemented Locally** (`2026_12_hacos_phase_e_org_ai_*.sql`, `2026_12_hacos_phase_f_gateway_*.sql`, `2026_12_hacos_phase_g_model_routing_*.sql` + `SchemaSync::syncHacosPhaseESchema()`, 21 additive `hacos_*` tables total, awaiting staging DB execution); Production (`qfqzpeqx_hambak`) strictly untouched.
 
 ---
 
@@ -16,7 +16,9 @@
 - **Additive Phase C Tables Implemented:** `hacos_departments`, `hacos_employee_roles`, `hacos_user_department_scopes`, `hacos_country_configs`, `hacos_audit_events`.
 - **Additive Phase D Tables Implemented:** `hacos_ceo_appointments`, `hacos_user_role_assignments`, `hacos_user_permission_overrides`, `hacos_permission_history`, `hacos_session_policies`, `hacos_ai_identity_registry`.
 - **Additive Phase E Tables Implemented Locally (`2026_12_hacos_phase_e_org_ai_upgrade.sql`):** `hacos_positions`, `hacos_human_employees`, `hacos_employee_transfers`, `hacos_ai_providers`, `hacos_ai_models`, `hacos_department_model_policies`, `hacos_ai_employees`, `hacos_ai_employee_permissions`, `hacos_ai_tools`, `hacos_ai_employee_tools`, `hacos_ai_tool_execution_logs`, `hacos_approvals`, `hacos_approval_history`, `hacos_budgets`, `hacos_ai_usage_logs`, `hacos_ai_task_runs` (plus `hacos_departments.status` expanded to `active|paused|disabled`).
-- **Remaining Phase F Tables (Unapplied / Locked):** `hacos_knowledge_documents`, `hacos_knowledge_chunks`, `hacos_projects`, `hacos_tasks`, `hacos_task_dependencies`, `hacos_jobs`, `hacos_job_dead_letters`, `hacos_worker_heartbeats`, `hacos_reports`, `hacos_notification_deliveries`.
+- **Additive Phase F Tables & Columns Implemented Locally (`2026_12_hacos_phase_f_gateway_upgrade.sql`):** `hacos_ai_provider_circuits`, `hacos_ai_gateway_jobs` (`cost_basis` includes `'estimated'|'provider_reported'|'reconciled'|'unknown'`), plus `hacos_ai_providers.vendor_type` & `hacos_ai_models.supports_structured_output`.
+- **Additive Phase G Tables & Columns Implemented Locally (`2026_12_hacos_phase_g_model_routing_upgrade.sql`):** `hacos_ai_routing_rules`, `hacos_budget_alerts`, `hacos_budget_reservations` (atomic pre-flight reservation & `idempotency_key` deduplication), plus MySQL `8.0.42` `INFORMATION_SCHEMA` + `PREPARE/EXECUTE` guarded column additions on `hacos_ai_models` (`input_modalities_json`, `output_modalities_json`, `rpm_limit`, `tpm_limit`, `daily_request_limit`, `monthly_request_limit`, `pricing_notes`, `pricing_verified`, `health_status`, `last_health_check_at`, `last_health_message`, `consecutive_failures`, `avg_latency_ms`, `total_requests`, `total_failures`), `hacos_ai_employees` (`daily_request_limit`, `monthly_request_limit`), `hacos_budgets` (`reserved_usd`), and `hacos_ai_usage_logs` (`cost_basis` `'unknown'`). Zero `ADD/DROP COLUMN IF EXISTS` syntax used.
+- **Remaining Phase F & Phase H Tables (Unapplied / Locked):** `hacos_knowledge_documents`, `hacos_knowledge_chunks`, `hacos_projects`, `hacos_tasks`, `hacos_task_dependencies`, `hacos_jobs`, `hacos_job_dead_letters`, `hacos_worker_heartbeats`, `hacos_reports`, `hacos_notification_deliveries`.
 
 ---
 

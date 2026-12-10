@@ -84,6 +84,9 @@ export function HacosBudgetsUsagePage({ actor, refreshSignal }: HacosBudgetsUsag
   const [reconcileUsd, setReconcileUsd] = useState(0);
   const [reconciling, setReconciling] = useState(false);
 
+  // Confirm pausing/locking an active budget
+  const [confirmBudgetPause, setConfirmBudgetPause] = useState(false);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -147,8 +150,7 @@ export function HacosBudgetsUsagePage({ actor, refreshSignal }: HacosBudgetsUsag
     setBModalOpen(true);
   };
 
-  const handleSaveBudget = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSaveBudget = async () => {
     setBSaving(true);
     setFeedback(null);
     try {
@@ -164,6 +166,7 @@ export function HacosBudgetsUsagePage({ actor, refreshSignal }: HacosBudgetsUsag
         },
         editingBudget?.id
       );
+      setConfirmBudgetPause(false);
       setBModalOpen(false);
       setFeedback({ type: 'success', text: 'AI budget ceiling saved.' });
       await loadAll();
@@ -172,6 +175,15 @@ export function HacosBudgetsUsagePage({ actor, refreshSignal }: HacosBudgetsUsag
     } finally {
       setBSaving(false);
     }
+  };
+
+  const handleSaveBudget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (editingBudget && editingBudget.status === 'active' && (bStatus === 'paused' || bStatus === 'locked')) {
+      setConfirmBudgetPause(true);
+      return;
+    }
+    await executeSaveBudget();
   };
 
   const handleRequestIncrease = async (e: React.FormEvent) => {
@@ -418,8 +430,16 @@ export function HacosBudgetsUsagePage({ actor, refreshSignal }: HacosBudgetsUsag
                       </div>
 
                       <div className="space-y-1">
-                        <div className="flex justify-between font-mono text-[11px]">
-                          <span>Est: ${b.spent_estimated_usd.toFixed(4)} &bull; Act: ${b.spent_actual_usd.toFixed(4)}</span>
+                        <div className="flex flex-wrap justify-between gap-2 font-mono text-[11px]">
+                          <span>
+                            Est: ${b.spent_estimated_usd.toFixed(4)} &bull; Act: ${b.spent_actual_usd.toFixed(4)}
+                            {Number(b.reserved_usd || 0) > 0 && (
+                              <span className="text-amber-600 dark:text-amber-400">
+                                {' '}
+                                &bull; Res: ${Number(b.reserved_usd || 0).toFixed(4)}
+                              </span>
+                            )}
+                          </span>
                           <span className="font-bold">${b.limit_usd.toFixed(2)} ({b.utilization_pct}%)</span>
                         </div>
                         <svg
@@ -557,7 +577,18 @@ export function HacosBudgetsUsagePage({ actor, refreshSignal }: HacosBudgetsUsag
                         </td>
                         <td className="py-2.5 pr-4">
                           <div className="flex items-center gap-1.5">
-                            <HacosStatusBadge label={lg.cost_basis} tone={lg.cost_basis === 'reconciled' ? 'emerald' : 'slate'} />
+                            <HacosStatusBadge
+                              label={lg.cost_basis}
+                              tone={
+                                lg.cost_basis === 'reconciled'
+                                  ? 'emerald'
+                                  : lg.cost_basis === 'provider_reported'
+                                  ? 'indigo'
+                                  : lg.cost_basis === 'unknown'
+                                  ? 'amber'
+                                  : 'slate'
+                              }
+                            />
                             <HacosStatusBadge label={lg.status} tone={lg.status === 'success' ? 'emerald' : 'red'} />
                           </div>
                         </td>
@@ -814,6 +845,45 @@ export function HacosBudgetsUsagePage({ actor, refreshSignal }: HacosBudgetsUsag
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* CONFIRM PAUSE/LOCK ACTIVE BUDGET MODAL */}
+      {confirmBudgetPause && editingBudget && (
+        <div className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 text-xs shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 shrink-0">
+                <AlertTriangle className="w-4 h-4" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Set budget {editingBudget.budget_code} to {bStatus}?
+                </h4>
+                <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Changing an active budget to {bStatus} affects hard-stop enforcement and spend tracking for {editingBudget.scope_type.toUpperCase()} {editingBudget.scope_id}.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={bSaving}
+                onClick={() => setConfirmBudgetPause(false)}
+                className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={bSaving}
+                onClick={executeSaveBudget}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold flex items-center gap-1.5"
+              >
+                {bSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Confirm {bStatus}</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

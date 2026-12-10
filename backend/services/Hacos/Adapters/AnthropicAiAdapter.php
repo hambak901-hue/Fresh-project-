@@ -38,6 +38,9 @@ class AnthropicAiAdapter extends BaseHttpAiAdapter
         if (!in_array($category, self::SUPPORTED_CATEGORIES, true)) {
             return ['code' => 'CAPABILITY_NOT_SUPPORTED', 'message' => "Anthropic adapter supports text/multimodal only, not '{$category}'."];
         }
+        if (!empty($request['tools']) && empty($model['supports_tool_calling'])) {
+            return ['code' => 'TOOL_CALLING_NOT_SUPPORTED', 'message' => 'Registered Anthropic model does not support tool calling.'];
+        }
         return null;
     }
 
@@ -47,6 +50,9 @@ class AnthropicAiAdapter extends BaseHttpAiAdapter
         $validation = $this->validateRequest($model, $request);
         if ($validation !== null) {
             return $this->normalizeFailure('anthropic', $category, $validation['code'], $validation['message'], 422);
+        }
+        if (($provider['auth_mode'] ?? 'header_key') !== 'none' && ($apiKey === null || $apiKey === '')) {
+            return $this->normalizeFailure('anthropic', $category, 'MISSING_CREDENTIALS', 'Anthropic API key is missing.', 401);
         }
 
         $baseUrl = rtrim((string)($provider['base_url'] ?? 'https://api.anthropic.com/v1'), '/');
@@ -60,20 +66,61 @@ class AnthropicAiAdapter extends BaseHttpAiAdapter
             $headers[] = (($provider['auth_header_name'] ?: 'x-api-key') . ': ' . $apiKey);
         }
 
-        $messages = is_array($request['messages'] ?? null) && !empty($request['messages'])
-            ? $request['messages']
-            : [['role' => 'user', 'content' => trim((string)($request['prompt'] ?? ''))]];
+        $systemParts = [];
+        if (!empty($request['system_prompt'])) {
+            $systemParts[] = (string)$request['system_prompt'];
+        }
+        $messages = [];
+        if (is_array($request['messages'] ?? null) && !empty($request['messages'])) {
+            foreach ($request['messages'] as $msg) {
+                if (strtolower((string)($msg['role'] ?? 'user')) === 'system') {
+                    $systemParts[] = (string)($msg['content'] ?? '');
+                } else {
+                    $messages[] = $msg;
+                }
+            }
+        }
+        if (empty($messages)) {
+            $messages = [['role' => 'user', 'content' => trim((string)($request['prompt'] ?? ''))]];
+        }
+
         $payload = [
             'model' => (string)($model['provider_model_id'] ?? ''),
             'max_tokens' => min(max(64, (int)($model['max_output_tokens'] ?? 4096)), max(64, (int)($request['max_tokens'] ?? 1024))),
+            'temperature' => max(0.0, min(1.0, (float)($request['temperature'] ?? 0.3))),
             'messages' => $messages,
         ];
-        if (!empty($request['system_prompt'])) {
-            $payload['system'] = (string)$request['system_prompt'];
+        if (!empty($request['response_format']) && !empty($model['supports_structured_output'])) {
+            $schemaHint = !empty($request['response_format']['json_schema'])
+                ? ' Respond ONLY with valid JSON conforming to this schema: ' . json_encode($request['response_format']['json_schema'])
+                : ' Respond ONLY with valid JSON.';
+            $systemParts[] = trim($schemaHint);
+        }
+        if (!empty($systemParts)) {
+            $payload['system'] = implode("\n", array_filter($systemParts));
+        }
+        if (!empty($request['tools']) && is_array($request['tools'])) {
+            $anthropicTools = [];
+            foreach ($request['tools'] as $t) {
+                $fn = is_array($t['function'] ?? null) ? $t['function'] : $t;
+                if (!empty($fn['name'])) {
+                    $anthropicTools[] = [
+                        'name' => (string)$fn['name'],
+                        'description' => (string)($fn['description'] ?? ''),
+                        'input_schema' => is_array($fn['parameters'] ?? null) ? $fn['parameters'] : ['type' => 'object', 'properties' => new \stdClass()],
+                    ];
+                }
+            }
+            if (!empty($anthropicTools)) {
+                $payload['tools'] = $anthropicTools;
+            }
         }
 
         $timeout = max(5, min(120, (int)($request['timeout_sec'] ?? $provider['timeout_sec'] ?? 30)));
         $http = $this->sendHttp('POST', $endpoint, $headers, json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $timeout, $httpTransport);
+        if (!empty($http['ssrf_blocked'])) {
+            return $this->normalizeFailure('anthropic', $category, 'SSRF_BLOCKED', $http['error'] ?: 'Blocked SSRF provider endpoint.', 422, 0, false);
+        }
         if ($http['errno'] !== 0) {
             return $this->normalizeFailure('anthropic', $category, 'AI_NETWORK_ERROR', $http['error'] ?: 'Transport error', 0, $http['latency_ms'], true, 1);
         }
@@ -123,6 +170,9 @@ class AnthropicAiAdapter extends BaseHttpAiAdapter
             $headers[] = (($provider['auth_header_name'] ?: 'x-api-key') . ': ' . $apiKey);
         }
         $http = $this->sendHttp('GET', $modelsUrl, $headers, null, 10, $httpTransport);
+        if (!empty($http['ssrf_blocked'])) {
+            return ['health_status' => 'unhealthy', 'http_status' => 422, 'latency_ms' => 0, 'message' => 'SSRF blocked: ' . $http['error']];
+        }
         if ($http['errno'] !== 0) {
             return ['health_status' => 'unhealthy', 'http_status' => 0, 'latency_ms' => $http['latency_ms'], 'message' => 'Transport failure: ' . $http['error']];
         }

@@ -29,6 +29,11 @@ class Router
         return $this->addRoute('PUT', $pattern, $handler);
     }
 
+    public function patch(string $pattern, callable|array $handler): self
+    {
+        return $this->addRoute('PATCH', $pattern, $handler);
+    }
+
     public function delete(string $pattern, callable|array $handler): self
     {
         return $this->addRoute('DELETE', $pattern, $handler);

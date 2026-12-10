@@ -149,6 +149,9 @@ class RunwareAiAdapter extends BaseHttpAiAdapter
         if ($taskUuid === '') {
             return $this->normalizeFailure('runware', $category, 'INVALID_TASK_UUID', 'task_uuid is required for Runware getResponse polling.', 422, 0, false);
         }
+        if (($provider['auth_mode'] ?? 'bearer') !== 'none' && ($apiKey === null || $apiKey === '')) {
+            return $this->normalizeFailure('runware', $category, 'MISSING_CREDENTIALS', 'Runware API key is not configured.', 401, 0, false);
+        }
 
         $url = trim((string)($provider['base_url'] ?? '')) ?: self::DEFAULT_ENDPOINT;
         $headers = $this->buildAuthHeaders($provider, $apiKey);
@@ -292,6 +295,19 @@ class RunwareAiAdapter extends BaseHttpAiAdapter
      */
     private function normalizeRunwareResponse(string $category, string $taskUuid, array $http): array
     {
+        if (!empty($http['ssrf_blocked'])) {
+            return $this->normalizeFailure(
+                'runware',
+                $category,
+                'SSRF_BLOCKED',
+                $http['error'] ?: 'Blocked SSRF provider endpoint.',
+                422,
+                0,
+                false,
+                0,
+                $taskUuid
+            );
+        }
         if ($http['errno'] !== 0) {
             return $this->normalizeFailure(
                 'runware',

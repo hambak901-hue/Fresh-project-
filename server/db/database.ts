@@ -757,6 +757,7 @@ interface DatabaseSchema {
   hacos_usage_logs?: any[];
   hacos_budgets?: any[];
   hacos_budget_alerts?: any[];
+  hacos_budget_reservations?: any[];
   hacos_ai_task_runs?: any[];
 }
 

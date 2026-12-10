@@ -14,7 +14,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import http from 'node:http';
+import express from 'express';
 import { db } from '../../server/db/database';
+import { hacosRouter } from '../../server/routes/hacos';
+import { generateToken } from '../../server/routes/auth';
 import {
   checkBudgetAvailability,
   checkEmployeeRequestLimits,
@@ -487,7 +491,324 @@ test('Model request limits, AI employee request caps, and budget hard-stops prev
   }
 });
 
-test('Phase G SQL migrations maintain upgrade/rollback symmetry and schema completeness', () => {
+test('Atomic budget reservations block concurrent overspend, release on failure, and enforce failover cost deltas', async () => {
+  const snapshot = JSON.parse(JSON.stringify(db.data));
+  try {
+    const now = new Date().toISOString();
+    const todayKey = now.slice(0, 10);
+    const prv = makeProvider('prv_race', 'PROV_RACE', { vendor_type: 'openai_compatible', base_url: 'https://race.example.com/v1' });
+    const mdlCheap = makeModel('mdl_race_cheap', 'prv_race', 'Cheap Race Model', {
+      input_cost_usd: 1.0,
+      output_cost_usd: 1.0,
+      is_default_for_category: true,
+    });
+    const mdlExpensive = makeModel('mdl_race_exp', 'prv_race', 'Expensive Backup Model', {
+      input_cost_usd: 500.0,
+      output_cost_usd: 500.0,
+    });
+
+    db.data.hacos_providers = [prv];
+    db.data.hacos_models = [mdlCheap, mdlExpensive];
+    db.data.hacos_ai_employees = [];
+    db.data.hacos_model_policies = [];
+    db.data.hacos_routing_rules = [
+      {
+        id: 'rr_race',
+        rule_code: 'RTE-RACE',
+        name: 'Race & Failover Budget Rule',
+        priority: 1,
+        country_code: 'NG',
+        department_code: 'OPS',
+        ai_employee_id: null,
+        task_type: 'race_failover',
+        task_category: 'text',
+        routing_strategy: 'priority_order',
+        primary_model_id: 'mdl_race_cheap',
+        fallback_model_ids: ['mdl_race_exp'],
+        required_capabilities: [],
+        required_input_modalities: [],
+        required_output_modalities: [],
+        require_tool_calling: false,
+        require_structured_output: false,
+        max_tokens_cap: 4000,
+        temperature_cap: 0.5,
+        status: 'active',
+        created_at: now,
+        updated_at: now,
+      },
+    ];
+    db.data.hacos_usage_logs = [];
+    db.data.hacos_gateway_jobs = [];
+    db.data.hacos_budget_alerts = [];
+    db.data.hacos_budget_reservations = [];
+    db.data.hacos_budgets = [
+      {
+        id: 'bdg_race_ops',
+        budget_code: 'BDG-RACE-OPS',
+        scope_type: 'department',
+        scope_id: 'OPS',
+        period_type: 'daily',
+        period_key: todayKey,
+        currency_code: 'USD',
+        limit_usd: 0.005,
+        spent_estimated_usd: 0,
+        spent_actual_usd: 0,
+        reserved_usd: 0,
+        warning_threshold_pct: 80,
+        hard_stop_enabled: true,
+        status: 'active',
+        created_at: now,
+        updated_at: now,
+      },
+    ];
+
+    const slowTransport: HttpTransportFn = async () => {
+      await new Promise((r) => setTimeout(r, 15));
+      return {
+        ok: true,
+        http_status: 200,
+        headers: {},
+        body: JSON.stringify({
+          choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 100, completion_tokens: 50 },
+        }),
+        latency_ms: 15,
+      };
+    };
+
+    // Each call with max_output_tokens=2048 on $1/1M costs ~$0.00208 pre-flight -> at most 2 fit in $0.005 limit!
+    const concurrent = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        executeGatewayRequest(
+          {
+            department_code: 'OPS',
+            category: 'text',
+            model_id: 'mdl_race_cheap',
+            prompt: `Concurrent check #${i}`,
+            max_tokens: 4000,
+          },
+          slowTransport
+        )
+      )
+    );
+    const allowedCount = concurrent.filter((r) => r.ok).length;
+    const blockedCount = concurrent.filter((r) => r.error_code === 'BUDGET_HARD_STOP_REACHED').length;
+    assert.ok(allowedCount <= 2, `At most 2 concurrent calls allowed under $0.005 ceiling, got ${allowedCount}`);
+    assert.ok(blockedCount >= 3, `Expected >= 3 hard-stop blocks, got ${blockedCount}`);
+    const raceBudget = db.data.hacos_budgets.find((b: any) => b.id === 'bdg_race_ops');
+    assert.equal(Number(raceBudget.reserved_usd), 0, 'All reservations must settle to 0');
+
+    // Reset spend for failed request reservation release test & failover budget reallocation test
+    raceBudget.spent_estimated_usd = 0;
+    raceBudget.spent_actual_usd = 0;
+    raceBudget.reserved_usd = 0;
+    raceBudget.limit_usd = 0.05;
+
+    const failPrimaryToExpensive: HttpTransportFn = async (_m, _u, _h, body) => {
+      const req = JSON.parse(body || '{}');
+      if (req.model === 'cheap-race-model') {
+        return { ok: false, http_status: 503, headers: {}, body: JSON.stringify({ message: 'Primary down' }), latency_ms: 10 };
+      }
+      return { ok: true, http_status: 200, headers: {}, body: JSON.stringify({ choices: [{ message: { content: 'exp' } }] }), latency_ms: 10 };
+    };
+
+    const failoverBudgetBlock = await executeGatewayRequest(
+      {
+        department_code: 'OPS',
+        category: 'text',
+        task_type: 'race_failover',
+        prompt: 'Trigger failover into expensive backup',
+        max_tokens: 4000,
+        max_retries: 0,
+      },
+      failPrimaryToExpensive
+    );
+    assert.equal(failoverBudgetBlock.ok, false);
+    assert.equal(failoverBudgetBlock.error_code, 'BUDGET_HARD_STOP_REACHED');
+    assert.equal(Number(raceBudget.reserved_usd), 0, 'Failed/blocked request must release reservation cleanly');
+  } finally {
+    Object.assign(db.data, snapshot);
+    db.saveDatabase();
+  }
+});
+
+test('Express HACOS HTTP endpoints enforce RBAC, mask secrets, reconcile budget deltas, and serve routing CRUD', async () => {
+  const snapshot = JSON.parse(JSON.stringify(db.data));
+  const app = express();
+  app.use(express.json());
+  app.use('/api/v1/hacos', hacosRouter);
+
+  const server = await new Promise<http.Server>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const port = (server.address() as any).port;
+  const baseUrl = `http://127.0.0.1:${port}/api/v1/hacos`;
+
+  try {
+    const now = new Date().toISOString();
+    const superUser: any = {
+      id: 'usr_test_super',
+      full_name: 'Test Superadmin',
+      email: 'super@test.local',
+      role: 'superadmin',
+      status: 'active',
+      token_version: 1,
+    };
+    const custUser: any = {
+      id: 'usr_test_cust',
+      full_name: 'Test Customer',
+      email: 'cust@test.local',
+      role: 'customer',
+      status: 'active',
+      token_version: 1,
+    };
+    const aiActorUser: any = {
+      id: 'usr_test_ai',
+      full_name: 'AI Actor',
+      email: 'ai@test.local',
+      role: 'admin',
+      status: 'active',
+      is_ai_actor: true,
+      login_blocked: true,
+      token_version: 1,
+    };
+
+    db.data.users = [...(db.data.users || []), superUser, custUser, aiActorUser];
+    const superToken = generateToken(superUser.id, superUser.role, 3600, 1);
+    const custToken = generateToken(custUser.id, custUser.role, 3600, 1);
+    const aiToken = generateToken(aiActorUser.id, aiActorUser.role, 3600, 1);
+
+    // 1) Authz boundaries
+    const unauth = await fetch(`${baseUrl}/providers`);
+    assert.equal(unauth.status, 401);
+
+    const custRes = await fetch(`${baseUrl}/providers`, { headers: { Authorization: `Bearer ${custToken}` } });
+    assert.equal(custRes.status, 403);
+
+    const aiRes = await fetch(`${baseUrl}/access-context`, { headers: { Authorization: `Bearer ${aiToken}` } });
+    assert.equal(aiRes.status, 401);
+
+    // 2) Access context returns capabilities & governance locks
+    const ctxRes = await fetch(`${baseUrl}/access-context`, { headers: { Authorization: `Bearer ${superToken}` } });
+    assert.equal(ctxRes.status, 200);
+    const ctxJson: any = await ctxRes.json();
+    assert.equal(ctxJson.capabilities.can_view_models, true);
+    assert.equal(ctxJson.capabilities.can_view_budgets, true);
+    assert.equal(ctxJson.feature_flags.governance_locks.ai_actor_login_forbidden, true);
+    assert.equal(ctxJson.feature_flags.future_phases.knowledge_rag, false);
+
+    // 3) Provider create + secret masking + SSRF rejection
+    const ssrfRes = await fetch(`${baseUrl}/providers`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${superToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider_code: 'BAD_SSRF', display_name: 'Bad SSRF', vendor_type: 'openai_compatible', base_url: 'http://127.0.0.1/v1' }),
+    });
+    assert.equal(ssrfRes.status, 422);
+
+    const provRes = await fetch(`${baseUrl}/providers`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${superToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider_code: 'HTTP_TEST_SB',
+        display_name: 'HTTP Test Sandbox',
+        vendor_type: 'mock_sandbox',
+        base_url: 'https://example.com/hacos-sandbox/v1',
+        auth_mode: 'bearer',
+        api_key: 'sk_test_secret_998877',
+      }),
+    });
+    assert.equal(provRes.status, 201);
+    const provJson: any = await provRes.json();
+    assert.equal(provJson.provider.has_api_key, true);
+    assert.equal(provJson.provider.api_key_encrypted, undefined);
+    assert.ok(!JSON.stringify(provJson).includes('sk_test_secret_998877'));
+
+    // 4) Model create with pricing_verified & routing rule CRUD + simulation
+    const mdlRes = await fetch(`${baseUrl}/models`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${superToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider_id: provJson.provider.id,
+        provider_model_id: 'sb-model-1',
+        display_name: 'Sandbox Text 1',
+        category: 'text',
+        input_cost_usd: 1.5,
+        output_cost_usd: 3.0,
+        pricing_verified: true,
+        is_default_for_category: true,
+      }),
+    });
+    assert.equal(mdlRes.status, 201);
+    const mdlJson: any = await mdlRes.json();
+    assert.equal(mdlJson.model.pricing_verified, true);
+
+    const ruleRes = await fetch(`${baseUrl}/routing-rules`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${superToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'HTTP Test OPS Rule',
+        department_code: 'OPS',
+        task_category: 'text',
+        task_type: 'http_check',
+        primary_model_id: mdlJson.model.id,
+      }),
+    });
+    assert.equal(ruleRes.status, 201);
+    const ruleJson: any = await ruleRes.json();
+
+    const simRes = await fetch(`${baseUrl}/routing/simulate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${superToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category: 'text', department_code: 'OPS', task_type: 'http_check' }),
+    });
+    assert.equal(simRes.status, 200);
+    const simJson: any = await simRes.json();
+    assert.equal(simJson.selected_model.id, mdlJson.model.id);
+
+    // 5) Budget create -> gateway execute -> reconcile usage log delta updates budget actual spend
+    const bdgRes = await fetch(`${baseUrl}/budgets`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${superToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope_type: 'department', scope_id: 'OPS', period_type: 'monthly', period_key: now.slice(0, 7), limit_usd: 25 }),
+    });
+    assert.equal(bdgRes.status, 201);
+
+    const gwRes = await fetch(`${baseUrl}/gateway/execute`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${superToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ department_code: 'OPS', category: 'text', task_type: 'http_check', prompt: 'Ping sandbox gateway' }),
+    });
+    assert.equal(gwRes.status, 200);
+    const logsRes = await fetch(`${baseUrl}/usage-logs?department=OPS`, { headers: { Authorization: `Bearer ${superToken}` } });
+    const logsJson: any = await logsRes.json();
+    assert.ok(logsJson.logs.length >= 1);
+    const latestLog = logsJson.logs[0];
+
+    const recRes = await fetch(`${baseUrl}/usage-logs/${latestLog.id}/reconcile`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${superToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actual_cost_usd: 0.42 }),
+    });
+    assert.equal(recRes.status, 200);
+
+    const bdgCheck = await fetch(`${baseUrl}/budgets`, { headers: { Authorization: `Bearer ${superToken}` } });
+    const bdgCheckJson: any = await bdgCheck.json();
+    const opsBdg = bdgCheckJson.budgets.find((b: any) => b.scope_type === 'department' && b.scope_id === 'OPS' && b.period_type === 'monthly');
+    assert.equal(Number(opsBdg.spent_actual_usd.toFixed(2)), 0.42);
+
+    const delRuleRes = await fetch(`${baseUrl}/routing-rules/${ruleJson.routing_rule.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${superToken}` },
+    });
+    assert.equal(delRuleRes.status, 200);
+  } finally {
+    server.close();
+    Object.assign(db.data, snapshot);
+    db.saveDatabase();
+  }
+});
+
+test('Phase G SQL migrations maintain MySQL 8.0.42 upgrade/rollback symmetry and schema completeness', () => {
   const upSql = fs.readFileSync(
     path.join(ROOT, 'backend/database/migrations/2026_12_hacos_phase_g_model_routing_upgrade.sql'),
     'utf8'
@@ -500,11 +821,18 @@ test('Phase G SQL migrations maintain upgrade/rollback symmetry and schema compl
   const created = [...upSql.matchAll(/CREATE TABLE IF NOT EXISTS\s+`([a-z0-9_]+)`/gi)].map(m => m[1]);
   const dropped = [...rbSql.matchAll(/DROP TABLE IF EXISTS\s+`([a-z0-9_]+)`/gi)].map(m => m[1]);
   assert.deepEqual([...created].sort(), [...dropped].sort());
-  assert.deepEqual([...created].sort(), ['hacos_ai_routing_rules', 'hacos_budget_alerts']);
+  assert.deepEqual([...created].sort(), ['hacos_ai_routing_rules', 'hacos_budget_alerts', 'hacos_budget_reservations']);
   assert.match(upSql, /input_modalities_json/);
   assert.match(upSql, /output_modalities_json/);
   assert.match(upSql, /daily_request_limit/);
   assert.match(upSql, /monthly_request_limit/);
   assert.match(upSql, /health_status/);
-  assert.match(rbSql, /DROP COLUMN IF EXISTS/);
+  assert.match(upSql, /pricing_verified/);
+  assert.match(upSql, /reserved_usd/);
+  // MySQL 8.0.42 forbids ADD/DROP COLUMN IF EXISTS — must use INFORMATION_SCHEMA + PREPARE/EXECUTE
+  assert.ok(!/ADD\s+COLUMN\s+IF\s+EXISTS/i.test(upSql), 'Upgrade SQL must not use MySQL-invalid ADD COLUMN IF EXISTS');
+  assert.ok(!/DROP\s+COLUMN\s+IF\s+EXISTS/i.test(rbSql), 'Rollback SQL must not use MySQL-invalid DROP COLUMN IF EXISTS');
+  assert.match(upSql, /INFORMATION_SCHEMA\.COLUMNS/i);
+  assert.match(rbSql, /INFORMATION_SCHEMA\.COLUMNS/i);
+  assert.match(rbSql, /PREPARE\s+stmt/i);
 });

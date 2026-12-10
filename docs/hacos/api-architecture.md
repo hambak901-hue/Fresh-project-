@@ -1,6 +1,6 @@
 # Area P — API & Integration Contract Architecture (`docs/hacos/api-architecture.md`)
 
-**Status:** Phase C Foundation + Phase D Identity + Phase E Organisation, AI Workforce, Providers, Models, Tools, Approvals & Budgets Endpoints Implemented Locally (`/api/v1/hacos/*`)
+**Status:** Phase C Foundation + Phase D Identity + Phase E Governance + **Phase F AI Provider Gateway & Runware** + **Phase G Model Routing & Budget Safety** Implemented Locally (`/api/v1/hacos/*`) — Remaining Phase F RAG/Tasks/Cron & Phase H Locked (`false`)
 
 ---
 
@@ -83,7 +83,23 @@ Extends `Response::error()` cleanly:
 | `GET/POST/PUT /api/v1/hacos/tools` & `GET /tool-logs` | Central AI tool registry (`is_hard_blocked` enforced) & execution audit logs | `hacos.tools.view` / `hacos.tools.manage` | `hacos_read` / `hacos_governance_write` |
 | `GET/POST /api/v1/hacos/approvals`, `/:id/decide`, `/:id/cancel`, `/:id/execute`, `/:id/history` | 4-tier approval queue with anti-self-approval, CEO Tier 4 enforcement, & SHA-256 payload check | `hacos.approvals.view` / `hacos.approvals.decide` | `hacos_read` / `hacos_governance_write` |
 | `GET/POST/PUT /api/v1/hacos/budgets` & `POST /:id/request-increase` | Multi-scope AI spending ceilings & approval-gated increase requests | `hacos.budgets.view` / `hacos.budgets.manage` | `hacos_read` / `hacos_governance_write` |
-| `GET /api/v1/hacos/usage-logs`, `POST /:id/reconcile`, `GET /performance` | Estimated vs provider-reported actual USD usage ledger & analytics | `hacos.usage.view` / `hacos.budgets.manage` | `hacos_read` / `hacos_governance_write` |
+| `GET /api/v1/hacos/usage-logs`, `POST /:id/reconcile`, `GET /performance` | Estimated vs provider-reported/`unknown`/reconciled USD usage ledger (delta-syncs matching `hacos_budgets.spent_actual_usd`) & analytics | `hacos.usage.view` / `hacos.budgets.manage` | `hacos_read` / `hacos_governance_write` |
+
+### 3.3 Phase F & Phase G AI Provider Gateway, Model Routing & Budget Safety Endpoints
+| Method & Route | Purpose | Required Role / Permission | Rate Tier |
+|---|---|---|---|
+| `POST /api/v1/hacos/models/:id/health-test` | Probe provider & record per-model telemetry (`health_status`, `consecutive_failures`, `avg_latency_ms`) | `hacos.models.manage` | `hacos_governance_write` |
+| `GET/POST/PUT/DELETE /api/v1/hacos/routing-rules` | Task, department, country, & AI-employee scoped routing rules with ordered fallback chains & capability gates | `hacos.models.view` / `hacos.models.manage` | `hacos_read` / `hacos_governance_write` |
+| `POST /api/v1/hacos/routing/simulate` | Non-executing dry-run resolver returning selected model, fallback chain, matched rule/policy, and skipped candidates | `hacos.models.view` | `hacos_read` |
+| `GET /api/v1/hacos/gateway/adapters` & `GET /gateway/jobs` | Inspect normalized adapter capabilities (`openai_compatible`, `google_gemini`, `anthropic`, `runware`, `mock_sandbox`) & recent jobs (`is_department_scoped` enforced) | `hacos.models.view` | `hacos_read` |
+| `POST /api/v1/hacos/gateway/execute` | Execute normalized sync/async request with `idempotency_key` replay/`409` guard, atomic budget reservation, 429 retry, & failover reallocation | `hacos.tools.execute` / console write | `hacos_ai_invoke` |
+| `POST /api/v1/hacos/gateway/poll` | Poll async tasks (e.g., Runware `videoInference` via `getResponse`) and idempotently settle usage logs & budget reservations | `hacos.tools.execute` / console read | `hacos_read` |
+| `GET /api/v1/hacos/budgets/alerts` & `POST /budgets/alerts/:id/ack` | List & acknowledge deduplicated warning/hard-stop/employee/request limit alerts (`unread` -> `acknowledged`) | `hacos.budgets.view` / `hacos.budgets.manage` | `hacos_read` / `hacos_governance_write` |
+
+**Contract Additions (Phase F/G Audit Remediation):**
+- `models`: `pricing_verified` (`boolean`, defaults `false`) distinguishes vendor-verified catalog pricing from unverified `0` rates (which log `cost_basis: "unknown"` when provider omits cost).
+- `budgets`: `reserved_usd` tracks active pre-flight reservations so `utilization_pct` reflects `max(spent_estimated_usd, spent_actual_usd) + reserved_usd`.
+- `gateway/execute`: optional `idempotency_key` deduplicates concurrent inflight executions (`409 DUPLICATE_INFLIGHT_REQUEST`) and replays settled outputs (`idempotent_replay: true`).
 
 
 ### 3.1 Representative Request / Response Example: `POST /api/v1/hacos/approvals/:id/decide`

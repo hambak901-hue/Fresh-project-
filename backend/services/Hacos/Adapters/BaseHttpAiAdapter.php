@@ -42,8 +42,21 @@ abstract class BaseHttpAiAdapter implements AiProviderAdapterInterface
             ];
         }
 
-        // Strict SSRF check on every live outbound call
-        HacosAiProviderService::assertSafeProviderUrl($url);
+        // Strict SSRF check (with DNS resolution) on every live outbound call without aborting failover chain
+        try {
+            HacosAiProviderService::validateSafeProviderUrl($url, true);
+        } catch (\InvalidArgumentException $e) {
+            return [
+                'ok' => false,
+                'http_status' => 422,
+                'headers' => [],
+                'body' => '',
+                'errno' => -1,
+                'error' => $e->getMessage(),
+                'ssrf_blocked' => true,
+                'latency_ms' => 0,
+            ];
+        }
 
         $timeout = max(5, min(120, $timeoutSec));
         $respHeaders = [];
@@ -89,7 +102,8 @@ abstract class BaseHttpAiAdapter implements AiProviderAdapterInterface
             'headers' => $respHeaders,
             'body' => is_string($rawBody) ? $rawBody : '',
             'errno' => $errno,
-            'error' => $errStr,
+            'error' => $this->sanitizeTransportMessage($errStr),
+            'ssrf_blocked' => false,
             'latency_ms' => max(0, $latencyMs),
         ];
     }
@@ -106,8 +120,18 @@ abstract class BaseHttpAiAdapter implements AiProviderAdapterInterface
         return 0;
     }
 
+    protected function sanitizeTransportMessage(string $message): string
+    {
+        $clean = preg_replace('/([?&](?:key|api_?key|token|secret)=)[^&\s]+/i', '$1[REDACTED]', $message);
+        $clean = preg_replace('/(Bearer\s+)[A-Za-z0-9._-]+/i', '$1[REDACTED]', (string)$clean);
+        return (string)$clean;
+    }
+
     protected function isTransientHttpStatus(int $httpStatus, int $errno): bool
     {
+        if ($errno === -1) {
+            return false;
+        }
         if ($errno !== 0) {
             return true;
         }

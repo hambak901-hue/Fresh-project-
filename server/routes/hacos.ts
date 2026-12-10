@@ -78,21 +78,89 @@ const DEFAULT_DEPARTMENTS = [
 hacosRouter.get('/access-context', (req, res) => {
   const auth = requireHacosConsole(req, res);
   if (!auth) return;
-  const isSuper = auth.user.role === 'superadmin' || auth.user.role === 'admin';
+  const roleLower = String(auth.user.role || '').toLowerCase();
+  const isCeo = roleLower === 'superadmin';
+  const isAdmin = roleLower === 'superadmin' || roleLower === 'admin';
+  const isReadOnly = roleLower === 'support';
+  const canManage = isAdmin || roleLower === 'manager';
   return res.json({
     success: true,
     actor: {
       user_id: auth.user.id,
       email: auth.user.email,
       full_name: auth.user.full_name,
+      platform_role: auth.user.role,
+      hacos_role: isCeo ? 'ceo' : isAdmin ? 'admin' : roleLower === 'manager' ? 'manager' : 'auditor',
       role: auth.user.role,
-      is_ceo: auth.user.role === 'superadmin',
+      is_ceo: isCeo,
+      is_primary_superadmin: isCeo,
+      ceo_country_scope: 'GLOBAL',
       is_chief_of_staff: false,
-      is_read_only: false,
+      is_auditor: isReadOnly,
+      is_read_only: isReadOnly,
       is_department_scoped: false,
       scoped_departments: [],
-      permissions: isSuper ? ['*'] : ['hacos.models.view', 'hacos.providers.manage', 'hacos.models.manage', 'hacos.budgets.view', 'hacos.usage.view'],
+      scoped_countries: ['NG'],
+      country_scope: 'NG',
+      permissions: isAdmin
+        ? ['*']
+        : canManage
+          ? [
+              'hacos',
+              'hacos.overview.view',
+              'hacos.organization.view',
+              'hacos.ai_employees.view',
+              'hacos.ai_employees.manage',
+              'hacos.providers.manage',
+              'hacos.models.view',
+              'hacos.models.manage',
+              'hacos.tools.view',
+              'hacos.approvals.view',
+              'hacos.budgets.view',
+              'hacos.budgets.manage',
+              'hacos.usage.view',
+              'hacos.audit.read',
+            ]
+          : [
+              'hacos',
+              'hacos.overview.view',
+              'hacos.organization.view',
+              'hacos.ai_employees.view',
+              'hacos.models.view',
+              'hacos.tools.view',
+              'hacos.approvals.view',
+              'hacos.budgets.view',
+              'hacos.usage.view',
+              'hacos.audit.read',
+            ],
       denied_permissions: [],
+    },
+    capabilities: {
+      can_view_overview: true,
+      can_view_organization: true,
+      can_manage_org: isAdmin,
+      can_manage_employees: isAdmin,
+      can_view_identity: isAdmin,
+      can_manage_roles: isAdmin,
+      can_manage_permissions: isAdmin,
+      can_manage_sessions: isAdmin,
+      can_view_ai_employees: true,
+      can_manage_ai_employees: canManage,
+      can_manage_providers: canManage,
+      can_view_models: true,
+      can_manage_models: canManage,
+      can_view_tools: true,
+      can_manage_tools: canManage,
+      can_execute_tools: canManage,
+      can_view_approvals: true,
+      can_decide_approvals: isAdmin,
+      can_view_budgets: true,
+      can_manage_budgets: canManage,
+      can_view_usage: true,
+      can_view_settings: isAdmin,
+      can_read_audit: true,
+      can_manage_ceo_governance: isCeo,
+      can_manage_ceo_appointments: isCeo,
     },
     feature_flags: {
       hacos_master_enabled: true,
@@ -110,6 +178,14 @@ hacosRouter.get('/access-context', (req, res) => {
         knowledge_rag: false,
         task_orchestration: false,
         cron_worker: false,
+      },
+      governance_locks: {
+        ceo_override_protection: true,
+        chief_of_staff_ceo_bypass_blocked: true,
+        ai_actor_login_forbidden: true,
+        ai_shell_execution_forbidden: true,
+        ai_direct_wallet_write_forbidden: true,
+        strict_server_rbac_enforcement: true,
       },
     },
   });
@@ -278,6 +354,7 @@ hacosRouter.get('/models', (req, res) => {
       avg_latency_ms: m.avg_latency_ms || 0,
       total_requests: m.total_requests || 0,
       total_failures: m.total_failures || 0,
+      pricing_verified: Boolean(m.pricing_verified),
       provider_code: p?.provider_code,
       provider_name: p?.display_name,
       provider_status: p?.status,
@@ -356,6 +433,7 @@ function handleSaveModel(req: any, res: any) {
     daily_request_limit: dailyReqLimit,
     monthly_request_limit: monthlyReqLimit,
     pricing_notes: body.pricing_notes ? String(body.pricing_notes).trim().slice(0, 255) : null,
+    pricing_verified: Boolean(body.pricing_verified),
     is_default_for_category: isDefault,
     availability_status: (body.availability_status || 'available') as AiModelRecord['availability_status'],
     health_status: existing?.health_status || 'unknown',
@@ -779,9 +857,10 @@ hacosRouter.get('/budgets', (req, res) => {
   if (scopeType) list = list.filter((b) => b.scope_type === scopeType);
   if (periodType) list = list.filter((b) => b.period_type === periodType);
   const budgets = list.map((b) => {
-    const spent = Math.max(Number(b.spent_estimated_usd || 0), Number(b.spent_actual_usd || 0));
+    const reserved = Number(b.reserved_usd || 0);
+    const spent = Math.max(Number(b.spent_estimated_usd || 0), Number(b.spent_actual_usd || 0)) + reserved;
     const utilization_pct = b.limit_usd > 0 ? Number(((spent / b.limit_usd) * 100).toFixed(2)) : 0;
-    return { ...b, utilization_pct };
+    return { ...b, reserved_usd: Number(reserved.toFixed(6)), utilization_pct };
   });
   return res.json({ success: true, budgets });
 });
@@ -828,6 +907,7 @@ function handleSaveBudget(req: any, res: any) {
     limit_usd: Number(Math.max(0.01, Number(body.limit_usd ?? 50)).toFixed(4)),
     spent_estimated_usd: existing?.spent_estimated_usd ?? 0,
     spent_actual_usd: existing?.spent_actual_usd ?? 0,
+    reserved_usd: Number(existing?.reserved_usd ?? 0),
     warning_threshold_pct: Math.max(10, Math.min(100, Number(body.warning_threshold_pct ?? 80))),
     hard_stop_enabled: body.hard_stop_enabled !== undefined ? Boolean(body.hard_stop_enabled) : true,
     status: (body.status || 'active') as BudgetRecord['status'],
@@ -956,7 +1036,8 @@ hacosRouter.post('/gateway/execute', async (req, res) => {
   if (!requireHacosConsole(req, res)) return;
   const result = await executeGatewayRequest(req.body || {});
   if (!result.ok) {
-    return res.status(422).json({ success: false, error: result.message, code: result.error_code, ...result });
+    const statusCode = result.http_status && result.http_status >= 400 ? result.http_status : 422;
+    return res.status(statusCode).json({ success: false, error: result.message, code: result.error_code, ...result });
   }
   return res.json({ success: true, ...result });
 });
@@ -997,8 +1078,44 @@ hacosRouter.post('/usage-logs/:id/reconcile', (req, res) => {
   if (!Number.isFinite(act) || act < 0) {
     return res.status(422).json({ success: false, error: 'Numeric actual_cost_usd is required.' });
   }
-  row.actual_cost_usd = Number(act.toFixed(6));
+
+  const prevEffective = Number(row.actual_cost_usd ?? row.estimated_cost_usd ?? 0);
+  const newActual = Number(act.toFixed(6));
+  const delta = Number((newActual - prevEffective).toFixed(6));
+
+  row.actual_cost_usd = newActual;
   row.cost_basis = 'reconciled';
+
+  if (delta !== 0) {
+    const createdAt = String(row.created_at || new Date().toISOString());
+    const dailyKey = createdAt.slice(0, 10);
+    const monthlyKey = createdAt.slice(0, 7);
+    const deptCode = String(row.department_code || 'EXEC').toUpperCase();
+    const now = new Date().toISOString();
+
+    for (const b of (db.data.hacos_budgets || []) as BudgetRecord[]) {
+      if (b.period_key !== dailyKey && b.period_key !== monthlyKey) continue;
+      const matchesScope =
+        (b.scope_type === 'global' && b.scope_id === 'GLOBAL') ||
+        (b.scope_type === 'department' && b.scope_id === deptCode) ||
+        (b.scope_type === 'ai_employee' && row.ai_employee_id && b.scope_id === row.ai_employee_id) ||
+        (b.scope_type === 'provider' && row.provider_id && b.scope_id === row.provider_id) ||
+        (b.scope_type === 'model' && row.model_id && b.scope_id === row.model_id);
+      if (!matchesScope) continue;
+      b.spent_actual_usd = Number(Math.max(0, Number(b.spent_actual_usd || 0) + delta).toFixed(6));
+      b.updated_at = now;
+    }
+  }
+
+  if (row.request_id && Array.isArray(db.data.hacos_budget_reservations)) {
+    for (const r of db.data.hacos_budget_reservations as any[]) {
+      if (r.request_id === row.request_id && r.status === 'settled') {
+        r.settled_actual_usd = newActual;
+        r.updated_at = new Date().toISOString();
+      }
+    }
+  }
+
   db.saveDatabase();
   return res.json({ success: true, usage_log: row });
 });

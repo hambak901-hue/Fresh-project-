@@ -8821,6 +8821,7 @@ class SchemaSync
                 `limit_usd` DECIMAL(12,4) NOT NULL DEFAULT 50.0000,
                 `spent_estimated_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
                 `spent_actual_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `reserved_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
                 `warning_threshold_pct` TINYINT NOT NULL DEFAULT 80,
                 `hard_stop_enabled` TINYINT(1) NOT NULL DEFAULT 1,
                 `status` ENUM('active', 'paused', 'locked', 'archived') NOT NULL DEFAULT 'active',
@@ -8850,7 +8851,7 @@ class SchemaSync
                 `media_units` INT NOT NULL DEFAULT 0,
                 `estimated_cost_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
                 `actual_cost_usd` DECIMAL(12,6) NULL,
-                `cost_basis` ENUM('estimated', 'provider_reported', 'reconciled') NOT NULL DEFAULT 'estimated',
+                `cost_basis` ENUM('estimated', 'provider_reported', 'reconciled', 'unknown') NOT NULL DEFAULT 'estimated',
                 `currency_code` CHAR(3) NOT NULL DEFAULT 'USD',
                 `latency_ms` INT NOT NULL DEFAULT 0,
                 `http_status` INT NULL,
@@ -8930,7 +8931,7 @@ class SchemaSync
                 `media_units` INT NOT NULL DEFAULT 0,
                 `estimated_cost_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
                 `actual_cost_usd` DECIMAL(12,6) NULL,
-                `cost_basis` ENUM('estimated', 'provider_reported', 'reconciled') NOT NULL DEFAULT 'estimated',
+                `cost_basis` ENUM('estimated', 'provider_reported', 'reconciled', 'unknown') NOT NULL DEFAULT 'estimated',
                 `latency_ms` INT NOT NULL DEFAULT 0,
                 `http_status` INT NULL,
                 `output_preview` TEXT NULL,
@@ -9000,6 +9001,27 @@ class SchemaSync
                 KEY `idx_hba_scope` (`scope_type`, `scope_id`, `alert_type`),
                 KEY `idx_hba_emp` (`ai_employee_id`, `created_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_budget_reservations' => "CREATE TABLE IF NOT EXISTS `hacos_budget_reservations` (
+                `id` VARCHAR(36) NOT NULL,
+                `request_id` VARCHAR(120) NOT NULL,
+                `idempotency_key` VARCHAR(120) NULL,
+                `ai_employee_id` VARCHAR(36) NULL,
+                `department_code` VARCHAR(24) NOT NULL DEFAULT 'EXEC',
+                `provider_id` VARCHAR(36) NULL,
+                `model_id` VARCHAR(36) NULL,
+                `reserved_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `settled_estimated_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `settled_actual_usd` DECIMAL(12,6) NULL,
+                `status` ENUM('reserved', 'settled', 'released', 'expired') NOT NULL DEFAULT 'reserved',
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hbr_request_id` (`request_id`),
+                UNIQUE KEY `uq_hbr_idempotency_key` (`idempotency_key`),
+                KEY `idx_hbr_emp_status` (`ai_employee_id`, `status`, `created_at`),
+                KEY `idx_hbr_dept_status` (`department_code`, `status`, `created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ];
 
         foreach ($ddls as $tbl => $ddl) {
@@ -9042,6 +9064,7 @@ class SchemaSync
             'daily_request_limit' => "ADD COLUMN `daily_request_limit` INT NULL AFTER `tpm_limit`",
             'monthly_request_limit' => "ADD COLUMN `monthly_request_limit` INT NULL AFTER `daily_request_limit`",
             'pricing_notes' => "ADD COLUMN `pricing_notes` VARCHAR(255) NULL AFTER `monthly_request_limit`",
+            'pricing_verified' => "ADD COLUMN `pricing_verified` TINYINT(1) NOT NULL DEFAULT 0 AFTER `pricing_notes`",
             'health_status' => "ADD COLUMN `health_status` ENUM('unknown', 'healthy', 'degraded', 'unhealthy') NOT NULL DEFAULT 'unknown' AFTER `availability_status`",
             'last_health_check_at' => "ADD COLUMN `last_health_check_at` DATETIME NULL AFTER `health_status`",
             'last_health_message' => "ADD COLUMN `last_health_message` VARCHAR(255) NULL AFTER `last_health_check_at`",
@@ -9080,6 +9103,31 @@ class SchemaSync
                 }
             } catch (Throwable $e) {
                 $errors[] = "col:hacos_ai_employees.{$col} => " . $e->getMessage();
+            }
+        }
+        try {
+            $resCol = $db->fetchOne(
+                "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hacos_budgets' AND COLUMN_NAME = 'reserved_usd' LIMIT 1"
+            );
+            if (!$resCol) {
+                $db->execute("ALTER TABLE `hacos_budgets` ADD COLUMN `reserved_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000 AFTER `spent_actual_usd`");
+                $applied[] = "col:hacos_budgets.reserved_usd";
+            }
+        } catch (Throwable $e) {
+            $errors[] = "col:hacos_budgets.reserved_usd => " . $e->getMessage();
+        }
+        foreach (['hacos_ai_usage_logs', 'hacos_ai_gateway_jobs'] as $cbTbl) {
+            try {
+                $cbCol = $db->fetchOne(
+                    "SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'cost_basis' LIMIT 1",
+                    [$cbTbl]
+                );
+                if ($cbCol && !str_contains((string)($cbCol['COLUMN_TYPE'] ?? ''), "'unknown'")) {
+                    $db->execute("ALTER TABLE `{$cbTbl}` MODIFY COLUMN `cost_basis` ENUM('estimated', 'provider_reported', 'reconciled', 'unknown') NOT NULL DEFAULT 'estimated'");
+                    $applied[] = "alter:{$cbTbl}.cost_basis+unknown";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "alter:{$cbTbl}.cost_basis => " . $e->getMessage();
             }
         }
 
@@ -9128,6 +9176,321 @@ class SchemaSync
 
         return ['applied' => $applied, 'errors' => $errors];
     }
+
+    /**
+     * Phase F/G Commercial AI Administration, Catalogue Sync, Provider Cost Snapshots,
+     * Staff Model Assignment Workflow, Commercial Pricing Engine & Customer API Safeguard.
+     */
+    public static function syncHacosCommercialPhaseFGSchema(Database $db): array
+    {
+        $applied = [];
+        $errors = [];
+
+        try {
+            $db->execute(
+                "INSERT IGNORE INTO `hacos_departments`
+                 (`id`, `tenant_id`, `country_code`, `dept_code`, `name`, `mission`, `reporting_line`, `is_independent_oversight`, `kpi_summary_json`, `display_order`, `status`)
+                 VALUES
+                 ('dept_des', 'hambak_ng', 'NG', 'DES', 'Design & Media', 'Produce compliant brand visuals, video explainers, product UI assets, and Academy media within approved model budgets.', 'Chief of Staff -> CEO', 0, '[\"Asset turnaround SLA\",\"Brand compliance\",\"Media cost efficiency\"]', 13, 'active')"
+            );
+        } catch (Throwable $e) {
+            $errors[] = 'seed:dept:DES => ' . $e->getMessage();
+        }
+
+        $modelCols = [
+            'description' => "ADD COLUMN `description` TEXT NULL AFTER `display_name`",
+            'model_schema_json' => "ADD COLUMN `model_schema_json` JSON NULL AFTER `output_modalities_json`",
+            'supported_parameters_json' => "ADD COLUMN `supported_parameters_json` JSON NULL AFTER `model_schema_json`",
+            'cost_currency' => "ADD COLUMN `cost_currency` CHAR(3) NOT NULL DEFAULT 'USD' AFTER `pricing_unit`",
+            'pricing_basis' => "ADD COLUMN `pricing_basis` VARCHAR(48) NOT NULL DEFAULT 'per_1m_tokens' AFTER `cost_currency`",
+            'pricing_source' => "ADD COLUMN `pricing_source` VARCHAR(64) NOT NULL DEFAULT 'manual_verified' AFTER `pricing_basis`",
+            'pricing_version' => "ADD COLUMN `pricing_version` INT NOT NULL DEFAULT 1 AFTER `pricing_verified`",
+            'pricing_effective_date' => "ADD COLUMN `pricing_effective_date` DATE NULL AFTER `pricing_version`",
+            'schema_pricing_rules_json' => "ADD COLUMN `schema_pricing_rules_json` JSON NULL AFTER `pricing_effective_date`",
+            'last_synced_at' => "ADD COLUMN `last_synced_at` DATETIME NULL AFTER `total_failures`",
+            'provider_sync_source' => "ADD COLUMN `provider_sync_source` VARCHAR(64) NULL AFTER `last_synced_at`",
+        ];
+        foreach ($modelCols as $col => $clause) {
+            try {
+                $exists = $db->fetchOne(
+                    "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hacos_ai_models' AND COLUMN_NAME = ? LIMIT 1",
+                    [$col]
+                );
+                if (!$exists) {
+                    $db->execute("ALTER TABLE `hacos_ai_models` {$clause}");
+                    $applied[] = "col:hacos_ai_models.{$col}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "col:hacos_ai_models.{$col} => " . $e->getMessage();
+            }
+        }
+
+        $usageCols = [
+            'cost_snapshot_id' => "ADD COLUMN `cost_snapshot_id` VARCHAR(36) NULL AFTER `model_id`",
+            'pricing_basis' => "ADD COLUMN `pricing_basis` VARCHAR(48) NULL AFTER `cost_basis`",
+        ];
+        foreach ($usageCols as $col => $clause) {
+            try {
+                $exists = $db->fetchOne(
+                    "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hacos_ai_usage_logs' AND COLUMN_NAME = ? LIMIT 1",
+                    [$col]
+                );
+                if (!$exists) {
+                    $db->execute("ALTER TABLE `hacos_ai_usage_logs` {$clause}");
+                    $applied[] = "col:hacos_ai_usage_logs.{$col}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "col:hacos_ai_usage_logs.{$col} => " . $e->getMessage();
+            }
+        }
+
+        $ddls = [
+            'hacos_provider_cost_snapshots' => "CREATE TABLE IF NOT EXISTS `hacos_provider_cost_snapshots` (
+                `id` VARCHAR(36) NOT NULL,
+                `model_id` VARCHAR(36) NOT NULL,
+                `provider_id` VARCHAR(36) NOT NULL,
+                `version_number` INT NOT NULL DEFAULT 1,
+                `cost_currency` CHAR(3) NOT NULL DEFAULT 'USD',
+                `pricing_unit` VARCHAR(32) NOT NULL DEFAULT 'per_1m_tokens',
+                `pricing_basis` VARCHAR(48) NOT NULL DEFAULT 'per_1m_tokens',
+                `input_cost_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `output_cost_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `unit_cost_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `schema_pricing_rules_json` JSON NULL,
+                `pricing_source` VARCHAR(64) NOT NULL DEFAULT 'manual_verified',
+                `pricing_notes` VARCHAR(255) NULL,
+                `pricing_verified` TINYINT(1) NOT NULL DEFAULT 0,
+                `effective_date` DATE NOT NULL,
+                `created_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hpcs_model_ver` (`model_id`, `version_number`),
+                KEY `idx_hpcs_provider_time` (`provider_id`, `created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_staff_model_assignments' => "CREATE TABLE IF NOT EXISTS `hacos_staff_model_assignments` (
+                `id` VARCHAR(36) NOT NULL,
+                `assignment_code` VARCHAR(48) NOT NULL,
+                `assignment_scope` ENUM('department', 'role', 'human_user', 'ai_employee') NOT NULL DEFAULT 'department',
+                `department_code` VARCHAR(24) NOT NULL DEFAULT 'EXEC',
+                `role_slug` VARCHAR(48) NULL,
+                `user_id` VARCHAR(36) NULL,
+                `ai_employee_id` VARCHAR(36) NULL,
+                `task_category` VARCHAR(32) NOT NULL DEFAULT 'text',
+                `provider_id` VARCHAR(36) NULL,
+                `primary_model_id` VARCHAR(36) NOT NULL,
+                `fallback_model_ids_json` JSON NULL,
+                `required_capabilities_json` JSON NULL,
+                `max_tokens_cap` INT NOT NULL DEFAULT 8192,
+                `temperature_cap` DECIMAL(3,2) NOT NULL DEFAULT 0.70,
+                `budget_daily_usd` DECIMAL(12,4) NULL,
+                `budget_monthly_usd` DECIMAL(12,4) NULL,
+                `daily_request_limit` INT NULL,
+                `require_human_review` TINYINT(1) NOT NULL DEFAULT 0,
+                `workflow_step` ENUM('catalogue', 'model_selected', 'department_assigned', 'employee_assigned', 'budget_configured', 'activated') NOT NULL DEFAULT 'activated',
+                `status` ENUM('draft', 'active', 'paused', 'disabled') NOT NULL DEFAULT 'active',
+                `notes` VARCHAR(500) NULL,
+                `created_by_user_id` VARCHAR(36) NULL,
+                `updated_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hsma_code` (`assignment_code`),
+                KEY `idx_hsma_scope_dept` (`assignment_scope`, `department_code`, `task_category`, `status`),
+                KEY `idx_hsma_user` (`user_id`, `status`),
+                KEY `idx_hsma_ai_emp` (`ai_employee_id`, `status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_commercial_services' => "CREATE TABLE IF NOT EXISTS `hacos_commercial_services` (
+                `id` VARCHAR(36) NOT NULL,
+                `service_code` VARCHAR(64) NOT NULL,
+                `service_name` VARCHAR(150) NOT NULL,
+                `description` TEXT NULL,
+                `category` ENUM('text', 'image', 'video', 'audio_tts', 'audio_stt', 'embedding', 'multimodal') NOT NULL DEFAULT 'text',
+                `provider_id` VARCHAR(36) NULL,
+                `model_id` VARCHAR(36) NULL,
+                `plan_tier` VARCHAR(48) NOT NULL DEFAULT 'payg',
+                `package_name` VARCHAR(100) NULL,
+                `pricing_unit` VARCHAR(32) NOT NULL DEFAULT 'per_request',
+                `internal_provider_cost_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `customer_price_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `customer_price_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `min_charge_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `usage_allowance` INT NOT NULL DEFAULT 0,
+                `usage_limit` INT NULL,
+                `currency_code` CHAR(3) NOT NULL DEFAULT 'USD',
+                `availability_status` ENUM('available', 'paused', 'disabled') NOT NULL DEFAULT 'paused',
+                `current_version` INT NOT NULL DEFAULT 1,
+                `effective_date` DATE NOT NULL,
+                `updated_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hcs_code` (`service_code`),
+                KEY `idx_hcs_cat_avail` (`category`, `availability_status`, `plan_tier`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_commercial_pricing_versions' => "CREATE TABLE IF NOT EXISTS `hacos_commercial_pricing_versions` (
+                `id` VARCHAR(36) NOT NULL,
+                `service_id` VARCHAR(36) NOT NULL,
+                `version_number` INT NOT NULL DEFAULT 1,
+                `pricing_unit` VARCHAR(32) NOT NULL,
+                `internal_provider_cost_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `customer_price_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `customer_price_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `min_charge_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `usage_allowance` INT NOT NULL DEFAULT 0,
+                `usage_limit` INT NULL,
+                `effective_date` DATE NOT NULL,
+                `change_reason` VARCHAR(255) NULL,
+                `created_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hcpv_srv_ver` (`service_id`, `version_number`),
+                KEY `idx_hcpv_srv_time` (`service_id`, `created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_commercial_customer_overrides' => "CREATE TABLE IF NOT EXISTS `hacos_commercial_customer_overrides` (
+                `id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `service_id` VARCHAR(36) NOT NULL,
+                `custom_price_usd` DECIMAL(12,6) NULL,
+                `custom_price_ngn` DECIMAL(14,2) NULL,
+                `custom_min_charge_usd` DECIMAL(12,6) NULL,
+                `custom_usage_allowance` INT NULL,
+                `custom_usage_limit` INT NULL,
+                `discount_pct` DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+                `effective_date` DATE NOT NULL,
+                `expires_at` DATETIME NULL,
+                `status` ENUM('active', 'paused', 'revoked') NOT NULL DEFAULT 'active',
+                `notes` VARCHAR(255) NULL,
+                `created_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hcco_user_srv` (`user_id`, `service_id`),
+                KEY `idx_hcco_srv_status` (`service_id`, `status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_commercial_authorizations' => "CREATE TABLE IF NOT EXISTS `hacos_commercial_authorizations` (
+                `id` VARCHAR(36) NOT NULL,
+                `policy_key` VARCHAR(64) NOT NULL,
+                `customer_api_access_enabled` TINYINT(1) NOT NULL DEFAULT 0,
+                `live_wallet_billing_enabled` TINYINT(1) NOT NULL DEFAULT 0,
+                `runware_standalone_api_blocked` TINYINT(1) NOT NULL DEFAULT 1,
+                `runware_written_permission_verified` TINYINT(1) NOT NULL DEFAULT 0,
+                `written_permission_reference` VARCHAR(160) NULL,
+                `terms_review_notes` TEXT NULL,
+                `approved_by_ceo_user_id` VARCHAR(36) NULL,
+                `approved_at` DATETIME NULL,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hca_policy_key` (`policy_key`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_customer_api_accounts' => "CREATE TABLE IF NOT EXISTS `hacos_customer_api_accounts` (
+                `id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `account_code` VARCHAR(48) NOT NULL,
+                `plan_tier` VARCHAR(48) NOT NULL DEFAULT 'payg',
+                `allowed_service_codes_json` JSON NOT NULL,
+                `rpm_limit` INT NOT NULL DEFAULT 30,
+                `daily_request_limit` INT NOT NULL DEFAULT 500,
+                `monthly_request_limit` INT NOT NULL DEFAULT 10000,
+                `monthly_spend_cap_ngn` DECIMAL(14,2) NOT NULL DEFAULT 50000.00,
+                `status` ENUM('disabled', 'active', 'suspended', 'revoked') NOT NULL DEFAULT 'disabled',
+                `notes` VARCHAR(255) NULL,
+                `created_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hcaa_user` (`user_id`),
+                UNIQUE KEY `uq_hcaa_code` (`account_code`),
+                KEY `idx_hcaa_status` (`status`, `plan_tier`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_customer_api_keys' => "CREATE TABLE IF NOT EXISTS `hacos_customer_api_keys` (
+                `id` VARCHAR(36) NOT NULL,
+                `api_account_id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `key_label` VARCHAR(100) NOT NULL,
+                `key_prefix` VARCHAR(24) NOT NULL,
+                `key_hash` CHAR(64) NOT NULL,
+                `secret_masked` VARCHAR(48) NOT NULL,
+                `allowed_service_codes_json` JSON NULL,
+                `rpm_limit_override` INT NULL,
+                `status` ENUM('active', 'revoked', 'expired') NOT NULL DEFAULT 'active',
+                `last_used_at` DATETIME NULL,
+                `expires_at` DATETIME NULL,
+                `revoked_by_user_id` VARCHAR(36) NULL,
+                `revoked_at` DATETIME NULL,
+                `created_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hcak_hash` (`key_hash`),
+                KEY `idx_hcak_acct_status` (`api_account_id`, `status`),
+                KEY `idx_hcak_user` (`user_id`, `status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_customer_api_usage_logs' => "CREATE TABLE IF NOT EXISTS `hacos_customer_api_usage_logs` (
+                `id` VARCHAR(36) NOT NULL,
+                `request_id` VARCHAR(120) NOT NULL,
+                `idempotency_key` VARCHAR(120) NULL,
+                `api_account_id` VARCHAR(36) NOT NULL,
+                `api_key_id` VARCHAR(36) NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `service_id` VARCHAR(36) NOT NULL,
+                `pricing_version_id` VARCHAR(36) NULL,
+                `provider_id` VARCHAR(36) NULL,
+                `model_id` VARCHAR(36) NULL,
+                `cost_snapshot_id` VARCHAR(36) NULL,
+                `units_consumed` INT NOT NULL DEFAULT 1,
+                `internal_provider_cost_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `customer_selling_price_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `customer_charged_amount_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `actual_provider_cost_usd` DECIMAL(12,6) NULL,
+                `gross_margin_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
+                `wallet_transaction_id` VARCHAR(36) NULL,
+                `status` ENUM('success', 'blocked', 'failed', 'dry_run') NOT NULL DEFAULT 'blocked',
+                `block_reason` VARCHAR(160) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hcaul_req` (`request_id`),
+                UNIQUE KEY `uq_hcaul_idem` (`idempotency_key`),
+                KEY `idx_hcaul_user_time` (`user_id`, `created_at`),
+                KEY `idx_hcaul_srv_status` (`service_id`, `status`, `created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+
+        foreach ($ddls as $tbl => $ddl) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                    [$tbl]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute($ddl);
+                    $applied[] = 'table:' . $tbl;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'table:' . $tbl . ' => ' . $e->getMessage();
+            }
+        }
+
+        try {
+            $db->execute(
+                "INSERT IGNORE INTO `hacos_commercial_authorizations`
+                 (`id`, `policy_key`, `customer_api_access_enabled`, `live_wallet_billing_enabled`, `runware_standalone_api_blocked`, `runware_written_permission_verified`, `terms_review_notes`)
+                 VALUES
+                 ('hcauth_default_gate', 'commercial_api_gate', 0, 0, 1, 0, 'Provider-backed customer API commercialization disabled by default pending explicit CEO/Owner authorization. Standalone Runware API resale permanently prohibited without written Runware owner consent.')"
+            );
+        } catch (Throwable $e) {
+            $errors[] = 'seed:commercial_api_gate => ' . $e->getMessage();
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
 }
+
 
 

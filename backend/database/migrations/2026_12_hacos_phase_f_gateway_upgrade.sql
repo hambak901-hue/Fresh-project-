@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS `hacos_ai_gateway_jobs` (
     `media_units` INT NOT NULL DEFAULT 0,
     `estimated_cost_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
     `actual_cost_usd` DECIMAL(12,6) NULL,
-    `cost_basis` ENUM('estimated', 'provider_reported', 'reconciled') NOT NULL DEFAULT 'estimated',
+    `cost_basis` ENUM('estimated', 'provider_reported', 'reconciled', 'unknown') NOT NULL DEFAULT 'estimated',
     `latency_ms` INT NOT NULL DEFAULT 0,
     `http_status` INT NULL,
     `output_preview` TEXT NULL,

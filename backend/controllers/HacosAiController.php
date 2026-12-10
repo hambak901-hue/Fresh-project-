@@ -240,6 +240,21 @@ class HacosAiController
         $ctx = $this->boot($request, 'ai_providers');
         HacosPermissionService::requirePermission($ctx, 'hacos.models.view', $this->db, $request);
         $limit = max(1, min(100, (int)$request->query('limit', 25)));
+        $where = '1=1';
+        $params = [];
+        if (!empty($ctx['is_department_scoped'])) {
+            $allowed = array_map('strtoupper', $ctx['scoped_departments'] ?? []);
+            if (empty($allowed)) {
+                Response::success(['jobs' => []], 'Gateway jobs loaded');
+            }
+            $ph = [];
+            foreach ($allowed as $i => $dc) {
+                $k = 'gjdc_' . $i;
+                $ph[] = ':' . $k;
+                $params[$k] = $dc;
+            }
+            $where = 'j.department_code IN (' . implode(', ', $ph) . ')';
+        }
         $jobs = $this->db->fetchAll(
             "SELECT j.id, j.request_id, j.task_uuid, j.provider_id, p.provider_code, p.vendor_type,
                     j.model_id, m.display_name AS model_name, j.department_code, j.category, j.status,
@@ -249,8 +264,10 @@ class HacosAiController
              FROM hacos_ai_gateway_jobs j
              LEFT JOIN hacos_ai_providers p ON p.id = j.provider_id
              LEFT JOIN hacos_ai_models m ON m.id = j.model_id
+             WHERE {$where}
              ORDER BY j.created_at DESC
-             LIMIT {$limit}"
+             LIMIT {$limit}",
+            $params
         );
         Response::success(['jobs' => $jobs], 'Gateway jobs loaded');
     }

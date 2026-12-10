@@ -622,6 +622,7 @@ export interface HacosAiModel {
   daily_request_limit?: number | null;
   monthly_request_limit?: number | null;
   pricing_notes?: string | null;
+  pricing_verified?: boolean;
   is_default_for_category: boolean;
   availability_status: 'available' | 'degraded' | 'unavailable' | 'deprecated';
   health_status?: 'unknown' | 'healthy' | 'degraded' | 'unhealthy';
@@ -814,6 +815,7 @@ export interface HacosBudget {
   limit_usd: number;
   spent_estimated_usd: number;
   spent_actual_usd: number;
+  reserved_usd?: number;
   warning_threshold_pct: number;
   hard_stop_enabled: boolean;
   utilization_pct: number;
@@ -835,7 +837,7 @@ export interface HacosAiUsageLog {
   total_tokens: number;
   estimated_cost_usd: number;
   actual_cost_usd?: number | null;
-  cost_basis: 'estimated' | 'provider_reported' | 'reconciled';
+  cost_basis: 'estimated' | 'provider_reported' | 'reconciled' | 'unknown';
   latency_ms: number;
   status: 'success' | 'failed' | 'blocked' | 'budget_blocked';
   error_code?: string | null;
@@ -934,7 +936,7 @@ export interface HacosGatewayJob {
   media_units: number;
   estimated_cost_usd: number;
   actual_cost_usd?: number | null;
-  cost_basis: 'estimated' | 'provider_reported' | 'reconciled';
+  cost_basis: 'estimated' | 'provider_reported' | 'reconciled' | 'unknown';
   latency_ms: number;
   http_status?: number | null;
   error_code?: string | null;
@@ -966,6 +968,7 @@ export interface HacosGatewayExecutePayload {
   output_type?: 'URL' | 'base64Data' | 'dataURI';
   duration?: number;
   delivery_method?: 'sync' | 'async';
+  idempotency_key?: string;
   simulate_error?: string;
 }
 
@@ -990,12 +993,13 @@ export interface HacosGatewayExecuteResponse {
   media_units: number;
   estimated_cost_usd?: number;
   actual_cost_usd: number | null;
-  cost_basis: 'estimated' | 'provider_reported' | 'reconciled';
+  cost_basis: 'estimated' | 'provider_reported' | 'reconciled' | 'unknown';
   latency_ms: number;
   http_status: number;
   finish_reason: string;
   retry_count?: number;
   failover_used?: boolean;
+  idempotent_replay?: boolean;
   error_code?: string;
   message?: string;
 }

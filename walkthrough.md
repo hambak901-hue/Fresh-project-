@@ -1,7 +1,7 @@
 # Security Summary
 
-**Reviewed Files**: 86 (Phase 5, Phase 6, Paystack Production Payment Audit & Phase 7 NECO NCEE Full System Audit: backend configs, controllers, services, database schema/migrations, auth/security core, rate limiter, PIN engine, XLSX parser, and React frontend modules)
-**Issues Resolved**: 15
+**Reviewed Files**: 118 (Phase 5, Phase 6, Paystack Production Payment Audit, Phase 7 NECO NCEE Full System Audit, and HACOS Phase F & Phase G Gateway/Routing/Budget Audit: backend configs, controllers, services, database schema/migrations, auth/security core, rate limiter, PIN engine, XLSX parser, Express AI Gateway, and React frontend modules)
+**Issues Resolved**: 21
 
 ### Issues Resolved
 | Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
@@ -20,6 +20,10 @@
 | Missing Strict Rate-Limit Tier on NECO Pay & Cancel Routes | `backend/middleware/RateLimitMiddleware.php` | 237–266 | `POST /api/neco/applications/:id/pay`, `/batches/:id/pay`, `/applications/:id/cancel`, and `/batches/:id/cancel` fell through to the permissive fail-open `general_api` tier (`180 req/min`) rather than `transactional_write`. | Medium | Fixed | Routed `/api/neco/*/pay` and `/api/neco/*/cancel` `POST` endpoints to `transactional_write` (`40 req/min`, fail-closed HTTP `503`), while keeping multi-passport chunked uploads on `general_api`. |
 | Unbounded Reference Helper & 500-Candidate N+1 SQL Bottlenecks | `backend/controllers/NecoNceeController.php`, `backend/services/NecoPaymentService.php`, `backend/services/NecoAdminFulfilmentService.php` | 172–218, 4390–4530 & 179–260, 1380–1435 & 1205–1235, 1815–1895 | `sanitizeReference()` lacked an explicit table/column allowlist, and 500-candidate imports, batch quotes, batch payments, passports ZIP builds, and completion approvals executed 500–1,500 individual queries per operation. | Medium | Fixed | Added explicit `$allowedColumns` allowlist in `sanitizeReference()`, bulk reference checks + 100-row multi-row inserts (`insertBatchCandidatesBulk`), bulk `uploaded_documents` & `identity_result_documents` prefetching, and chunked `WHERE id IN (...)` updates. |
 | 500-Candidate DOM Pagination Missing in Tracking & Admin Consoles | `src/components/customer/neco/NecoTrackingDashboard.tsx`, `src/components/admin/NecoAdminFulfilmentSection.tsx` | 204–212, 1020–1205 & 117–125, 551–565, 960–1255 | Expanding or opening a 500-candidate cohort batch rendered all 500 DOM rows and action controls at once on desktop and mobile views. | Low | Fixed | Added 25-row client pagination (`TRACKING_CAND_PAGE_SIZE = 25` and `ADMIN_CAND_PAGE_SIZE = 25`) with Prev/Next controls and search-reset behavior across both dashboards. |
+| AI Gateway SSRF Bypass, Unauthenticated Header Leak & Error Secret Exposure | `backend/services/Hacos/HacosAiProviderService.php`, `backend/services/Hacos/Adapters/*`, `server/services/aiGateway/cryptoAndSsrf.ts`, `providerAdapters.ts`, `runwareAdapter.ts` | Multiple | URL validation lacked explicit IPv6 ULA/link-local/mapped-IPv4 CIDR checks, port-443 enforcement, userinfo blocking, async DNS resolution checks, disabled redirects, and error sanitization for `?key=`/`Bearer` tokens; empty credentials on real adapters were not rejected pre-transport. | Critical | Fixed | Hardened URL + DNS SSRF validation in both PHP and Node, disabled HTTP redirects (`CURLOPT_FOLLOWLOCATION=false` / `redirect:'manual'`), added `sanitizeTransportMessage()` redaction, and failed closed with `401 MISSING_CREDENTIALS` when credentials are empty. |
+| Concurrent Budget Race Overspend & Failover Over-Allocation | `backend/services/Hacos/HacosBudgetUsageService.php`, `AiProviderGateway.php`, `server/services/aiGateway/gateway.ts`, `2026_12_hacos_phase_g_model_routing_*.sql` | Multiple | Parallel AI gateway requests read `spent_estimated_usd` without transaction row locking, allowing concurrent overspend, failover to a higher-cost backup model without budget delta checks, and un-reconciled `spent_actual_usd` deltas. | High | Fixed | Implemented atomic pre-flight reservations (`hacos_budget_reservations` + `SELECT ... FOR UPDATE` on `hacos_budgets.reserved_usd`), `idempotency_key` deduplication, failover cost delta checks (`reallocateReservationForFailover`), failure release, idempotent async settlement, and reconciliation delta updates. |
+| MySQL 8.0.42 Incompatible `ADD/DROP COLUMN IF EXISTS` Syntax | `backend/database/migrations/2026_12_hacos_phase_g_model_routing_upgrade.sql`, `rollback.sql` | Multiple | Phase G upgrade and rollback scripts used `ADD COLUMN IF NOT EXISTS` / `DROP COLUMN IF EXISTS`, which fails on staging MySQL `8.0.42`. | High | Fixed | Replaced with `INFORMATION_SCHEMA.COLUMNS` + `PREPARE`/`EXECUTE` idempotent guards, added `hacos_budget_reservations`, added `'unknown'` `cost_basis`, and updated symmetry tests. |
+| Gateway Jobs Cross-Dept Scope Gap & Missing `pricing_verified` UI Controls | `backend/controllers/HacosAiController.php`, `server/routes/hacos.ts`, `HacosAiProvidersPage.tsx`, `HacosBudgetsUsagePage.tsx` | Multiple | `listGatewayJobs()` omitted `is_department_scoped` filtering; Express `/access-context` omitted `capabilities` & `governance_locks`; unverified zero-cost models lacked a `'unknown'` basis distinction; deleting routing rules or pausing active resources lacked confirmation. | Medium | Fixed | Added `is_department_scoped` filter in `HacosAiController`, completed Express `/access-context`, added `pricing_verified` + `'unknown'` `cost_basis` badges, displayed `reserved_usd`, and added confirmation modals for destructive/status changes. |
 
 ### Safeguards Verified
 | Area | File | How It's Protected |
@@ -191,5 +195,45 @@ Added post-decompression byte-size and compression-ratio validation (`assertActu
 | 1 | `NecoExcelParserService::parseXlsx()` extracts `xl/sharedStrings.xml` and primary worksheet XML from an archive whose ZIP header sizes were forged small. | `assertActualEntryBytes()` checks actual `strlen($raw)` <= 25 MB and compression ratio <= 50:1, rejecting oversized/high-ratio XML before `safeLoadXml()`. |
 | 2 | Customer submits `POST /api/neco/batches/:id/pay` even if a stale `0` rule exists in `service_security_rules`. | `RateLimitMiddleware` applies strict `40/min` `transactional_write` throttling; `PinSecurityService::requireValidPin()` resolves `neco_ncee_bulk` inside compulsory categories and demands valid Transaction PIN verification before `WalletService::debit()`. |
 | 3 | Staff opens or approves a 500-candidate batch, or a school imports/pays 500 candidates. | React tables render 25 rows per page; backend uses bulk reference checks, chunked multi-row inserts, and prefetched document lookups rather than 500–1,500 per-candidate round-trips. |
+
+### AI Provider Gateway SSRF Hardening, DNS Rebinding Defense & Secret Redaction (Phase F)
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | SSRF / Transport Credential Redaction / Unauthenticated Outbound Probe |
+| Impact | Critical |
+| Affected File | `server/services/aiGateway/cryptoAndSsrf.ts`, `server/services/aiGateway/providerAdapters.ts`, `backend/services/Hacos/HacosAiProviderService.php`, `backend/services/Hacos/Adapters/BaseHttpAiAdapter.php` |
+| Test Scenario | Register or probe an AI provider URL pointing to `https://[::1]/v1`, `https://user:pass@api.runware.ai/v1`, `https://api.runware.ai:8443/v1`, `https://metadata.google.internal/...`, a hostname resolving to `10.0.0.5`, or execute a real vendor adapter with empty API key. |
+
+#### How It Was Fixed
+Enforced strict HTTPS-on-443, rejected URL credentials, blocked `.internal`/`.local`/`.localhost` suffixes, added async DNS pre-flight CIDR checks covering IPv4 private/CGNAT/link-local and IPv6 loopback/ULA/link-local/IPv4-mapped addresses, disabled HTTP redirects, sanitized `?key=`/`Bearer` tokens from transport errors, and rejected missing credentials before any outbound HTTP call.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Caller supplies `https://[::1]/v1`, `https://user:pass@api.example.com/v1`, or DNS resolves hostname to `10.0.0.5`. | `assertSafeProviderUrl()` / `assertSafeProviderUrlAsync()` rejects synchronously/pre-dispatch (`SSRF_BLOCKED`, HTTP `422`, non-retryable). |
+| 2 | Caller invokes `openai_compatible`, `google_gemini`, `anthropic`, or `runware` with empty credentials and `auth_mode !== 'none'`. | Adapter short-circuits before calling transport and returns `ok: false`, `error_code: 'MISSING_CREDENTIALS'`, `http_status: 401`. |
+
+### Concurrent Budget Reservation Race, Failover Reallocation & Reconciliation Delta Sync (Phase G)
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Race Condition / Budget Overspend / Reconciliation Drift |
+| Impact | High |
+| Affected File | `backend/services/Hacos/HacosBudgetUsageService.php`, `backend/services/Hacos/AiProviderGateway.php`, `server/services/aiGateway/gateway.ts`, `server/routes/hacos.ts` |
+| Test Scenario | Dispatch 5 concurrent AI gateway requests against a `$0.005` daily budget cap (`~$0.00208` each), trigger failover from a cheap primary model to a `$500/1M` backup model, fail a request after reservation, and reconcile a usage log via `POST /api/v1/hacos/usage-logs/:id/reconcile`. |
+
+#### How It Was Fixed
+Implemented `hacos_budget_reservations` + `hacos_budgets.reserved_usd` with `SELECT ... FOR UPDATE` transactions in PHP (`reserveBudgetAtomically`, `reallocateReservationForFailover`, `releaseBudgetReservation`, `settleBudgetReservation`) and synchronous atomic reservations in Node, plus `reconcile` delta updates on matching period budgets.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | 5 concurrent `executeGatewayRequest` calls race for a `$0.005` daily OPS ceiling. | First 2 reserve `$0.00208` each (`$0.00416` reserved); remaining 3 exceed `$0.005` and fail pre-dispatch with `BUDGET_HARD_STOP_REACHED`, zero transport calls made, final `reserved_usd === 0`. |
+| 2 | Primary fails `503` and failover evaluates a higher-cost backup model. | `reallocateReservationForFailover()` checks incremental cost against ceiling -> blocks with `BUDGET_HARD_STOP_REACHED` and releases reservation (`reserved_usd === 0`). |
+| 3 | Finance posts `{ actual_cost_usd: 0.42 }` to `/api/v1/hacos/usage-logs/:id/reconcile`. | Usage log updates to `cost_basis: 'reconciled'` and matching scope budgets adjust `spent_actual_usd` by exact cost delta. |
+
 
 

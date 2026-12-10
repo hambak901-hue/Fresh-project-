@@ -209,6 +209,7 @@ export function checkBudgetAvailability(
   const monthKey = todayKey.slice(0, 7);
   const cleanDept = deptCode.trim().toUpperCase();
   const cleanEmp = aiEmployeeId.trim();
+  const activeReservations = ((db.data.hacos_budget_reservations || []) as any[]).filter((r) => r.status === 'reserved');
 
   if (cleanEmp) {
     const aiEmp = ((db.data.hacos_ai_employees || []) as any[]).find((e) => e.id === cleanEmp);
@@ -216,12 +217,21 @@ export function checkBudgetAvailability(
       const logs = ((db.data.hacos_usage_logs || []) as any[]).filter(
         (l) => l.ai_employee_id === cleanEmp && l.status === 'success'
       );
-      const todaySpent = logs
-        .filter((l) => String(l.created_at || '').slice(0, 10) === todayKey)
-        .reduce((acc, l) => acc + Number(l.actual_cost_usd ?? l.estimated_cost_usd ?? 0), 0);
-      const monthSpent = logs
-        .filter((l) => String(l.created_at || '').slice(0, 7) === monthKey)
-        .reduce((acc, l) => acc + Number(l.actual_cost_usd ?? l.estimated_cost_usd ?? 0), 0);
+      const empRes = activeReservations.filter((r) => r.ai_employee_id === cleanEmp);
+      const todaySpent =
+        logs
+          .filter((l) => String(l.created_at || '').slice(0, 10) === todayKey)
+          .reduce((acc, l) => acc + Number(l.actual_cost_usd ?? l.estimated_cost_usd ?? 0), 0) +
+        empRes
+          .filter((r) => String(r.created_at || '').slice(0, 10) === todayKey)
+          .reduce((acc, r) => acc + Number(r.reserved_usd || 0), 0);
+      const monthSpent =
+        logs
+          .filter((l) => String(l.created_at || '').slice(0, 7) === monthKey)
+          .reduce((acc, l) => acc + Number(l.actual_cost_usd ?? l.estimated_cost_usd ?? 0), 0) +
+        empRes
+          .filter((r) => String(r.created_at || '').slice(0, 7) === monthKey)
+          .reduce((acc, r) => acc + Number(r.reserved_usd || 0), 0);
 
       const dailyCap = Number(aiEmp.budget_daily_usd || 0);
       const monthlyCap = Number(aiEmp.budget_monthly_usd || 0);
@@ -278,7 +288,8 @@ export function checkBudgetAvailability(
       };
     }
     const limit = Number(b.limit_usd || 0);
-    const spent = Math.max(Number(b.spent_estimated_usd || 0), Number(b.spent_actual_usd || 0));
+    const spent =
+      Math.max(Number(b.spent_estimated_usd || 0), Number(b.spent_actual_usd || 0)) + Number(b.reserved_usd || 0);
     const projected = spent + estimatedCostUsd;
     const utilPct = limit > 0 ? (projected / limit) * 100 : 0;
 
@@ -320,6 +331,471 @@ export function checkBudgetAvailability(
   }
 
   return { allowed: true, code: 'OK', message: 'Budget available' };
+}
+
+function getMatchingBudgetsForPeriod(
+  deptCode: string,
+  empId: string,
+  providerId: string,
+  modelId: string,
+  dayKey: string,
+  monthKey: string
+): BudgetRecord[] {
+  return ((db.data.hacos_budgets || []) as BudgetRecord[]).filter(
+    (b) =>
+      ['active', 'locked'].includes(b.status) &&
+      [dayKey, monthKey].includes(b.period_key) &&
+      ((b.scope_type === 'global' && b.scope_id === 'GLOBAL') ||
+        (b.scope_type === 'department' && b.scope_id === deptCode) ||
+        (empId && b.scope_type === 'ai_employee' && b.scope_id === empId) ||
+        (providerId && b.scope_type === 'provider' && b.scope_id === providerId) ||
+        (modelId && b.scope_type === 'model' && b.scope_id === modelId))
+  );
+}
+
+/**
+ * Synchronous (single Node turn) atomic budget check + reservation + idempotency gate.
+ * Keep strictly synchronous with zero `await` so concurrent Promise.all requests cannot interleave.
+ */
+export function reserveBudgetAtomically(
+  requestId: string,
+  idempotencyKey: string | undefined,
+  aiEmployeeId: string,
+  deptCode: string,
+  providerId: string,
+  modelId: string,
+  estimatedCostUsd: number
+): {
+  allowed: boolean;
+  idempotent_settled?: boolean;
+  code: string;
+  message: string;
+  reservation_id?: string;
+  reserved_usd?: number;
+  reservation?: any;
+} {
+  if (!Array.isArray(db.data.hacos_budget_reservations)) db.data.hacos_budget_reservations = [];
+  const reservations = db.data.hacos_budget_reservations as any[];
+
+  const cleanIdem = idempotencyKey && idempotencyKey.trim() !== '' ? idempotencyKey.trim().slice(0, 120) : null;
+  if (cleanIdem) {
+    const existingRes = reservations.find((r) => r.idempotency_key === cleanIdem);
+    if (existingRes) {
+      if (existingRes.status === 'settled') {
+        return {
+          allowed: false,
+          idempotent_settled: true,
+          code: 'IDEMPOTENT_ALREADY_SETTLED',
+          message: 'Request already completed for this idempotency_key.',
+          reservation: existingRes,
+        };
+      }
+      if (existingRes.status === 'reserved') {
+        return {
+          allowed: false,
+          code: 'DUPLICATE_INFLIGHT_REQUEST',
+          message: 'A matching request with this idempotency_key is already in progress.',
+        };
+      }
+    }
+  }
+
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const monthKey = todayKey.slice(0, 7);
+  const cleanDept = deptCode.trim().toUpperCase() || 'EXEC';
+  const cleanEmp = aiEmployeeId.trim();
+  const reserveUsd = Number(Math.max(0, estimatedCostUsd).toFixed(6));
+  const pendingAlerts: Array<Parameters<typeof recordBudgetAlert>[0]> = [];
+
+  if (cleanEmp) {
+    const aiEmp = ((db.data.hacos_ai_employees || []) as any[]).find((e) => e.id === cleanEmp);
+    if (aiEmp) {
+      const logs = ((db.data.hacos_usage_logs || []) as any[]).filter(
+        (l) => l.ai_employee_id === cleanEmp && l.status === 'success'
+      );
+      const empRes = reservations.filter((r) => r.ai_employee_id === cleanEmp && r.status === 'reserved');
+      const todaySpent =
+        logs
+          .filter((l) => String(l.created_at || '').slice(0, 10) === todayKey)
+          .reduce((acc, l) => acc + Number(l.actual_cost_usd ?? l.estimated_cost_usd ?? 0), 0) +
+        empRes
+          .filter((r) => String(r.created_at || '').slice(0, 10) === todayKey)
+          .reduce((acc, r) => acc + Number(r.reserved_usd || 0), 0);
+      const monthSpent =
+        logs
+          .filter((l) => String(l.created_at || '').slice(0, 7) === monthKey)
+          .reduce((acc, l) => acc + Number(l.actual_cost_usd ?? l.estimated_cost_usd ?? 0), 0) +
+        empRes
+          .filter((r) => String(r.created_at || '').slice(0, 7) === monthKey)
+          .reduce((acc, r) => acc + Number(r.reserved_usd || 0), 0);
+
+      const dailyCap = Number(aiEmp.budget_daily_usd || 0);
+      const monthlyCap = Number(aiEmp.budget_monthly_usd || 0);
+      if (dailyCap > 0 && todaySpent + reserveUsd > dailyCap) {
+        const message = `AI Employee daily budget cap exceeded ($${todaySpent.toFixed(4)} spent/reserved + $${reserveUsd.toFixed(4)} est > $${dailyCap.toFixed(4)} limit).`;
+        recordBudgetAlert({
+          scope_type: 'ai_employee',
+          scope_id: cleanEmp,
+          ai_employee_id: cleanEmp,
+          department_code: cleanDept || aiEmp.department_code,
+          alert_type: 'employee_limit_exceeded',
+          utilization_pct: ((todaySpent + reserveUsd) / dailyCap) * 100,
+          limit_usd: dailyCap,
+          spent_usd: todaySpent,
+          message,
+        });
+        return { allowed: false, code: 'AI_DAILY_BUDGET_EXCEEDED', message };
+      }
+      if (monthlyCap > 0 && monthSpent + reserveUsd > monthlyCap) {
+        const message = `AI Employee monthly budget cap exceeded ($${monthSpent.toFixed(4)} spent/reserved + $${reserveUsd.toFixed(4)} est > $${monthlyCap.toFixed(4)} limit).`;
+        recordBudgetAlert({
+          scope_type: 'ai_employee',
+          scope_id: cleanEmp,
+          ai_employee_id: cleanEmp,
+          department_code: cleanDept || aiEmp.department_code,
+          alert_type: 'employee_limit_exceeded',
+          utilization_pct: ((monthSpent + reserveUsd) / monthlyCap) * 100,
+          limit_usd: monthlyCap,
+          spent_usd: monthSpent,
+          message,
+        });
+        return { allowed: false, code: 'AI_MONTHLY_BUDGET_EXCEEDED', message };
+      }
+    }
+  }
+
+  const budgets = getMatchingBudgetsForPeriod(cleanDept, cleanEmp, providerId, modelId, todayKey, monthKey);
+  for (const b of budgets) {
+    if (b.status === 'locked') {
+      return {
+        allowed: false,
+        code: 'BUDGET_SCOPE_LOCKED',
+        message: `Budget '${b.budget_code}' (${b.scope_type}:${b.scope_id}) is locked.`,
+      };
+    }
+    const limit = Number(b.limit_usd || 0);
+    const spent =
+      Math.max(Number(b.spent_estimated_usd || 0), Number(b.spent_actual_usd || 0)) + Number(b.reserved_usd || 0);
+    const projected = spent + reserveUsd;
+    const utilPct = limit > 0 ? (projected / limit) * 100 : 0;
+
+    if (limit > 0 && projected > limit && b.hard_stop_enabled) {
+      const message = `Hard stop enforced on budget '${b.budget_code}' (${b.scope_type}:${b.scope_id}): $${spent.toFixed(4)} + $${reserveUsd.toFixed(4)} exceeds $${limit.toFixed(4)} limit.`;
+      recordBudgetAlert({
+        budget_id: b.id,
+        budget_code: b.budget_code,
+        scope_type: b.scope_type,
+        scope_id: b.scope_id,
+        ai_employee_id: cleanEmp || null,
+        department_code: b.scope_type === 'department' ? b.scope_id : cleanDept || null,
+        alert_type: 'hard_stop_blocked',
+        utilization_pct: utilPct,
+        limit_usd: limit,
+        spent_usd: spent,
+        message,
+      });
+      return { allowed: false, code: 'BUDGET_HARD_STOP_REACHED', message };
+    }
+
+    const warnPct = Math.max(1, Math.min(100, Number(b.warning_threshold_pct || 80)));
+    if (limit > 0 && utilPct >= warnPct) {
+      pendingAlerts.push({
+        budget_id: b.id,
+        budget_code: b.budget_code,
+        scope_type: b.scope_type,
+        scope_id: b.scope_id,
+        ai_employee_id: cleanEmp || null,
+        department_code: b.scope_type === 'department' ? b.scope_id : cleanDept || null,
+        alert_type: 'warning_threshold',
+        utilization_pct: utilPct,
+        limit_usd: limit,
+        spent_usd: spent,
+        message: `Budget '${b.budget_code}' (${b.scope_type}:${b.scope_id}) reached ${utilPct.toFixed(1)}% utilization ($${projected.toFixed(4)} / $${limit.toFixed(4)}).`,
+      });
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const resId = `bres_${crypto.randomBytes(6).toString('hex')}`;
+  reservations.push({
+    id: resId,
+    request_id: requestId.slice(0, 120),
+    idempotency_key: cleanIdem,
+    ai_employee_id: cleanEmp || null,
+    department_code: cleanDept,
+    provider_id: providerId || null,
+    model_id: modelId || null,
+    reserved_usd: reserveUsd,
+    settled_estimated_usd: null,
+    settled_actual_usd: null,
+    status: 'reserved',
+    created_at: nowIso,
+    updated_at: nowIso,
+  });
+
+  for (const b of budgets) {
+    b.reserved_usd = Number((Number(b.reserved_usd || 0) + reserveUsd).toFixed(6));
+    if (pendingAlerts.some((a) => a.budget_id === b.id)) {
+      b.last_warning_at = nowIso;
+    }
+    b.updated_at = nowIso;
+  }
+  for (const al of pendingAlerts) {
+    recordBudgetAlert(al);
+  }
+  db.saveDatabase();
+
+  return {
+    allowed: true,
+    code: 'OK',
+    message: 'Budget reserved atomically',
+    reservation_id: resId,
+    reserved_usd: reserveUsd,
+  };
+}
+
+export function reallocateReservationForFailover(
+  reservationId: string,
+  aiEmployeeId: string,
+  deptCode: string,
+  newProviderId: string,
+  newModelId: string,
+  newEstimatedCostUsd: number
+): { allowed: boolean; code: string; message?: string; reserved_usd?: number } {
+  const reservations = (db.data.hacos_budget_reservations || []) as any[];
+  const row = reservations.find((r) => r.id === reservationId);
+  if (!row || row.status !== 'reserved') {
+    return { allowed: false, code: 'RESERVATION_NOT_ACTIVE', message: 'Budget reservation is no longer active.' };
+  }
+  const oldReserve = Number(row.reserved_usd || 0);
+  const oldPid = String(row.provider_id || '');
+  const oldMid = String(row.model_id || '');
+  const newReserve = Number(Math.max(0, newEstimatedCostUsd).toFixed(6));
+  const cleanDept = deptCode.trim().toUpperCase() || 'EXEC';
+  const cleanEmp = aiEmployeeId.trim();
+  const todayKey = String(row.created_at || new Date().toISOString()).slice(0, 10);
+  const monthKey = todayKey.slice(0, 7);
+
+  if (cleanEmp && newReserve > oldReserve) {
+    const aiEmp = ((db.data.hacos_ai_employees || []) as any[]).find((e) => e.id === cleanEmp);
+    if (aiEmp) {
+      const logs = ((db.data.hacos_usage_logs || []) as any[]).filter(
+        (l) => l.ai_employee_id === cleanEmp && l.status === 'success'
+      );
+      const empRes = reservations.filter((r) => r.ai_employee_id === cleanEmp && r.status === 'reserved');
+      const todayTotal =
+        logs
+          .filter((l) => String(l.created_at || '').slice(0, 10) === todayKey)
+          .reduce((acc, l) => acc + Number(l.actual_cost_usd ?? l.estimated_cost_usd ?? 0), 0) +
+        Math.max(
+          0,
+          empRes
+            .filter((r) => String(r.created_at || '').slice(0, 10) === todayKey)
+            .reduce((acc, r) => acc + Number(r.reserved_usd || 0), 0) - oldReserve
+        );
+      const monthTotal =
+        logs
+          .filter((l) => String(l.created_at || '').slice(0, 7) === monthKey)
+          .reduce((acc, l) => acc + Number(l.actual_cost_usd ?? l.estimated_cost_usd ?? 0), 0) +
+        Math.max(
+          0,
+          empRes
+            .filter((r) => String(r.created_at || '').slice(0, 7) === monthKey)
+            .reduce((acc, r) => acc + Number(r.reserved_usd || 0), 0) - oldReserve
+        );
+
+      const dailyCap = Number(aiEmp.budget_daily_usd || 0);
+      const monthlyCap = Number(aiEmp.budget_monthly_usd || 0);
+      if (dailyCap > 0 && todayTotal + newReserve > dailyCap) {
+        const message = `Failover candidate exceeds AI Employee daily budget cap ($${todayTotal.toFixed(4)} + $${newReserve.toFixed(4)} > $${dailyCap.toFixed(4)}).`;
+        recordBudgetAlert({
+          scope_type: 'ai_employee',
+          scope_id: cleanEmp,
+          ai_employee_id: cleanEmp,
+          department_code: cleanDept,
+          alert_type: 'employee_limit_exceeded',
+          utilization_pct: ((todayTotal + newReserve) / dailyCap) * 100,
+          limit_usd: dailyCap,
+          spent_usd: todayTotal,
+          message,
+        });
+        return { allowed: false, code: 'AI_DAILY_BUDGET_EXCEEDED', message };
+      }
+      if (monthlyCap > 0 && monthTotal + newReserve > monthlyCap) {
+        const message = `Failover candidate exceeds AI Employee monthly budget cap ($${monthTotal.toFixed(4)} + $${newReserve.toFixed(4)} > $${monthlyCap.toFixed(4)}).`;
+        recordBudgetAlert({
+          scope_type: 'ai_employee',
+          scope_id: cleanEmp,
+          ai_employee_id: cleanEmp,
+          department_code: cleanDept,
+          alert_type: 'employee_limit_exceeded',
+          utilization_pct: ((monthTotal + newReserve) / monthlyCap) * 100,
+          limit_usd: monthlyCap,
+          spent_usd: monthTotal,
+          message,
+        });
+        return { allowed: false, code: 'AI_MONTHLY_BUDGET_EXCEEDED', message };
+      }
+    }
+  }
+
+  const allBudgets = ((db.data.hacos_budgets || []) as BudgetRecord[]).filter(
+    (b) => ['active', 'locked'].includes(b.status) && [todayKey, monthKey].includes(b.period_key)
+  );
+  const oldBudgets: BudgetRecord[] = [];
+  const newBudgets: BudgetRecord[] = [];
+  for (const b of allBudgets) {
+    const inOld =
+      (b.scope_type === 'global' && b.scope_id === 'GLOBAL') ||
+      (b.scope_type === 'department' && b.scope_id === cleanDept) ||
+      (cleanEmp && b.scope_type === 'ai_employee' && b.scope_id === cleanEmp) ||
+      (oldPid && b.scope_type === 'provider' && b.scope_id === oldPid) ||
+      (oldMid && b.scope_type === 'model' && b.scope_id === oldMid);
+    const inNew =
+      (b.scope_type === 'global' && b.scope_id === 'GLOBAL') ||
+      (b.scope_type === 'department' && b.scope_id === cleanDept) ||
+      (cleanEmp && b.scope_type === 'ai_employee' && b.scope_id === cleanEmp) ||
+      (newProviderId && b.scope_type === 'provider' && b.scope_id === newProviderId) ||
+      (newModelId && b.scope_type === 'model' && b.scope_id === newModelId);
+
+    if (inOld) oldBudgets.push(b);
+    if (inNew) {
+      if (b.status === 'locked') {
+        return { allowed: false, code: 'BUDGET_SCOPE_LOCKED', message: `Failover scope budget '${b.budget_code}' is locked.` };
+      }
+      const limit = Number(b.limit_usd || 0);
+      const baseReserved = Math.max(0, Number(b.reserved_usd || 0) - (inOld ? oldReserve : 0));
+      const spent = Math.max(Number(b.spent_estimated_usd || 0), Number(b.spent_actual_usd || 0)) + baseReserved;
+      const projected = spent + newReserve;
+      if (limit > 0 && projected > limit && b.hard_stop_enabled) {
+        const message = `Failover hard stop on '${b.budget_code}' (${b.scope_type}:${b.scope_id}): $${spent.toFixed(4)} + $${newReserve.toFixed(4)} exceeds $${limit.toFixed(4)} limit.`;
+        recordBudgetAlert({
+          budget_id: b.id,
+          budget_code: b.budget_code,
+          scope_type: b.scope_type,
+          scope_id: b.scope_id,
+          ai_employee_id: cleanEmp || null,
+          department_code: b.scope_type === 'department' ? b.scope_id : cleanDept || null,
+          alert_type: 'hard_stop_blocked',
+          utilization_pct: (projected / limit) * 100,
+          limit_usd: limit,
+          spent_usd: spent,
+          message,
+        });
+        return { allowed: false, code: 'BUDGET_HARD_STOP_REACHED', message };
+      }
+      newBudgets.push(b);
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  for (const ob of oldBudgets) {
+    ob.reserved_usd = Number(Math.max(0, Number(ob.reserved_usd || 0) - oldReserve).toFixed(6));
+    ob.updated_at = nowIso;
+  }
+  for (const nb of newBudgets) {
+    nb.reserved_usd = Number((Number(nb.reserved_usd || 0) + newReserve).toFixed(6));
+    nb.updated_at = nowIso;
+  }
+  row.provider_id = newProviderId || null;
+  row.model_id = newModelId || null;
+  row.reserved_usd = newReserve;
+  row.updated_at = nowIso;
+  db.saveDatabase();
+
+  return { allowed: true, code: 'OK', reserved_usd: newReserve };
+}
+
+export function releaseBudgetReservation(reservationId: string, finalStatus: 'released' | 'expired' = 'released') {
+  if (!reservationId) return;
+  const reservations = (db.data.hacos_budget_reservations || []) as any[];
+  const row = reservations.find((r) => r.id === reservationId);
+  if (!row || row.status !== 'reserved') return;
+
+  const oldReserve = Number(row.reserved_usd || 0);
+  const dayKey = String(row.created_at || new Date().toISOString()).slice(0, 10);
+  const monthKey = dayKey.slice(0, 7);
+  const nowIso = new Date().toISOString();
+
+  row.status = finalStatus;
+  row.reserved_usd = 0;
+  row.updated_at = nowIso;
+
+  if (oldReserve > 0) {
+    const budgets = getMatchingBudgetsForPeriod(
+      String(row.department_code || ''),
+      String(row.ai_employee_id || ''),
+      String(row.provider_id || ''),
+      String(row.model_id || ''),
+      dayKey,
+      monthKey
+    );
+    for (const b of budgets) {
+      b.reserved_usd = Number(Math.max(0, Number(b.reserved_usd || 0) - oldReserve).toFixed(6));
+      b.updated_at = nowIso;
+    }
+  }
+  db.saveDatabase();
+}
+
+export function settleBudgetReservation(
+  reservationId: string,
+  finalEstimatedUsd: number,
+  finalActualUsd: number | null
+) {
+  if (!reservationId) return;
+  const reservations = (db.data.hacos_budget_reservations || []) as any[];
+  const row = reservations.find((r) => r.id === reservationId);
+  if (!row || ['released', 'expired'].includes(row.status)) return;
+
+  const newEst = Number(Math.max(0, finalEstimatedUsd).toFixed(6));
+  const newAct = finalActualUsd !== null ? Number(Math.max(0, finalActualUsd).toFixed(6)) : null;
+  const dayKey = String(row.created_at || new Date().toISOString()).slice(0, 10);
+  const monthKey = dayKey.slice(0, 7);
+  const nowIso = new Date().toISOString();
+
+  let oldReserve = 0;
+  let estDelta = 0;
+  let actDelta = 0;
+
+  if (row.status === 'reserved') {
+    oldReserve = Number(row.reserved_usd || 0);
+    estDelta = newEst;
+    actDelta = newAct ?? 0;
+    row.status = 'settled';
+    row.reserved_usd = 0;
+    row.settled_estimated_usd = newEst;
+    row.settled_actual_usd = newAct;
+    row.updated_at = nowIso;
+  } else {
+    const prevEst = Number(row.settled_estimated_usd || 0);
+    const prevAct = row.settled_actual_usd !== null && row.settled_actual_usd !== undefined ? Number(row.settled_actual_usd) : 0;
+    estDelta = Number((newEst - prevEst).toFixed(6));
+    actDelta = newAct !== null ? Number((newAct - prevAct).toFixed(6)) : 0;
+    if (Math.abs(estDelta) < 0.000001 && Math.abs(actDelta) < 0.000001) {
+      return;
+    }
+    row.settled_estimated_usd = newEst;
+    if (newAct !== null) row.settled_actual_usd = newAct;
+    row.updated_at = nowIso;
+  }
+
+  const budgets = ((db.data.hacos_budgets || []) as BudgetRecord[]).filter(
+    (b) =>
+      [dayKey, monthKey].includes(b.period_key) &&
+      ((b.scope_type === 'global' && b.scope_id === 'GLOBAL') ||
+        (b.scope_type === 'department' && b.scope_id === String(row.department_code || '')) ||
+        (row.ai_employee_id && b.scope_type === 'ai_employee' && b.scope_id === String(row.ai_employee_id)) ||
+        (row.provider_id && b.scope_type === 'provider' && b.scope_id === String(row.provider_id)) ||
+        (row.model_id && b.scope_type === 'model' && b.scope_id === String(row.model_id)))
+  );
+  for (const b of budgets) {
+    b.reserved_usd = Number(Math.max(0, Number(b.reserved_usd || 0) - oldReserve).toFixed(6));
+    b.spent_estimated_usd = Number(Math.max(0, Number(b.spent_estimated_usd || 0) + estDelta).toFixed(6));
+    b.spent_actual_usd = Number(Math.max(0, Number(b.spent_actual_usd || 0) + actDelta).toFixed(6));
+    b.updated_at = nowIso;
+  }
+  db.saveDatabase();
 }
 
 export function incrementBudgetSpend(
@@ -771,8 +1247,53 @@ export async function executeGatewayRequest(
   const estMedia = isMedia ? Math.max(1, Number(request.number_results ?? 1)) : 0;
   const estCostCheck = estimateCostUsd(selected.model, estIn, estOut, estMedia);
 
-  const budgetCheck = checkBudgetAvailability(aiEmpId, deptCode, selected.provider.id, selected.model.id, estCostCheck);
+  const budgetCheck = reserveBudgetAtomically(
+    requestId,
+    request.idempotency_key,
+    aiEmpId,
+    deptCode,
+    selected.provider.id,
+    selected.model.id,
+    estCostCheck
+  );
   if (!budgetCheck.allowed) {
+    if (budgetCheck.idempotent_settled && budgetCheck.reservation?.request_id) {
+      const cachedJob = ((db.data.hacos_gateway_jobs || []) as any[]).find(
+        (j) => j.request_id === budgetCheck.reservation.request_id
+      );
+      if (cachedJob) {
+        return {
+          ok: true,
+          idempotent_replay: true,
+          request_id: cachedJob.request_id,
+          task_uuid: cachedJob.task_uuid || null,
+          provider_id: cachedJob.provider_id,
+          provider_code: cachedJob.provider_code,
+          vendor_type: cachedJob.vendor_type,
+          model_id: cachedJob.model_id,
+          model_display_name: cachedJob.model_name,
+          category: cachedJob.category,
+          status: cachedJob.status,
+          progress: cachedJob.status === 'completed' ? 100 : 50,
+          output_text: cachedJob.output_text || '',
+          tool_calls: [],
+          media: cachedJob.media || [],
+          input_tokens: Number(cachedJob.input_tokens || 0),
+          output_tokens: Number(cachedJob.output_tokens || 0),
+          media_units: Number(cachedJob.media_units || 0),
+          estimated_cost_usd: Number(cachedJob.estimated_cost_usd || 0),
+          actual_cost_usd: cachedJob.actual_cost_usd ?? null,
+          cost_basis: cachedJob.cost_basis || 'estimated',
+          latency_ms: Number(cachedJob.latency_ms || 0),
+          http_status: Number(cachedJob.http_status || 200),
+          finish_reason: cachedJob.finish_reason || 'stop',
+          retry_count: Number(cachedJob.retry_count || 0),
+          failover_used: false,
+        };
+      }
+    }
+
+    const isDupInflight = budgetCheck.code === 'DUPLICATE_INFLIGHT_REQUEST';
     if (!Array.isArray(db.data.hacos_usage_logs)) db.data.hacos_usage_logs = [];
     db.data.hacos_usage_logs.unshift({
       id: `ulg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
@@ -793,8 +1314,8 @@ export async function executeGatewayRequest(
       actual_cost_usd: null,
       cost_basis: 'estimated',
       latency_ms: 0,
-      http_status: 402,
-      status: 'budget_blocked',
+      http_status: isDupInflight ? 409 : 402,
+      status: isDupInflight ? 'blocked' : 'budget_blocked',
       error_code: budgetCheck.code,
       created_at: new Date().toISOString(),
     });
@@ -802,17 +1323,39 @@ export async function executeGatewayRequest(
     return {
       ok: false, request_id: requestId, vendor_type: selected.provider.vendor_type, category, status: 'failed',
       output_text: '', tool_calls: [], media: [], input_tokens: estIn, output_tokens: 0, media_units: 0,
-      estimated_cost_usd: estCostCheck, actual_cost_usd: null, cost_basis: 'estimated', latency_ms: 0, http_status: 402,
-      finish_reason: 'budget_blocked', error_code: budgetCheck.code, message: budgetCheck.message,
+      estimated_cost_usd: estCostCheck, actual_cost_usd: null, cost_basis: 'estimated', latency_ms: 0,
+      http_status: isDupInflight ? 409 : 402,
+      finish_reason: isDupInflight ? 'blocked' : 'budget_blocked',
+      error_code: budgetCheck.code, message: budgetCheck.message,
     };
   }
 
+  const reservationId = budgetCheck.reservation_id || '';
   let lastError = 'Provider execution failed.';
   let lastErrorCode = 'PROVIDER_UNAVAILABLE';
   let failoverUsed = false;
 
   for (let idx = 0; idx < chain.length; idx++) {
-    if (idx > 0) failoverUsed = true;
+    if (idx > 0) {
+      failoverUsed = true;
+      const candOut = isMedia
+        ? 0
+        : Math.max(64, Math.min(Number(request.max_tokens ?? aiEmployee?.max_tokens_per_run ?? 1024), Number(chain[idx].model.max_output_tokens || 4096)));
+      const candEst = estimateCostUsd(chain[idx].model, estIn, candOut, estMedia);
+      const realloc = reallocateReservationForFailover(
+        reservationId,
+        aiEmpId,
+        deptCode,
+        chain[idx].provider.id,
+        chain[idx].model.id,
+        candEst
+      );
+      if (!realloc.allowed) {
+        lastErrorCode = realloc.code;
+        lastError = realloc.message || 'Failover model blocked by budget ceiling.';
+        continue;
+      }
+    }
     const { provider, model } = chain[idx];
     const adapter = resolveAdapter(provider.vendor_type);
 
@@ -850,12 +1393,20 @@ export async function executeGatewayRequest(
 
     if (res && res.ok) {
       recordSuccess(provider, model, res.latency_ms);
-      const inTok = res.input_tokens || (['image', 'video', 'audio_tts'].includes(category) ? 0 : Math.max(16, Math.ceil(promptText.length / 4)));
-      const outTok = res.output_tokens || 0;
-      const mediaUnits = res.media_units || (['image', 'video', 'audio_tts'].includes(category) ? Math.max(1, Number(request.number_results ?? 1)) : 0);
+      const inTok = res.input_tokens > 0 ? res.input_tokens : estIn;
+      const outTok = res.output_tokens > 0 ? res.output_tokens : (category === 'embedding' ? 0 : estOut);
+      const mediaUnits = res.media_units > 0 ? res.media_units : estMedia;
       const estCost = estimateCostUsd(model, inTok, outTok, mediaUnits);
       const actualCost = res.actual_cost_usd;
-      const costBasis = res.cost_basis || (actualCost !== null ? 'provider_reported' : 'estimated');
+      const hasKnownRate =
+        Number(model.input_cost_usd || 0) > 0 ||
+        Number(model.output_cost_usd || 0) > 0 ||
+        Number(model.unit_cost_usd || 0) > 0 ||
+        Boolean(model.pricing_verified);
+      let costBasis = res.cost_basis || (actualCost !== null ? 'provider_reported' : hasKnownRate ? 'estimated' : 'unknown');
+      if (actualCost === null && !hasKnownRate && costBasis === 'estimated') {
+        costBasis = 'unknown';
+      }
       const taskUuid = res.task_uuid || crypto.randomUUID();
 
       if (!Array.isArray(db.data.hacos_gateway_jobs)) db.data.hacos_gateway_jobs = [];
@@ -868,6 +1419,7 @@ export async function executeGatewayRequest(
         vendor_type: provider.vendor_type,
         model_id: model.id,
         model_name: model.display_name,
+        ai_employee_id: aiEmpId || null,
         department_code: deptCode,
         category,
         status: res.status === 'processing' ? 'processing' : 'completed',
@@ -881,6 +1433,8 @@ export async function executeGatewayRequest(
         cost_basis: costBasis,
         latency_ms: res.latency_ms,
         http_status: res.http_status,
+        output_text: res.output_text || '',
+        media: res.media || [],
         created_at: new Date().toISOString(),
       });
       db.data.hacos_gateway_jobs = db.data.hacos_gateway_jobs.slice(0, 200);
@@ -914,7 +1468,7 @@ export async function executeGatewayRequest(
         created_at: new Date().toISOString(),
       });
       db.data.hacos_usage_logs = db.data.hacos_usage_logs.slice(0, 500);
-      incrementBudgetSpend(aiEmpId, deptCode, provider.id, model.id, estCost, actualCost);
+      settleBudgetReservation(reservationId, estCost, actualCost);
       db.saveDatabase();
 
       return {
@@ -942,6 +1496,8 @@ export async function executeGatewayRequest(
     lastError = res?.message || 'Provider execution failed.';
     recordFailure(provider, model, lastErrorCode, lastError, res?.latency_ms || 0);
   }
+
+  releaseBudgetReservation(reservationId, 'released');
 
   if (!Array.isArray(db.data.hacos_usage_logs)) db.data.hacos_usage_logs = [];
   db.data.hacos_usage_logs.unshift({
@@ -1020,14 +1576,52 @@ export async function pollGatewayTask(taskUuid: string, httpTransport?: HttpTran
   const adapter = resolveAdapter(provider.vendor_type);
   const res = await adapter.pollTask(provider, model, taskUuid, resolveProviderSecret(provider), httpTransport);
   if (res.ok) {
-    job.status = res.status === 'processing' ? 'processing' : 'completed';
-    if (res.actual_cost_usd !== null) {
-      job.actual_cost_usd = res.actual_cost_usd;
-      job.cost_basis = res.cost_basis;
-    }
+    const nextStatus = res.status === 'processing' ? 'processing' : 'completed';
+    const actualUsd =
+      res.actual_cost_usd !== null && res.actual_cost_usd !== undefined
+        ? Number(Number(res.actual_cost_usd).toFixed(6))
+        : (job.actual_cost_usd ?? null);
+    const estUsd = Number(job.estimated_cost_usd || 0);
+    const hasKnownRate =
+      Number(model.input_cost_usd || 0) > 0 ||
+      Number(model.output_cost_usd || 0) > 0 ||
+      Number(model.unit_cost_usd || 0) > 0 ||
+      Boolean(model.pricing_verified);
+    const costBasis: NormalizedAiResponse['cost_basis'] =
+      actualUsd !== null
+        ? (res.cost_basis || 'provider_reported')
+        : hasKnownRate
+        ? 'estimated'
+        : 'unknown';
+
+    job.status = nextStatus;
+    job.actual_cost_usd = actualUsd;
+    job.cost_basis = costBasis;
     job.finish_reason = res.finish_reason;
     job.latency_ms = res.latency_ms;
+    if (res.media?.length) {
+      job.media = res.media;
+    }
+
+    if (job.request_id) {
+      const logRow = ((db.data.hacos_usage_logs || []) as any[]).find((l) => l.request_id === job.request_id);
+      if (logRow) {
+        logRow.actual_cost_usd = actualUsd;
+        logRow.cost_basis = costBasis;
+        logRow.latency_ms = res.latency_ms;
+      }
+      const resRow = ((db.data.hacos_budget_reservations || []) as any[]).find((r) => r.request_id === job.request_id);
+      if (resRow?.id) {
+        settleBudgetReservation(resRow.id, estUsd, actualUsd);
+      }
+    }
+    db.saveDatabase();
+  } else if (!res.retryable && job.status === 'processing') {
+    job.status = 'failed';
+    job.error_code = String(res.error_code || 'POLL_FAILED').slice(0, 64);
+    job.error_message = String(res.message || 'Async polling failed').slice(0, 250);
     db.saveDatabase();
   }
   return res;
 }
+

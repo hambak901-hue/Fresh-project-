@@ -135,6 +135,9 @@ export class RunwareAiAdapter implements AiProviderAdapter {
     if (!taskUuid) {
       return this.fail(category, 'INVALID_TASK_UUID', 'task_uuid is required for Runware getResponse polling.', 422, 0, false);
     }
+    if (provider.auth_mode !== 'none' && !apiKey) {
+      return this.fail(category, 'MISSING_CREDENTIALS', 'Runware API key is not configured.', 401, 0, false);
+    }
     const url = provider.base_url?.trim() || RUNWARE_DEFAULT_ENDPOINT;
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -167,6 +170,9 @@ export class RunwareAiAdapter implements AiProviderAdapter {
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     };
     const http = await performSafeHttp('POST', url, headers, '[]', Math.max(5, Math.min(15, Number(provider.timeout_sec ?? 10))), httpTransport);
+    if (http.ssrf_blocked) {
+      return { health_status: 'unhealthy', http_status: 422, latency_ms: http.latency_ms, message: `SSRF blocked: ${http.error || 'unsafe endpoint'}` };
+    }
     if (http.error || http.http_status === 0) {
       return { health_status: 'unhealthy', http_status: 0, latency_ms: http.latency_ms, message: `Runware transport error: ${http.error || 'unreachable'}` };
     }
@@ -253,6 +259,9 @@ export class RunwareAiAdapter implements AiProviderAdapter {
   }
 
   private normalizeResponse(category: AiCategory, taskUuid: string, http: HttpTransportResult): NormalizedAiResponse {
+    if (http.ssrf_blocked) {
+      return this.fail(category, 'SSRF_BLOCKED', http.error || 'Blocked SSRF URL in provider endpoint.', 422, http.latency_ms, false, 0, taskUuid);
+    }
     if (http.error && http.http_status === 0) {
       return this.fail(category, 'AI_NETWORK_ERROR', `Runware transport error: ${http.error}`, 0, http.latency_ms, true, 1, taskUuid);
     }

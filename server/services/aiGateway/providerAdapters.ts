@@ -84,6 +84,9 @@ export class OpenAiCompatibleAdapter implements AiProviderAdapter {
     const category = (request.category || model.category || 'text') as AiCategory;
     const err = this.validateRequest(model, request);
     if (err) return baseFail(this.vendorType, category, err.code, err.message, 422);
+    if (provider.auth_mode !== 'none' && !apiKey) {
+      return baseFail(this.vendorType, category, 'MISSING_CREDENTIALS', 'Provider API key is not configured.', 401);
+    }
 
     const base = (provider.base_url || 'https://api.openai.com/v1').replace(/\/+$/, '');
     const headers: Record<string, string> = {
@@ -114,6 +117,9 @@ export class OpenAiCompatibleAdapter implements AiProviderAdapter {
     }
 
     const http = await performSafeHttp('POST', endpoint, headers, JSON.stringify(payload), Number(request.timeout_sec ?? provider.timeout_sec ?? 30), httpTransport);
+    if (http.ssrf_blocked) {
+      return baseFail(this.vendorType, category, 'SSRF_BLOCKED', http.error || 'Blocked SSRF URL.', 422, http.latency_ms, false);
+    }
     if (http.error && http.http_status === 0) {
       return baseFail(this.vendorType, category, 'AI_NETWORK_ERROR', http.error, 0, http.latency_ms, true, 1);
     }
@@ -159,12 +165,20 @@ export class OpenAiCompatibleAdapter implements AiProviderAdapter {
   }
 
   async healthCheck(provider: AiProviderRecord, apiKey: string | null, httpTransport?: HttpTransportFn) {
+    if (provider.auth_mode !== 'none' && !apiKey) {
+      return { health_status: 'unhealthy' as const, http_status: 401, latency_ms: 0, message: 'Missing encrypted OpenAI-compatible API key.' };
+    }
     const base = (provider.base_url || 'https://api.openai.com/v1').replace(/\/(chat\/completions|embeddings|images\/generations)$/, '');
     const headers: Record<string, string> = {
       Accept: 'application/json',
-      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+      ...(apiKey
+        ? provider.auth_mode === 'header_key'
+          ? { [provider.auth_header_name || 'x-api-key']: apiKey }
+          : { Authorization: `Bearer ${apiKey}` }
+        : {}),
     };
     const http = await performSafeHttp('GET', `${base}/models`, headers, null, 10, httpTransport);
+    if (http.ssrf_blocked) return { health_status: 'unhealthy' as const, http_status: 422, latency_ms: http.latency_ms, message: `SSRF blocked: ${http.error || 'unsafe endpoint'}` };
     if (http.error && http.http_status === 0) return { health_status: 'unhealthy' as const, http_status: 0, latency_ms: http.latency_ms, message: http.error };
     if (http.http_status === 401 || http.http_status === 403) return { health_status: 'unhealthy' as const, http_status: http.http_status, latency_ms: http.latency_ms, message: `Auth rejected (HTTP ${http.http_status}).` };
     if (http.http_status >= 500 || http.http_status === 429) return { health_status: 'degraded' as const, http_status: http.http_status, latency_ms: http.latency_ms, message: `Degraded (HTTP ${http.http_status}).` };
@@ -195,6 +209,9 @@ export class GeminiAiAdapter implements AiProviderAdapter {
     if (!GeminiAiAdapter.SUPPORTED.includes(category)) {
       return { code: 'CAPABILITY_NOT_SUPPORTED', message: `Google Gemini REST adapter does not support '${category}'.` };
     }
+    if (Array.isArray(request.tools) && request.tools.length > 0 && !model.supports_tool_calling) {
+      return { code: 'TOOL_CALLING_NOT_SUPPORTED', message: 'Registered model does not support tool calling.' };
+    }
     return null;
   }
 
@@ -202,6 +219,9 @@ export class GeminiAiAdapter implements AiProviderAdapter {
     const category = (request.category || model.category || 'text') as AiCategory;
     const err = this.validateRequest(model, request);
     if (err) return baseFail(this.vendorType, category, err.code, err.message, 422);
+    if (provider.auth_mode !== 'none' && !apiKey) {
+      return baseFail(this.vendorType, category, 'MISSING_CREDENTIALS', 'Gemini API key is not configured.', 401);
+    }
 
     const base = (provider.base_url || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
     const action = category === 'embedding' ? 'embedContent' : 'generateContent';
@@ -212,21 +232,45 @@ export class GeminiAiAdapter implements AiProviderAdapter {
     if (apiKey) {
       if (provider.auth_mode === 'query_key') {
         url += `${url.includes('?') ? '&' : '?'}${encodeURIComponent(provider.auth_header_name || 'key')}=${encodeURIComponent(apiKey)}`;
+      } else if (provider.auth_mode === 'bearer') {
+        headers.Authorization = `Bearer ${apiKey}`;
       } else {
         headers[provider.auth_header_name || 'x-goog-api-key'] = apiKey;
       }
     }
     const prompt = request.prompt?.trim() || (request.messages || []).map(m => m.content).join('\n');
-    const payload = category === 'embedding'
-      ? { content: { parts: [{ text: prompt }] } }
-      : {
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            maxOutputTokens: Math.min(Math.max(64, model.max_output_tokens || 4096), Math.max(64, Number(request.max_tokens ?? 1024))),
-            temperature: Math.max(0, Math.min(2, Number(request.temperature ?? 0.3))),
-          },
-        };
+    let payload: Record<string, any>;
+    if (category === 'embedding') {
+      payload = { content: { parts: [{ text: prompt }] } };
+    } else {
+      const generationConfig: Record<string, any> = {
+        maxOutputTokens: Math.min(Math.max(64, model.max_output_tokens || 4096), Math.max(64, Number(request.max_tokens ?? 1024))),
+        temperature: Math.max(0, Math.min(2, Number(request.temperature ?? 0.3))),
+      };
+      if (request.response_format && model.supports_structured_output) {
+        generationConfig.responseMimeType = 'application/json';
+        if (request.response_format.json_schema?.schema) {
+          generationConfig.responseSchema = request.response_format.json_schema.schema;
+        } else if (request.response_format.schema) {
+          generationConfig.responseSchema = request.response_format.schema;
+        }
+      }
+      payload = {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig,
+      };
+      if (request.system_prompt) {
+        payload.systemInstruction = { parts: [{ text: request.system_prompt }] };
+      }
+      if (Array.isArray(request.tools) && request.tools.length > 0 && model.supports_tool_calling) {
+        const declarations = request.tools.map((t: any) => t.function || t).filter((d: any) => d && d.name);
+        if (declarations.length > 0) {
+          payload.tools = [{ functionDeclarations: declarations }];
+        }
+      }
+    }
     const http = await performSafeHttp('POST', url, headers, JSON.stringify(payload), Number(request.timeout_sec ?? provider.timeout_sec ?? 30), httpTransport);
+    if (http.ssrf_blocked) return baseFail(this.vendorType, category, 'SSRF_BLOCKED', http.error || 'Blocked SSRF URL.', 422, http.latency_ms, false);
     if (http.error && http.http_status === 0) return baseFail(this.vendorType, category, 'AI_NETWORK_ERROR', http.error, 0, http.latency_ms, true, 1);
     let decoded: any = null;
     try { decoded = JSON.parse(http.body); } catch {}
@@ -236,10 +280,20 @@ export class GeminiAiAdapter implements AiProviderAdapter {
     }
     const parts = decoded.candidates?.[0]?.content?.parts || [];
     const text = parts.map((p: any) => String(p.text || '')).join('');
+    const toolCalls = parts
+      .filter((p: any) => p.functionCall && typeof p.functionCall === 'object')
+      .map((p: any, idx: number) => ({
+        id: `call_${idx}`,
+        type: 'function',
+        function: {
+          name: String(p.functionCall.name || ''),
+          arguments: typeof p.functionCall.args === 'string' ? p.functionCall.args : JSON.stringify(p.functionCall.args || {}),
+        },
+      }));
     const usage = decoded.usageMetadata || {};
     return {
       ok: true, vendor_type: this.vendorType, category, status: 'completed', task_uuid: null,
-      output_text: text, tool_calls: [], media: [], embeddings: decoded.embedding ?? undefined,
+      output_text: text, tool_calls: toolCalls, media: [], embeddings: decoded.embedding ?? undefined,
       input_tokens: Number(usage.promptTokenCount || 0), output_tokens: Number(usage.candidatesTokenCount || 0),
       media_units: 0, actual_cost_usd: null, cost_basis: 'estimated', latency_ms: http.latency_ms,
       http_status: http.http_status, finish_reason: String(decoded.candidates?.[0]?.finishReason || 'STOP'),
@@ -251,10 +305,23 @@ export class GeminiAiAdapter implements AiProviderAdapter {
   }
 
   async healthCheck(provider: AiProviderRecord, apiKey: string | null, httpTransport?: HttpTransportFn) {
+    if (provider.auth_mode !== 'none' && !apiKey) {
+      return { health_status: 'unhealthy' as const, http_status: 401, latency_ms: 0, message: 'Missing encrypted Gemini API key.' };
+    }
     const base = (provider.base_url || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
-    const headers: Record<string, string> = { Accept: 'application/json', ...(apiKey && provider.auth_mode !== 'query_key' ? { [provider.auth_header_name || 'x-goog-api-key']: apiKey } : {}) };
-    const url = `${base}/models${apiKey && provider.auth_mode === 'query_key' ? `?key=${encodeURIComponent(apiKey)}` : ''}`;
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    let url = `${base}/models`;
+    if (apiKey) {
+      if (provider.auth_mode === 'query_key') {
+        url += `?${encodeURIComponent(provider.auth_header_name || 'key')}=${encodeURIComponent(apiKey)}`;
+      } else if (provider.auth_mode === 'bearer') {
+        headers.Authorization = `Bearer ${apiKey}`;
+      } else {
+        headers[provider.auth_header_name || 'x-goog-api-key'] = apiKey;
+      }
+    }
     const http = await performSafeHttp('GET', url, headers, null, 10, httpTransport);
+    if (http.ssrf_blocked) return { health_status: 'unhealthy' as const, http_status: 422, latency_ms: http.latency_ms, message: `SSRF blocked: ${http.error || 'unsafe endpoint'}` };
     if (http.error && http.http_status === 0) return { health_status: 'unhealthy' as const, http_status: 0, latency_ms: http.latency_ms, message: http.error };
     if (http.http_status === 401 || http.http_status === 403) return { health_status: 'unhealthy' as const, http_status: http.http_status, latency_ms: http.latency_ms, message: `Gemini auth rejected (HTTP ${http.http_status}).` };
     return { health_status: http.http_status >= 500 ? ('degraded' as const) : ('healthy' as const), http_status: http.http_status, latency_ms: http.latency_ms, message: `Gemini REST verified in ${http.latency_ms}ms.` };
@@ -284,6 +351,9 @@ export class AnthropicAiAdapter implements AiProviderAdapter {
     if (!AnthropicAiAdapter.SUPPORTED.includes(category)) {
       return { code: 'CAPABILITY_NOT_SUPPORTED', message: `Anthropic adapter supports text/multimodal only, not '${category}'.` };
     }
+    if (Array.isArray(request.tools) && request.tools.length > 0 && !model.supports_tool_calling) {
+      return { code: 'TOOL_CALLING_NOT_SUPPORTED', message: 'Registered model does not support tool calling.' };
+    }
     return null;
   }
 
@@ -291,6 +361,9 @@ export class AnthropicAiAdapter implements AiProviderAdapter {
     const category = (request.category || model.category || 'text') as AiCategory;
     const err = this.validateRequest(model, request);
     if (err) return baseFail(this.vendorType, category, err.code, err.message, 422);
+    if (provider.auth_mode !== 'none' && !apiKey) {
+      return baseFail(this.vendorType, category, 'MISSING_CREDENTIALS', 'Anthropic API key is not configured.', 401);
+    }
     const base = (provider.base_url || 'https://api.anthropic.com/v1').replace(/\/+$/, '');
     const endpoint = base.endsWith('/messages') ? base : `${base}/messages`;
     const headers: Record<string, string> = {
@@ -300,13 +373,30 @@ export class AnthropicAiAdapter implements AiProviderAdapter {
       ...(apiKey ? { [provider.auth_header_name || 'x-api-key']: apiKey } : {}),
     };
     const messages = Array.isArray(request.messages) && request.messages.length > 0 ? request.messages : [{ role: 'user', content: request.prompt || '' }];
-    const payload = {
+    let systemPrompt = request.system_prompt ? String(request.system_prompt) : '';
+    if (request.response_format && model.supports_structured_output) {
+      const jsonHint = 'Respond strictly with valid JSON matching the requested schema.';
+      systemPrompt = systemPrompt ? `${systemPrompt}\n\n${jsonHint}` : jsonHint;
+    }
+    const payload: Record<string, any> = {
       model: model.provider_model_id,
       max_tokens: Math.min(Math.max(64, model.max_output_tokens || 4096), Math.max(64, Number(request.max_tokens ?? 1024))),
+      temperature: Math.max(0, Math.min(1, Number(request.temperature ?? 0.3))),
       messages,
-      ...(request.system_prompt ? { system: request.system_prompt } : {}),
+      ...(systemPrompt ? { system: systemPrompt } : {}),
     };
+    if (Array.isArray(request.tools) && request.tools.length > 0 && model.supports_tool_calling) {
+      payload.tools = request.tools.map((t: any) => {
+        const fn = t.function || t;
+        return {
+          name: String(fn.name || 'tool'),
+          description: String(fn.description || ''),
+          input_schema: fn.input_schema || fn.parameters || { type: 'object', properties: {} },
+        };
+      });
+    }
     const http = await performSafeHttp('POST', endpoint, headers, JSON.stringify(payload), Number(request.timeout_sec ?? provider.timeout_sec ?? 30), httpTransport);
+    if (http.ssrf_blocked) return baseFail(this.vendorType, category, 'SSRF_BLOCKED', http.error || 'Blocked SSRF URL.', 422, http.latency_ms, false);
     if (http.error && http.http_status === 0) return baseFail(this.vendorType, category, 'AI_NETWORK_ERROR', http.error, 0, http.latency_ms, true, 1);
     let decoded: any = null;
     try { decoded = JSON.parse(http.body); } catch {}
@@ -314,11 +404,22 @@ export class AnthropicAiAdapter implements AiProviderAdapter {
       const code = http.http_status === 429 ? 'AI_RATE_LIMITED' : (http.http_status === 401 ? 'AI_AUTH_ERROR' : 'AI_PROVIDER_ERROR');
       return baseFail(this.vendorType, category, code, decoded?.error?.message || `HTTP ${http.http_status}`, http.http_status, http.latency_ms, isTransientStatus(http.http_status), extractRetryAfterSec(http.headers));
     }
-    const text = (decoded.content || []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('');
+    const contentBlocks = Array.isArray(decoded.content) ? decoded.content : [];
+    const text = contentBlocks.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('');
+    const toolCalls = contentBlocks
+      .filter((b: any) => b.type === 'tool_use')
+      .map((b: any) => ({
+        id: String(b.id || ''),
+        type: 'function',
+        function: {
+          name: String(b.name || ''),
+          arguments: typeof b.input === 'string' ? b.input : JSON.stringify(b.input || {}),
+        },
+      }));
     const usage = decoded.usage || {};
     return {
       ok: true, vendor_type: this.vendorType, category, status: 'completed', task_uuid: decoded.id || null,
-      output_text: text, tool_calls: [], media: [], input_tokens: Number(usage.input_tokens || 0),
+      output_text: text, tool_calls: toolCalls, media: [], input_tokens: Number(usage.input_tokens || 0),
       output_tokens: Number(usage.output_tokens || 0), media_units: 0, actual_cost_usd: null, cost_basis: 'estimated',
       latency_ms: http.latency_ms, http_status: http.http_status, finish_reason: String(decoded.stop_reason || 'end_turn'),
     };
@@ -329,9 +430,13 @@ export class AnthropicAiAdapter implements AiProviderAdapter {
   }
 
   async healthCheck(provider: AiProviderRecord, apiKey: string | null, httpTransport?: HttpTransportFn) {
+    if (provider.auth_mode !== 'none' && !apiKey) {
+      return { health_status: 'unhealthy' as const, http_status: 401, latency_ms: 0, message: 'Missing encrypted Anthropic API key.' };
+    }
     const base = (provider.base_url || 'https://api.anthropic.com/v1').replace(/\/messages$/, '');
     const headers: Record<string, string> = { Accept: 'application/json', 'anthropic-version': '2023-06-01', ...(apiKey ? { [provider.auth_header_name || 'x-api-key']: apiKey } : {}) };
     const http = await performSafeHttp('GET', `${base}/models`, headers, null, 10, httpTransport);
+    if (http.ssrf_blocked) return { health_status: 'unhealthy' as const, http_status: 422, latency_ms: http.latency_ms, message: `SSRF blocked: ${http.error || 'unsafe endpoint'}` };
     if (http.error && http.http_status === 0) return { health_status: 'unhealthy' as const, http_status: 0, latency_ms: http.latency_ms, message: http.error };
     if (http.http_status === 401 || http.http_status === 403) return { health_status: 'unhealthy' as const, http_status: http.http_status, latency_ms: http.latency_ms, message: `Anthropic auth rejected (HTTP ${http.http_status}).` };
     return { health_status: http.http_status >= 500 ? ('degraded' as const) : ('healthy' as const), http_status: http.http_status, latency_ms: http.latency_ms, message: `Anthropic endpoint verified in ${http.latency_ms}ms.` };
