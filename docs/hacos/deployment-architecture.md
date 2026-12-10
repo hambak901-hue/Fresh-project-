@@ -1,6 +1,6 @@
 # Area S — Hosting-Compatible Deployment & Execution Architecture (`docs/hacos/deployment-architecture.md`)
 
-**Status:** Phase C + Phase D Active on Staging (`https://staging.hambaktech.com.ng`, DB `qfqzpeqx_staging`); **Phase E Package Implemented & Verified Locally** (`2026_12_hacos_phase_e_org_ai_upgrade.sql` + `vite build` + `hacos_phase_e.test.ts` 6/6, pending staging PHP/MySQL deployment & live browser acceptance); Production (`hambaktech.com.ng` / `qfqzpeqx_hambak`) untouched; Phase F remains locked.
+**Status:** Phases C–G, Commercial Pricing & Developer Workforce Active and API/Schema Verified on Staging (`https://staging.hambaktech.com.ng`, PHP `8.3.37`, MySQL `8.0.42`, DB `qfqzpeqx_staging` — 272 tables / 44 `hacos_*` tables, migration symmetry verified on `qfqzpeqx_stg_rb`). Runware v1 TLS/auth & Email OTP IMAP inbox delivery verified live on Staging; paid Runware image inference (`Insufficient credits < 0.2` on `my.runware.ai/wallet`), Termii SMS (`TERMII_API_KEY` absent), and live headless browser checks remain `BLOCKED`; Production (`hambaktech.com.ng` / `qfqzpeqx_hambak`) untouched; Phase H NOT started.
 
 ---
 

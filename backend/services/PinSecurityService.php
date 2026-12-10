@@ -12,6 +12,7 @@ use HambakTech\Core\Database;
 use HambakTech\Core\Response;
 use HambakTech\Core\Security;
 use HambakTech\Core\SchemaSync;
+use RuntimeException;
 
 class PinSecurityService
 {
@@ -450,16 +451,50 @@ class PinSecurityService
             ]
         );
 
-        // Deliver OTP strictly via email (never expose OTP in API response)
+        // Deliver OTP strictly via email (never expose OTP in API response; fail closed if delivery fails)
+        $mail = new MailService();
+        if (!$mail->isConfigured()) {
+            $this->db->execute('DELETE FROM pin_reset_requests WHERE id = :id', ['id' => $reqId]);
+            $this->logPinAudit($userId, $user['email'], $userId, 'PIN_OTP_RESET_FAILED', ['reason' => 'smtp_unconfigured', 'ip' => $ip]);
+            throw new RuntimeException('Email delivery service is not configured. Unable to send PIN reset verification code.');
+        }
+
+        $subject = 'HAMBAKTECH Transaction PIN Reset OTP';
+        $safeName = htmlspecialchars((string)($user['full_name'] ?: 'Customer'), ENT_QUOTES, 'UTF-8');
+        $html = "<p>Hello {$safeName},</p>
+                 <p>You requested to reset your Transaction PIN on HAMBAKTECH.</p>
+                 <p>Your one-time verification code is: <strong style='font-size:20px;letter-spacing:3px;'>{$otp}</strong></p>
+                 <p>This code expires in {$expMins} minutes. If you did not initiate this request, please secure your account password immediately.</p>";
+        $textBody = "HAMBAK TECH & SERVICES\n\nHello " . ($user['full_name'] ?: 'Customer') . ",\n\n"
+            . "Your Transaction PIN one-time verification code is: {$otp}\n\n"
+            . "This code expires in {$expMins} minutes. Never share this code with anyone.\n";
+        $sender = $mail->getSenderIdentity('notifications@hambaktech.com.ng', 'HAMBAKTECH Notifications', 'support@hambaktech.com.ng');
+
+        $mailRes = [];
         try {
-            $mail = new MailService();
-            $subject = 'HAMBAKTECH Transaction PIN Reset OTP';
-            $html = "<p>Hello " . htmlspecialchars((string)$user['full_name']) . ",</p>
-                     <p>You requested to reset your Transaction PIN on HAMBAKTECH.</p>
-                     <p>Your one-time verification code is: <strong style='font-size:20px;letter-spacing:3px;'>{$otp}</strong></p>
-                     <p>This code expires in {$expMins} minutes. If you did not initiate this request, please secure your account password immediately.</p>";
-            $mail->send((string)$user['email'], (string)($user['full_name'] ?? 'Customer'), $subject, $html);
-        } catch (\Throwable) {
+            $mailRes = $mail->send(
+                (string)$user['email'],
+                (string)($user['full_name'] ?? 'Customer'),
+                $subject,
+                $html,
+                null,
+                $sender + [
+                    'text_body' => $textBody,
+                    'is_otp' => true,
+                    'audit_action' => 'PIN_RESET_OTP_DISPATCHED',
+                ]
+            );
+        } catch (\Throwable $e) {
+            $mailRes = ['sent' => false, 'error' => $e->getMessage()];
+        }
+
+        if (empty($mailRes['sent'])) {
+            try {
+                $this->db->execute('DELETE FROM pin_reset_requests WHERE id = :id', ['id' => $reqId]);
+            } catch (\Throwable) {
+            }
+            $this->logPinAudit($userId, $user['email'], $userId, 'PIN_OTP_RESET_FAILED', ['reason' => 'smtp_delivery_failed', 'ip' => $ip]);
+            throw new RuntimeException('Unable to deliver your PIN reset verification code right now. Please try again shortly.');
         }
 
         $this->logPinAudit($userId, $user['email'], $userId, 'PIN_OTP_RESET_REQUESTED', ['ip' => $ip]);

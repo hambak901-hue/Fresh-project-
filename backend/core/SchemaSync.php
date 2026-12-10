@@ -1829,6 +1829,8 @@ class SchemaSync
             'syncAvailabilityNotificationSchema',
             'syncWebPushAndAnnouncementsSchema',
             'syncHacosFoundationSchema',
+            'syncHacosIdentityPhaseDSchema',
+            'syncHacosPhaseESchema',
             'syncHacosCommercialPhaseFGSchema',
             'syncHacosDeveloperWorkforceSchema',
         ] as $syncMethod) {

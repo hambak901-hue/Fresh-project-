@@ -84,6 +84,7 @@ import {
   ListChecks,
   Bot,
   Wrench,
+  Terminal,
 } from 'lucide-react';
 import {
   canAccessManualSection,
@@ -202,6 +203,8 @@ export type AdminTabKey =
   | 'hacos_ai_tools'
   | 'hacos_approvals'
   | 'hacos_budgets'
+  | 'hacos_commercial'
+  | 'hacos_developer'
   | 'hacos_settings'
   | 'hacos_audit';
 
@@ -352,6 +355,10 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     hacos_approvals: 'hacos_approvals',
     hacos_budgets: 'hacos_budgets',
     hacos_budgets_usage: 'hacos_budgets',
+    hacos_commercial: 'hacos_commercial',
+    hacos_commercial_admin: 'hacos_commercial',
+    hacos_developer: 'hacos_developer',
+    hacos_developer_workforce: 'hacos_developer',
     hacos_settings: 'hacos_settings',
     hacos_audit: 'hacos_audit',
   };
@@ -393,6 +400,8 @@ const CONSOLE_TAB_MODULE_MAP: Record<string, string> = {
   hacos_ai_tools: 'hacos',
   hacos_approvals: 'hacos',
   hacos_budgets: 'hacos',
+  hacos_commercial: 'hacos',
+  hacos_developer: 'hacos',
   hacos_settings: 'hacos',
   hacos_audit: 'hacos',
 };
@@ -448,6 +457,8 @@ const CONSOLE_TAB_REQUIRED_PERMS: Record<string, string[]> = {
   hacos_ai_tools: ['hacos.tools.view', 'hacos.tools.manage', 'hacos.tools.execute', 'hacos.audit.read'],
   hacos_approvals: ['hacos.approvals.view', 'hacos.approvals.decide', 'hacos.audit.read'],
   hacos_budgets: ['hacos.budgets.view', 'hacos.budgets.manage', 'hacos.usage.view', 'hacos.audit.read'],
+  hacos_commercial: ['hacos.commercial.view', 'hacos.commercial.manage', 'hacos.audit.read'],
+  hacos_developer: ['hacos.developer.view', 'hacos.developer.audit', 'hacos.developer.execute', 'hacos.developer.escalate', 'hacos.role.developer', 'hacos.audit.read'],
   hacos_settings: ['hacos.settings.view'],
   hacos_audit: ['hacos.audit.read'],
 };
@@ -1251,6 +1262,8 @@ export function SuperAdminDashboard({
         { id: 'hacos_ai_tools', label: 'AI Tool Registry', icon: Wrench, permissionsAny: ['hacos.tools.view', 'hacos.tools.manage', 'hacos.tools.execute', 'hacos.audit.read'] },
         { id: 'hacos_approvals', label: 'Governance Approvals', icon: CheckCircle2, badge: 'Phase E', permissionsAny: ['hacos.approvals.view', 'hacos.approvals.decide', 'hacos.audit.read'] },
         { id: 'hacos_budgets', label: 'AI Budgets & Usage', icon: Wallet, badge: 'Phase E', permissionsAny: ['hacos.budgets.view', 'hacos.budgets.manage', 'hacos.usage.view', 'hacos.audit.read'] },
+        { id: 'hacos_commercial', label: 'Commercial AI & Billing', icon: Store, badge: 'Phase F/G', permissionsAny: ['hacos.commercial.view', 'hacos.commercial.manage', 'hacos.audit.read'] },
+        { id: 'hacos_developer', label: 'Developer Workforce', icon: Terminal, badge: 'Phase G', permissionsAny: ['hacos.developer.view', 'hacos.developer.audit', 'hacos.developer.execute', 'hacos.developer.escalate', 'hacos.role.developer', 'hacos.audit.read'] },
         { id: 'hacos_settings', label: 'HACOS Settings & Flags', icon: Sliders, permission: 'hacos.settings.view' },
         { id: 'hacos_audit', label: 'HACOS Audit Ledger', icon: ShieldCheck, permission: 'hacos.audit.read' },
       ],
@@ -1620,6 +1633,10 @@ export function SuperAdminDashboard({
                       ? 'approvals'
                       : safeActiveTab === 'hacos_budgets'
                       ? 'budgets_usage'
+                      : safeActiveTab === 'hacos_commercial'
+                      ? 'commercial_admin'
+                      : safeActiveTab === 'hacos_developer'
+                      ? 'developer_workforce'
                       : safeActiveTab === 'hacos_settings'
                       ? 'settings'
                       : safeActiveTab === 'hacos_audit'
@@ -1633,6 +1650,10 @@ export function SuperAdminDashboard({
                           ? 'audit'
                           : sec === 'budgets_usage'
                           ? 'budgets'
+                          : sec === 'commercial_admin'
+                          ? 'commercial'
+                          : sec === 'developer_workforce'
+                          ? 'developer'
                           : sec
                       }` as AdminTabKey
                     )

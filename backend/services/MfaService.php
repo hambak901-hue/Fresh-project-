@@ -133,14 +133,43 @@ class MfaService
             $code = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
             $otpHash = password_hash($code, PASSWORD_BCRYPT, ['cost' => 10]);
 
+            $mail = new MailService();
+            $sender = $mail->getSenderIdentity('notifications@hambaktech.com.ng', 'HAMBAKTECH Notifications', 'support@hambaktech.com.ng');
+            $safeName = htmlspecialchars((string)($user['full_name'] ?? 'User'), ENT_QUOTES, 'UTF-8');
+            $html = "<p>Hello {$safeName},</p>
+                     <p>Your HAMBAKTECH security login verification code is:</p>
+                     <p style='font-size:22px;font-weight:bold;letter-spacing:4px;'>{$code}</p>
+                     <p>Expires in {$expMin} minutes. If you did not attempt this sign-in, change your password immediately.</p>";
+            $textBody = "HAMBAK TECH & SERVICES\n\nHello " . ($user['full_name'] ?? 'User') . ",\n\n"
+                . "Your security login verification code is: {$code}\n\n"
+                . "Expires in {$expMin} minutes.\n";
+
+            $mailRes = [];
             try {
-                $mail = new MailService();
-                $html = "<p>Hello " . htmlspecialchars((string)($user['full_name'] ?? 'User')) . ",</p>
-                         <p>Your HAMBAKTECH security login verification code is:</p>
-                         <p style='font-size:22px;font-weight:bold;letter-spacing:4px;'>{$code}</p>
-                         <p>Expires in {$expMin} minutes. If you did not attempt this sign-in, change your password immediately.</p>";
-                $mail->send((string)$user['email'], (string)($user['full_name'] ?? 'User'), 'HAMBAKTECH Sign-In Verification Code', $html, null, ['is_otp' => true, 'audit_action' => 'MFA_EMAIL_OTP_DISPATCHED']);
-            } catch (\Throwable) {
+                $mailRes = $mail->send(
+                    (string)$user['email'],
+                    (string)($user['full_name'] ?? 'User'),
+                    'HAMBAKTECH Sign-In Verification Code',
+                    $html,
+                    null,
+                    $sender + [
+                        'text_body' => $textBody,
+                        'is_otp' => true,
+                        'audit_action' => 'MFA_EMAIL_OTP_DISPATCHED',
+                    ]
+                );
+            } catch (\Throwable $e) {
+                $mailRes = ['sent' => false, 'error' => $e->getMessage()];
+            }
+
+            if (empty($mailRes['sent'])) {
+                Security::logPrivateError('MfaEmailOtpFailed', (string)($mailRes['error'] ?? 'SMTP delivery failed'), ['user_id' => $user['id']]);
+                Response::error(
+                    'Unable to deliver your two-factor verification code via email right now. Please try again shortly.',
+                    503,
+                    ['delivery_failed' => true],
+                    'MFA_EMAIL_DELIVERY_FAILED'
+                );
             }
         }
 

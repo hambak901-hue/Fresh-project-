@@ -1,9 +1,9 @@
 # HACOS — HambakTech AI Company Operating System
-## Master Architecture & Governance Documentation (Phases C, D & E Implemented Locally)
+## Master Architecture & Governance Documentation (Phases C–G, Commercial & Developer Workforce Active on Staging)
 
-**Document Version:** 1.5 (Phase E Organisation, AI Workforce, Providers, Models, Tools, Approvals & Budgets Preserved + 2026-12-10 Recovery Reconciled)  
+**Document Version:** 1.6 (Phase F/G AI Provider Gateway, Model Routing, Commercial Pricing & Developer Workforce Verified on Staging `2026-12-10`)  
 **Target Platform:** HambakTech Smart Digital Platform  
-**Status:** Phases C (Foundation), D (Identity & Access Governance), and E (Organisation, Human/AI Workforce, Encrypted Multi-Provider Gateway, Model Registry, Tool Registry, 4-Tier Approvals & AI Budgets) implemented and verified locally (`npx tsx --test scripts/tests/hacos_phase_e.test.ts` 6/6, `vite build`, `tsc --noEmit` 0 errors project-wide). Staging (`staging.hambaktech.com.ng`) remains at Phase C+D pending external deployment; Phase F (`knowledge_rag`, `task_orchestration`, `cron_worker`) remains hard-locked. External PHP/MySQL/browser checks and remote GitHub push remain pending external host/remote configuration.
+**Status:** Phases C (Foundation), D (Identity & Access Governance), E (Organisation, Human/AI Workforce, Tools, 4-Tier Approvals & AI Budgets), F (Centralized AI Provider Gateway), and G (Model Registry, Routing Rules, Commercial Pricing & Cost Snapshots, Developer Workforce) are implemented, deployed, and API/schema-verified on Staging (`https://staging.hambaktech.com.ng`, `qfqzpeqx_staging`: 272 tables / 44 `hacos_*` tables). Live Email OTP SMTP + IMAP inbox delivery (`info@hambaktech.com.ng`) and Runware API v1 TLS/Bearer authentication (`RUNWARE`, `prv_d8fa8e75b3f17391`) are verified `200` on Staging; Customer AI commercialization flags remain CEO-locked (`customer_api_access_enabled=0`, `live_wallet_billing_enabled=0`, `runware_standalone_api_blocked=1`). Paid Runware generation inference (`Insufficient credits < 0.2 credits`), Termii SMS OTP (`TERMII_API_KEY` absent), other AI provider keys, and live headless browser checks are `BLOCKED` pending external credit top-up/credentials/browser tooling. Phase H is NOT started; Production (`hambaktech.com.ng` / `qfqzpeqx_hambak`) remains untouched.
 
 ---
 

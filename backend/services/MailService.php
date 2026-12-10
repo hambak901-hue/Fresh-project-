@@ -541,7 +541,7 @@ HTML;
         int $expiryHours = 48
     ): array {
         $cleanEmail = strtolower(trim($recipientEmail));
-        $activationUrl = 'https://hambaktech.com.ng/?academy_activate=' . urlencode($rawToken) . '#academy';
+        $activationUrl = $this->appUrl . '/?academy_activate=' . urlencode($rawToken) . '#academy';
         $safeName = htmlspecialchars($recipientName ?: 'Applicant', ENT_QUOTES, 'UTF-8');
         $safeRef = htmlspecialchars($applicationRef, ENT_QUOTES, 'UTF-8');
         $safeCourse = htmlspecialchars($courseTitle, ENT_QUOTES, 'UTF-8');
@@ -660,7 +660,7 @@ HTML;
                 {$studentBlock}
                 <p style="font-size: 13px; line-height: 22px; color: #334155;">{$safeMsg}</p>
                 <div style="margin: 24px 0;">
-                    <a href="https://hambaktech.com.ng/#academy" style="display: inline-block; background-color: #059669; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-size: 13px; font-weight: 700;">
+                    <a href="{$this->appUrl}/#academy" style="display: inline-block; background-color: #059669; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-size: 13px; font-weight: 700;">
                         View Application in Portal
                     </a>
                 </div>
