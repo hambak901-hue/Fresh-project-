@@ -31,6 +31,21 @@ import type {
   BudgetAlertRecord,
   BudgetRecord,
 } from '../services/aiGateway/types.js';
+import {
+  archiveKnowledgeDocument,
+  createKnowledgeDocument,
+  createKnowledgeVersion,
+  getKnowledgeDocumentDetail,
+  getKnowledgeOverview,
+  listCustomerApprovedKnowledge,
+  listKnowledgeDocuments,
+  publishKnowledgeDocument,
+  resolveKnowledgeConflict,
+  retrieveKnowledge,
+  scanKnowledgeFreshnessAndConflicts,
+  submitKnowledgeDocument,
+  type ExpressKnowledgeCtx,
+} from '../services/hacosKnowledgeService.js';
 
 export const hacosRouter = Router();
 
@@ -77,6 +92,116 @@ const DEFAULT_DEPARTMENTS = [
   { id: 'dept_comp', dept_code: 'COMP', name: 'Compliance & Risk', reporting_line: 'CEO', status: 'active', is_independent_oversight: true },
 ];
 
+const TEN_STEP_WORKFLOW_STAGES = [
+  'provider_ready',
+  'catalogue_synced',
+  'model_discovered',
+  'schema_inspected',
+  'cost_verified',
+  'department_assigned',
+  'employee_assigned',
+  'ai_employee_assigned',
+  'budget_configured',
+  'activated',
+];
+
+function getExpressFeatureFlags() {
+  const saved = ((db.data as any).hacos_feature_flags ||= {});
+  const savedSub = saved.subsections || {};
+  const savedFuture = saved.future_phases || {};
+  return {
+    hacos_master_enabled: true,
+    phase: 'Phase H - Corporate Knowledge & Central Model Registry',
+    subsections: {
+      overview: true,
+      organization: true,
+      identity: true,
+      ai_employees: true,
+      ai_providers: true,
+      ai_tools: true,
+      approvals: true,
+      budgets_usage: true,
+      knowledge: savedSub.knowledge !== undefined ? Boolean(savedSub.knowledge) : true,
+      commercial_admin: true,
+      developer_workforce: true,
+      settings: true,
+      audit_preview: true,
+    },
+    future_phases: {
+      ai_employee_runtime: true,
+      ai_provider_gateway: true,
+      model_registry: true,
+      approval_workflows: true,
+      knowledge_rag: savedFuture.knowledge_rag !== undefined ? Boolean(savedFuture.knowledge_rag) : true,
+      task_orchestration: false,
+      cron_worker: false,
+    },
+    governance_locks: {
+      ceo_override_protection: true,
+      chief_of_staff_ceo_bypass_blocked: true,
+      ai_actor_login_forbidden: true,
+      ai_shell_execution_forbidden: true,
+      ai_direct_wallet_write_forbidden: true,
+      strict_server_rbac_enforcement: true,
+    },
+  };
+}
+
+function buildKnowledgeCtx(user: any): ExpressKnowledgeCtx {
+  const roleLower = String(user?.role || '').toLowerCase();
+  const isCeo = roleLower === 'superadmin';
+  const isAdmin = roleLower === 'superadmin' || roleLower === 'admin';
+  const isReadOnly = roleLower === 'support';
+  const canManage = isAdmin || roleLower === 'manager';
+  return {
+    user_id: String(user.id),
+    full_name: String(user.full_name || user.email || 'Console User'),
+    is_ceo: isCeo,
+    is_chief_of_staff: false,
+    is_auditor: isReadOnly,
+    is_read_only: isReadOnly,
+    is_department_scoped: false,
+    scoped_departments: [],
+    country_scope: 'NG',
+    permissions: isAdmin
+      ? ['*']
+      : canManage
+        ? [
+            'hacos',
+            'hacos.overview.view',
+            'hacos.organization.view',
+            'hacos.ai_employees.view',
+            'hacos.ai_employees.manage',
+            'hacos.providers.manage',
+            'hacos.models.view',
+            'hacos.models.manage',
+            'hacos.tools.view',
+            'hacos.approvals.view',
+            'hacos.budgets.view',
+            'hacos.budgets.manage',
+            'hacos.usage.view',
+            'hacos.knowledge.view',
+            'hacos.knowledge.read',
+            'hacos.knowledge.write',
+            'hacos.audit.read',
+          ]
+        : [
+            'hacos',
+            'hacos.overview.view',
+            'hacos.organization.view',
+            'hacos.ai_employees.view',
+            'hacos.models.view',
+            'hacos.tools.view',
+            'hacos.approvals.view',
+            'hacos.budgets.view',
+            'hacos.usage.view',
+            'hacos.knowledge.view',
+            'hacos.knowledge.read',
+            'hacos.audit.read',
+          ],
+  };
+}
+
 hacosRouter.get('/access-context', (req, res) => {
   const auth = requireHacosConsole(req, res);
   if (!auth) return;
@@ -85,6 +210,7 @@ hacosRouter.get('/access-context', (req, res) => {
   const isAdmin = roleLower === 'superadmin' || roleLower === 'admin';
   const isReadOnly = roleLower === 'support';
   const canManage = isAdmin || roleLower === 'manager';
+  const ctxInfo = buildKnowledgeCtx(auth.user);
   return res.json({
     success: true,
     actor: {
@@ -104,37 +230,7 @@ hacosRouter.get('/access-context', (req, res) => {
       scoped_departments: [],
       scoped_countries: ['NG'],
       country_scope: 'NG',
-      permissions: isAdmin
-        ? ['*']
-        : canManage
-          ? [
-              'hacos',
-              'hacos.overview.view',
-              'hacos.organization.view',
-              'hacos.ai_employees.view',
-              'hacos.ai_employees.manage',
-              'hacos.providers.manage',
-              'hacos.models.view',
-              'hacos.models.manage',
-              'hacos.tools.view',
-              'hacos.approvals.view',
-              'hacos.budgets.view',
-              'hacos.budgets.manage',
-              'hacos.usage.view',
-              'hacos.audit.read',
-            ]
-          : [
-              'hacos',
-              'hacos.overview.view',
-              'hacos.organization.view',
-              'hacos.ai_employees.view',
-              'hacos.models.view',
-              'hacos.tools.view',
-              'hacos.approvals.view',
-              'hacos.budgets.view',
-              'hacos.usage.view',
-              'hacos.audit.read',
-            ],
+      permissions: ctxInfo.permissions,
       denied_permissions: [],
     },
     capabilities: {
@@ -165,39 +261,17 @@ hacosRouter.get('/access-context', (req, res) => {
       can_escalate_developer: isAdmin || roleLower === 'manager',
       can_view_commercial: isAdmin || roleLower === 'manager' || isReadOnly,
       can_manage_commercial: isAdmin,
+      can_view_knowledge: true,
+      can_read_knowledge: true,
+      can_write_knowledge: !isReadOnly && (isAdmin || canManage),
+      can_publish_knowledge: !isReadOnly && isAdmin,
+      can_manage_knowledge: !isReadOnly && isAdmin,
       can_view_settings: isAdmin,
       can_read_audit: true,
       can_manage_ceo_governance: isCeo,
       can_manage_ceo_appointments: isCeo,
     },
-    feature_flags: {
-      hacos_master_enabled: true,
-      phase: 'Phase G - AI Model Management, Routing & Commercial Admin',
-      subsections: {
-        overview: true, organization: true, identity: true, ai_employees: true,
-        ai_providers: true, ai_tools: true, approvals: true, budgets_usage: true,
-        commercial_admin: true,
-        developer_workforce: true,
-        settings: true, audit_preview: true,
-      },
-      future_phases: {
-        ai_employee_runtime: true,
-        ai_provider_gateway: true,
-        model_registry: true,
-        approval_workflows: true,
-        knowledge_rag: false,
-        task_orchestration: false,
-        cron_worker: false,
-      },
-      governance_locks: {
-        ceo_override_protection: true,
-        chief_of_staff_ceo_bypass_blocked: true,
-        ai_actor_login_forbidden: true,
-        ai_shell_execution_forbidden: true,
-        ai_direct_wallet_write_forbidden: true,
-        strict_server_rbac_enforcement: true,
-      },
-    },
+    feature_flags: getExpressFeatureFlags(),
   });
 });
 
@@ -213,37 +287,6 @@ const DEFAULT_COUNTRIES = [
     status: 'active',
   },
 ];
-
-function getExpressFeatureFlags() {
-  return {
-    hacos_master_enabled: true,
-    phase: 'Phase G - AI Model Management, Routing & Commercial Admin',
-    subsections: {
-      overview: true, organization: true, identity: true, ai_employees: true,
-      ai_providers: true, ai_tools: true, approvals: true, budgets_usage: true,
-      commercial_admin: true,
-      developer_workforce: true,
-      settings: true, audit_preview: true,
-    },
-    future_phases: {
-      ai_employee_runtime: true,
-      ai_provider_gateway: true,
-      model_registry: true,
-      approval_workflows: true,
-      knowledge_rag: false,
-      task_orchestration: false,
-      cron_worker: false,
-    },
-    governance_locks: {
-      ceo_override_protection: true,
-      chief_of_staff_ceo_bypass_blocked: true,
-      ai_actor_login_forbidden: true,
-      ai_shell_execution_forbidden: true,
-      ai_direct_wallet_write_forbidden: true,
-      strict_server_rbac_enforcement: true,
-    },
-  };
-}
 
 hacosRouter.get('/organization', (req, res) => {
   if (!requireHacosConsole(req, res)) return;
@@ -349,10 +392,45 @@ hacosRouter.get('/settings', (req, res) => {
     success: true,
     feature_flags: getExpressFeatureFlags(),
     immutable_locks: ['ceo_override_protection', 'chief_of_staff_ceo_bypass_blocked', 'ai_actor_login_forbidden', 'strict_server_rbac_enforcement'],
-    future_phase_keys: ['knowledge_rag', 'task_orchestration', 'cron_worker'],
+    future_phase_keys: ['task_orchestration', 'cron_worker'],
     ceo_recovery_mode: false,
     can_mutate_flags: isCeo,
   });
+});
+
+hacosRouter.put('/settings/flags', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  if (String(auth.user.role || '').toLowerCase() !== 'superadmin') {
+    return res.status(403).json({
+      success: false,
+      code: 'CEO_AUTHORITY_REQUIRED',
+      error: 'Restricted action: Only Primary Super Admin CEO may mutate HACOS feature flags.',
+    });
+  }
+  const body = req.body || {};
+  const flags = getExpressFeatureFlags();
+  if (body.future_phases && typeof body.future_phases === 'object') {
+    for (const lockedKey of ['task_orchestration', 'cron_worker']) {
+      if (lockedKey in body.future_phases && Boolean(body.future_phases[lockedKey])) {
+        return res.status(422).json({
+          success: false,
+          code: 'FUTURE_PHASE_UNAVAILABLE',
+          field: `future_phases.${lockedKey}`,
+          error: `Feature flag 'future_phases.${lockedKey}' belongs to locked Phase I/J and cannot be enabled until CEO phase promotion.`,
+        });
+      }
+    }
+    if ('knowledge_rag' in body.future_phases) {
+      flags.future_phases.knowledge_rag = Boolean(body.future_phases.knowledge_rag);
+    }
+  }
+  if (body.subsections && typeof body.subsections === 'object' && 'knowledge' in body.subsections) {
+    flags.subsections.knowledge = Boolean(body.subsections.knowledge);
+  }
+  (db.data as any).hacos_feature_flags = flags;
+  db.saveDatabase();
+  return res.json({ success: true, feature_flags: flags });
 });
 
 hacosRouter.get('/audit', (req, res) => {
@@ -704,6 +782,70 @@ function handleSaveModel(req: any, res: any) {
 
 hacosRouter.post('/models', handleSaveModel);
 hacosRouter.put('/models/:id', handleSaveModel);
+
+hacosRouter.get('/models/:id', (req, res) => {
+  if (!requireHacosConsole(req, res)) return;
+  const models = (db.data.hacos_models || []) as AiModelRecord[];
+  const providers = (db.data.hacos_providers || []) as AiProviderRecord[];
+  const model = models.find((m) => m.id === req.params.id);
+  if (!model) return res.status(404).json({ success: false, error: 'AI Model not found.' });
+  const provider = providers.find((p) => p.id === model.provider_id);
+  const snapshots = ((db.data as any).hacos_provider_cost_snapshots || [])
+    .filter((s: any) => s.model_id === model.id)
+    .sort((a: any, b: any) => Number(b.version_number || 0) - Number(a.version_number || 0));
+  const staffAssignments = ((db.data as any).hacos_staff_model_assignments || []).filter(
+    (a: any) => a.primary_model_id === model.id
+  );
+  return res.json({
+    success: true,
+    model: {
+      ...model,
+      provider_code: provider?.provider_code || null,
+      provider_name: provider?.display_name || null,
+      provider_status: provider?.status || null,
+      vendor_type: provider?.vendor_type || null,
+    },
+    cost_snapshots: snapshots,
+    staff_assignments: staffAssignments,
+  });
+});
+
+hacosRouter.post('/models/:id/verify-capabilities', async (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const models = (db.data.hacos_models || []) as AiModelRecord[];
+  const providers = (db.data.hacos_providers || []) as AiProviderRecord[];
+  const model = models.find((m) => m.id === req.params.id);
+  if (!model) return res.status(404).json({ success: false, error: 'AI Model not found.' });
+  const provider = providers.find((p) => p.id === model.provider_id);
+  if (!provider) return res.status(404).json({ success: false, error: 'Associated provider not found.' });
+
+  const body = req.body || {};
+  if (Array.isArray(body.capabilities)) {
+    model.capabilities = Array.from(new Set(body.capabilities.map((c: any) => String(c).trim().toLowerCase()).filter(Boolean)));
+  }
+  if (Array.isArray(body.supported_parameters)) {
+    model.supported_parameters = Array.from(new Set(body.supported_parameters.map((p: any) => String(p).trim()).filter(Boolean)));
+  }
+  if (body.model_schema && typeof body.model_schema === 'object') {
+    model.model_schema = body.model_schema;
+  }
+  model.capabilities_verified = body.verified !== undefined ? Boolean(body.verified) : true;
+  model.capabilities_verified_at = new Date().toISOString();
+  model.capabilities_verified_by = auth.user.id;
+  model.capability_source = String(body.capability_source || `${provider.vendor_type}_schema_inspection`);
+  model.updated_at = new Date().toISOString();
+  db.saveDatabase();
+
+  return res.json({
+    success: true,
+    model: {
+      ...model,
+      provider_code: provider.provider_code,
+      provider_name: provider.display_name,
+    },
+  });
+});
 
 hacosRouter.post('/models/:id/health-test', async (req, res) => {
   if (!requireHacosConsole(req, res)) return;
@@ -1894,6 +2036,7 @@ hacosRouter.get('/commercial/overview', (req, res) => {
       ai_employees: store.hacos_ai_employees || [],
       customer_users: users,
       workflow_steps: ['catalogue', 'model_selected', 'department_assigned', 'employee_assigned', 'budget_configured', 'activated'],
+      workflow_stages: TEN_STEP_WORKFLOW_STAGES,
     },
   });
 });
@@ -1933,27 +2076,193 @@ hacosRouter.put('/commercial/authorizations', (req, res) => {
   return res.json({ success: true, authorizations: gate });
 });
 
-hacosRouter.post('/commercial/providers/:id/sync-catalogue', (req, res) => {
-  const auth = requireCommercialManage(req, res);
-  if (!auth) return;
-  const providers: any[] = (db.data as any).hacos_providers || [];
-  const prov = providers.find((p) => p.id === req.params.id);
-  if (!prov) return res.status(404).json({ success: false, error: 'Provider not found.' });
-  const models: any[] = (db.data as any).hacos_models || [];
-  const matched = models.filter((m) => m.provider_id === prov.id);
-  for (const m of matched) {
-    m.last_synced_at = new Date().toISOString();
-    m.provider_sync_source = `${prov.vendor_type}_catalogue_check`;
+async function runExpressCatalogueDiscovery(prov: any, body: any, persistCatalogue: boolean) {
+  const models: any[] = ((db.data as any).hacos_models ||= []);
+  const page = Math.max(1, Number(body?.page || 1));
+  const limit = Math.max(1, Math.min(50, Number(body?.limit || 20)));
+  const offset = body?.offset !== undefined ? Math.max(0, Number(body.offset)) : (page - 1) * limit;
+  const search = String(body?.search || '').trim();
+  const vendorType = String(prov.vendor_type || '').toLowerCase();
+  const apiKey = resolveProviderSecret(prov);
+
+  if (vendorType === 'runware' && apiKey) {
+    try {
+      assertSafeProviderUrl(prov.base_url);
+      const reqPayload: any = {
+        taskType: 'modelSearch',
+        taskUUID: crypto.randomUUID(),
+        limit,
+        offset,
+        search: search || 'flux',
+      };
+      if (body?.category && ['checkpoint', 'lora', 'controlnet', 'vae', 'embeddings'].includes(String(body.category))) {
+        reqPayload.category = body.category;
+      }
+      const resp = await fetch(prov.base_url, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify([reqPayload]),
+      });
+      const json: any = await resp.json().catch(() => null);
+      if (resp.ok && json && !json.errors?.length) {
+        const results = Array.isArray(json?.data?.[0]?.results) ? json.data[0].results : (Array.isArray(json?.data) ? json.data : []);
+        const totalResults = Number(json?.data?.[0]?.totalResults ?? results.length);
+        const discovered: any[] = [];
+        for (const item of results) {
+          if (!item?.air) continue;
+          const airId = String(item.air).slice(0, 120);
+          const name = String(item.name || airId).slice(0, 150);
+          const cat = String(item.category || '').toLowerCase().includes('video') ? 'video' : 'image';
+          const schema = {
+            air: airId,
+            architecture: item.architecture ?? null,
+            type: item.type ?? null,
+            category: item.category ?? null,
+            default_width: item.defaultWidth ?? null,
+            default_height: item.defaultHeight ?? null,
+            default_steps: item.defaultSteps ?? null,
+            default_cfg: item.defaultCFG ?? null,
+          };
+          const params = ['positivePrompt', 'width', 'height', ...(item.defaultSteps ? ['steps'] : []), ...(item.defaultCFG ? ['CFGScale'] : []), 'includeCost'];
+          const now = new Date().toISOString();
+          let existing = models.find((m) => m.provider_id === prov.id && m.provider_model_id === airId);
+          if (persistCatalogue) {
+            if (existing) {
+              existing.display_name = name;
+              existing.model_schema = schema;
+              existing.supported_parameters = params;
+              existing.last_synced_at = now;
+              existing.provider_sync_source = 'runware_model_search_api';
+            } else {
+              existing = {
+                id: 'mdl_' + crypto.randomBytes(6).toString('hex'),
+                provider_id: prov.id,
+                provider_model_id: airId,
+                display_name: name,
+                description: String(item.comment || `Synced from Runware modelSearch (${item.architecture || 'air'})`).slice(0, 500),
+                category: cat,
+                capabilities: [cat === 'video' ? 'video_generation' : 'image_generation'],
+                input_modalities: ['text'],
+                output_modalities: [cat],
+                context_window_tokens: 4096,
+                max_input_tokens: 2048,
+                max_output_tokens: 1024,
+                supports_tool_calling: false,
+                supports_structured_output: false,
+                pricing_unit: 'per_request',
+                cost_currency: 'USD',
+                input_cost_usd: 0,
+                output_cost_usd: 0,
+                unit_cost_usd: 0,
+                pricing_basis: 'provider_reported_include_cost',
+                pricing_source: 'runware_model_search_unpriced',
+                pricing_verified: false,
+                model_schema: schema,
+                supported_parameters: params,
+                last_synced_at: now,
+                provider_sync_source: 'runware_model_search_api',
+                availability_status: 'available',
+                health_status: 'unknown',
+                is_default_for_category: false,
+                status: 'active',
+                created_at: now,
+                updated_at: now,
+              };
+              models.push(existing);
+            }
+          }
+          discovered.push({
+            id: existing?.id || airId,
+            provider_id: prov.id,
+            provider_code: prov.provider_code,
+            provider_model_id: airId,
+            display_name: name,
+            category: cat,
+            model_schema: schema,
+            supported_parameters: params,
+            pricing_verified: Boolean(existing?.pricing_verified),
+          });
+        }
+        if (persistCatalogue) db.saveDatabase();
+        return {
+          synced: true,
+          provider_code: prov.provider_code,
+          synced_count: discovered.length,
+          page,
+          limit,
+          offset,
+          total_results: totalResults,
+          models: discovered,
+          model_ids: discovered.map((d) => d.id),
+          message: `Synced ${discovered.length} Runware model descriptor(s) with unverified placeholder pricing (awaiting cost snapshot).`,
+        };
+      }
+    } catch {
+      // Fall back to registered catalogue search below without inventing models
+    }
   }
-  db.saveDatabase();
-  return res.json({
-    success: true,
+
+  let matched = models.filter((m) => m.provider_id === prov.id);
+  if (search) {
+    const q = search.toLowerCase();
+    matched = matched.filter(
+      (m) =>
+        String(m.display_name || '').toLowerCase().includes(q) ||
+        String(m.provider_model_id || '').toLowerCase().includes(q)
+    );
+  }
+  const paged = matched.slice(offset, offset + limit);
+  if (persistCatalogue) {
+    for (const m of matched) {
+      m.last_synced_at = new Date().toISOString();
+      m.provider_sync_source = `${prov.vendor_type}_catalogue_check`;
+    }
+    db.saveDatabase();
+  }
+  return {
     synced: true,
     provider_code: prov.provider_code,
-    synced_count: matched.length,
-    model_ids: matched.map((m) => m.id),
-    message: `Refreshed catalogue sync state for ${matched.length} model(s) under ${prov.provider_code} without inventing unverified pricing.`,
-  });
+    synced_count: paged.length,
+    page,
+    limit,
+    offset,
+    total_results: matched.length,
+    models: paged,
+    model_ids: paged.map((m) => m.id),
+    message:
+      vendorType === 'runware' && !apiKey
+        ? `Runware API key not configured; showing ${paged.length} registered catalogue model(s) without inventing unverified prices.`
+        : `Refreshed catalogue sync state for ${paged.length} model(s) under ${prov.provider_code} without inventing unverified pricing.`,
+  };
+}
+
+hacosRouter.post('/commercial/providers/:id/sync-catalogue', async (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const prov = ((db.data as any).hacos_providers || []).find((p: any) => p.id === req.params.id);
+  if (!prov) return res.status(404).json({ success: false, error: 'Provider not found.' });
+  const result = await runExpressCatalogueDiscovery(prov, req.body || {}, true);
+  return res.json({ success: true, ...result });
+});
+
+hacosRouter.post('/commercial/providers/:id/discover-models', async (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const prov = ((db.data as any).hacos_providers || []).find((p: any) => p.id === req.params.id);
+  if (!prov) return res.status(404).json({ success: false, error: 'Provider not found.' });
+  const result = await runExpressCatalogueDiscovery(prov, req.body || {}, Boolean(req.body?.persist));
+  return res.json({ success: true, ...result });
+});
+
+hacosRouter.get('/commercial/models/:id/cost-snapshots', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const model = ((db.data as any).hacos_models || []).find((m: any) => m.id === req.params.id);
+  if (!model) return res.status(404).json({ success: false, error: 'Model not found.' });
+  const snapshots = ((db.data as any).hacos_provider_cost_snapshots || [])
+    .filter((s: any) => s.model_id === model.id)
+    .sort((a: any, b: any) => Number(b.version_number || 0) - Number(a.version_number || 0));
+  return res.json({ success: true, model, snapshots });
 });
 
 hacosRouter.post('/commercial/models/:id/cost-snapshots', (req, res) => {
@@ -2001,6 +2310,22 @@ hacosRouter.post('/commercial/models/:id/cost-snapshots', (req, res) => {
   return res.status(201).json({ success: true, snapshot: snap });
 });
 
+function computeAssignmentReadiness(model: any, prov: any, budgetMonthly: any, dailyLimit: any, monthlyLimit: any) {
+  const providerReady = Boolean(prov && prov.status === 'active');
+  const catalogueSynced = Boolean(model && (model.last_synced_at || model.provider_model_id));
+  const schemaInspected = Boolean(model && (model.capabilities_verified || model.model_schema || (model.capabilities || []).length > 0));
+  const costVerified = Boolean(model && model.pricing_verified);
+  const budgetConfigured = Boolean(budgetMonthly || dailyLimit || monthlyLimit);
+  return {
+    provider_ready: providerReady,
+    catalogue_synced: catalogueSynced,
+    schema_inspected: schemaInspected,
+    cost_verified: costVerified,
+    budget_configured: budgetConfigured,
+    ready_for_activation: providerReady && catalogueSynced && costVerified && budgetConfigured,
+  };
+}
+
 hacosRouter.post('/commercial/staff-assignments', (req, res) => {
   const auth = requireCommercialManage(req, res);
   if (!auth) return;
@@ -2008,6 +2333,16 @@ hacosRouter.post('/commercial/staff-assignments', (req, res) => {
   if (!body.primary_model_id) return res.status(422).json({ success: false, error: 'primary_model_id is required.' });
   const list: any[] = ((db.data as any).hacos_staff_model_assignments ||= []);
   const model = ((db.data as any).hacos_models || []).find((m: any) => m.id === body.primary_model_id);
+  if (!model) return res.status(404).json({ success: false, error: 'Primary model not found.' });
+  const prov = ((db.data as any).hacos_providers || []).find((p: any) => p.id === model.provider_id);
+  const budgetDaily = body.budget_daily_usd !== undefined && body.budget_daily_usd !== '' ? Number(body.budget_daily_usd) : null;
+  const budgetMonthly = body.budget_monthly_usd !== undefined && body.budget_monthly_usd !== '' ? Number(body.budget_monthly_usd) : null;
+  const dailyLimit = body.daily_request_limit ? Number(body.daily_request_limit) : null;
+  const monthlyLimit = body.monthly_request_limit ? Number(body.monthly_request_limit) : null;
+  const workflowStage = TEN_STEP_WORKFLOW_STAGES.includes(String(body.workflow_stage || ''))
+    ? String(body.workflow_stage)
+    : 'activated';
+  const readiness = computeAssignmentReadiness(model, prov, budgetMonthly, dailyLimit, monthlyLimit);
   const item = {
     id: 'sma_' + crypto.randomBytes(6).toString('hex'),
     assignment_code: 'ASN-' + crypto.randomBytes(3).toString('hex').toUpperCase(),
@@ -2017,18 +2352,22 @@ hacosRouter.post('/commercial/staff-assignments', (req, res) => {
     user_id: body.user_id || null,
     ai_employee_id: body.ai_employee_id || null,
     task_category: body.task_category || 'text',
-    provider_id: model?.provider_id || null,
+    provider_id: model.provider_id || null,
     primary_model_id: body.primary_model_id,
-    primary_model_name: model?.display_name || body.primary_model_id,
+    primary_model_name: model.display_name || body.primary_model_id,
     fallback_model_ids: Array.isArray(body.fallback_model_ids) ? body.fallback_model_ids : [],
     required_capabilities: Array.isArray(body.required_capabilities) ? body.required_capabilities : [],
     max_tokens_cap: Number(body.max_tokens_cap || 8192),
     temperature_cap: Number(body.temperature_cap ?? 0.7),
-    budget_daily_usd: body.budget_daily_usd !== undefined && body.budget_daily_usd !== '' ? Number(body.budget_daily_usd) : null,
-    budget_monthly_usd: body.budget_monthly_usd !== undefined && body.budget_monthly_usd !== '' ? Number(body.budget_monthly_usd) : null,
-    daily_request_limit: body.daily_request_limit ? Number(body.daily_request_limit) : null,
+    budget_daily_usd: budgetDaily,
+    budget_monthly_usd: budgetMonthly,
+    daily_request_limit: dailyLimit,
+    monthly_request_limit: monthlyLimit,
     require_human_review: Boolean(body.require_human_review),
     workflow_step: body.workflow_step || 'activated',
+    workflow_stage: workflowStage,
+    staff_selection_reason: body.staff_selection_reason ? String(body.staff_selection_reason).slice(0, 255) : null,
+    activation_readiness: readiness,
     status: body.status || 'active',
     notes: body.notes || null,
     created_at: new Date().toISOString(),
@@ -2046,6 +2385,15 @@ hacosRouter.put('/commercial/staff-assignments/:id', (req, res) => {
   const item = list.find((a) => a.id === req.params.id);
   if (!item) return res.status(404).json({ success: false, error: 'Assignment not found.' });
   Object.assign(item, req.body || {}, { updated_at: new Date().toISOString() });
+  const model = ((db.data as any).hacos_models || []).find((m: any) => m.id === item.primary_model_id);
+  const prov = model ? ((db.data as any).hacos_providers || []).find((p: any) => p.id === model.provider_id) : null;
+  item.activation_readiness = computeAssignmentReadiness(
+    model,
+    prov,
+    item.budget_monthly_usd,
+    item.daily_request_limit,
+    item.monthly_request_limit
+  );
   db.saveDatabase();
   return res.json({ success: true, assignment: item });
 });
@@ -2287,4 +2635,138 @@ hacosRouter.post('/commercial/usage/execute', (req, res) => {
   }
   return res.json({ success: true, usage_log: log, idempotent_replay: false, blocked: Boolean(blockReason), block_reason: blockReason });
 });
+
+// ---- PHASE H: CORPORATE KNOWLEDGE REPOSITORY PARITY ----
+
+function requireKnowledgePermission(req: any, res: any, perm: 'view' | 'read' | 'write' | 'publish' | 'manage') {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return null;
+  const flags = getExpressFeatureFlags();
+  if (!flags.subsections.knowledge) {
+    res.status(403).json({ success: false, code: 'SECTION_DISABLED', error: 'Knowledge repository subsection is disabled.' });
+    return null;
+  }
+  const roleLower = String(auth.user.role || '').toLowerCase();
+  const isAdmin = roleLower === 'superadmin' || roleLower === 'admin';
+  const isReadOnly = roleLower === 'support';
+  const canManage = isAdmin || roleLower === 'manager';
+
+  if (isReadOnly && (perm === 'write' || perm === 'publish' || perm === 'manage')) {
+    res.status(403).json({ success: false, code: 'READ_ONLY_BLOCKED', error: `Read-only actor cannot execute hacos.knowledge.${perm}.` });
+    return null;
+  }
+  if (perm === 'write' && !isAdmin && !canManage) {
+    res.status(403).json({ success: false, error: 'Missing hacos.knowledge.write permission.' });
+    return null;
+  }
+  if ((perm === 'publish' || perm === 'manage') && !isAdmin) {
+    res.status(403).json({ success: false, error: `Missing hacos.knowledge.${perm} permission.` });
+    return null;
+  }
+  return { ...auth, ctx: buildKnowledgeCtx(auth.user) };
+}
+
+hacosRouter.get('/knowledge/overview', (req, res) => {
+  const auth = requireKnowledgePermission(req, res, 'view');
+  if (!auth) return;
+  return res.json({ success: true, ...getKnowledgeOverview(auth.ctx, DEFAULT_DEPARTMENTS) });
+});
+
+hacosRouter.get('/knowledge/documents', (req, res) => {
+  const auth = requireKnowledgePermission(req, res, 'read');
+  if (!auth) return;
+  const data = listKnowledgeDocuments(auth.ctx, {
+    status: String(req.query.status || ''),
+    department: String(req.query.department || ''),
+    classification: String(req.query.classification || ''),
+    q: String(req.query.q || ''),
+    limit: Number(req.query.limit || 50),
+  });
+  return res.json({ success: true, ...data });
+});
+
+hacosRouter.get('/knowledge/documents/:id', (req, res) => {
+  const auth = requireKnowledgePermission(req, res, 'read');
+  if (!auth) return;
+  const out = getKnowledgeDocumentDetail(auth.ctx, req.params.id);
+  if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.json({ success: true, ...out.data });
+});
+
+hacosRouter.post('/knowledge/documents', (req, res) => {
+  const auth = requireKnowledgePermission(req, res, 'write');
+  if (!auth) return;
+  const out = createKnowledgeDocument(auth.ctx, req.body || {}, DEFAULT_DEPARTMENTS.map((d) => d.dept_code));
+  if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error, document_id: (out as any).document_id });
+  return res.status(201).json({ success: true, ...(out as any).data });
+});
+
+hacosRouter.post('/knowledge/documents/:id/versions', (req, res) => {
+  const auth = requireKnowledgePermission(req, res, 'write');
+  if (!auth) return;
+  const out = createKnowledgeVersion(auth.ctx, req.params.id, req.body || {});
+  if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.status(201).json({ success: true, ...out.data });
+});
+
+hacosRouter.post('/knowledge/documents/:id/submit', (req, res) => {
+  const auth = requireKnowledgePermission(req, res, 'write');
+  if (!auth) return;
+  const out = submitKnowledgeDocument(auth.ctx, req.params.id);
+  if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.json({ success: true, ...out.data });
+});
+
+hacosRouter.post('/knowledge/documents/:id/publish', (req, res) => {
+  const auth = requireKnowledgePermission(req, res, 'publish');
+  if (!auth) return;
+  const out = publishKnowledgeDocument(auth.ctx, req.params.id, req.body || {});
+  if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.json({ success: true, ...out.data });
+});
+
+hacosRouter.post('/knowledge/documents/:id/archive', (req, res) => {
+  const auth = requireKnowledgePermission(req, res, 'manage');
+  if (!auth) return;
+  const out = archiveKnowledgeDocument(auth.ctx, req.params.id);
+  if (out.status !== 200) return res.status(out.status).json({ success: false, error: (out as any).error });
+  return res.json({ success: true, ...out.data });
+});
+
+hacosRouter.post('/knowledge/retrieve', (req, res) => {
+  const auth = requireKnowledgePermission(req, res, 'read');
+  if (!auth) return;
+  const flags = getExpressFeatureFlags();
+  if (!flags.future_phases.knowledge_rag) {
+    return res.status(422).json({
+      success: false,
+      code: 'FUTURE_PHASE_UNAVAILABLE',
+      field: 'future_phases.knowledge_rag',
+      error: 'Knowledge RAG runtime flag is currently disabled.',
+    });
+  }
+  const out = retrieveKnowledge(auth.ctx, req.body || {});
+  if (out.status !== 200) return res.status(out.status).json({ success: false, error: (out as any).error });
+  return res.json({ success: true, ...out.data });
+});
+
+hacosRouter.post('/knowledge/scan-freshness', (req, res) => {
+  const auth = requireKnowledgePermission(req, res, 'manage');
+  if (!auth) return;
+  return res.json({ success: true, ...scanKnowledgeFreshnessAndConflicts() });
+});
+
+hacosRouter.post('/knowledge/conflicts/:id/resolve', (req, res) => {
+  const auth = requireKnowledgePermission(req, res, 'manage');
+  if (!auth) return;
+  const out = resolveKnowledgeConflict(auth.ctx, req.params.id, req.body || {});
+  if (out.status !== 200) return res.status(out.status).json({ success: false, error: (out as any).error });
+  return res.json({ success: true, ...out.data });
+});
+
+hacosRouter.get('/knowledge/customer-portal', (req, res) => {
+  const data = listCustomerApprovedKnowledge(String(req.query.q || ''), String(req.query.department || ''));
+  return res.json({ success: true, ...data });
+});
+
 

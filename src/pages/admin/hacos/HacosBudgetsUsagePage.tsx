@@ -551,7 +551,8 @@ export function HacosBudgetsUsagePage({ actor, refreshSignal }: HacosBudgetsUsag
                     <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-mono uppercase tracking-wider text-slate-500">
                       <th className="py-2 pr-4">Agent &amp; Dept</th>
                       <th className="py-2 pr-4">Provider / Model</th>
-                      <th className="py-2 pr-4">Tokens</th>
+                      <th className="py-2 pr-4">Tokens &amp; Units</th>
+                      <th className="py-2 pr-4">Pricing Lineage</th>
                       <th className="py-2 pr-4">Est vs Actual USD</th>
                       <th className="py-2 pr-4">Basis &amp; Status</th>
                       {canManageBudgets && <th className="py-2 text-right">Reconcile</th>}
@@ -567,10 +568,23 @@ export function HacosBudgetsUsagePage({ actor, refreshSignal }: HacosBudgetsUsag
                         <td className="py-2.5 pr-4 font-mono text-[11px]">
                           {lg.provider_code || '—'} / {lg.model_name || '—'}
                         </td>
-                        <td className="py-2.5 pr-4 font-mono text-[11px]">
-                          {lg.total_tokens.toLocaleString()} ({lg.input_tokens}/{lg.output_tokens})
+                        <td className="py-2.5 pr-4 font-mono text-[11px] tabular-nums">
+                          <div>{lg.total_tokens.toLocaleString()} ({lg.input_tokens}/{lg.output_tokens})</div>
+                          {(lg.usage_units !== undefined && lg.usage_units !== null) && (
+                            <div className="text-[10px] text-slate-500">
+                              {Number(lg.usage_units).toLocaleString()} {lg.usage_unit_type || 'units'}
+                            </div>
+                          )}
                         </td>
-                        <td className="py-2.5 pr-4 font-mono text-[11px]">
+                        <td className="py-2.5 pr-4 font-mono text-[10px] text-slate-600 dark:text-slate-400 tabular-nums">
+                          <div>
+                            v{lg.pricing_version ?? 1} &bull; {lg.pricing_basis || 'standard'}
+                          </div>
+                          <div className="text-slate-500 truncate max-w-[160px]" title={lg.cost_snapshot_id || undefined}>
+                            {lg.pricing_source || 'catalog'}{lg.cost_snapshot_id ? ` • ${lg.cost_snapshot_id.slice(0, 8)}` : ''}
+                          </div>
+                        </td>
+                        <td className="py-2.5 pr-4 font-mono text-[11px] tabular-nums">
                           Est: ${lg.estimated_cost_usd.toFixed(6)}
                           <br />
                           Act: {lg.actual_cost_usd !== null && lg.actual_cost_usd !== undefined ? `$${lg.actual_cost_usd.toFixed(6)}` : 'Pending'}
@@ -600,7 +614,7 @@ export function HacosBudgetsUsagePage({ actor, refreshSignal }: HacosBudgetsUsag
                                 setReconcileLog(lg);
                                 setReconcileUsd(lg.actual_cost_usd ?? lg.estimated_cost_usd);
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold"
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold whitespace-nowrap shrink-0"
                             >
                               Reconcile
                             </button>

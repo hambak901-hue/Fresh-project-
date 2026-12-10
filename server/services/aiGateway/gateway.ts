@@ -834,6 +834,7 @@ function buildRoutingPlan(
   resolved: Array<{ provider: AiProviderRecord; model: AiModelRecord }>;
   matched_rule_id: string | null;
   matched_rule_code: string | null;
+  matched_assignment_id: string | null;
   matched_source: RoutingSimulationResult['matched_source'];
   routing_strategy: string;
   skipped_candidates: Array<{ model_id: string; display_name: string; reason: string }>;
@@ -842,6 +843,7 @@ function buildRoutingPlan(
   const models = (db.data.hacos_models || []) as AiModelRecord[];
   const policies = (db.data.hacos_model_policies || []) as any[];
   const rules = (db.data.hacos_routing_rules || []) as AiRoutingRuleRecord[];
+  const staffAssignments = ((db.data as any).hacos_staff_model_assignments || []) as any[];
   const employees = (db.data.hacos_ai_employees || []) as any[];
 
   const aiEmpId = String(request.ai_employee_id || '').trim();
@@ -849,6 +851,8 @@ function buildRoutingPlan(
 
   const deptCode = String(request.department_code || aiEmployee?.department_code || 'EXEC').trim().toUpperCase() || 'EXEC';
   const countryCode = String(request.country_code || aiEmployee?.country_code || 'NG').trim().toUpperCase() || 'NG';
+  const userId = String(request.user_id || '').trim();
+  const roleSlug = String(request.role_slug || '').trim().toLowerCase();
   const category = String(request.category || request.task_category || 'text').trim().toLowerCase() as AiCategory;
   const taskType = String(request.task_type || '*').trim().toLowerCase() || '*';
   const explicitModelId = request.model_id ? String(request.model_id).trim() : '';
@@ -860,6 +864,7 @@ function buildRoutingPlan(
   let requireStructured = Boolean(request.require_structured_output || request.response_format);
 
   let matchedRule: AiRoutingRuleRecord | null = null;
+  let matchedAssignment: any = null;
   let matchedSource: RoutingSimulationResult['matched_source'] = 'none';
   let strategy = 'priority_order';
   const candidateIds: string[] = [];
@@ -909,6 +914,35 @@ function buildRoutingPlan(
     for (const m of matchedRule.required_output_modalities || []) reqOutMods.add(String(m).toLowerCase());
     requireToolCalling = requireToolCalling || Boolean(matchedRule.require_tool_calling);
     requireStructured = requireStructured || Boolean(matchedRule.require_structured_output);
+  }
+
+  // 1b. CEO Staff / Role / Department / AI Employee model assignments precedence:
+  // human_user -> ai_employee -> role -> department
+  const assignmentCandidates = staffAssignments
+    .filter((a) => {
+      if (String(a.status || '') !== 'active') return false;
+      const tc = String(a.task_category || 'text').toLowerCase();
+      if (tc !== category && tc !== '*') return false;
+      const scope = String(a.assignment_scope || 'department').toLowerCase();
+      if (scope === 'human_user') return Boolean(userId && String(a.user_id || '') === userId);
+      if (scope === 'ai_employee') return Boolean(aiEmpId && String(a.ai_employee_id || '') === aiEmpId);
+      if (scope === 'role') return Boolean(roleSlug && String(a.role_slug || '').toLowerCase() === roleSlug);
+      if (scope === 'department') return String(a.department_code || '').toUpperCase() === deptCode;
+      return false;
+    })
+    .sort((a, b) => {
+      const rank = (sc: string) => (sc === 'human_user' ? 0 : sc === 'ai_employee' ? 1 : sc === 'role' ? 2 : 3);
+      return rank(String(a.assignment_scope || '')) - rank(String(b.assignment_scope || ''));
+    });
+
+  if (assignmentCandidates.length > 0) {
+    matchedAssignment = assignmentCandidates[0];
+    if (matchedSource === 'none') matchedSource = 'staff_assignment';
+    if (matchedAssignment.primary_model_id) candidateIds.push(String(matchedAssignment.primary_model_id));
+    for (const fid of matchedAssignment.fallback_model_ids || []) {
+      if (fid) candidateIds.push(String(fid));
+    }
+    for (const c of matchedAssignment.required_capabilities || []) reqCaps.add(String(c).toLowerCase());
   }
 
   // 2. AI Employee model assignments
@@ -1025,6 +1059,7 @@ function buildRoutingPlan(
     resolved,
     matched_rule_id: matchedRule ? matchedRule.id : null,
     matched_rule_code: matchedRule ? matchedRule.rule_code : null,
+    matched_assignment_id: matchedAssignment ? String(matchedAssignment.id) : null,
     matched_source: matchedSource,
     routing_strategy: strategy,
     skipped_candidates: skipped,
@@ -1059,6 +1094,7 @@ export function inspectRoutingPlan(
     fallback_chain: formatted.slice(1),
     matched_rule_id: plan.matched_rule_id,
     matched_rule_code: plan.matched_rule_code,
+    matched_assignment_id: plan.matched_assignment_id,
     matched_source: plan.matched_source,
     routing_strategy: plan.routing_strategy,
     skipped_candidates: plan.skipped_candidates,
@@ -1408,6 +1444,16 @@ export async function executeGatewayRequest(
         costBasis = 'unknown';
       }
       const taskUuid = res.task_uuid || crypto.randomUUID();
+      const snapshots = ((db.data as any).hacos_provider_cost_snapshots || []) as any[];
+      const latestSnap = snapshots
+        .filter((s) => s.model_id === model.id)
+        .sort((a, b) => Number(b.version_number || 0) - Number(a.version_number || 0))[0] || null;
+      const costSnapshotId = latestSnap?.id || null;
+      const pricingVersion = latestSnap?.version_number ? Number(latestSnap.version_number) : (model.pricing_version ?? 1);
+      const pricingBasis = latestSnap?.pricing_basis || model.pricing_basis || model.pricing_unit || 'per_request';
+      const pricingSource = latestSnap?.pricing_source || model.pricing_source || (actualCost !== null ? 'provider_reported' : 'unverified');
+      const usageUnitType = isMedia ? 'media_units' : category === 'audio_stt' ? 'seconds' : 'tokens';
+      const usageUnits = isMedia ? Math.max(1, mediaUnits) : (inTok + outTok);
 
       if (!Array.isArray(db.data.hacos_gateway_jobs)) db.data.hacos_gateway_jobs = [];
       db.data.hacos_gateway_jobs.unshift({
@@ -1431,6 +1477,12 @@ export async function executeGatewayRequest(
         estimated_cost_usd: estCost,
         actual_cost_usd: actualCost,
         cost_basis: costBasis,
+        cost_snapshot_id: costSnapshotId,
+        pricing_version: pricingVersion,
+        pricing_basis: pricingBasis,
+        pricing_source: pricingSource,
+        usage_units: usageUnits,
+        usage_unit_type: usageUnitType,
         latency_ms: res.latency_ms,
         http_status: res.http_status,
         output_text: res.output_text || '',
@@ -1443,6 +1495,7 @@ export async function executeGatewayRequest(
       db.data.hacos_usage_logs.unshift({
         id: `ulg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
         request_id: requestId,
+        user_id: request.user_id || null,
         ai_employee_id: aiEmpId || null,
         employee_code: aiEmployee?.employee_code || null,
         ai_employee_name: aiEmployee?.display_name || null,
@@ -1462,6 +1515,12 @@ export async function executeGatewayRequest(
         estimated_cost_usd: estCost,
         actual_cost_usd: actualCost,
         cost_basis: costBasis,
+        cost_snapshot_id: costSnapshotId,
+        pricing_version: pricingVersion,
+        pricing_basis: pricingBasis,
+        pricing_source: pricingSource,
+        usage_units: usageUnits,
+        usage_unit_type: usageUnitType,
         latency_ms: res.latency_ms,
         http_status: res.http_status,
         status: 'success',
@@ -1480,6 +1539,7 @@ export async function executeGatewayRequest(
         model_id: model.id,
         model_display_name: model.display_name,
         matched_rule_id: plan.matched_rule_id,
+        matched_assignment_id: plan.matched_assignment_id,
         matched_source: plan.matched_source,
         input_tokens: inTok,
         output_tokens: outTok,
@@ -1487,6 +1547,12 @@ export async function executeGatewayRequest(
         estimated_cost_usd: estCost,
         actual_cost_usd: actualCost,
         cost_basis: costBasis,
+        cost_snapshot_id: costSnapshotId,
+        pricing_version: pricingVersion,
+        pricing_basis: pricingBasis,
+        pricing_source: pricingSource,
+        usage_units: usageUnits,
+        usage_unit_type: usageUnitType,
         retry_count: attempt,
         failover_used: failoverUsed,
       };

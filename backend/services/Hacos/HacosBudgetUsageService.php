@@ -1043,15 +1043,37 @@ class HacosBudgetUsageService
                 $status = 'failed';
             }
 
+            $mediaUnits = max(0, (int)($entry['media_units'] ?? 0));
+            $usageUnits = array_key_exists('usage_units', $entry) && $entry['usage_units'] !== null
+                ? round(max(0.0, (float)$entry['usage_units']), 4)
+                : (float)($mediaUnits > 0 ? $mediaUnits : $totalTok);
+            $usageUnitType = isset($entry['usage_unit_type']) && trim((string)$entry['usage_unit_type']) !== ''
+                ? substr(trim((string)$entry['usage_unit_type']), 0, 32)
+                : ($mediaUnits > 0 ? 'media_units' : 'tokens');
+            $costSnapshotId = isset($entry['cost_snapshot_id']) && trim((string)$entry['cost_snapshot_id']) !== ''
+                ? substr(trim((string)$entry['cost_snapshot_id']), 0, 36)
+                : null;
+            $pricingVersion = isset($entry['pricing_version']) && $entry['pricing_version'] !== null && $entry['pricing_version'] !== ''
+                ? max(1, (int)$entry['pricing_version'])
+                : null;
+            $pricingBasis = isset($entry['pricing_basis']) && trim((string)$entry['pricing_basis']) !== ''
+                ? substr(trim((string)$entry['pricing_basis']), 0, 48)
+                : null;
+            $pricingSource = isset($entry['pricing_source']) && trim((string)$entry['pricing_source']) !== ''
+                ? substr(trim((string)$entry['pricing_source']), 0, 64)
+                : null;
+
             $db->execute(
                 'INSERT INTO hacos_ai_usage_logs
                  (id, request_id, run_id, ai_employee_id, department_code, country_code, provider_id, model_id,
-                  capability, input_tokens, output_tokens, total_tokens, media_units,
-                  estimated_cost_usd, actual_cost_usd, cost_basis, currency_code, latency_ms, http_status, status, error_code)
+                  cost_snapshot_id, pricing_version, capability, input_tokens, output_tokens, total_tokens, media_units,
+                  usage_units, usage_unit_type, estimated_cost_usd, actual_cost_usd, cost_basis, pricing_basis, pricing_source,
+                  currency_code, latency_ms, http_status, status, error_code)
                  VALUES
                  (:id, :rid, :run, :eid, :dc, :cc, :pid, :mid,
-                  :cap, :itok, :otok, :ttok, :munits,
-                  :est, :act, :basis, "USD", :lat, :http, :st, :ec)',
+                  :csid, :pver, :cap, :itok, :otok, :ttok, :munits,
+                  :uunits, :uutype, :est, :act, :basis, :pbasis, :psrc,
+                  "USD", :lat, :http, :st, :ec)',
                 [
                     'id' => Security::generateUuid(),
                     'rid' => substr((string)($entry['request_id'] ?? Security::generateUuid()), 0, 120),
@@ -1061,14 +1083,20 @@ class HacosBudgetUsageService
                     'cc' => strtoupper(substr((string)($entry['country_code'] ?? 'NG'), 0, 2)),
                     'pid' => $entry['provider_id'] ?? null,
                     'mid' => $entry['model_id'] ?? null,
+                    'csid' => $costSnapshotId,
+                    'pver' => $pricingVersion,
                     'cap' => strtolower(substr((string)($entry['capability'] ?? 'text'), 0, 32)),
                     'itok' => $inTok,
                     'otok' => $outTok,
                     'ttok' => $totalTok,
-                    'munits' => max(0, (int)($entry['media_units'] ?? 0)),
+                    'munits' => $mediaUnits,
+                    'uunits' => $usageUnits,
+                    'uutype' => $usageUnitType,
                     'est' => $est,
                     'act' => $act,
                     'basis' => $basis,
+                    'pbasis' => $pricingBasis,
+                    'psrc' => $pricingSource,
                     'lat' => max(0, (int)($entry['latency_ms'] ?? 0)),
                     'http' => isset($entry['http_status']) ? (int)$entry['http_status'] : null,
                     'st' => $status,
@@ -1402,6 +1430,10 @@ class HacosBudgetUsageService
             $r['input_tokens'] = (int)$r['input_tokens'];
             $r['output_tokens'] = (int)$r['output_tokens'];
             $r['total_tokens'] = (int)$r['total_tokens'];
+            $r['media_units'] = (int)($r['media_units'] ?? 0);
+            $r['usage_units'] = isset($r['usage_units']) ? (float)$r['usage_units'] : (float)($r['media_units'] > 0 ? $r['media_units'] : $r['total_tokens']);
+            $r['usage_unit_type'] = $r['usage_unit_type'] ?? ($r['media_units'] > 0 ? 'media_units' : 'tokens');
+            $r['pricing_version'] = isset($r['pricing_version']) && $r['pricing_version'] !== null ? (int)$r['pricing_version'] : null;
             $r['estimated_cost_usd'] = (float)$r['estimated_cost_usd'];
             $r['actual_cost_usd'] = $r['actual_cost_usd'] !== null ? (float)$r['actual_cost_usd'] : null;
             $r['latency_ms'] = (int)$r['latency_ms'];

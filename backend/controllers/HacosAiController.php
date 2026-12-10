@@ -160,6 +160,22 @@ class HacosAiController
         Response::success($res, 'AI model health check completed');
     }
 
+    public function getModelDetail(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request, 'ai_providers');
+        $id = trim((string)($params['id'] ?? ''));
+        $detail = HacosAiProviderService::getModelDetail($this->db, $ctx, $id, $request);
+        Response::success($detail, 'AI model detail loaded');
+    }
+
+    public function verifyModelCapabilities(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request, 'ai_providers');
+        $id = trim((string)($params['id'] ?? ''));
+        $model = HacosAiProviderService::verifyModelCapabilities($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success(['model' => $model], 'AI model capabilities verified');
+    }
+
     public function listRoutingRules(Request $request): void
     {
         $ctx = $this->boot($request, 'ai_providers');
@@ -260,9 +276,11 @@ class HacosAiController
         }
         $jobs = $this->db->fetchAll(
             "SELECT j.id, j.request_id, j.task_uuid, j.provider_id, p.provider_code, p.vendor_type,
-                    j.model_id, m.display_name AS model_name, j.department_code, j.category, j.status,
+                    j.model_id, m.display_name AS model_name, j.cost_snapshot_id, j.pricing_version,
+                    j.department_code, j.category, j.status,
                     j.retry_count, j.finish_reason, j.input_tokens, j.output_tokens, j.media_units,
-                    j.estimated_cost_usd, j.actual_cost_usd, j.cost_basis, j.latency_ms, j.http_status,
+                    j.usage_units, j.usage_unit_type,
+                    j.estimated_cost_usd, j.actual_cost_usd, j.cost_basis, j.pricing_source, j.latency_ms, j.http_status,
                     j.error_code, j.error_message, j.created_at
              FROM hacos_ai_gateway_jobs j
              LEFT JOIN hacos_ai_providers p ON p.id = j.provider_id

@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
-import { HelpCircle, MessageSquare, Mail, Phone, ExternalLink, Send, CheckCircle2, AlertCircle, Loader2, Clock, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { HelpCircle, MessageSquare, Mail, Phone, ExternalLink, Send, CheckCircle2, AlertCircle, Loader2, Clock, ShieldCheck, BookOpen, Search } from 'lucide-react';
 import { api } from '../../lib/api';
+import { hacosApi } from '../../lib/hacos/api';
+import type { HacosPublicKnowledgeArticle } from '../../types/hacos';
 import { User } from '../../types';
 
 interface SupportPageProps {
@@ -14,6 +16,29 @@ export function SupportPage({ user }: SupportPageProps) {
   const [submitting, setSubmitting] = useState(false);
   const [ticketResult, setTicketResult] = useState<{ ticketId: string; message: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [guideQuery, setGuideQuery] = useState('');
+  const [guides, setGuides] = useState<HacosPublicKnowledgeArticle[]>([]);
+  const [guidesLoading, setGuidesLoading] = useState(true);
+  const [expandedGuideId, setExpandedGuideId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setGuidesLoading(true);
+    hacosApi
+      .getPublicCustomerKnowledge(guideQuery)
+      .then(res => {
+        if (active) setGuides(res.articles || []);
+      })
+      .catch(() => {
+        if (active) setGuides([]);
+      })
+      .finally(() => {
+        if (active) setGuidesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [guideQuery]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -248,6 +273,79 @@ export function SupportPage({ user }: SupportPageProps) {
             </ul>
           </div>
         </div>
+      </div>
+
+      {/* Approved Help & Knowledge Guides (Strictly Read-Only Published Public Portal Content) */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
+              <span>Approved Help &amp; Knowledge Guides</span>
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+              Verified operational guides, SLAs, and self-service instructions approved for customers.
+            </p>
+          </div>
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={guideQuery}
+              onChange={e => setGuideQuery(e.target.value)}
+              placeholder="Search help guides..."
+              aria-label="Search approved help guides"
+              className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs"
+            />
+          </div>
+        </div>
+
+        {guidesLoading ? (
+          <div className="py-6 flex items-center justify-center gap-2 text-xs text-slate-500">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>Loading approved customer guides...</span>
+          </div>
+        ) : guides.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+            No customer-approved help guides matched your search yet.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            {guides.map(article => {
+              const open = expandedGuideId === article.id;
+              return (
+                <div
+                  key={article.id}
+                  className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="font-bold text-slate-900 dark:text-white">{article.title}</p>
+                      <p className="text-[10px] font-mono text-slate-500">
+                        {article.doc_code} v{article.version} &bull; {article.department_code}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedGuideId(open ? null : article.id)}
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-semibold whitespace-nowrap shrink-0"
+                    >
+                      {open ? 'Collapse' : 'Read Guide'}
+                    </button>
+                  </div>
+                  {article.summary && (
+                    <p className="text-slate-600 dark:text-slate-400 leading-relaxed">{article.summary}</p>
+                  )}
+                  {open && (
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+                      {article.content_preview}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

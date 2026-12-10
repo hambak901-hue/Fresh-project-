@@ -12,6 +12,7 @@ export type HacosSectionKey =
   | 'ai_tools'
   | 'approvals'
   | 'budgets_usage'
+  | 'knowledge'
   | 'commercial_admin'
   | 'developer_workforce'
   | 'settings'
@@ -57,6 +58,11 @@ export type HacosPermissionKey =
   | 'hacos.developer.escalate'
   | 'hacos.commercial.view'
   | 'hacos.commercial.manage'
+  | 'hacos.knowledge.view'
+  | 'hacos.knowledge.read'
+  | 'hacos.knowledge.write'
+  | 'hacos.knowledge.publish'
+  | 'hacos.knowledge.manage'
   | 'hacos.settings.view'
   | 'hacos.audit.read'
   | 'hacos.ceo.governance'
@@ -81,6 +87,7 @@ export interface HacosFeatureFlags {
     ai_tools: boolean;
     approvals: boolean;
     budgets_usage: boolean;
+    knowledge?: boolean;
     commercial_admin?: boolean;
     developer_workforce?: boolean;
     settings: boolean;
@@ -155,6 +162,11 @@ export interface HacosCapabilities {
   can_escalate_developer?: boolean;
   can_view_commercial?: boolean;
   can_manage_commercial?: boolean;
+  can_view_knowledge?: boolean;
+  can_read_knowledge?: boolean;
+  can_write_knowledge?: boolean;
+  can_publish_knowledge?: boolean;
+  can_manage_knowledge?: boolean;
   can_view_settings: boolean;
   can_read_audit: boolean;
   can_manage_ceo_governance: boolean;
@@ -659,6 +671,11 @@ export interface HacosAiModel {
   pricing_effective_date?: string | null;
   last_synced_at?: string | null;
   provider_sync_source?: string | null;
+  capabilities_verified?: boolean;
+  capabilities_verified_at?: string | null;
+  capabilities_verified_by?: string | null;
+  capability_source?: string | null;
+  discovery_metadata?: Record<string, unknown> | null;
   status: 'active' | 'paused' | 'disabled';
 }
 
@@ -865,6 +882,12 @@ export interface HacosAiUsageLog {
   estimated_cost_usd: number;
   actual_cost_usd?: number | null;
   cost_basis: 'estimated' | 'provider_reported' | 'reconciled' | 'unknown';
+  cost_snapshot_id?: string | null;
+  pricing_version?: number | null;
+  pricing_basis?: string | null;
+  pricing_source?: string | null;
+  usage_units?: number;
+  usage_unit_type?: string | null;
   latency_ms: number;
   status: 'success' | 'failed' | 'blocked' | 'budget_blocked';
   error_code?: string | null;
@@ -964,6 +987,12 @@ export interface HacosGatewayJob {
   estimated_cost_usd: number;
   actual_cost_usd?: number | null;
   cost_basis: 'estimated' | 'provider_reported' | 'reconciled' | 'unknown';
+  cost_snapshot_id?: string | null;
+  pricing_version?: number | null;
+  pricing_basis?: string | null;
+  pricing_source?: string | null;
+  usage_units?: number;
+  usage_unit_type?: string | null;
   latency_ms: number;
   http_status?: number | null;
   error_code?: string | null;
@@ -975,6 +1004,8 @@ export interface HacosGatewayExecutePayload {
   category: 'text' | 'image' | 'video' | 'audio_tts' | 'audio_stt' | 'embedding' | 'multimodal';
   department_code?: string;
   country_code?: string;
+  user_id?: string;
+  role_slug?: string;
   ai_employee_id?: string;
   task_type?: string;
   model_id?: string;
@@ -1021,6 +1052,12 @@ export interface HacosGatewayExecuteResponse {
   estimated_cost_usd?: number;
   actual_cost_usd: number | null;
   cost_basis: 'estimated' | 'provider_reported' | 'reconciled' | 'unknown';
+  cost_snapshot_id?: string | null;
+  pricing_version?: number | null;
+  pricing_basis?: string | null;
+  pricing_source?: string | null;
+  usage_units?: number;
+  usage_unit_type?: string | null;
   latency_ms: number;
   http_status: number;
   finish_reason: string;
@@ -1313,8 +1350,12 @@ export interface HacosStaffModelAssignment {
   budget_daily_usd?: number | null;
   budget_monthly_usd?: number | null;
   daily_request_limit?: number | null;
+  monthly_request_limit?: number | null;
   require_human_review: boolean;
   workflow_step: 'catalogue' | 'model_selected' | 'department_assigned' | 'employee_assigned' | 'budget_configured' | 'activated';
+  workflow_stage?: string;
+  staff_selection_reason?: string | null;
+  activation_readiness?: Record<string, boolean>;
   status: 'draft' | 'active' | 'paused' | 'disabled';
   notes?: string | null;
   created_at?: string;
@@ -1470,8 +1511,215 @@ export interface HacosCommercialOverviewResponse {
     ai_employees: Array<{ id: string; employee_code: string; display_name: string; department_code: string; status: string }>;
     customer_users: Array<{ id: string; full_name: string; email: string; role: string; wallet_balance: number }>;
     workflow_steps: string[];
+    workflow_stages?: string[];
   };
 }
+
+// ---- PHASE H — CORPORATE KNOWLEDGE REPOSITORY ----
+
+export type HacosKnowledgeClassification = 'public' | 'internal' | 'confidential' | 'restricted';
+export type HacosKnowledgeAudienceScope = 'internal_staff' | 'customer_approved' | 'executive_only';
+export type HacosKnowledgeLifecycleStatus =
+  | 'draft'
+  | 'pending_approval'
+  | 'published'
+  | 'stale'
+  | 'archived'
+  | 'rejected';
+
+export interface HacosKnowledgeStats {
+  total_documents: number;
+  published_count: number;
+  pending_approval_count: number;
+  stale_count: number;
+  injection_flagged_count: number;
+  customer_portal_count: number;
+  total_chunks: number;
+  open_conflicts: number;
+}
+
+export interface HacosKnowledgeDocument {
+  id: string;
+  doc_code: string;
+  title: string;
+  summary?: string | null;
+  source_type: string;
+  original_filename?: string | null;
+  mime_type?: string | null;
+  file_size_bytes: number;
+  storage_ref?: string | null;
+  source_checksum: string;
+  topic_key?: string | null;
+  department_code: string;
+  shared_departments: string[];
+  country_code: string;
+  classification: HacosKnowledgeClassification;
+  audience_scope: HacosKnowledgeAudienceScope;
+  owner_user_id?: string | null;
+  owner_name?: string | null;
+  approved_by_user_id?: string | null;
+  approved_by_name?: string | null;
+  approved_at?: string | null;
+  published_at?: string | null;
+  review_due_at?: string | null;
+  expires_at?: string | null;
+  current_version: number;
+  processing_status: string;
+  lifecycle_status: HacosKnowledgeLifecycleStatus;
+  prompt_injection_flagged: boolean;
+  injection_findings: Array<{ pattern: string; match: string }>;
+  conflict_count: number;
+  tags: string[];
+  extraction_error?: string | null;
+  created_by_user_id?: string | null;
+  created_by_name?: string | null;
+  updated_by_user_id?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HacosKnowledgeVersion {
+  id: string;
+  document_id: string;
+  version_number: number;
+  checksum_sha256: string;
+  extracted_text: string;
+  extracted_char_count: number;
+  chunk_count: number;
+  embedding_model_id: string;
+  change_notes?: string | null;
+  status: string;
+  created_by_user_id?: string | null;
+  created_by_name?: string | null;
+  approved_by_user_id?: string | null;
+  approved_by_name?: string | null;
+  approved_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosKnowledgeChunk {
+  id: string;
+  document_id: string;
+  version_number: number;
+  chunk_index: number;
+  heading_path?: string | null;
+  content_text: string;
+  token_count: number;
+  keywords: string[];
+  embedding_model_id: string;
+  department_code: string;
+  country_code: string;
+  classification: HacosKnowledgeClassification;
+  audience_scope: HacosKnowledgeAudienceScope;
+  created_at: string;
+}
+
+export interface HacosKnowledgeConflict {
+  id: string;
+  document_id: string;
+  conflicting_document_id: string;
+  doc_code?: string;
+  doc_title?: string;
+  conflicting_doc_code?: string;
+  conflicting_doc_title?: string;
+  conflict_type: string;
+  severity: string;
+  summary: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  resolution_notes?: string | null;
+  resolved_by_user_id?: string | null;
+  resolved_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosKnowledgeIngestionJob {
+  id: string;
+  document_id: string;
+  doc_code?: string;
+  title?: string;
+  version_number: number;
+  validation_status: string;
+  extraction_status: string;
+  extracted_chars: number;
+  chunks_created: number;
+  injection_flagged: boolean;
+  duration_ms: number;
+  error_message?: string | null;
+  created_at: string;
+}
+
+export interface HacosKnowledgeRetrievalResult {
+  chunk_id: string;
+  document_id: string;
+  doc_code: string;
+  title: string;
+  version_number: number;
+  chunk_index: number;
+  heading_path: string;
+  department_code: string;
+  country_code: string;
+  classification: HacosKnowledgeClassification;
+  audience_scope: HacosKnowledgeAudienceScope;
+  citation: string;
+  hybrid_score: number;
+  fulltext_score: number;
+  semantic_score: number;
+  injection_sanitized: boolean;
+  excerpt: string;
+  fenced_context: string;
+}
+
+export interface HacosKnowledgeRetrievalLog {
+  id: string;
+  request_id: string;
+  actor_type: string;
+  actor_id?: string | null;
+  actor_name?: string | null;
+  department_code?: string | null;
+  country_code: string;
+  routing_class: 'structured_db' | 'live_api' | 'knowledge_rag';
+  query_text: string;
+  matched_doc_ids: string[];
+  citations: Array<{ document_id: string; doc_code: string; citation: string; score: number }>;
+  result_count: number;
+  injection_blocked_count: number;
+  latency_ms: number;
+  created_at: string;
+}
+
+export interface HacosKnowledgeRetrieveResponse {
+  success: boolean;
+  request_id: string;
+  routing_class: 'structured_db' | 'live_api' | 'knowledge_rag';
+  routing_notice: string;
+  results: HacosKnowledgeRetrievalResult[];
+  citations: Array<{ document_id: string; doc_code: string; citation: string; score: number }>;
+  latency_ms: number;
+}
+
+export interface HacosKnowledgeOverviewResponse {
+  success: boolean;
+  stats: HacosKnowledgeStats;
+  documents: HacosKnowledgeDocument[];
+  conflicts: HacosKnowledgeConflict[];
+  ingestion_jobs: HacosKnowledgeIngestionJob[];
+  retrieval_logs: HacosKnowledgeRetrievalLog[];
+  departments: Array<{ dept_code: string; name: string; status: string }>;
+}
+
+export interface HacosPublicKnowledgeArticle {
+  id: string;
+  doc_code: string;
+  title: string;
+  summary?: string | null;
+  department_code: string;
+  country_code: string;
+  version: number;
+  published_at?: string | null;
+  tags: string[];
+  content_preview: string;
+}
+
 
 
 

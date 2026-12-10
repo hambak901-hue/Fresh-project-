@@ -695,7 +695,9 @@ test('Express HACOS HTTP endpoints enforce RBAC, mask secrets, reconcile budget 
     assert.equal(ctxJson.capabilities.can_view_models, true);
     assert.equal(ctxJson.capabilities.can_view_budgets, true);
     assert.equal(ctxJson.feature_flags.governance_locks.ai_actor_login_forbidden, true);
-    assert.equal(ctxJson.feature_flags.future_phases.knowledge_rag, false);
+    assert.equal(ctxJson.feature_flags.future_phases.knowledge_rag, true);
+    assert.equal(ctxJson.feature_flags.future_phases.task_orchestration, false);
+    assert.equal(ctxJson.feature_flags.future_phases.cron_worker, false);
 
     // 3) Provider create + secret masking + SSRF rejection
     const ssrfRes = await fetch(`${baseUrl}/providers`, {

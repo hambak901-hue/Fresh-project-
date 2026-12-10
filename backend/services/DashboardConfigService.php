@@ -95,6 +95,11 @@ class DashboardConfigService
         'hacos.developer.escalate',
         'hacos.commercial.view',
         'hacos.commercial.manage',
+        'hacos.knowledge.view',
+        'hacos.knowledge.read',
+        'hacos.knowledge.write',
+        'hacos.knowledge.publish',
+        'hacos.knowledge.manage',
     ];
 
     public static function normalizeRole(?string $role): string

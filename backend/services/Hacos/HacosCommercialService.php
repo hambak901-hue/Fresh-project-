@@ -30,6 +30,19 @@ class HacosCommercialService
         'activated',
     ];
 
+    public const TEN_STEP_WORKFLOW_STAGES = [
+        'provider_ready',
+        'catalogue_synced',
+        'model_discovered',
+        'schema_inspected',
+        'cost_verified',
+        'department_assigned',
+        'employee_assigned',
+        'ai_employee_assigned',
+        'budget_configured',
+        'activated',
+    ];
+
     public static function getOverview(Database $db, array $ctx, Request $request): array
     {
         HacosFoundationService::ensureInitialized($db);
@@ -204,6 +217,7 @@ class HacosCommercialService
                 'ai_employees' => $aiEmployees,
                 'customer_users' => $customerUsers,
                 'workflow_steps' => self::ASSIGNMENT_WORKFLOW_STEPS,
+                'workflow_stages' => self::TEN_STEP_WORKFLOW_STAGES,
             ],
         ];
     }
@@ -357,8 +371,13 @@ class HacosCommercialService
         $apiKey = AiProviderGateway::resolveProviderSecret($provider);
 
         $syncedModels = [];
+        $discoveredItems = [];
         $syncMessage = '';
         $syncSource = $vendorType . '_live_check';
+        $page = max(1, (int)($payload['page'] ?? 1));
+        $limit = max(1, min(50, (int)($payload['limit'] ?? 20)));
+        $offset = isset($payload['offset']) ? max(0, (int)$payload['offset']) : (($page - 1) * $limit);
+        $totalResults = 0;
 
         if ($vendorType === 'runware') {
             if ($apiKey === null || $apiKey === '') {
@@ -367,19 +386,32 @@ class HacosCommercialService
                     'provider_code' => $provider['provider_code'],
                     'synced_count' => 0,
                     'models' => [],
+                    'page' => $page,
+                    'limit' => $limit,
+                    'offset' => $offset,
+                    'total_results' => 0,
                     'message' => 'Runware provider API key is not configured yet. Store an encrypted Runware key under AI Providers to pull live modelSearch entries.',
                 ];
             }
 
             $search = trim((string)($payload['search'] ?? ''));
-            $limit = max(1, min(25, (int)($payload['limit'] ?? 10)));
+            $categoryFilter = strtolower(trim((string)($payload['category'] ?? '')));
             $taskUuid = self::generateUuidV4();
-            $reqBody = json_encode([[
+            $reqPayload = [
                 'taskType' => 'modelSearch',
                 'taskUUID' => $taskUuid,
-                'search' => $search !== '' ? $search : 'flux',
                 'limit' => $limit,
-            ]], JSON_UNESCAPED_SLASHES);
+                'offset' => $offset,
+            ];
+            if ($search !== '') {
+                $reqPayload['search'] = $search;
+            } else {
+                $reqPayload['search'] = 'flux';
+            }
+            if ($categoryFilter !== '' && in_array($categoryFilter, ['checkpoint', 'lora', 'controlnet', 'vae', 'embeddings'], true)) {
+                $reqPayload['category'] = $categoryFilter;
+            }
+            $reqBody = json_encode([$reqPayload], JSON_UNESCAPED_SLASHES);
 
             try {
                 HacosAiProviderService::validateSafeProviderUrl((string)$provider['base_url'], true);
@@ -417,6 +449,10 @@ class HacosCommercialService
                     'provider_code' => $provider['provider_code'],
                     'synced_count' => 0,
                     'models' => [],
+                    'page' => $page,
+                    'limit' => $limit,
+                    'offset' => $offset,
+                    'total_results' => 0,
                     'message' => 'Live Runware catalogue sync returned an error without inventing data: ' . mb_substr($errDetail, 0, 180),
                 ];
             }
@@ -425,6 +461,7 @@ class HacosCommercialService
             if (!is_array($results)) {
                 $results = [];
             }
+            $totalResults = (int)($decoded['data'][0]['totalResults'] ?? count($results));
 
             $syncSource = 'runware_model_search_api';
             foreach ($results as $item) {
@@ -438,10 +475,12 @@ class HacosCommercialService
                     'air' => $airId,
                     'architecture' => $item['architecture'] ?? null,
                     'type' => $item['type'] ?? null,
+                    'category' => $item['category'] ?? null,
                     'default_width' => $item['defaultWidth'] ?? null,
                     'default_height' => $item['defaultHeight'] ?? null,
                     'default_steps' => $item['defaultSteps'] ?? null,
                     'default_cfg' => $item['defaultCFG'] ?? null,
+                    'tags' => $item['tags'] ?? [],
                 ];
                 $params = array_values(array_filter(array_keys(array_filter([
                     'positivePrompt' => true,
@@ -452,6 +491,15 @@ class HacosCommercialService
                     'seed' => $cat === 'image',
                     'includeCost' => true,
                 ]))));
+                $discoveryMeta = [
+                    'air' => $airId,
+                    'source' => $syncSource,
+                    'architecture' => $item['architecture'] ?? null,
+                    'raw_category' => $item['category'] ?? null,
+                    'raw_type' => $item['type'] ?? null,
+                    'hero_image' => $item['heroImage'] ?? null,
+                    'synced_at' => gmdate('c'),
+                ];
 
                 $existing = $db->fetchOne(
                     'SELECT id FROM hacos_ai_models WHERE provider_id = :pid AND provider_model_id = :pmid LIMIT 1',
@@ -461,31 +509,32 @@ class HacosCommercialService
                     $db->execute(
                         'UPDATE hacos_ai_models
                          SET display_name = :dn, model_schema_json = :ms, supported_parameters_json = :sp,
-                             last_synced_at = NOW(), provider_sync_source = :src
+                             last_synced_at = NOW(), provider_sync_source = :src, discovery_metadata_json = :dm
                          WHERE id = :id',
                         [
                             'dn' => $name,
                             'ms' => json_encode($schema),
                             'sp' => json_encode($params),
                             'src' => $syncSource,
+                            'dm' => json_encode($discoveryMeta),
                             'id' => $existing['id'],
                         ]
                     );
-                    $syncedModels[] = $existing['id'];
+                    $targetMdlId = (string)$existing['id'];
                 } else {
-                    $newId = 'mdl_' . substr(bin2hex(random_bytes(8)), 0, 16);
+                    $targetMdlId = 'mdl_' . substr(bin2hex(random_bytes(8)), 0, 16);
                     $db->execute(
                         'INSERT INTO hacos_ai_models
                          (id, provider_id, provider_model_id, display_name, description, category, capabilities_json,
                           input_modalities_json, output_modalities_json, model_schema_json, supported_parameters_json,
                           pricing_unit, cost_currency, pricing_basis, pricing_source, pricing_verified,
-                          availability_status, health_status, last_synced_at, provider_sync_source, status, created_by_user_id)
+                          availability_status, health_status, last_synced_at, provider_sync_source, discovery_metadata_json, status, created_by_user_id)
                          VALUES
                          (:id, :pid, :pmid, :dn, :desc, :cat, :caps, :imod, :omod, :ms, :sp,
                           "per_request", "USD", "provider_reported_include_cost", "runware_model_search_unpriced", 0,
-                          "available", "unknown", NOW(), :src, "active", :cby)',
+                          "available", "unknown", NOW(), :src, :dm, "active", :cby)',
                         [
-                            'id' => $newId,
+                            'id' => $targetMdlId,
                             'pid' => $providerId,
                             'pmid' => $airId,
                             'dn' => $name,
@@ -497,23 +546,49 @@ class HacosCommercialService
                             'ms' => json_encode($schema),
                             'sp' => json_encode($params),
                             'src' => $syncSource,
+                            'dm' => json_encode($discoveryMeta),
                             'cby' => $ctx['user_id'],
                         ]
                     );
-                    $syncedModels[] = $newId;
                 }
+                $syncedModels[] = $targetMdlId;
+                $discoveredItems[] = [
+                    'id' => $targetMdlId,
+                    'provider_id' => $providerId,
+                    'provider_code' => $provider['provider_code'],
+                    'provider_model_id' => $airId,
+                    'display_name' => $name,
+                    'category' => $cat,
+                    'architecture' => $item['architecture'] ?? null,
+                    'model_schema' => $schema,
+                    'supported_parameters' => $params,
+                    'pricing_verified' => false,
+                ];
             }
 
             $syncMessage = sprintf('Synced %d Runware model descriptor(s) with pricing_verified=0 (awaiting verified cost snapshot).', count($syncedModels));
         } else {
             // Other providers: update last_synced_at on registered models for this provider
-            $existingRows = $db->fetchAll('SELECT id FROM hacos_ai_models WHERE provider_id = :pid', ['pid' => $providerId]);
+            $existingRows = $db->fetchAll(
+                'SELECT id, provider_model_id, display_name, category, pricing_verified FROM hacos_ai_models WHERE provider_id = :pid',
+                ['pid' => $providerId]
+            );
             $db->execute(
                 'UPDATE hacos_ai_models SET last_synced_at = NOW(), provider_sync_source = :src WHERE provider_id = :pid',
                 ['src' => $syncSource, 'pid' => $providerId]
             );
+            $totalResults = count($existingRows);
             foreach ($existingRows as $er) {
                 $syncedModels[] = (string)$er['id'];
+                $discoveredItems[] = [
+                    'id' => (string)$er['id'],
+                    'provider_id' => $providerId,
+                    'provider_code' => $provider['provider_code'],
+                    'provider_model_id' => (string)$er['provider_model_id'],
+                    'display_name' => (string)$er['display_name'],
+                    'category' => (string)$er['category'],
+                    'pricing_verified' => !empty($er['pricing_verified']),
+                ];
             }
             $syncMessage = sprintf('Refreshed catalogue sync timestamps for %d registered model(s) under %s without inventing prices.', count($syncedModels), $provider['provider_code']);
         }
@@ -534,7 +609,127 @@ class HacosCommercialService
             'provider_code' => $provider['provider_code'],
             'synced_count' => count($syncedModels),
             'model_ids' => $syncedModels,
+            'models' => $discoveredItems,
+            'page' => $page,
+            'limit' => $limit,
+            'offset' => $offset,
+            'total_results' => $totalResults,
             'message' => $syncMessage,
+        ];
+    }
+
+    public static function discoverProviderModels(Database $db, array $ctx, string $providerId, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.models.view', $db, $request);
+
+        $provider = $db->fetchOne('SELECT * FROM hacos_ai_providers WHERE id = :id LIMIT 1', ['id' => $providerId]);
+        if (!$provider) {
+            Response::notFound('AI Provider not found.');
+        }
+
+        $search = trim((string)($payload['search'] ?? ''));
+        $page = max(1, (int)($payload['page'] ?? 1));
+        $limit = max(1, min(50, (int)($payload['limit'] ?? 20)));
+        $offset = isset($payload['offset']) ? max(0, (int)$payload['offset']) : (($page - 1) * $limit);
+        $persist = !array_key_exists('persist', $payload) || !empty($payload['persist']);
+
+        if ($persist && HacosPermissionService::hasPermissionInContext($ctx, 'hacos.commercial.manage')) {
+            return self::syncProviderCatalogue($db, $ctx, $providerId, array_merge($payload, [
+                'search' => $search,
+                'page' => $page,
+                'limit' => $limit,
+                'offset' => $offset,
+            ]), $request);
+        }
+
+        // Read-only / non-persisting filtered catalogue search from registered models
+        $where = ' WHERE m.provider_id = :pid';
+        $params = ['pid' => $providerId];
+        if ($search !== '') {
+            $where .= ' AND (m.display_name LIKE :q1 OR m.provider_model_id LIKE :q2 OR m.description LIKE :q3)';
+            $like = '%' . $search . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+        }
+        $cnt = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_models m' . $where, $params);
+        $total = (int)($cnt['cnt'] ?? 0);
+        $rows = $db->fetchAll(
+            'SELECT m.*, p.provider_code, p.display_name AS provider_name, p.status AS provider_status
+             FROM hacos_ai_models m
+             INNER JOIN hacos_ai_providers p ON p.id = m.provider_id' . $where .
+            ' ORDER BY m.display_name ASC LIMIT ' . (int)$limit . ' OFFSET ' . (int)$offset,
+            $params
+        );
+        return [
+            'synced' => true,
+            'provider_code' => $provider['provider_code'],
+            'synced_count' => count($rows),
+            'models' => $rows,
+            'page' => $page,
+            'limit' => $limit,
+            'offset' => $offset,
+            'total_results' => $total,
+            'message' => sprintf('Loaded %d registered model(s) for %s.', count($rows), $provider['provider_code']),
+        ];
+    }
+
+    public static function listModelCostSnapshots(Database $db, array $ctx, string $modelId, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.commercial.view', $db, $request);
+
+        $model = $db->fetchOne(
+            'SELECT m.id, m.provider_id, m.provider_model_id, m.display_name, m.pricing_unit, m.pricing_basis,
+                    m.pricing_source, m.pricing_verified, m.pricing_version, m.input_cost_usd, m.output_cost_usd, m.unit_cost_usd,
+                    p.provider_code
+             FROM hacos_ai_models m
+             LEFT JOIN hacos_ai_providers p ON p.id = m.provider_id
+             WHERE m.id = :id LIMIT 1',
+            ['id' => $modelId]
+        );
+        if (!$model) {
+            Response::notFound('AI Model not found.');
+        }
+
+        $snapshots = $db->fetchAll(
+            'SELECT s.*, u.full_name AS created_by_name, u.email AS created_by_email
+             FROM hacos_provider_cost_snapshots s
+             LEFT JOIN users u ON u.id = s.created_by_user_id
+             WHERE s.model_id = :mid
+             ORDER BY s.version_number DESC, s.created_at DESC
+             LIMIT 100',
+            ['mid' => $modelId]
+        );
+        foreach ($snapshots as &$sn) {
+            $sn['version_number'] = (int)$sn['version_number'];
+            $sn['input_cost_usd'] = (float)$sn['input_cost_usd'];
+            $sn['output_cost_usd'] = (float)$sn['output_cost_usd'];
+            $sn['unit_cost_usd'] = (float)$sn['unit_cost_usd'];
+            $sn['pricing_verified'] = (bool)$sn['pricing_verified'];
+            $sn['schema_pricing_rules'] = json_decode((string)($sn['schema_pricing_rules_json'] ?? 'null'), true);
+            unset($sn['schema_pricing_rules_json']);
+        }
+        unset($sn);
+
+        return [
+            'model' => [
+                'id' => $model['id'],
+                'provider_id' => $model['provider_id'],
+                'provider_code' => $model['provider_code'],
+                'provider_model_id' => $model['provider_model_id'],
+                'display_name' => $model['display_name'],
+                'pricing_unit' => $model['pricing_unit'],
+                'pricing_basis' => $model['pricing_basis'],
+                'pricing_source' => $model['pricing_source'],
+                'pricing_verified' => !empty($model['pricing_verified']),
+                'pricing_version' => isset($model['pricing_version']) ? (int)$model['pricing_version'] : null,
+                'input_cost_usd' => (float)$model['input_cost_usd'],
+                'output_cost_usd' => (float)$model['output_cost_usd'],
+                'unit_cost_usd' => (float)$model['unit_cost_usd'],
+            ],
+            'snapshots' => $snapshots,
         ];
     }
 
@@ -689,6 +884,7 @@ class HacosCommercialService
                     u.full_name AS user_name, u.email AS user_email,
                     ae.display_name AS ai_employee_name, ae.employee_code AS ai_employee_code,
                     m.display_name AS primary_model_name, m.provider_model_id AS primary_provider_model_id,
+                    m.pricing_verified AS model_pricing_verified, m.capabilities_verified AS model_capabilities_verified,
                     p.provider_code
              FROM hacos_staff_model_assignments a
              LEFT JOIN hacos_departments d ON d.dept_code = a.department_code
@@ -706,8 +902,13 @@ class HacosCommercialService
             $r['budget_daily_usd'] = $r['budget_daily_usd'] !== null ? (float)$r['budget_daily_usd'] : null;
             $r['budget_monthly_usd'] = $r['budget_monthly_usd'] !== null ? (float)$r['budget_monthly_usd'] : null;
             $r['daily_request_limit'] = $r['daily_request_limit'] !== null ? (int)$r['daily_request_limit'] : null;
+            $r['monthly_request_limit'] = isset($r['monthly_request_limit']) && $r['monthly_request_limit'] !== null ? (int)$r['monthly_request_limit'] : null;
             $r['require_human_review'] = (bool)$r['require_human_review'];
-            unset($r['fallback_model_ids_json'], $r['required_capabilities_json']);
+            $r['workflow_stage'] = (string)($r['workflow_stage'] ?? 'activated');
+            $r['activation_readiness'] = json_decode((string)($r['activation_readiness_json'] ?? 'null'), true);
+            $r['model_pricing_verified'] = !empty($r['model_pricing_verified']);
+            $r['model_capabilities_verified'] = !empty($r['model_capabilities_verified']);
+            unset($r['fallback_model_ids_json'], $r['required_capabilities_json'], $r['activation_readiness_json']);
         }
         unset($r);
         return $rows;
@@ -733,7 +934,15 @@ class HacosCommercialService
         if ($primaryModelId === '') {
             Response::error('primary_model_id is required.', 422);
         }
-        $model = $db->fetchOne('SELECT id, provider_id FROM hacos_ai_models WHERE id = :id LIMIT 1', ['id' => $primaryModelId]);
+        $model = $db->fetchOne(
+            'SELECT m.id, m.provider_id, m.status AS model_status, m.availability_status,
+                    m.pricing_verified, m.capabilities_verified, m.model_schema_json,
+                    p.status AS provider_status
+             FROM hacos_ai_models m
+             INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
+             WHERE m.id = :id LIMIT 1',
+            ['id' => $primaryModelId]
+        );
         if (!$model) {
             Response::notFound('Selected primary_model_id does not exist.');
         }
@@ -762,16 +971,67 @@ class HacosCommercialService
         $dailyUsd = isset($payload['budget_daily_usd']) && $payload['budget_daily_usd'] !== '' && $payload['budget_daily_usd'] !== null ? max(0.0, (float)$payload['budget_daily_usd']) : null;
         $monthlyUsd = isset($payload['budget_monthly_usd']) && $payload['budget_monthly_usd'] !== '' && $payload['budget_monthly_usd'] !== null ? max(0.0, (float)$payload['budget_monthly_usd']) : null;
         $dailyReq = isset($payload['daily_request_limit']) && $payload['daily_request_limit'] !== '' && $payload['daily_request_limit'] !== null ? max(1, (int)$payload['daily_request_limit']) : null;
+        $monthlyReq = isset($payload['monthly_request_limit']) && $payload['monthly_request_limit'] !== '' && $payload['monthly_request_limit'] !== null ? max($dailyReq ?? 1, (int)$payload['monthly_request_limit']) : null;
         $reqReview = !empty($payload['require_human_review']) ? 1 : 0;
         $step = strtolower(trim((string)($payload['workflow_step'] ?? 'activated')));
         if (!in_array($step, self::ASSIGNMENT_WORKFLOW_STEPS, true)) {
             $step = 'activated';
+        }
+        $workflowStage = strtolower(trim((string)($payload['workflow_stage'] ?? '')));
+        if (!in_array($workflowStage, self::TEN_STEP_WORKFLOW_STAGES, true)) {
+            $workflowStage = match ($step) {
+                'catalogue' => 'catalogue_synced',
+                'model_selected' => 'model_discovered',
+                'department_assigned' => 'department_assigned',
+                'employee_assigned' => $scope === 'ai_employee' ? 'ai_employee_assigned' : 'employee_assigned',
+                'budget_configured' => 'budget_configured',
+                default => 'activated',
+            };
         }
         $status = strtolower(trim((string)($payload['status'] ?? 'active')));
         if (!in_array($status, ['draft', 'active', 'paused', 'disabled'], true)) {
             Response::error('Invalid assignment status.', 422);
         }
         $notes = mb_substr(trim((string)($payload['notes'] ?? '')), 0, 500) ?: null;
+        $selectionReason = mb_substr(trim((string)($payload['staff_selection_reason'] ?? '')), 0, 255) ?: null;
+
+        $providerActive = (($model['provider_status'] ?? '') === 'active');
+        $modelActive = (($model['model_status'] ?? '') === 'active' && ($model['availability_status'] ?? '') !== 'unavailable' && ($model['availability_status'] ?? '') !== 'deprecated');
+        $pricingVerified = !empty($model['pricing_verified']);
+        $capabilitiesVerified = !empty($model['capabilities_verified']);
+        $schemaInspected = !empty($model['model_schema_json']);
+        $budgetConfigured = ($dailyUsd !== null || $monthlyUsd !== null || $dailyReq !== null || $monthlyReq !== null);
+        $warnings = [];
+        if (!$pricingVerified) {
+            $warnings[] = 'Model pricing snapshot is not yet marked verified.';
+        }
+        if (!$capabilitiesVerified) {
+            $warnings[] = 'Model capabilities are not yet marked verified.';
+        }
+        if (!$budgetConfigured) {
+            $warnings[] = 'No assignment spend or request cap configured; department/global budget applies.';
+        }
+
+        if ($status === 'active' && $step === 'activated' && (!$providerActive || !$modelActive)) {
+            Response::error(
+                'Cannot activate staff model assignment while the provider or primary model is disabled/unavailable.',
+                422,
+                ['provider_active' => $providerActive, 'model_active' => $modelActive],
+                'ASSIGNMENT_READINESS_FAILED'
+            );
+        }
+
+        $readiness = [
+            'provider_active' => $providerActive,
+            'model_active' => $modelActive,
+            'schema_inspected' => $schemaInspected,
+            'pricing_verified' => $pricingVerified,
+            'capabilities_verified' => $capabilitiesVerified,
+            'budget_configured' => $budgetConfigured,
+            'ready_for_activation' => ($providerActive && $modelActive),
+            'warnings' => $warnings,
+            'checked_at' => gmdate('c'),
+        ];
 
         $existing = null;
         if ($id !== null && $id !== '') {
@@ -802,10 +1062,14 @@ class HacosCommercialService
             'bd' => $dailyUsd,
             'bm' => $monthlyUsd,
             'drl' => $dailyReq,
+            'mrl' => $monthlyReq,
             'rhr' => $reqReview,
             'ws' => $step,
+            'wstage' => $workflowStage,
             'st' => $status,
+            'ar' => json_encode($readiness, JSON_UNESCAPED_SLASHES),
             'notes' => $notes,
+            'ssr' => $selectionReason,
             'uby' => $ctx['user_id'],
         ];
 
@@ -816,8 +1080,9 @@ class HacosCommercialService
                      user_id = :uid, ai_employee_id = :aid, task_category = :tc, provider_id = :pid,
                      primary_model_id = :pmid, fallback_model_ids_json = :fb, required_capabilities_json = :caps,
                      max_tokens_cap = :mt, temperature_cap = :temp, budget_daily_usd = :bd, budget_monthly_usd = :bm,
-                     daily_request_limit = :drl, require_human_review = :rhr, workflow_step = :ws, status = :st,
-                     notes = :notes, updated_by_user_id = :uby
+                     daily_request_limit = :drl, monthly_request_limit = :mrl, require_human_review = :rhr,
+                     workflow_step = :ws, workflow_stage = :wstage, status = :st, activation_readiness_json = :ar,
+                     notes = :notes, staff_selection_reason = :ssr, updated_by_user_id = :uby
                  WHERE id = :id',
                 array_merge($params, ['id' => $targetId])
             );
@@ -827,13 +1092,13 @@ class HacosCommercialService
                 'INSERT INTO hacos_staff_model_assignments
                  (id, assignment_code, assignment_scope, department_code, role_slug, user_id, ai_employee_id,
                   task_category, provider_id, primary_model_id, fallback_model_ids_json, required_capabilities_json,
-                  max_tokens_cap, temperature_cap, budget_daily_usd, budget_monthly_usd, daily_request_limit,
-                  require_human_review, workflow_step, status, notes, created_by_user_id, updated_by_user_id)
+                  max_tokens_cap, temperature_cap, budget_daily_usd, budget_monthly_usd, daily_request_limit, monthly_request_limit,
+                  require_human_review, workflow_step, workflow_stage, status, activation_readiness_json, notes, staff_selection_reason, created_by_user_id, updated_by_user_id)
                  VALUES
                  (:id, :code, :scope, :dc, :rs, :uid, :aid,
                   :tc, :pid, :pmid, :fb, :caps,
-                  :mt, :temp, :bd, :bm, :drl,
-                  :rhr, :ws, :st, :notes, :cby, :uby)',
+                  :mt, :temp, :bd, :bm, :drl, :mrl,
+                  :rhr, :ws, :wstage, :st, :ar, :notes, :ssr, :cby, :uby)',
                 array_merge($params, ['id' => $targetId, 'cby' => $ctx['user_id']])
             );
             $act = 'HACOS_STAFF_MODEL_ASSIGNMENT_CREATED';
@@ -845,7 +1110,14 @@ class HacosCommercialService
             $act,
             'staff_model_assignment',
             $targetId,
-            ['assignment_code' => $code, 'scope' => $scope, 'department_code' => $deptCode, 'workflow_step' => $step, 'status' => $status],
+            [
+                'assignment_code' => $code,
+                'scope' => $scope,
+                'department_code' => $deptCode,
+                'workflow_step' => $step,
+                'workflow_stage' => $workflowStage,
+                'status' => $status,
+            ],
             'success',
             $request
         );

@@ -126,9 +126,11 @@ test('Phase E vs Phase F future phase metadata accurately separates active vs lo
     const info = formatFuturePhaseLabel(k);
     assert.match(info.phase, /Phase E/i);
   }
-  for (const k of ['knowledge_rag', 'task_orchestration', 'cron_worker']) {
+  const infoKnowledge = formatFuturePhaseLabel('knowledge_rag');
+  assert.match(infoKnowledge.phase, /Phase H/i);
+  for (const k of ['task_orchestration', 'cron_worker']) {
     const info = formatFuturePhaseLabel(k);
-    assert.match(info.phase, /Phase F/i);
+    assert.match(info.phase, /Phase (I\/J|F)/i);
   }
 });
 
@@ -214,6 +216,8 @@ test('No hardcoded compromised credentials or inline styles exist in Phase E UI/
     'src/pages/admin/hacos/HacosAiToolsPage.tsx',
     'src/pages/admin/hacos/HacosApprovalsPage.tsx',
     'src/pages/admin/hacos/HacosBudgetsUsagePage.tsx',
+    'src/pages/admin/hacos/HacosCommercialPage.tsx',
+    'src/pages/admin/hacos/HacosKnowledgeRepositoryPage.tsx',
     'src/pages/admin/hacos/HacosSettingsPage.tsx',
   ];
 

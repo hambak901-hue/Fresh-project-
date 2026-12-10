@@ -27,8 +27,10 @@ import { hacosApi } from '../../../lib/hacos/api';
 import { hasHacosPermission } from '../../../lib/hacos/permissions';
 import type {
   HacosActorContext,
+  HacosAiModel,
   HacosCapabilities,
   HacosCommercialOverviewResponse,
+  HacosProviderCostSnapshot,
   HacosStaffModelAssignment,
 } from '../../../types/hacos';
 import { HacosDataPanel } from '../../../components/hacos/HacosDataPanel';
@@ -61,14 +63,27 @@ const TAB_ITEMS: Array<{ key: CommercialTab; label: string; icon: React.Componen
   { key: 'ceo_gate', label: 'CEO Commercialization Gate', icon: ShieldCheck },
 ];
 
-const WORKFLOW_STEPS: Array<{ key: HacosStaffModelAssignment['workflow_step']; label: string }> = [
-  { key: 'catalogue', label: '1. Catalogue' },
-  { key: 'model_selected', label: '2. Model Selected' },
-  { key: 'department_assigned', label: '3. Dept Scoped' },
-  { key: 'employee_assigned', label: '4. Assignee Bound' },
-  { key: 'budget_configured', label: '5. Budget Cap' },
-  { key: 'activated', label: '6. Activated' },
+const WORKFLOW_STAGES: Array<{
+  key: string;
+  stepCompat: HacosStaffModelAssignment['workflow_step'];
+  label: string;
+}> = [
+  { key: 'provider_ready', stepCompat: 'catalogue', label: '1. Provider Ready' },
+  { key: 'catalogue_synced', stepCompat: 'catalogue', label: '2. Catalogue Synced' },
+  { key: 'model_discovered', stepCompat: 'model_selected', label: '3. Model Discovered' },
+  { key: 'schema_inspected', stepCompat: 'model_selected', label: '4. Schema Inspected' },
+  { key: 'cost_verified', stepCompat: 'model_selected', label: '5. Cost Verified' },
+  { key: 'department_assigned', stepCompat: 'department_assigned', label: '6. Dept Assigned' },
+  { key: 'employee_assigned', stepCompat: 'employee_assigned', label: '7. Staff Assigned' },
+  { key: 'ai_employee_assigned', stepCompat: 'employee_assigned', label: '8. AI Employee' },
+  { key: 'budget_configured', stepCompat: 'budget_configured', label: '9. Budget Set' },
+  { key: 'activated', stepCompat: 'activated', label: '10. Activated' },
 ];
+
+function mapStageToCompatStep(stage: string): HacosStaffModelAssignment['workflow_step'] {
+  const found = WORKFLOW_STAGES.find(s => s.key === stage);
+  return found ? found.stepCompat : 'activated';
+}
 
 function toneForStatus(status: string): HacosBadgeTone {
   switch (status) {
@@ -154,7 +169,16 @@ export function HacosCommercialPage({
     pricing_notes: '',
   });
 
-  // Sub-tab 2: Guided Internal Staff Assignment State
+  // Sub-tab 1 Snapshot History Inspector
+  const [snapHistoryModel, setSnapHistoryModel] = useState<HacosAiModel | null>(null);
+  const [snapHistoryRows, setSnapHistoryRows] = useState<HacosProviderCostSnapshot[]>([]);
+  const [snapHistoryLoading, setSnapHistoryLoading] = useState(false);
+
+  // Sub-tab 2: Guided Internal Staff Assignment State + Provider/Runware Model Discovery
+  const [discoverProviderId, setDiscoverProviderId] = useState('');
+  const [discoverSearch, setDiscoverSearch] = useState('flux');
+  const [discoverLoading, setDiscoverLoading] = useState(false);
+  const [discoveredModels, setDiscoveredModels] = useState<HacosAiModel[]>([]);
   const [assignForm, setAssignForm] = useState({
     id: '',
     assignment_scope: 'department' as 'department' | 'role' | 'human_user' | 'ai_employee',
@@ -170,8 +194,11 @@ export function HacosCommercialPage({
     budget_daily_usd: '10',
     budget_monthly_usd: '150',
     daily_request_limit: '500',
+    monthly_request_limit: '5000',
     require_human_review: false,
     workflow_step: 'activated' as HacosStaffModelAssignment['workflow_step'],
+    workflow_stage: 'activated',
+    staff_selection_reason: '',
     status: 'active' as 'draft' | 'active' | 'paused' | 'disabled',
     notes: '',
   });
@@ -274,6 +301,10 @@ export function HacosCommercialPage({
           output_cost_usd: String(first.output_cost_usd ?? 0),
           unit_cost_usd: String(first.unit_cost_usd ?? 0),
         }));
+      }
+      if (res.providers.length > 0 && !discoverProviderId) {
+        const runwareProv = res.providers.find(p => p.vendor_type === 'runware' || p.provider_code.toUpperCase().includes('RUNWARE'));
+        setDiscoverProviderId((runwareProv || res.providers[0]).id);
       }
       if (res.models.length > 0 && !assignForm.primary_model_id) {
         setAssignForm(prev => ({ ...prev, primary_model_id: res.models[0].id }));
@@ -392,6 +423,44 @@ export function HacosCommercialPage({
     }
   };
 
+  const handleOpenSnapshotHistory = async (model: HacosAiModel) => {
+    setSnapHistoryModel(model);
+    setSnapHistoryRows([]);
+    setSnapHistoryLoading(true);
+    try {
+      const res = await hacosApi.getModelCostSnapshots(model.id);
+      setSnapHistoryRows(res.snapshots || []);
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err?.message || 'Failed to load model cost snapshot history.' });
+    } finally {
+      setSnapHistoryLoading(false);
+    }
+  };
+
+  const handleDiscoverProviderModels = async () => {
+    if (!discoverProviderId) return;
+    setDiscoverLoading(true);
+    setNotice(null);
+    try {
+      const res = await hacosApi.discoverProviderModels(discoverProviderId, {
+        search: discoverSearch.trim() || undefined,
+        limit: 15,
+        page: 1,
+        persist: true,
+      });
+      setDiscoveredModels(res.models || []);
+      setNotice({
+        type: res.synced ? 'success' : 'error',
+        text: res.message || `Discovered ${res.models?.length || 0} provider models.`,
+      });
+      await loadData();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err?.message || 'Model discovery failed.' });
+    } finally {
+      setDiscoverLoading(false);
+    }
+  };
+
   const handleSaveAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusyKey('assign');
@@ -412,8 +481,11 @@ export function HacosCommercialPage({
           budget_daily_usd: assignForm.budget_daily_usd !== '' ? Number(assignForm.budget_daily_usd) : null,
           budget_monthly_usd: assignForm.budget_monthly_usd !== '' ? Number(assignForm.budget_monthly_usd) : null,
           daily_request_limit: assignForm.daily_request_limit !== '' ? Number(assignForm.daily_request_limit) : null,
+          monthly_request_limit: assignForm.monthly_request_limit !== '' ? Number(assignForm.monthly_request_limit) : null,
           require_human_review: assignForm.require_human_review,
-          workflow_step: assignForm.workflow_step,
+          workflow_step: mapStageToCompatStep(assignForm.workflow_stage),
+          workflow_stage: assignForm.workflow_stage,
+          staff_selection_reason: assignForm.staff_selection_reason.trim() || undefined,
           status: assignForm.status,
           notes: assignForm.notes,
         },
@@ -423,7 +495,7 @@ export function HacosCommercialPage({
         type: 'success',
         text: assignForm.id ? 'Staff model assignment updated.' : 'Staff model assignment created.',
       });
-      setAssignForm(prev => ({ ...prev, id: '', notes: '' }));
+      setAssignForm(prev => ({ ...prev, id: '', notes: '', staff_selection_reason: '' }));
       await loadData();
     } catch (err: any) {
       setNotice({ type: 'error', text: err?.message || 'Failed to save staff model assignment.' });
@@ -955,14 +1027,23 @@ export function HacosCommercialPage({
                                 {paramCount} params &bull; {m.provider_sync_source || 'manual'}
                               </td>
                               <td className="py-2.5 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedCatModelId(open ? null : m.id)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold"
-                                >
-                                  <Code2 className="w-3 h-3" />
-                                  <span>{open ? 'Hide' : 'Inspect'}</span>
-                                </button>
+                                <div className="inline-flex items-center gap-1.5 justify-end">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenSnapshotHistory(m)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                                  >
+                                    <span>Snapshots</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedCatModelId(open ? null : m.id)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                                  >
+                                    <Code2 className="w-3 h-3" />
+                                    <span>{open ? 'Hide' : 'Inspect'}</span>
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                             {open && (
@@ -1213,339 +1294,57 @@ export function HacosCommercialPage({
               </HacosDataPanel>
             </div>
           </div>
-        </div>
-      )}
 
-      {/* TAB 2: INTERNAL STAFF MODEL ASSIGNMENTS */}
-      {activeTab === 'staff_assignments' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          {canManage && (
+          {snapHistoryModel && (
             <HacosDataPanel
-              title={assignForm.id ? 'Edit Staff Model Assignment' : 'Assign Model to Staff / Department'}
-              description="Guided multi-step assignment across departments, roles, human console staff, and AI employees."
+              title={`Cost Snapshot History — ${snapHistoryModel.display_name}`}
+              description={`Versioned pricing snapshots recorded for ${snapHistoryModel.provider_model_id}.`}
+              actions={
+                <button
+                  type="button"
+                  onClick={() => setSnapHistoryModel(null)}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                >
+                  Close History
+                </button>
+              }
             >
-              <form onSubmit={handleSaveAssignment} className="space-y-3 text-xs">
-                <div className="grid grid-cols-3 gap-1.5 pb-1">
-                  {WORKFLOW_STEPS.map(ws => {
-                    const active = assignForm.workflow_step === ws.key;
-                    return (
-                      <button
-                        key={ws.key}
-                        type="button"
-                        onClick={() => setAssignForm(prev => ({ ...prev, workflow_step: ws.key }))}
-                        className={`px-2 py-1 rounded-lg border text-[10px] font-semibold truncate ${
-                          active
-                            ? 'bg-indigo-50 dark:bg-indigo-500/20 border-indigo-400 text-indigo-700 dark:text-indigo-200'
-                            : 'border-slate-200 dark:border-slate-800 text-slate-500'
-                        }`}
-                      >
-                        {ws.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block font-semibold mb-1">Scope</label>
-                    <select
-                      value={assignForm.assignment_scope}
-                      onChange={e =>
-                        setAssignForm(prev => ({
-                          ...prev,
-                          assignment_scope: e.target.value as any,
-                        }))
-                      }
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                    >
-                      <option value="department">Department</option>
-                      <option value="role">Governance Role</option>
-                      <option value="human_user">Human Staff</option>
-                      <option value="ai_employee">AI Employee</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1">Department</label>
-                    <select
-                      value={assignForm.department_code}
-                      onChange={e => setAssignForm(prev => ({ ...prev, department_code: e.target.value }))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                    >
-                      {data.reference_lists.departments.map(d => (
-                        <option key={d.dept_code} value={d.dept_code}>
-                          {d.dept_code} — {d.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {assignForm.assignment_scope === 'role' && (
-                  <div>
-                    <label className="block font-semibold mb-1">Target Role</label>
-                    <select
-                      value={assignForm.role_slug}
-                      onChange={e => setAssignForm(prev => ({ ...prev, role_slug: e.target.value }))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      required
-                    >
-                      <option value="">Select role...</option>
-                      {data.reference_lists.roles.map(r => (
-                        <option key={r.role_slug} value={r.role_slug}>
-                          {r.display_name} ({r.role_slug})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {assignForm.assignment_scope === 'human_user' && (
-                  <div>
-                    <label className="block font-semibold mb-1">Human Console Staff</label>
-                    <select
-                      value={assignForm.user_id}
-                      onChange={e => setAssignForm(prev => ({ ...prev, user_id: e.target.value }))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      required
-                    >
-                      <option value="">Select staff user...</option>
-                      {data.reference_lists.console_users.map(u => (
-                        <option key={u.id} value={u.id}>
-                          {u.full_name} ({u.role})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {assignForm.assignment_scope === 'ai_employee' && (
-                  <div>
-                    <label className="block font-semibold mb-1">AI Employee</label>
-                    <select
-                      value={assignForm.ai_employee_id}
-                      onChange={e => setAssignForm(prev => ({ ...prev, ai_employee_id: e.target.value }))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      required
-                    >
-                      <option value="">Select AI employee...</option>
-                      {data.reference_lists.ai_employees.map(ae => (
-                        <option key={ae.id} value={ae.id}>
-                          {ae.display_name} ({ae.employee_code})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                <div>
-                  <label className="block font-semibold mb-1">Primary Model</label>
-                  <select
-                    value={assignForm.primary_model_id}
-                    onChange={e => setAssignForm(prev => ({ ...prev, primary_model_id: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                    required
-                  >
-                    {data.models.map(m => (
-                      <option key={m.id} value={m.id}>
-                        {m.display_name} ({m.category})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block font-semibold mb-1">Fallback Model</label>
-                    <select
-                      value={assignForm.fallback_model_id}
-                      onChange={e => setAssignForm(prev => ({ ...prev, fallback_model_id: e.target.value }))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                    >
-                      <option value="">None</option>
-                      {data.models
-                        .filter(m => m.id !== assignForm.primary_model_id)
-                        .map(m => (
-                          <option key={m.id} value={m.id}>
-                            {m.display_name}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1">Task Category</label>
-                    <select
-                      value={assignForm.task_category}
-                      onChange={e => setAssignForm(prev => ({ ...prev, task_category: e.target.value }))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                    >
-                      <option value="text">text</option>
-                      <option value="image">image</option>
-                      <option value="video">video</option>
-                      <option value="audio_tts">audio_tts</option>
-                      <option value="embedding">embedding</option>
-                      <option value="multimodal">multimodal</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="block font-semibold mb-1">Max Tokens</label>
-                    <input
-                      type="number"
-                      min={128}
-                      value={assignForm.max_tokens_cap}
-                      onChange={e => setAssignForm(prev => ({ ...prev, max_tokens_cap: e.target.value }))}
-                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1">Daily USD</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={assignForm.budget_daily_usd}
-                      onChange={e => setAssignForm(prev => ({ ...prev, budget_daily_usd: e.target.value }))}
-                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1">Monthly USD</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={assignForm.budget_monthly_usd}
-                      onChange={e => setAssignForm(prev => ({ ...prev, budget_monthly_usd: e.target.value }))}
-                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block font-semibold mb-1">Status</label>
-                    <select
-                      value={assignForm.status}
-                      onChange={e => setAssignForm(prev => ({ ...prev, status: e.target.value as any }))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                    >
-                      <option value="active">active</option>
-                      <option value="draft">draft</option>
-                      <option value="paused">paused</option>
-                      <option value="disabled">disabled</option>
-                    </select>
-                  </div>
-                  <label className="flex items-center gap-2 pt-5 font-semibold">
-                    <input
-                      type="checkbox"
-                      checked={assignForm.require_human_review}
-                      onChange={e => setAssignForm(prev => ({ ...prev, require_human_review: e.target.checked }))}
-                    />
-                    <span>Human Review</span>
-                  </label>
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="submit"
-                    disabled={busyKey === 'assign'}
-                    className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold disabled:opacity-50"
-                  >
-                    {busyKey === 'assign' ? 'Saving...' : assignForm.id ? 'Update Assignment' : 'Save Assignment'}
-                  </button>
-                  {assignForm.id && (
-                    <button
-                      type="button"
-                      onClick={() => setAssignForm(prev => ({ ...prev, id: '', notes: '' }))}
-                      className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700"
-                    >
-                      Cancel
-                    </button>
-                  )}
-                </div>
-              </form>
-            </HacosDataPanel>
-          )}
-
-          <div className={canManage ? 'lg:col-span-2' : 'lg:col-span-3'}>
-            <HacosDataPanel
-              title="Active Internal Model Assignments"
-              description="Explicit binding of AI models, fallback chains, budgets, and token caps for internal teams."
-            >
-              {data.staff_assignments.length === 0 ? (
+              {snapHistoryLoading ? (
+                <HacosLoadingState label="Loading model cost snapshot history..." />
+              ) : snapHistoryRows.length === 0 ? (
                 <HacosEmptyState
-                  title="No Staff Assignments Yet"
-                  description="Use the guided assignment workflow to allocate models to departments, roles, staff, or AI employees."
+                  title="No Snapshots For Model"
+                  description="Record a cost snapshot using the form above to lock in verified internal pricing for this model."
                 />
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
-                        <th className="py-2 pr-3">Code / Target</th>
-                        <th className="py-2 pr-3">Model</th>
-                        <th className="py-2 pr-3">Workflow Step</th>
-                        <th className="py-2 pr-3 text-right">Daily / Monthly Cap</th>
-                        <th className="py-2 pr-3">Status</th>
-                        {canManage && <th className="py-2 text-right">Edit</th>}
+                        <th className="py-2 pr-3">Ver</th>
+                        <th className="py-2 pr-3">Basis / Unit</th>
+                        <th className="py-2 pr-3 text-right">In / Out / Unit USD</th>
+                        <th className="py-2 pr-3">Source &amp; Effective</th>
+                        <th className="py-2">Verified</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {data.staff_assignments.map(a => (
-                        <tr key={a.id}>
-                          <td className="py-2.5 pr-3">
-                            <div className="font-mono font-semibold text-slate-900 dark:text-white">{a.assignment_code}</div>
-                            <div className="text-[11px] text-slate-500">
-                              {a.assignment_scope} · {a.department_code}
-                              {a.user_name ? ` (${a.user_name})` : ''}
-                              {a.ai_employee_name ? ` (${a.ai_employee_name})` : ''}
-                              {a.role_slug ? ` (${a.role_slug})` : ''}
-                            </div>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
+                      {snapHistoryRows.map(cs => (
+                        <tr key={cs.id}>
+                          <td className="py-2 pr-3 font-mono">v{cs.version_number}</td>
+                          <td className="py-2 pr-3 font-mono">{cs.pricing_basis || cs.pricing_unit}</td>
+                          <td className="py-2 pr-3 text-right font-mono">
+                            {fmtUsd(cs.input_cost_usd)} / {fmtUsd(cs.output_cost_usd)} / {fmtUsd(cs.unit_cost_usd)}
                           </td>
-                          <td className="py-2.5 pr-3">
-                            <div className="font-semibold text-slate-900 dark:text-white">{a.primary_model_name || a.primary_model_id}</div>
-                            <div className="text-[11px] font-mono text-slate-500">{a.task_category} · {a.max_tokens_cap} tok</div>
+                          <td className="py-2 pr-3 text-slate-600 dark:text-slate-400">
+                            {cs.pricing_source} &bull; {cs.effective_date}
                           </td>
-                          <td className="py-2.5 pr-3 font-mono text-[11px]">{a.workflow_step}</td>
-                          <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
-                            {fmtUsd(a.budget_daily_usd, 2)} / {fmtUsd(a.budget_monthly_usd, 2)}
+                          <td className="py-2">
+                            <HacosStatusBadge
+                              label={cs.pricing_verified ? 'VERIFIED' : 'UNVERIFIED'}
+                              tone={cs.pricing_verified ? 'emerald' : 'amber'}
+                            />
                           </td>
-                          <td className="py-2.5 pr-3">
-                            <HacosStatusBadge label={a.status} tone={toneForStatus(a.status)} />
-                          </td>
-                          {canManage && (
-                            <td className="py-2.5 text-right">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setAssignForm({
-                                    id: a.id,
-                                    assignment_scope: a.assignment_scope,
-                                    department_code: a.department_code,
-                                    role_slug: a.role_slug || '',
-                                    user_id: a.user_id || '',
-                                    ai_employee_id: a.ai_employee_id || '',
-                                    task_category: a.task_category,
-                                    primary_model_id: a.primary_model_id,
-                                    fallback_model_id: a.fallback_model_ids[0] || '',
-                                    max_tokens_cap: String(a.max_tokens_cap),
-                                    temperature_cap: String(a.temperature_cap),
-                                    budget_daily_usd: a.budget_daily_usd !== null && a.budget_daily_usd !== undefined ? String(a.budget_daily_usd) : '',
-                                    budget_monthly_usd: a.budget_monthly_usd !== null && a.budget_monthly_usd !== undefined ? String(a.budget_monthly_usd) : '',
-                                    daily_request_limit: a.daily_request_limit !== null && a.daily_request_limit !== undefined ? String(a.daily_request_limit) : '',
-                                    require_human_review: Boolean(a.require_human_review),
-                                    workflow_step: a.workflow_step,
-                                    status: a.status,
-                                    notes: a.notes || '',
-                                  })
-                                }
-                                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold"
-                              >
-                                Edit
-                              </button>
-                            </td>
-                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -1553,6 +1352,495 @@ export function HacosCommercialPage({
                 </div>
               )}
             </HacosDataPanel>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: INTERNAL STAFF MODEL ASSIGNMENTS (10-STEP WORKFLOW + LIVE RUNWARE/PROVIDER PICKER) */}
+      {activeTab === 'staff_assignments' && (
+        <div className="space-y-5">
+          {canManage && (
+            <HacosDataPanel
+              title="Discover Provider & Runware Models for Staff Assignment"
+              description="Query registered providers (including Runware modelSearch) to discover models and assign one directly to a staff member, role, or AI employee."
+              actions={
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <select
+                    value={discoverProviderId}
+                    onChange={e => setDiscoverProviderId(e.target.value)}
+                    aria-label="Provider for model discovery"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    {data.providers.map(p => (
+                      <option key={p.id} value={p.id}>
+                        {p.display_name} ({p.vendor_type})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={discoverSearch}
+                    onChange={e => setDiscoverSearch(e.target.value)}
+                    placeholder="Search model id or tag..."
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 w-44"
+                  />
+                  <button
+                    type="button"
+                    disabled={discoverLoading || !discoverProviderId}
+                    onClick={handleDiscoverProviderModels}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    <span>{discoverLoading ? 'Discovering...' : 'Discover Models'}</span>
+                  </button>
+                </div>
+              }
+            >
+              {discoveredModels.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Run discovery above to fetch available Runware or provider models and pick one into the assignment form below.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  {discoveredModels.map(dm => (
+                    <div
+                      key={dm.id}
+                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-2 text-xs"
+                    >
+                      <div className="space-y-1">
+                        <div className="font-semibold text-slate-900 dark:text-white truncate">{dm.display_name}</div>
+                        <div className="font-mono text-[10px] text-slate-500 truncate">{dm.provider_model_id}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <HacosStatusBadge label={dm.category} tone="indigo" />
+                          <HacosStatusBadge
+                            label={dm.pricing_verified ? 'Cost Verified' : 'Cost Unverified'}
+                            tone={dm.pricing_verified ? 'emerald' : 'amber'}
+                          />
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAssignForm(prev => ({
+                            ...prev,
+                            primary_model_id: dm.id,
+                            task_category: dm.category || prev.task_category,
+                            workflow_stage: prev.id ? prev.workflow_stage : 'model_discovered',
+                          }));
+                          setNotice({
+                            type: 'success',
+                            text: `Selected ${dm.display_name} (${dm.provider_model_id}) as primary model for assignment.`,
+                          });
+                        }}
+                        className="w-full py-1.5 rounded-lg bg-slate-900 dark:bg-slate-800 hover:bg-indigo-600 text-white text-[11px] font-semibold transition"
+                      >
+                        Select for Staff
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </HacosDataPanel>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {canManage && (
+              <HacosDataPanel
+                title={assignForm.id ? 'Edit Staff Model Assignment' : 'Assign Model to Staff / Department'}
+                description="CEO-controlled 10-step assignment across departments, roles, human console staff, and AI employees."
+              >
+                <form onSubmit={handleSaveAssignment} className="space-y-3 text-xs">
+                  <div className="grid grid-cols-2 gap-1.5 pb-1">
+                    {WORKFLOW_STAGES.map(ws => {
+                      const active = assignForm.workflow_stage === ws.key;
+                      return (
+                        <button
+                          key={ws.key}
+                          type="button"
+                          onClick={() =>
+                            setAssignForm(prev => ({
+                              ...prev,
+                              workflow_stage: ws.key,
+                              workflow_step: ws.stepCompat,
+                            }))
+                          }
+                          className={`px-2 py-1 rounded-lg border text-[10px] font-semibold truncate text-left ${
+                            active
+                              ? 'bg-indigo-50 dark:bg-indigo-500/20 border-indigo-400 text-indigo-700 dark:text-indigo-200'
+                              : 'border-slate-200 dark:border-slate-800 text-slate-500'
+                          }`}
+                        >
+                          {ws.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block font-semibold mb-1">Scope</label>
+                      <select
+                        value={assignForm.assignment_scope}
+                        onChange={e =>
+                          setAssignForm(prev => ({
+                            ...prev,
+                            assignment_scope: e.target.value as any,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        <option value="department">Department</option>
+                        <option value="role">Governance Role</option>
+                        <option value="human_user">Human Staff</option>
+                        <option value="ai_employee">AI Employee</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Department</label>
+                      <select
+                        value={assignForm.department_code}
+                        onChange={e => setAssignForm(prev => ({ ...prev, department_code: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        {data.reference_lists.departments.map(d => (
+                          <option key={d.dept_code} value={d.dept_code}>
+                            {d.dept_code} — {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {assignForm.assignment_scope === 'role' && (
+                    <div>
+                      <label className="block font-semibold mb-1">Target Role</label>
+                      <select
+                        value={assignForm.role_slug}
+                        onChange={e => setAssignForm(prev => ({ ...prev, role_slug: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        required
+                      >
+                        <option value="">Select role...</option>
+                        {data.reference_lists.roles.map(r => (
+                          <option key={r.role_slug} value={r.role_slug}>
+                            {r.display_name} ({r.role_slug})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {assignForm.assignment_scope === 'human_user' && (
+                    <div>
+                      <label className="block font-semibold mb-1">Human Console Staff</label>
+                      <select
+                        value={assignForm.user_id}
+                        onChange={e => setAssignForm(prev => ({ ...prev, user_id: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        required
+                      >
+                        <option value="">Select staff user...</option>
+                        {data.reference_lists.console_users.map(u => (
+                          <option key={u.id} value={u.id}>
+                            {u.full_name} ({u.role})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {assignForm.assignment_scope === 'ai_employee' && (
+                    <div>
+                      <label className="block font-semibold mb-1">AI Employee</label>
+                      <select
+                        value={assignForm.ai_employee_id}
+                        onChange={e => setAssignForm(prev => ({ ...prev, ai_employee_id: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        required
+                      >
+                        <option value="">Select AI employee...</option>
+                        {data.reference_lists.ai_employees.map(ae => (
+                          <option key={ae.id} value={ae.id}>
+                            {ae.display_name} ({ae.employee_code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block font-semibold mb-1">Primary Model</label>
+                    <select
+                      value={assignForm.primary_model_id}
+                      onChange={e => setAssignForm(prev => ({ ...prev, primary_model_id: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      required
+                    >
+                      {data.models.map(m => (
+                        <option key={m.id} value={m.id}>
+                          {m.display_name} ({m.provider_code} · {m.category})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block font-semibold mb-1">Fallback Model</label>
+                      <select
+                        value={assignForm.fallback_model_id}
+                        onChange={e => setAssignForm(prev => ({ ...prev, fallback_model_id: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        <option value="">None</option>
+                        {data.models
+                          .filter(m => m.id !== assignForm.primary_model_id)
+                          .map(m => (
+                            <option key={m.id} value={m.id}>
+                              {m.display_name}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Task Category</label>
+                      <select
+                        value={assignForm.task_category}
+                        onChange={e => setAssignForm(prev => ({ ...prev, task_category: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        <option value="text">text</option>
+                        <option value="image">image</option>
+                        <option value="video">video</option>
+                        <option value="audio_tts">audio_tts</option>
+                        <option value="embedding">embedding</option>
+                        <option value="multimodal">multimodal</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block font-semibold mb-1">Max Tokens</label>
+                      <input
+                        type="number"
+                        min={128}
+                        value={assignForm.max_tokens_cap}
+                        onChange={e => setAssignForm(prev => ({ ...prev, max_tokens_cap: e.target.value }))}
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Daily USD</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={assignForm.budget_daily_usd}
+                        onChange={e => setAssignForm(prev => ({ ...prev, budget_daily_usd: e.target.value }))}
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Monthly USD</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={assignForm.budget_monthly_usd}
+                        onChange={e => setAssignForm(prev => ({ ...prev, budget_monthly_usd: e.target.value }))}
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-semibold mb-1">Daily Req Cap</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={assignForm.daily_request_limit}
+                        onChange={e => setAssignForm(prev => ({ ...prev, daily_request_limit: e.target.value }))}
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Monthly Req Cap</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={assignForm.monthly_request_limit}
+                        onChange={e => setAssignForm(prev => ({ ...prev, monthly_request_limit: e.target.value }))}
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold mb-1">Staff Selection Rationale</label>
+                    <input
+                      type="text"
+                      value={assignForm.staff_selection_reason}
+                      onChange={e => setAssignForm(prev => ({ ...prev, staff_selection_reason: e.target.value }))}
+                      placeholder="e.g. Approved Runware Flux Dev model for marketing creative"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block font-semibold mb-1">Status</label>
+                      <select
+                        value={assignForm.status}
+                        onChange={e => setAssignForm(prev => ({ ...prev, status: e.target.value as any }))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        <option value="active">active</option>
+                        <option value="draft">draft</option>
+                        <option value="paused">paused</option>
+                        <option value="disabled">disabled</option>
+                      </select>
+                    </div>
+                    <label className="flex items-center gap-2 pt-5 font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={assignForm.require_human_review}
+                        onChange={e => setAssignForm(prev => ({ ...prev, require_human_review: e.target.checked }))}
+                      />
+                      <span>Human Review</span>
+                    </label>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      disabled={busyKey === 'assign'}
+                      className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold disabled:opacity-50"
+                    >
+                      {busyKey === 'assign' ? 'Saving...' : assignForm.id ? 'Update Assignment' : 'Save Assignment'}
+                    </button>
+                    {assignForm.id && (
+                      <button
+                        type="button"
+                        onClick={() => setAssignForm(prev => ({ ...prev, id: '', notes: '', staff_selection_reason: '' }))}
+                        className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </HacosDataPanel>
+            )}
+
+            <div className={canManage ? 'lg:col-span-2' : 'lg:col-span-3'}>
+              <HacosDataPanel
+                title="Active Internal Model Assignments"
+                description="Explicit binding of AI models, fallback chains, budgets, and request/token caps for internal teams."
+              >
+                {data.staff_assignments.length === 0 ? (
+                  <HacosEmptyState
+                    title="No Staff Assignments Yet"
+                    description="Use the guided 10-step assignment workflow to allocate models to departments, roles, staff, or AI employees."
+                  />
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                          <th className="py-2 pr-3">Code / Target</th>
+                          <th className="py-2 pr-3">Model</th>
+                          <th className="py-2 pr-3">Workflow Stage &amp; Readiness</th>
+                          <th className="py-2 pr-3 text-right">USD / Req Caps</th>
+                          <th className="py-2 pr-3">Status</th>
+                          {canManage && <th className="py-2 text-right">Edit</th>}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {data.staff_assignments.map(a => {
+                          const readinessEntries = a.activation_readiness ? Object.values(a.activation_readiness) : [];
+                          const readyCount = readinessEntries.filter(Boolean).length;
+                          return (
+                            <tr key={a.id}>
+                              <td className="py-2.5 pr-3">
+                                <div className="font-mono font-semibold text-slate-900 dark:text-white">{a.assignment_code}</div>
+                                <div className="text-[11px] text-slate-500">
+                                  {a.assignment_scope} · {a.department_code}
+                                  {a.user_name ? ` (${a.user_name})` : ''}
+                                  {a.ai_employee_name ? ` (${a.ai_employee_name})` : ''}
+                                  {a.role_slug ? ` (${a.role_slug})` : ''}
+                                </div>
+                                {a.staff_selection_reason && (
+                                  <div className="text-[10px] text-slate-500 truncate max-w-[220px]">
+                                    {a.staff_selection_reason}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 pr-3">
+                                <div className="font-semibold text-slate-900 dark:text-white">{a.primary_model_name || a.primary_model_id}</div>
+                                <div className="text-[11px] font-mono text-slate-500">{a.task_category} · {a.max_tokens_cap} tok</div>
+                              </td>
+                              <td className="py-2.5 pr-3 font-mono text-[11px]">
+                                <div>{a.workflow_stage || a.workflow_step}</div>
+                                {readinessEntries.length > 0 && (
+                                  <div className="text-[10px] text-slate-500 tabular-nums">
+                                    {readyCount}/{readinessEntries.length} checks ready
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                                <div>{fmtUsd(a.budget_daily_usd, 2)} / {fmtUsd(a.budget_monthly_usd, 2)}</div>
+                                <div className="text-[10px] text-slate-500">
+                                  {a.daily_request_limit ?? '∞'}d / {a.monthly_request_limit ?? '∞'}m req
+                                </div>
+                              </td>
+                              <td className="py-2.5 pr-3">
+                                <HacosStatusBadge label={a.status} tone={toneForStatus(a.status)} />
+                              </td>
+                              {canManage && (
+                                <td className="py-2.5 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setAssignForm({
+                                        id: a.id,
+                                        assignment_scope: a.assignment_scope,
+                                        department_code: a.department_code,
+                                        role_slug: a.role_slug || '',
+                                        user_id: a.user_id || '',
+                                        ai_employee_id: a.ai_employee_id || '',
+                                        task_category: a.task_category,
+                                        primary_model_id: a.primary_model_id,
+                                        fallback_model_id: a.fallback_model_ids[0] || '',
+                                        max_tokens_cap: String(a.max_tokens_cap),
+                                        temperature_cap: String(a.temperature_cap),
+                                        budget_daily_usd: a.budget_daily_usd !== null && a.budget_daily_usd !== undefined ? String(a.budget_daily_usd) : '',
+                                        budget_monthly_usd: a.budget_monthly_usd !== null && a.budget_monthly_usd !== undefined ? String(a.budget_monthly_usd) : '',
+                                        daily_request_limit: a.daily_request_limit !== null && a.daily_request_limit !== undefined ? String(a.daily_request_limit) : '',
+                                        monthly_request_limit: a.monthly_request_limit !== null && a.monthly_request_limit !== undefined ? String(a.monthly_request_limit) : '',
+                                        require_human_review: Boolean(a.require_human_review),
+                                        workflow_step: a.workflow_step,
+                                        workflow_stage: a.workflow_stage || a.workflow_step || 'activated',
+                                        staff_selection_reason: a.staff_selection_reason || '',
+                                        status: a.status,
+                                        notes: a.notes || '',
+                                      })
+                                    }
+                                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                                  >
+                                    Edit
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </HacosDataPanel>
+            </div>
           </div>
         </div>
       )}

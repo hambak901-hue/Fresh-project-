@@ -1,6 +1,6 @@
 # Area P — API & Integration Contract Architecture (`docs/hacos/api-architecture.md`)
 
-**Status:** Phase C Foundation + Phase D Identity + Phase E Governance + **Phase F AI Provider Gateway & Runware** + **Phase G Model Routing & Budget Safety** Implemented Locally (`/api/v1/hacos/*`) — Remaining Phase F RAG/Tasks/Cron & Phase H Locked (`false`)
+**Status:** Phase C–G + **Central Model Management (Parts 2–4)** + **Phase H Corporate Knowledge Repository** Implemented Locally (`/api/v1/hacos/*` & `/api/v1/knowledge/public`) — Phase I/J (`task_orchestration`, `cron_worker`) Locked (`false`)
 
 ---
 
@@ -100,6 +100,24 @@ Extends `Response::error()` cleanly:
 - `models`: `pricing_verified` (`boolean`, defaults `false`) distinguishes vendor-verified catalog pricing from unverified `0` rates (which log `cost_basis: "unknown"` when provider omits cost).
 - `budgets`: `reserved_usd` tracks active pre-flight reservations so `utilization_pct` reflects `max(spent_estimated_usd, spent_actual_usd) + reserved_usd`.
 - `gateway/execute`: optional `idempotency_key` deduplicates concurrent inflight executions (`409 DUPLICATE_INFLIGHT_REQUEST`) and replays settled outputs (`idempotent_replay: true`).
+
+### 3.4 Central Model Management (Parts 2–4) & Phase H Corporate Knowledge Endpoints
+| Method & Route | Purpose | Required Role / Permission | Rate Tier |
+|---|---|---|---|
+| `GET /api/v1/hacos/models/:id` | Single-model detail with schema, supported parameters, pricing & verification metadata | `hacos.models.view` | `hacos_read` |
+| `POST /api/v1/hacos/models/:id/verify-capabilities` | Verify & record capability/schema inspection audit (`capabilities_verified`, `capability_source`) | `hacos.models.manage` | `hacos_governance_write` |
+| `POST /api/v1/hacos/commercial/providers/:id/discover-models` | Paginated live/provider catalogue discovery (Runware `modelSearch` / vendor listing) | `hacos.commercial.manage` | `hacos_governance_write` |
+| `GET /api/v1/hacos/commercial/models/:id/cost-snapshots` | Historical immutable `hacos_provider_cost_snapshots` timeline for a model | `hacos.commercial.view` | `hacos_read` |
+| `GET /api/v1/hacos/knowledge/overview` | Knowledge stats, ingestion jobs, open conflicts, and retrieval audit logs | `hacos.knowledge.view` | `hacos_read` |
+| `GET /api/v1/hacos/knowledge/documents` & `GET /documents/:id` | Scope-filtered document listing & full version/chunk/job inspector | `hacos.knowledge.view` / `hacos.knowledge.read` | `hacos_read` |
+| `POST /api/v1/hacos/knowledge/documents` & `POST /documents/:id/versions` | Ingest/upload document or immutable version (`txt/md/csv/json/html/pdf/docx`), chunk, scan prompt injection | `hacos.knowledge.write` | `hacos_governance_write` |
+| `POST /api/v1/hacos/knowledge/documents/:id/submit`, `/publish`, `/archive` | Governance approval transitions enforcing anti-self-approval (`403 SELF_APPROVAL_BLOCKED`) & injection block | `hacos.knowledge.write` / `hacos.knowledge.publish` | `hacos_governance_write` |
+| `POST /api/v1/hacos/knowledge/retrieve` | Query classifier (`structured_db`/`live_api`/`knowledge_rag`) + SQL pre-filtered retrieval + `<untrusted_knowledge_data>` fencing | `hacos.knowledge.read` (+ `knowledge_rag` flag) | `hacos_read` |
+| `POST /api/v1/hacos/knowledge/scan-freshness` & `POST /conflicts/:id/resolve` | Mark stale/expired documents & resolve/dismiss overlapping topic conflicts | `hacos.knowledge.manage` | `hacos_governance_write` |
+| `GET /api/v1/knowledge/public` & `GET /api/v1/hacos/knowledge/customer-portal` | Read-only portal articles strictly scoped to `published` + `public` + `customer_approved` + non-expired | Public / Customer Auth | `hacos_read` |
+
+**Phase I/J Lock Status:** Attempting to enable `future_phases.task_orchestration` or `future_phases.cron_worker` returns `422 FUTURE_PHASE_UNAVAILABLE`.
+
 
 
 ### 3.1 Representative Request / Response Example: `POST /api/v1/hacos/approvals/:id/decide`

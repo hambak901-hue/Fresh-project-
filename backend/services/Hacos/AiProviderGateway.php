@@ -71,6 +71,8 @@ class AiProviderGateway
             'fallback_chain' => array_slice($safeRows, 1),
             'matched_rule_id' => $plan['matched_rule_id'],
             'matched_rule_code' => $plan['matched_rule_code'],
+            'matched_assignment_id' => $plan['matched_assignment_id'] ?? null,
+            'matched_assignment_scope' => $plan['matched_assignment_scope'] ?? null,
             'matched_source' => $plan['matched_source'],
             'routing_strategy' => $plan['routing_strategy'],
             'skipped_candidates' => $plan['skipped_candidates'],
@@ -90,6 +92,8 @@ class AiProviderGateway
         $taskType = strtolower(trim((string)($request['task_type'] ?? '*'))) ?: '*';
         $explicitModelId = isset($request['model_id']) ? trim((string)$request['model_id']) : '';
         $aiEmpId = trim((string)($request['ai_employee_id'] ?? ($aiEmployee['id'] ?? '')));
+        $userId = trim((string)($request['user_id'] ?? ''));
+        $roleSlug = strtolower(trim((string)($request['role_slug'] ?? '')));
 
         $reqCaps = is_array($request['required_capabilities'] ?? null)
             ? array_values(array_unique(array_filter(array_map(fn($c) => strtolower(trim((string)$c)), $request['required_capabilities']))))
@@ -104,6 +108,7 @@ class AiProviderGateway
         $requireStructured = !empty($request['require_structured_output']) || !empty($request['response_format']);
 
         $matchedRule = null;
+        $matchedAssignment = null;
         $matchedSource = 'none';
         $strategy = 'priority_order';
         $candidateIds = [];
@@ -158,6 +163,61 @@ class AiProviderGateway
                 $reqOutMods = array_values(array_unique(array_merge($reqOutMods, array_map('strtolower', $ruleOut))));
                 $requireToolCalling = $requireToolCalling || !empty($matchedRule['require_tool_calling']);
                 $requireStructured = $requireStructured || !empty($matchedRule['require_structured_output']);
+            }
+        } catch (Throwable) {
+        }
+
+        // 1.5 Active CEO-controlled staff/role/AI-employee/department model assignments
+        try {
+            $assignments = $db->fetchAll(
+                'SELECT * FROM hacos_staff_model_assignments
+                 WHERE status = "active"
+                   AND task_category IN (:tc, "*")
+                   AND (
+                     (assignment_scope = "human_user" AND user_id = :uid AND :uid2 != "")
+                     OR (assignment_scope = "ai_employee" AND ai_employee_id = :aid AND :aid2 != "")
+                     OR (assignment_scope = "role" AND role_slug = :rs AND :rs2 != "" AND department_code IN (:dc_r, "*"))
+                     OR (assignment_scope = "department" AND department_code = :dc_d)
+                   )
+                 ORDER BY
+                   CASE assignment_scope
+                     WHEN "human_user" THEN 0
+                     WHEN "ai_employee" THEN 1
+                     WHEN "role" THEN 2
+                     ELSE 3
+                   END ASC,
+                   CASE WHEN task_category = :tc2 THEN 0 ELSE 1 END ASC,
+                   updated_at DESC
+                 LIMIT 1',
+                [
+                    'tc' => $category,
+                    'tc2' => $category,
+                    'uid' => $userId,
+                    'uid2' => $userId,
+                    'aid' => $aiEmpId,
+                    'aid2' => $aiEmpId,
+                    'rs' => $roleSlug,
+                    'rs2' => $roleSlug,
+                    'dc_r' => $deptCode,
+                    'dc_d' => $deptCode,
+                ]
+            );
+            if (!empty($assignments)) {
+                $matchedAssignment = $assignments[0];
+                if ($matchedSource === 'none') {
+                    $matchedSource = 'staff_assignment';
+                }
+                if (!empty($matchedAssignment['primary_model_id'])) {
+                    $candidateIds[] = (string)$matchedAssignment['primary_model_id'];
+                }
+                $asnFallbacks = json_decode((string)($matchedAssignment['fallback_model_ids_json'] ?? '[]'), true) ?: [];
+                foreach ($asnFallbacks as $fid) {
+                    if (is_string($fid) && $fid !== '') {
+                        $candidateIds[] = $fid;
+                    }
+                }
+                $asnCaps = json_decode((string)($matchedAssignment['required_capabilities_json'] ?? '[]'), true) ?: [];
+                $reqCaps = array_values(array_unique(array_merge($reqCaps, array_map('strtolower', $asnCaps))));
             }
         } catch (Throwable) {
         }
@@ -318,6 +378,8 @@ class AiProviderGateway
             'resolved_rows' => $resolved,
             'matched_rule_id' => $matchedRule ? (string)$matchedRule['id'] : null,
             'matched_rule_code' => $matchedRule ? (string)$matchedRule['rule_code'] : null,
+            'matched_assignment_id' => $matchedAssignment ? (string)$matchedAssignment['id'] : null,
+            'matched_assignment_scope' => $matchedAssignment ? (string)$matchedAssignment['assignment_scope'] : null,
             'matched_source' => $matchedSource,
             'routing_strategy' => $strategy,
             'skipped_candidates' => $skipped,
@@ -383,6 +445,13 @@ class AiProviderGateway
                 'estimated_cost_usd' => 0.0,
                 'actual_cost_usd' => null,
             ];
+        }
+
+        if (!isset($request['user_id']) && !empty($ctx['user_id'])) {
+            $request['user_id'] = (string)$ctx['user_id'];
+        }
+        if (!isset($request['role_slug']) && !empty($ctx['hacos_role'])) {
+            $request['role_slug'] = (string)$ctx['hacos_role'];
         }
 
         $plan = self::buildRoutingPlan($db, $aiEmployee, $request);
@@ -607,6 +676,15 @@ class AiProviderGateway
                     $costBasis = 'unknown';
                 }
                 $latencyMs = (int)($result['latency_ms'] ?? 0);
+                $latestSnap = self::resolveLatestCostSnapshot($db, (string)$model['id']);
+                $costSnapshotId = $latestSnap ? (string)$latestSnap['id'] : null;
+                $pricingVersion = $latestSnap ? (int)$latestSnap['version_number'] : (isset($model['pricing_version']) ? (int)$model['pricing_version'] : 1);
+                $pricingBasis = $latestSnap ? (string)$latestSnap['pricing_basis'] : (string)($model['pricing_basis'] ?? ($model['pricing_unit'] ?? 'per_1m_tokens'));
+                $pricingSource = $latestSnap ? (string)$latestSnap['pricing_source'] : (string)($model['pricing_source'] ?? 'manual_verified');
+                $usageUnits = $mediaUnits > 0 ? (float)$mediaUnits : (float)($inTokens + $outTokens);
+                $usageUnitType = $mediaUnits > 0
+                    ? ($category === 'image' ? 'images' : ($category === 'video' ? 'seconds' : 'media_units'))
+                    : ($category === 'embedding' ? 'embedding_tokens' : 'tokens');
 
                 self::recordCircuitSuccess($db, $providerId, $latencyMs);
                 self::recordModelHealthSuccess($db, (string)$model['id'], $latencyMs);
@@ -615,6 +693,8 @@ class AiProviderGateway
                     'task_uuid' => (string)($result['task_uuid'] ?? Security::generateUuid()),
                     'provider_id' => $providerId,
                     'model_id' => (string)$model['id'],
+                    'cost_snapshot_id' => $costSnapshotId,
+                    'pricing_version' => $pricingVersion,
                     'ai_employee_id' => $aiEmployeeId ?: null,
                     'department_code' => $deptCode,
                     'category' => $category,
@@ -624,9 +704,12 @@ class AiProviderGateway
                     'input_tokens' => $inTokens,
                     'output_tokens' => $outTokens,
                     'media_units' => $mediaUnits,
+                    'usage_units' => $usageUnits,
+                    'usage_unit_type' => $usageUnitType,
                     'estimated_cost_usd' => $estUsd,
                     'actual_cost_usd' => $actualUsd,
                     'cost_basis' => $costBasis,
+                    'pricing_source' => $pricingSource,
                     'latency_ms' => $latencyMs,
                     'http_status' => (int)($result['http_status'] ?? 200),
                     'output_preview' => mb_substr((string)($result['output_text'] ?? ''), 0, 1000),
@@ -641,13 +724,19 @@ class AiProviderGateway
                     'country_code' => $countryCode,
                     'provider_id' => $providerId,
                     'model_id' => $model['id'],
+                    'cost_snapshot_id' => $costSnapshotId,
+                    'pricing_version' => $pricingVersion,
                     'capability' => $category,
                     'input_tokens' => $inTokens,
                     'output_tokens' => $outTokens,
                     'media_units' => $mediaUnits,
+                    'usage_units' => $usageUnits,
+                    'usage_unit_type' => $usageUnitType,
                     'estimated_cost_usd' => $estUsd,
                     'actual_cost_usd' => $actualUsd,
                     'cost_basis' => $costBasis,
+                    'pricing_basis' => $pricingBasis,
+                    'pricing_source' => $pricingSource,
                     'latency_ms' => $latencyMs,
                     'http_status' => (int)($result['http_status'] ?? 200),
                     'status' => 'success',
@@ -667,6 +756,7 @@ class AiProviderGateway
                     'model_display_name' => $model['display_name'],
                     'category' => $category,
                     'matched_rule_id' => $plan['matched_rule_id'],
+                    'matched_assignment_id' => $plan['matched_assignment_id'] ?? null,
                     'matched_source' => $plan['matched_source'],
                     'failover_used' => $failoverUsed,
                     'retry_count' => $attempt,
@@ -678,6 +768,12 @@ class AiProviderGateway
                     'output_tokens' => $outTokens,
                     'tokens_used' => $inTokens + $outTokens,
                     'media_units' => $mediaUnits,
+                    'usage_units' => $usageUnits,
+                    'usage_unit_type' => $usageUnitType,
+                    'cost_snapshot_id' => $costSnapshotId,
+                    'pricing_version' => $pricingVersion,
+                    'pricing_basis' => $pricingBasis,
+                    'pricing_source' => $pricingSource,
                     'estimated_cost_usd' => $estUsd,
                     'actual_cost_usd' => $actualUsd,
                     'cost_basis' => $costBasis,
@@ -994,24 +1090,46 @@ class AiProviderGateway
         }
     }
 
+    private static function resolveLatestCostSnapshot(Database $db, string $modelId): ?array
+    {
+        try {
+            $row = $db->fetchOne(
+                'SELECT id, version_number, pricing_basis, pricing_source
+                 FROM hacos_provider_cost_snapshots
+                 WHERE model_id = :mid
+                 ORDER BY version_number DESC, created_at DESC
+                 LIMIT 1',
+                ['mid' => $modelId]
+            );
+            return $row ?: null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
     private static function persistGatewayJob(Database $db, array $job): void
     {
         try {
             $db->execute(
                 'INSERT INTO hacos_ai_gateway_jobs
-                 (id, request_id, task_uuid, provider_id, model_id, ai_employee_id, department_code, category, status,
-                  retry_count, finish_reason, input_tokens, output_tokens, media_units, estimated_cost_usd, actual_cost_usd,
-                  cost_basis, latency_ms, http_status, output_preview, media_metadata_json)
+                 (id, request_id, task_uuid, provider_id, model_id, cost_snapshot_id, pricing_version,
+                  ai_employee_id, department_code, category, status,
+                  retry_count, finish_reason, input_tokens, output_tokens, media_units, usage_units, usage_unit_type,
+                  estimated_cost_usd, actual_cost_usd, cost_basis, pricing_source, latency_ms, http_status,
+                  output_preview, media_metadata_json)
                  VALUES
-                 (:id, :rid, :tu, :pid, :mid, :eid, :dc, :cat, :st,
-                  :rc, :fr, :itok, :otok, :munits, :est, :act,
-                  :cb, :lat, :http, :prev, :mm)',
+                 (:id, :rid, :tu, :pid, :mid, :csid, :pver,
+                  :eid, :dc, :cat, :st,
+                  :rc, :fr, :itok, :otok, :munits, :uunits, :uutype,
+                  :est, :act, :cb, :psrc, :lat, :http, :prev, :mm)',
                 [
                     'id' => Security::generateUuid(),
                     'rid' => $job['request_id'],
                     'tu' => $job['task_uuid'],
                     'pid' => $job['provider_id'],
                     'mid' => $job['model_id'],
+                    'csid' => $job['cost_snapshot_id'] ?? null,
+                    'pver' => $job['pricing_version'] ?? null,
                     'eid' => $job['ai_employee_id'],
                     'dc' => $job['department_code'],
                     'cat' => $job['category'],
@@ -1021,9 +1139,12 @@ class AiProviderGateway
                     'itok' => $job['input_tokens'],
                     'otok' => $job['output_tokens'],
                     'munits' => $job['media_units'],
+                    'uunits' => $job['usage_units'] ?? 0,
+                    'uutype' => $job['usage_unit_type'] ?? 'tokens',
                     'est' => $job['estimated_cost_usd'],
                     'act' => $job['actual_cost_usd'],
                     'cb' => $job['cost_basis'],
+                    'psrc' => $job['pricing_source'] ?? null,
                     'lat' => $job['latency_ms'],
                     'http' => $job['http_status'],
                     'prev' => $job['output_preview'],

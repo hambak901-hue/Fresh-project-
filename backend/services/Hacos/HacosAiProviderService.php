@@ -505,6 +505,160 @@ class HacosAiProviderService
         return $saved ? self::hydrateModelRow($saved) : [];
     }
 
+    public static function getModelDetail(Database $db, array $ctx, string $modelId, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.models.view', $db, $request);
+
+        $row = $db->fetchOne(
+            'SELECT m.*, p.provider_code, p.display_name AS provider_name, p.vendor_type, p.status AS provider_status
+             FROM hacos_ai_models m
+             INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
+             WHERE m.id = :id LIMIT 1',
+            ['id' => $modelId]
+        );
+        if (!$row) {
+            Response::notFound('AI Model not found.');
+        }
+
+        $snapshots = [];
+        try {
+            $snapshots = $db->fetchAll(
+                'SELECT s.*, u.full_name AS created_by_name
+                 FROM hacos_provider_cost_snapshots s
+                 LEFT JOIN users u ON u.id = s.created_by_user_id
+                 WHERE s.model_id = :mid
+                 ORDER BY s.version_number DESC, s.created_at DESC
+                 LIMIT 50',
+                ['mid' => $modelId]
+            );
+            foreach ($snapshots as &$sn) {
+                $sn['version_number'] = (int)$sn['version_number'];
+                $sn['input_cost_usd'] = (float)$sn['input_cost_usd'];
+                $sn['output_cost_usd'] = (float)$sn['output_cost_usd'];
+                $sn['unit_cost_usd'] = (float)$sn['unit_cost_usd'];
+                $sn['pricing_verified'] = (bool)$sn['pricing_verified'];
+                $sn['schema_pricing_rules'] = json_decode((string)($sn['schema_pricing_rules_json'] ?? 'null'), true);
+                unset($sn['schema_pricing_rules_json']);
+            }
+            unset($sn);
+        } catch (Throwable) {
+        }
+
+        $assignments = [];
+        try {
+            $assignments = $db->fetchAll(
+                'SELECT a.id, a.assignment_code, a.assignment_scope, a.department_code, a.role_slug,
+                        a.user_id, a.ai_employee_id, a.task_category, a.workflow_step, a.workflow_stage, a.status,
+                        u.full_name AS user_name, ae.display_name AS ai_employee_name
+                 FROM hacos_staff_model_assignments a
+                 LEFT JOIN users u ON u.id = a.user_id
+                 LEFT JOIN hacos_ai_employees ae ON ae.id = a.ai_employee_id
+                 WHERE a.primary_model_id = :mid
+                 ORDER BY a.updated_at DESC
+                 LIMIT 50',
+                ['mid' => $modelId]
+            );
+        } catch (Throwable) {
+        }
+
+        return [
+            'model' => self::hydrateModelRow($row),
+            'cost_snapshots' => $snapshots,
+            'staff_assignments' => $assignments,
+        ];
+    }
+
+    public static function verifyModelCapabilities(Database $db, array $ctx, string $modelId, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.models.manage', $db, $request);
+
+        $existing = $db->fetchOne('SELECT * FROM hacos_ai_models WHERE id = :id LIMIT 1', ['id' => $modelId]);
+        if (!$existing) {
+            Response::notFound('AI Model not found.');
+        }
+
+        $caps = is_array($payload['capabilities'] ?? null)
+            ? array_values(array_unique(array_filter(array_map(fn($c) => strtolower(trim((string)$c)), $payload['capabilities']))))
+            : (json_decode((string)($existing['capabilities_json'] ?? '[]'), true) ?: []);
+        $inMods = is_array($payload['input_modalities'] ?? null)
+            ? array_values(array_unique(array_filter(array_map(fn($m) => strtolower(trim((string)$m)), $payload['input_modalities']))))
+            : (json_decode((string)($existing['input_modalities_json'] ?? '[]'), true) ?: []);
+        $outMods = is_array($payload['output_modalities'] ?? null)
+            ? array_values(array_unique(array_filter(array_map(fn($m) => strtolower(trim((string)$m)), $payload['output_modalities']))))
+            : (json_decode((string)($existing['output_modalities_json'] ?? '[]'), true) ?: []);
+        $supportedParams = is_array($payload['supported_parameters'] ?? null)
+            ? array_values(array_unique(array_filter(array_map(fn($p) => trim((string)$p), $payload['supported_parameters']))))
+            : (json_decode((string)($existing['supported_parameters_json'] ?? '[]'), true) ?: []);
+        $modelSchema = is_array($payload['model_schema'] ?? null)
+            ? $payload['model_schema']
+            : json_decode((string)($existing['model_schema_json'] ?? 'null'), true);
+
+        $supportsTools = array_key_exists('supports_tool_calling', $payload)
+            ? (!empty($payload['supports_tool_calling']) ? 1 : 0)
+            : (int)($existing['supports_tool_calling'] ?? 0);
+        $supportsStruct = array_key_exists('supports_structured_output', $payload)
+            ? (!empty($payload['supports_structured_output']) ? 1 : 0)
+            : (int)($existing['supports_structured_output'] ?? 0);
+        $verified = array_key_exists('capabilities_verified', $payload) ? (!empty($payload['capabilities_verified']) ? 1 : 0) : 1;
+        $capSource = mb_substr(trim((string)($payload['capability_source'] ?? 'provider_schema_verified')), 0, 64) ?: 'provider_schema_verified';
+
+        $db->execute(
+            'UPDATE hacos_ai_models
+             SET capabilities_json = :caps,
+                 input_modalities_json = :imod,
+                 output_modalities_json = :omod,
+                 supported_parameters_json = :sp,
+                 model_schema_json = :ms,
+                 supports_tool_calling = :tc,
+                 supports_structured_output = :so,
+                 capabilities_verified = :cv,
+                 capabilities_verified_at = ' . ($verified ? 'NOW()' : 'NULL') . ',
+                 capabilities_verified_by = :cvby,
+                 capability_source = :csrc
+             WHERE id = :id',
+            [
+                'caps' => json_encode($caps),
+                'imod' => json_encode($inMods),
+                'omod' => json_encode($outMods),
+                'sp' => json_encode($supportedParams),
+                'ms' => $modelSchema !== null ? json_encode($modelSchema, JSON_UNESCAPED_SLASHES) : null,
+                'tc' => $supportsTools,
+                'so' => $supportsStruct,
+                'cv' => $verified,
+                'cvby' => $verified ? $ctx['user_id'] : null,
+                'csrc' => $capSource,
+                'id' => $modelId,
+            ]
+        );
+
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_AI_MODEL_CAPABILITIES_VERIFIED',
+            'ai_model',
+            $modelId,
+            [
+                'provider_model_id' => $existing['provider_model_id'],
+                'capabilities_verified' => (bool)$verified,
+                'capability_source' => $capSource,
+                'capabilities' => $caps,
+            ],
+            'success',
+            $request
+        );
+
+        $updated = $db->fetchOne(
+            'SELECT m.*, p.provider_code, p.display_name AS provider_name, p.status AS provider_status
+             FROM hacos_ai_models m
+             INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
+             WHERE m.id = :id LIMIT 1',
+            ['id' => $modelId]
+        );
+        return $updated ? self::hydrateModelRow($updated) : [];
+    }
+
     public static function testModelHealth(Database $db, array $ctx, string $modelId, Request $request): array
     {
         HacosFoundationService::ensureInitialized($db);
@@ -934,6 +1088,11 @@ class HacosAiProviderService
         $r['output_cost_usd'] = (float)($r['output_cost_usd'] ?? 0);
         $r['unit_cost_usd'] = (float)($r['unit_cost_usd'] ?? 0);
         $r['pricing_verified'] = (bool)($r['pricing_verified'] ?? false);
+        $r['capabilities_verified'] = (bool)($r['capabilities_verified'] ?? false);
+        $r['capabilities_verified_at'] = $r['capabilities_verified_at'] ?? null;
+        $r['capabilities_verified_by'] = $r['capabilities_verified_by'] ?? null;
+        $r['capability_source'] = $r['capability_source'] ?? null;
+        $r['discovery_metadata'] = json_decode((string)($r['discovery_metadata_json'] ?? 'null'), true);
         $r['pricing_version'] = (int)($r['pricing_version'] ?? 1);
         $r['cost_currency'] = (string)($r['cost_currency'] ?? 'USD');
         $r['pricing_basis'] = (string)($r['pricing_basis'] ?? ($r['pricing_unit'] ?? 'per_1m_tokens'));
@@ -953,7 +1112,8 @@ class HacosAiProviderService
             $r['output_modalities_json'],
             $r['model_schema_json'],
             $r['supported_parameters_json'],
-            $r['schema_pricing_rules_json']
+            $r['schema_pricing_rules_json'],
+            $r['discovery_metadata_json']
         );
         return $r;
     }

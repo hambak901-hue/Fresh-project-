@@ -1,6 +1,6 @@
 /**
  * @file src/pages/admin/hacos/HacosSettingsPage.tsx
- * Phase E — CEO Master Kill Switch, All 10 Subsection Flags, Phase E Runtime Controls & Locked Phase F Capabilities.
+ * Phases C–H — CEO Master Kill Switch, Subsection Flags, Runtime Module Controls & Locked Phase I/J Capabilities.
  */
 
 import React, { useEffect, useState, useCallback } from 'react';
@@ -30,19 +30,20 @@ const SUBSECTION_META: Array<{ key: keyof HacosFeatureFlags['subsections']; labe
   { key: 'budgets_usage', label: 'AI Budgets & Usage Ledger', desc: 'Hard-stop USD spend limits, estimated vs actual cost tracking, and performance analytics.' },
   { key: 'commercial_admin', label: 'Commercial AI, Catalog & Billing', desc: 'Provider catalogue sync, immutable cost snapshots, staff assignments, customer tariffs, and CEO API safeguards.' },
   { key: 'developer_workforce', label: 'Developer Workforce & Code Intelligence', desc: 'Grounded architecture knowledge, secret-excluded source search, 16-step workflows, escalations, and quality audits.' },
+  { key: 'knowledge', label: 'Corporate Knowledge Repository', desc: 'Dual-control SOP ingestion, injection sanitization, conflict detection, and hybrid RAG retrieval.' },
   { key: 'settings', label: 'Governance Settings', desc: 'Feature flags and immutable security locks (CEO always retains recovery access).' },
   { key: 'audit_preview', label: 'Audit Ledger', desc: 'Hash-chained append-only governance audit stream.' },
 ];
 
-const PHASE_E_FUTURE_KEYS: ReadonlyArray<keyof HacosFeatureFlags['future_phases']> = [
+const PHASE_RUNTIME_KEYS: ReadonlyArray<keyof HacosFeatureFlags['future_phases']> = [
   'ai_employee_runtime',
   'ai_provider_gateway',
   'model_registry',
   'approval_workflows',
+  'knowledge_rag',
 ];
 
-const PHASE_F_LOCKED_KEYS: ReadonlyArray<keyof HacosFeatureFlags['future_phases']> = [
-  'knowledge_rag',
+const PHASE_IJ_LOCKED_KEYS: ReadonlyArray<keyof HacosFeatureFlags['future_phases']> = [
   'task_orchestration',
   'cron_worker',
 ];
@@ -113,7 +114,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
         <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-2.5">
           <Lock className="w-4 h-4 shrink-0" />
           <span>
-            Read-only view: Only the verified CEO (Super Admin) can toggle the Master Kill Switch, subsection flags, or Phase E runtime modules.
+            Read-only view: Only the verified CEO (Super Admin) can toggle the Master Kill Switch, subsection flags, or Phase E–H runtime modules.
           </span>
         </div>
       )}
@@ -193,8 +194,8 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
 
       {/* Subsection Flags */}
       <HacosDataPanel
-        title="Workspace Subsection Controls (Phases C–E)"
-        description="Granular server-enforced toggles for all 10 HACOS workspace sections."
+        title="Workspace Subsection Controls (Phases C–H)"
+        description={`Granular server-enforced toggles for all ${SUBSECTION_META.length} HACOS workspace sections.`}
       >
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {SUBSECTION_META.map(sub => {
@@ -245,13 +246,13 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
         </div>
       </HacosDataPanel>
 
-      {/* Phase E Runtime Modules */}
+      {/* Runtime Modules (Phases E–H) */}
       <HacosDataPanel
-        title="Phase E Runtime Module Controls"
-        description="CEO-controlled runtime flags governing AI Employee execution, Gateway failover, Model Registry, and Approvals."
+        title="Runtime Module Controls (Phases E–H)"
+        description="CEO-controlled runtime flags governing AI Employee execution, Gateway failover, Model Registry, Approvals, and Knowledge RAG."
       >
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {PHASE_E_FUTURE_KEYS.map(fk => {
+          {PHASE_RUNTIME_KEYS.map(fk => {
             const info = formatFuturePhaseLabel(fk);
             const enabled = Boolean(flags.future_phases[fk]);
             return (
@@ -276,7 +277,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
                     onClick={() =>
                       setPendingAction({
                         title: `${enabled ? 'Pause' : 'Activate'} ${info.label}?`,
-                        description: `Phase E runtime module '${fk}' will immediately be ${enabled ? 'paused' : 'activated'} across HACOS.`,
+                        description: `Runtime module '${fk}' will immediately be ${enabled ? 'paused' : 'activated'} across HACOS.`,
                         tone: enabled ? 'danger' : 'primary',
                         payload: { future_phases: { [fk]: !enabled } },
                       })
@@ -323,11 +324,11 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
         </HacosDataPanel>
 
         <HacosDataPanel
-          title="Deferred Phase F Capabilities (Locked)"
-          description="Explicitly out-of-scope for Phase E. Server rejects any activation attempt with HTTP 422."
+          title="Deferred Phase I/J Capabilities (Locked)"
+          description="Explicitly out-of-scope until CEO authorizes Phase I/J. Server rejects any activation attempt with HTTP 422."
         >
           <div className="space-y-2">
-            {PHASE_F_LOCKED_KEYS.map(fk => {
+            {PHASE_IJ_LOCKED_KEYS.map(fk => {
               const info = formatFuturePhaseLabel(fk);
               return (
                 <div
@@ -341,7 +342,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
                     </p>
                     <p className="text-[11px] text-slate-600 dark:text-slate-400">{info.summary}</p>
                   </div>
-                  <HacosStatusBadge label="Phase F Locked" tone="slate" />
+                  <HacosStatusBadge label="Phase I/J Locked" tone="slate" />
                 </div>
               );
             })}

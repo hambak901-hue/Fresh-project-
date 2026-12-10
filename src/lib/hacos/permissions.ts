@@ -41,6 +41,11 @@ export const HACOS_PERMISSION_DEFINITIONS: ReadonlyArray<{
   { id: 'hacos.developer.escalate', label: 'HACOS: Raise & Triage Developer Escalations', description: 'Submit security, migration, or production-boundary escalations to Super Admin' },
   { id: 'hacos.commercial.view', label: 'HACOS: View Commercial AI & Pricing Engine', description: 'Inspect provider cost snapshots, internal staff assignments, customer tariffs, and API safeguards' },
   { id: 'hacos.commercial.manage', label: 'HACOS: Manage Commercial AI, Snapshots & Customer Keys', description: 'Record provider cost snapshots, assign internal models, configure customer tariffs, and issue API keys' },
+  { id: 'hacos.knowledge.view', label: 'HACOS: View Corporate Knowledge Repository', description: 'Inspect knowledge repository overview, stats, and metadata' },
+  { id: 'hacos.knowledge.read', label: 'HACOS: Read & Retrieve Knowledge Articles', description: 'Read allowed knowledge documents, versions, and execute hybrid retrieval queries' },
+  { id: 'hacos.knowledge.write', label: 'HACOS: Upload & Draft Knowledge Versions', description: 'Upload documents, extract text/chunks, and submit new versions for dual-control review' },
+  { id: 'hacos.knowledge.publish', label: 'HACOS: Approve & Publish Knowledge (Peer/CEO)', description: 'Approve, reject, or publish knowledge versions under anti-self-approval controls' },
+  { id: 'hacos.knowledge.manage', label: 'HACOS: Manage Knowledge Governance & Conflicts', description: 'Archive documents, run freshness scans, and resolve overlapping policy conflicts' },
   { id: 'hacos.settings.view', label: 'HACOS: Feature Flags & Governance Settings', description: 'Inspect master kill switch, subsection flags, and Phase F lock posture' },
   { id: 'hacos.audit.read', label: 'HACOS: Immutable Audit Ledger', description: 'Inspect hash-chained HACOS governance audit events and integrity verification' },
   { id: 'hacos.role.chief_of_staff', label: 'HACOS Role Marker: Chief of Staff', description: 'Cross-department executive coordination visibility (cannot override CEO locks)' },
@@ -73,6 +78,7 @@ export const SECTION_REQUIRED_PERMISSION: Record<HacosSectionKey, string> = {
   ai_tools: 'hacos.tools.view',
   approvals: 'hacos.approvals.view',
   budgets_usage: 'hacos.budgets.view',
+  knowledge: 'hacos.knowledge.view',
   commercial_admin: 'hacos.commercial.view',
   developer_workforce: 'hacos.developer.view',
   settings: 'hacos.settings.view',
@@ -96,6 +102,9 @@ const READ_ONLY_BLOCKED_PERMISSIONS = new Set([
   'hacos.developer.execute',
   'hacos.developer.escalate',
   'hacos.commercial.manage',
+  'hacos.knowledge.write',
+  'hacos.knowledge.publish',
+  'hacos.knowledge.manage',
 ]);
 
 export function hasAnyHacosAccess(user: { role?: string; permissions?: string[] } | null | undefined): boolean {
@@ -208,6 +217,25 @@ export function hasHacosPermission(
     return true;
   }
 
+  if (
+    (permission === 'hacos.knowledge.view' || permission === 'hacos.knowledge.read') &&
+    (perms.includes('hacos.knowledge.view') ||
+      perms.includes('hacos.knowledge.read') ||
+      perms.includes('hacos.knowledge.write') ||
+      perms.includes('hacos.knowledge.publish') ||
+      perms.includes('hacos.knowledge.manage') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    (permission === 'hacos.knowledge.write' || permission === 'hacos.knowledge.publish') &&
+    perms.includes('hacos.knowledge.manage')
+  ) {
+    return true;
+  }
+
   return false;
 }
 
@@ -253,18 +281,18 @@ export function formatFuturePhaseLabel(key: string): { label: string; phase: str
     },
     knowledge_rag: {
       label: 'Knowledge & SOP RAG Store',
-      phase: 'Phase F',
-      summary: 'Department SOP ingestion and verified retrieval pipelines remain locked for Phase F.',
+      phase: 'Phase H Active',
+      summary: 'Corporate knowledge repository, dual-control publish governance, injection sanitization, and hybrid RAG retrieval are active in Phase H.',
     },
     task_orchestration: {
       label: 'Autonomous Multi-Agent Orchestration',
-      phase: 'Phase F',
-      summary: 'Autonomous inter-department directive handoffs remain locked for Phase F.',
+      phase: 'Phase I/J Locked',
+      summary: 'Autonomous inter-department directive handoffs remain locked for Phase I/J.',
     },
     cron_worker: {
       label: 'Scheduled Cron Workers',
-      phase: 'Phase F',
-      summary: 'Unattended background cPanel cron execution remains locked for Phase F.',
+      phase: 'Phase I/J Locked',
+      summary: 'Unattended background cPanel cron execution remains locked for Phase I/J.',
     },
   };
   return (

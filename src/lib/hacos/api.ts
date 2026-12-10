@@ -46,6 +46,12 @@ import type {
   HacosGatewayJob,
   HacosHumanEmployee,
   HacosIdentityDirectoryResponse,
+  HacosKnowledgeConflict,
+  HacosKnowledgeDocument,
+  HacosKnowledgeOverviewResponse,
+  HacosKnowledgeRetrieveResponse,
+  HacosKnowledgeVersion,
+  HacosKnowledgeChunk,
   HacosOrganizationResponse,
   HacosOrgChartResponse,
   HacosOverviewResponse,
@@ -54,6 +60,7 @@ import type {
   HacosPermissionOverride,
   HacosPosition,
   HacosProviderCostSnapshot,
+  HacosPublicKnowledgeArticle,
   HacosRoutingSimulationResult,
   HacosSessionPolicy,
   HacosSessionsResponse,
@@ -543,6 +550,31 @@ export const hacosApi = {
     return hacosRequest(url, { method: modelId ? 'PUT' : 'POST', body: JSON.stringify(payload) });
   },
 
+  getModelDetail(modelId: string): Promise<{
+    success: boolean;
+    model: HacosAiModel;
+    cost_snapshots: HacosProviderCostSnapshot[];
+    staff_assignments: HacosStaffModelAssignment[];
+  }> {
+    return hacosRequest(`/api/v1/hacos/models/${encodeURIComponent(modelId)}`);
+  },
+
+  verifyModelCapabilities(
+    modelId: string,
+    payload: {
+      capabilities?: string[];
+      supported_parameters?: string[];
+      model_schema?: Record<string, unknown>;
+      verified?: boolean;
+      capability_source?: string;
+    } = {}
+  ): Promise<{ success: boolean; model: HacosAiModel; message?: string }> {
+    return hacosRequest(`/api/v1/hacos/models/${encodeURIComponent(modelId)}/verify-capabilities`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   getModelPolicies(): Promise<{ success: boolean; policies: HacosDepartmentModelPolicy[] }> {
     return hacosRequest('/api/v1/hacos/model-policies');
   },
@@ -901,12 +933,17 @@ export const hacosApi = {
 
   syncProviderCatalogue(
     providerId: string,
-    payload: { search?: string; limit?: number } = {}
+    payload: { search?: string; limit?: number; page?: number; offset?: number; category?: string } = {}
   ): Promise<{
     success: boolean;
     synced: boolean;
     provider_code: string;
     synced_count: number;
+    page?: number;
+    limit?: number;
+    offset?: number;
+    total_results?: number;
+    models?: HacosAiModel[];
     model_ids?: string[];
     message: string;
   }> {
@@ -916,6 +953,41 @@ export const hacosApi = {
         method: 'POST',
         body: JSON.stringify(payload),
       }
+    );
+  },
+
+  discoverProviderModels(
+    providerId: string,
+    payload: { search?: string; limit?: number; page?: number; offset?: number; category?: string; persist?: boolean } = {}
+  ): Promise<{
+    success: boolean;
+    synced: boolean;
+    provider_code: string;
+    synced_count: number;
+    page?: number;
+    limit?: number;
+    offset?: number;
+    total_results?: number;
+    models: HacosAiModel[];
+    model_ids?: string[];
+    message: string;
+  }> {
+    return hacosRequest(
+      `/api/v1/hacos/commercial/providers/${encodeURIComponent(providerId)}/discover-models`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  getModelCostSnapshots(modelId: string): Promise<{
+    success: boolean;
+    model: HacosAiModel;
+    snapshots: HacosProviderCostSnapshot[];
+  }> {
+    return hacosRequest(
+      `/api/v1/hacos/commercial/models/${encodeURIComponent(modelId)}/cost-snapshots`
     );
   },
 
@@ -964,8 +1036,11 @@ export const hacosApi = {
       budget_daily_usd?: number | null;
       budget_monthly_usd?: number | null;
       daily_request_limit?: number | null;
+      monthly_request_limit?: number | null;
       require_human_review?: boolean;
       workflow_step?: HacosStaffModelAssignment['workflow_step'];
+      workflow_stage?: string;
+      staff_selection_reason?: string;
       status?: 'draft' | 'active' | 'paused' | 'disabled';
       notes?: string;
     },
@@ -1104,6 +1179,172 @@ export const hacosApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  // ---- PHASE H — CORPORATE KNOWLEDGE REPOSITORY ----
+  getKnowledgeOverview(): Promise<HacosKnowledgeOverviewResponse> {
+    return hacosRequest<HacosKnowledgeOverviewResponse>('/api/v1/hacos/knowledge/overview');
+  },
+
+  getKnowledgeDocuments(filters?: {
+    status?: string;
+    department?: string;
+    classification?: string;
+    q?: string;
+    limit?: number;
+  }): Promise<{ success: boolean; documents: HacosKnowledgeDocument[]; count: number }> {
+    const p = new URLSearchParams();
+    if (filters?.status) p.set('status', filters.status);
+    if (filters?.department) p.set('department', filters.department);
+    if (filters?.classification) p.set('classification', filters.classification);
+    if (filters?.q) p.set('q', filters.q);
+    if (filters?.limit) p.set('limit', String(filters.limit));
+    const qs = p.toString();
+    return hacosRequest(`/api/v1/hacos/knowledge/documents${qs ? `?${qs}` : ''}`);
+  },
+
+  getKnowledgeDocumentDetail(docId: string): Promise<{
+    success: boolean;
+    document: HacosKnowledgeDocument;
+    versions: HacosKnowledgeVersion[];
+    chunks: HacosKnowledgeChunk[];
+    conflicts: HacosKnowledgeConflict[];
+  }> {
+    return hacosRequest(`/api/v1/hacos/knowledge/documents/${encodeURIComponent(docId)}`);
+  },
+
+  createKnowledgeDocument(payload: {
+    doc_code?: string;
+    title: string;
+    summary?: string;
+    topic_key?: string;
+    department_code: string;
+    shared_departments?: string[];
+    country_code?: string;
+    classification: string;
+    audience_scope: string;
+    source_type: string;
+    original_filename?: string;
+    mime_type?: string;
+    file_content_base64?: string;
+    content_text?: string;
+    tags?: string[];
+    expires_at?: string;
+    review_due_at?: string;
+    change_notes?: string;
+    submit_for_approval?: boolean;
+  }): Promise<{
+    success: boolean;
+    document: HacosKnowledgeDocument;
+    versions: HacosKnowledgeVersion[];
+    chunks: HacosKnowledgeChunk[];
+    conflicts: HacosKnowledgeConflict[];
+  }> {
+    return hacosRequest('/api/v1/hacos/knowledge/documents', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createKnowledgeVersion(
+    docId: string,
+    payload: {
+      source_type?: string;
+      original_filename?: string;
+      mime_type?: string;
+      file_content_base64?: string;
+      content_text?: string;
+      change_notes?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    document: HacosKnowledgeDocument;
+    versions: HacosKnowledgeVersion[];
+    chunks: HacosKnowledgeChunk[];
+  }> {
+    return hacosRequest(`/api/v1/hacos/knowledge/documents/${encodeURIComponent(docId)}/versions`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  submitKnowledgeDocument(docId: string): Promise<{
+    success: boolean;
+    document: HacosKnowledgeDocument;
+    versions: HacosKnowledgeVersion[];
+  }> {
+    return hacosRequest(`/api/v1/hacos/knowledge/documents/${encodeURIComponent(docId)}/submit`, {
+      method: 'POST',
+    });
+  },
+
+  publishKnowledgeDocument(
+    docId: string,
+    payload: { decision?: 'publish' | 'reject'; acknowledge_sanitized?: boolean } = {}
+  ): Promise<{
+    success: boolean;
+    document: HacosKnowledgeDocument;
+    versions: HacosKnowledgeVersion[];
+  }> {
+    return hacosRequest(`/api/v1/hacos/knowledge/documents/${encodeURIComponent(docId)}/publish`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  archiveKnowledgeDocument(docId: string): Promise<{
+    success: boolean;
+    document: HacosKnowledgeDocument;
+  }> {
+    return hacosRequest(`/api/v1/hacos/knowledge/documents/${encodeURIComponent(docId)}/archive`, {
+      method: 'POST',
+    });
+  },
+
+  retrieveKnowledge(payload: {
+    query: string;
+    department_code?: string;
+    country_code?: string;
+    top_k?: number;
+  }): Promise<HacosKnowledgeRetrieveResponse> {
+    return hacosRequest<HacosKnowledgeRetrieveResponse>('/api/v1/hacos/knowledge/retrieve', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  scanKnowledgeFreshness(): Promise<{
+    success: boolean;
+    marked_stale: number;
+    conflicts_created: number;
+    open_conflicts: HacosKnowledgeConflict[];
+  }> {
+    return hacosRequest('/api/v1/hacos/knowledge/scan-freshness', {
+      method: 'POST',
+    });
+  },
+
+  resolveKnowledgeConflict(
+    conflictId: string,
+    payload: { status: 'resolved' | 'dismissed'; resolution_notes?: string }
+  ): Promise<{ success: boolean; id: string; status: string; resolution_notes: string }> {
+    return hacosRequest(`/api/v1/hacos/knowledge/conflicts/${encodeURIComponent(conflictId)}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getPublicCustomerKnowledge(q = '', department = ''): Promise<{
+    success: boolean;
+    articles: HacosPublicKnowledgeArticle[];
+    count: number;
+  }> {
+    const p = new URLSearchParams();
+    if (q.trim()) p.set('q', q.trim());
+    if (department.trim()) p.set('department', department.trim());
+    const qs = p.toString();
+    return hacosRequest(`/api/v1/knowledge/public${qs ? `?${qs}` : ''}`);
+  },
 };
+
 
 

@@ -58,6 +58,22 @@ class HacosCommercialController
         Response::success($res, $res['message'] ?? 'Provider catalogue sync completed');
     }
 
+    public function discoverProviderModels(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $providerId = trim((string)($params['id'] ?? ''));
+        $res = HacosCommercialService::discoverProviderModels($this->db, $ctx, $providerId, $request->getBody(), $request);
+        Response::success($res, $res['message'] ?? 'Provider models discovered');
+    }
+
+    public function listModelCostSnapshots(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $modelId = trim((string)($params['id'] ?? ''));
+        $res = HacosCommercialService::listModelCostSnapshots($this->db, $ctx, $modelId, $request);
+        Response::success($res, 'Provider cost snapshot history loaded');
+    }
+
     public function recordCostSnapshot(Request $request, array $params): void
     {
         $ctx = $this->boot($request);

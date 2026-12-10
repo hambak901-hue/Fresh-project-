@@ -65,6 +65,11 @@ class HacosPermissionService
         'hacos.developer.escalate',
         'hacos.commercial.view',
         'hacos.commercial.manage',
+        'hacos.knowledge.view',
+        'hacos.knowledge.read',
+        'hacos.knowledge.write',
+        'hacos.knowledge.publish',
+        'hacos.knowledge.manage',
     ];
 
     public const CEO_LOCKED_PERMISSIONS = [
@@ -327,6 +332,9 @@ class HacosPermissionService
             'hacos.developer.execute',
             'hacos.developer.escalate',
             'hacos.commercial.manage',
+            'hacos.knowledge.write',
+            'hacos.knowledge.publish',
+            'hacos.knowledge.manage',
         ], true)) {
             return false;
         }
@@ -404,6 +412,22 @@ class HacosPermissionService
             in_array('hacos.commercial.manage', $perms, true)
             || in_array('hacos.audit.read', $perms, true)
         )) {
+            return true;
+        }
+
+        if (in_array($permission, ['hacos.knowledge.view', 'hacos.knowledge.read'], true) && (
+            in_array('hacos.knowledge.view', $perms, true)
+            || in_array('hacos.knowledge.read', $perms, true)
+            || in_array('hacos.knowledge.write', $perms, true)
+            || in_array('hacos.knowledge.publish', $perms, true)
+            || in_array('hacos.knowledge.manage', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+        if (in_array($permission, ['hacos.knowledge.write', 'hacos.knowledge.publish'], true)
+            && in_array('hacos.knowledge.manage', $perms, true)
+        ) {
             return true;
         }
 

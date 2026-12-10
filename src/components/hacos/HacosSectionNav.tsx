@@ -17,6 +17,7 @@ import {
   Lock,
   Terminal,
   Store,
+  BookOpen,
 } from 'lucide-react';
 import type { HacosActorContext, HacosCapabilities, HacosFeatureFlags, HacosSectionKey } from '../../types/hacos';
 
@@ -42,6 +43,7 @@ const NAV_ITEMS: Array<{
   { key: 'ai_tools', label: 'AI Tools', icon: Wrench, capKey: 'can_view_tools' },
   { key: 'approvals', label: 'Approvals', icon: CheckCircle2, capKey: 'can_view_approvals' },
   { key: 'budgets_usage', label: 'Budgets & Usage', icon: Wallet, capKey: 'can_view_budgets' },
+  { key: 'knowledge', label: 'Knowledge Repository', icon: BookOpen, capKey: 'can_view_knowledge' },
   { key: 'commercial_admin', label: 'Commercial AI & Billing', icon: Store, capKey: 'can_view_commercial' },
   { key: 'developer_workforce', label: 'Developer Workforce', icon: Terminal, capKey: 'can_view_developer' },
   { key: 'settings', label: 'Settings & Flags', icon: SlidersHorizontal, capKey: 'can_view_settings' },

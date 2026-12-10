@@ -16,6 +16,7 @@ import {
   FileCheck2,
   ArrowRight,
   Activity,
+  BookOpen,
 } from 'lucide-react';
 import { hacosApi } from '../../../lib/hacos/api';
 import type { HacosActorContext, HacosOverviewResponse, HacosSectionKey } from '../../../types/hacos';
@@ -170,6 +171,13 @@ export function HacosOverviewPage({
       desc: 'Hard-stop USD spend caps, token telemetry, and actual cost reconciliation.',
       icon: Wallet,
       stat: `${summary.active_ai_tasks_count ?? 0} task runs`,
+    },
+    {
+      key: 'knowledge',
+      title: 'Knowledge Repository',
+      desc: 'Dual-control SOP ingestion, injection sanitization, and hybrid RAG retrieval.',
+      icon: BookOpen,
+      stat: 'Phase H active',
     },
   ];
 

@@ -30,6 +30,7 @@ class HacosFeatureFlagService
         'budgets_usage',
         'commercial_admin',
         'developer_workforce',
+        'knowledge',
         'settings',
         'audit_preview',
     ];
@@ -39,10 +40,10 @@ class HacosFeatureFlagService
         'ai_provider_gateway',
         'model_registry',
         'approval_workflows',
+        'knowledge_rag',
     ];
 
     public const PHASE_F_LOCKED_KEYS = [
-        'knowledge_rag',
         'task_orchestration',
         'cron_worker',
     ];
@@ -73,7 +74,7 @@ class HacosFeatureFlagService
     {
         return [
             'hacos_master_enabled' => true,
-            'phase' => 'Phase E - Organisation, AI Workforce, Providers, Models, Tools, Approvals & Budgets',
+            'phase' => 'Phase H - Central Model Catalog & Corporate Knowledge Repository',
             'subsections' => [
                 'overview' => true,
                 'organization' => true,
@@ -85,6 +86,7 @@ class HacosFeatureFlagService
                 'budgets_usage' => true,
                 'commercial_admin' => true,
                 'developer_workforce' => true,
+                'knowledge' => true,
                 'settings' => true,
                 'audit_preview' => true,
             ],
@@ -93,7 +95,7 @@ class HacosFeatureFlagService
                 'ai_provider_gateway' => true,
                 'model_registry' => true,
                 'approval_workflows' => true,
-                'knowledge_rag' => false,
+                'knowledge_rag' => true,
                 'task_orchestration' => false,
                 'cron_worker' => false,
             ],
@@ -289,7 +291,7 @@ class HacosFeatureFlagService
             $next['future_phases'][$fKey] = false;
         }
 
-        $next['phase'] = 'Phase E - Organisation, AI Workforce, Providers, Models, Tools, Approvals & Budgets';
+        $next['phase'] = 'Phase H - Central Model Catalog & Corporate Knowledge Repository';
         $next['updated_at'] = gmdate('c');
         $next['updated_by'] = (string)($ctx['user']['email'] ?? $ctx['user_id']);
 

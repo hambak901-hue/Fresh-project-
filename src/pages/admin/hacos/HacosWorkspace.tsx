@@ -33,6 +33,7 @@ import { HacosSettingsPage } from './HacosSettingsPage';
 import { HacosAuditPreviewPanel } from './HacosAuditPreviewPanel';
 import { HacosCommercialPage } from './HacosCommercialPage';
 import { HacosDeveloperWorkforcePage } from './HacosDeveloperWorkforcePage';
+import { HacosKnowledgeRepositoryPage } from './HacosKnowledgeRepositoryPage';
 
 interface HacosWorkspaceProps {
   section?: HacosSectionKey;
@@ -48,6 +49,7 @@ const SECTION_LABELS: Record<HacosSectionKey, string> = {
   ai_tools: 'AI Tool Registry',
   approvals: 'Governance Approvals',
   budgets_usage: 'Budgets & Usage',
+  knowledge: 'Knowledge Repository',
   commercial_admin: 'Commercial AI & Billing',
   developer_workforce: 'Developer Workforce',
   settings: 'Settings & Feature Flags',
@@ -191,6 +193,13 @@ export function HacosWorkspace({
           )}
           {activeSection === 'budgets_usage' && (
             <HacosBudgetsUsagePage actor={actor} refreshSignal={refreshSignal} />
+          )}
+          {activeSection === 'knowledge' && (
+            <HacosKnowledgeRepositoryPage
+              actor={actor}
+              capabilities={capabilities}
+              refreshSignal={refreshSignal}
+            />
           )}
           {activeSection === 'commercial_admin' && (
             <HacosCommercialPage

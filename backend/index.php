@@ -996,9 +996,11 @@ $router->post('/api/v1/hacos/providers', [HacosAiController::class, 'saveProvide
 $router->put('/api/v1/hacos/providers/:id', [HacosAiController::class, 'saveProvider']);
 $router->post('/api/v1/hacos/providers/:id/health-test', [HacosAiController::class, 'testProviderHealth']);
 $router->get('/api/v1/hacos/models', [HacosAiController::class, 'listModels']);
+$router->get('/api/v1/hacos/models/:id', [HacosAiController::class, 'getModelDetail']);
 $router->post('/api/v1/hacos/models', [HacosAiController::class, 'saveModel']);
 $router->put('/api/v1/hacos/models/:id', [HacosAiController::class, 'saveModel']);
 $router->post('/api/v1/hacos/models/:id/health-test', [HacosAiController::class, 'testModelHealth']);
+$router->post('/api/v1/hacos/models/:id/verify-capabilities', [HacosAiController::class, 'verifyModelCapabilities']);
 $router->get('/api/v1/hacos/routing-rules', [HacosAiController::class, 'listRoutingRules']);
 $router->post('/api/v1/hacos/routing-rules', [HacosAiController::class, 'saveRoutingRule']);
 $router->put('/api/v1/hacos/routing-rules/:id', [HacosAiController::class, 'saveRoutingRule']);
@@ -1047,6 +1049,8 @@ $router->post('/api/v1/hacos/developer/audit/run', [HacosDeveloperController::cl
 $router->get('/api/v1/hacos/commercial/overview', [HacosCommercialController::class, 'overview']);
 $router->put('/api/v1/hacos/commercial/authorizations', [HacosCommercialController::class, 'updateAuthorizations']);
 $router->post('/api/v1/hacos/commercial/providers/:id/sync-catalogue', [HacosCommercialController::class, 'syncProviderCatalogue']);
+$router->post('/api/v1/hacos/commercial/providers/:id/discover-models', [HacosCommercialController::class, 'discoverProviderModels']);
+$router->get('/api/v1/hacos/commercial/models/:id/cost-snapshots', [HacosCommercialController::class, 'listModelCostSnapshots']);
 $router->post('/api/v1/hacos/commercial/models/:id/cost-snapshots', [HacosCommercialController::class, 'recordCostSnapshot']);
 $router->post('/api/v1/hacos/commercial/staff-assignments', [HacosCommercialController::class, 'saveStaffAssignment']);
 $router->put('/api/v1/hacos/commercial/staff-assignments/:id', [HacosCommercialController::class, 'saveStaffAssignment']);
@@ -1058,6 +1062,21 @@ $router->put('/api/v1/hacos/commercial/api-accounts/:id', [HacosCommercialContro
 $router->post('/api/v1/hacos/commercial/api-accounts/:id/keys', [HacosCommercialController::class, 'issueApiKey']);
 $router->delete('/api/v1/hacos/commercial/api-keys/:id', [HacosCommercialController::class, 'revokeApiKey']);
 $router->post('/api/v1/hacos/commercial/usage/execute', [HacosCommercialController::class, 'executeUsage']);
+
+// HACOS Phase H — Corporate Knowledge Repository & Read-Only Customer Approved Portal
+$router->get('/api/v1/hacos/knowledge/overview', [HacosKnowledgeController::class, 'overview']);
+$router->get('/api/v1/hacos/knowledge/documents', [HacosKnowledgeController::class, 'listDocuments']);
+$router->post('/api/v1/hacos/knowledge/documents', [HacosKnowledgeController::class, 'createDocument']);
+$router->get('/api/v1/hacos/knowledge/documents/:id', [HacosKnowledgeController::class, 'getDocumentDetail']);
+$router->post('/api/v1/hacos/knowledge/documents/:id/versions', [HacosKnowledgeController::class, 'createVersion']);
+$router->post('/api/v1/hacos/knowledge/documents/:id/submit', [HacosKnowledgeController::class, 'submitDocument']);
+$router->post('/api/v1/hacos/knowledge/documents/:id/publish', [HacosKnowledgeController::class, 'publishDocument']);
+$router->post('/api/v1/hacos/knowledge/documents/:id/archive', [HacosKnowledgeController::class, 'archiveDocument']);
+$router->post('/api/v1/hacos/knowledge/retrieve', [HacosKnowledgeController::class, 'retrieve']);
+$router->post('/api/v1/hacos/knowledge/scan-freshness', [HacosKnowledgeController::class, 'scanFreshness']);
+$router->post('/api/v1/hacos/knowledge/conflicts/:id/resolve', [HacosKnowledgeController::class, 'resolveConflict']);
+$router->get('/api/v1/hacos/knowledge/customer-portal', [HacosKnowledgeController::class, 'publicPortal']);
+$router->get('/api/v1/knowledge/public', [HacosKnowledgeController::class, 'publicPortal']);
 
 // Dispatch Request
 $router->dispatch($request);

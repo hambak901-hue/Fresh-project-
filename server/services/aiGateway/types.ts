@@ -61,6 +61,21 @@ export interface AiModelRecord {
   monthly_request_limit?: number | null;
   pricing_notes?: string | null;
   pricing_verified?: boolean;
+  pricing_basis?: string | null;
+  pricing_source?: string | null;
+  pricing_version?: number | null;
+  pricing_effective_date?: string | null;
+  cost_currency?: string | null;
+  description?: string | null;
+  capabilities_verified?: boolean;
+  capabilities_verified_at?: string | null;
+  capabilities_verified_by?: string | null;
+  capability_source?: string | null;
+  model_schema?: Record<string, any> | null;
+  supported_parameters?: string[] | null;
+  last_synced_at?: string | null;
+  provider_sync_source?: string | null;
+  discovery_metadata?: Record<string, any> | null;
   is_default_for_category: boolean;
   availability_status: 'available' | 'degraded' | 'unavailable' | 'deprecated';
   health_status?: 'unknown' | 'healthy' | 'degraded' | 'unhealthy';
@@ -144,7 +159,8 @@ export interface RoutingSimulationResult {
   fallback_chain: Array<AiModelRecord & { provider_code?: string; provider_name?: string }>;
   matched_rule_id: string | null;
   matched_rule_code: string | null;
-  matched_source: 'explicit_model' | 'routing_rule' | 'ai_employee_assignment' | 'department_policy' | 'category_default' | 'none';
+  matched_assignment_id?: string | null;
+  matched_source: 'explicit_model' | 'routing_rule' | 'staff_assignment' | 'ai_employee_assignment' | 'department_policy' | 'category_default' | 'none';
   routing_strategy: string;
   skipped_candidates: Array<{ model_id: string; display_name: string; reason: string }>;
 }
@@ -154,6 +170,8 @@ export interface AiGatewayRequest {
   task_type?: string;
   department_code?: string;
   country_code?: string;
+  user_id?: string;
+  role_slug?: string;
   ai_employee_id?: string;
   model_id?: string;
   required_capabilities?: string[];
@@ -209,6 +227,7 @@ export interface NormalizedAiResponse {
   progress?: number;
   task_uuid?: string | null;
   matched_rule_id?: string | null;
+  matched_assignment_id?: string | null;
   matched_source?: string;
   skipped_candidates?: Array<{ model_id: string; display_name: string; reason: string }>;
   output_text: string;
@@ -221,6 +240,12 @@ export interface NormalizedAiResponse {
   estimated_cost_usd?: number;
   actual_cost_usd: number | null;
   cost_basis: 'estimated' | 'provider_reported' | 'reconciled' | 'unknown';
+  cost_snapshot_id?: string | null;
+  pricing_version?: number | null;
+  pricing_basis?: string | null;
+  pricing_source?: string | null;
+  usage_units?: number;
+  usage_unit_type?: string | null;
   latency_ms: number;
   http_status: number;
   finish_reason: string;
