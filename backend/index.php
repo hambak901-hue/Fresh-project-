@@ -40,6 +40,9 @@ use HambakTech\Controllers\HambakManualController;
 use HambakTech\Controllers\NecoNceeController;
 use HambakTech\Controllers\HacosController;
 use HambakTech\Controllers\HacosIdentityController;
+use HambakTech\Controllers\HacosOrgController;
+use HambakTech\Controllers\HacosAiController;
+use HambakTech\Controllers\HacosGovernanceController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -725,6 +728,9 @@ $router->post('/api/admin/settings/remove-logo', [AdminController::class, 'remov
 $router->get('/api/admin/notifications/overview', [NotificationController::class, 'overview']);
 $router->get('/api/admin/notifications/broadcasts', [NotificationController::class, 'listBroadcasts']);
 $router->post('/api/admin/notifications/broadcast', [NotificationController::class, 'sendBroadcast']);
+$router->get('/api/admin/notifications/push-stats', [NotificationController::class, 'pushStats']);
+$router->post('/api/admin/notifications/push-deliveries/:id/retry', [NotificationController::class, 'retryPushDelivery']);
+$router->post('/api/admin/announcements/:id/cancel', [NotificationController::class, 'cancelAnnouncement']);
 $router->get('/api/admin/announcements', [NotificationController::class, 'listAnnouncements']);
 $router->post('/api/admin/announcements', [NotificationController::class, 'saveAnnouncement']);
 $router->put('/api/admin/announcements/:id', [NotificationController::class, 'saveAnnouncement']);
@@ -954,6 +960,76 @@ $router->delete('/api/v1/hacos/identity/sessions/:id', [HacosIdentityController:
 $router->post('/api/v1/hacos/identity/users/:id/revoke-sessions', [HacosIdentityController::class, 'revokeUserSessions']);
 $router->put('/api/v1/hacos/identity/session-policy', [HacosIdentityController::class, 'updateSessionPolicy']);
 $router->get('/api/v1/hacos/identity/history', [HacosIdentityController::class, 'history']);
+
+// HACOS Phase E — Organisation, Positions, Human Employees, Transfers & Org Chart
+$router->post('/api/v1/hacos/org/departments', [HacosOrgController::class, 'createDepartment']);
+$router->put('/api/v1/hacos/org/departments/:code', [HacosOrgController::class, 'updateDepartmentFull']);
+$router->get('/api/v1/hacos/org/positions', [HacosOrgController::class, 'listPositions']);
+$router->post('/api/v1/hacos/org/positions', [HacosOrgController::class, 'savePosition']);
+$router->put('/api/v1/hacos/org/positions/:id', [HacosOrgController::class, 'savePosition']);
+$router->get('/api/v1/hacos/org/human-employees', [HacosOrgController::class, 'listHumanEmployees']);
+$router->post('/api/v1/hacos/org/human-employees', [HacosOrgController::class, 'saveHumanEmployee']);
+$router->put('/api/v1/hacos/org/human-employees/:id', [HacosOrgController::class, 'saveHumanEmployee']);
+$router->patch('/api/v1/hacos/org/human-employees/:id/status', [HacosOrgController::class, 'updateHumanEmployeeStatus']);
+$router->post('/api/v1/hacos/org/human-employees/:id/status', [HacosOrgController::class, 'updateHumanEmployeeStatus']);
+$router->post('/api/v1/hacos/org/transfers', [HacosOrgController::class, 'transferEmployee']);
+$router->get('/api/v1/hacos/org/chart', [HacosOrgController::class, 'orgChart']);
+
+// HACOS Phase E — AI Employees, Providers, Models, Model Policies & Tool Registry
+$router->get('/api/v1/hacos/ai-employees', [HacosAiController::class, 'listAiEmployees']);
+$router->post('/api/v1/hacos/ai-employees', [HacosAiController::class, 'saveAiEmployee']);
+$router->get('/api/v1/hacos/ai-employees/:id', [HacosAiController::class, 'getAiEmployeeDetail']);
+$router->put('/api/v1/hacos/ai-employees/:id', [HacosAiController::class, 'saveAiEmployee']);
+$router->patch('/api/v1/hacos/ai-employees/:id/status', [HacosAiController::class, 'transitionAiEmployeeStatus']);
+$router->post('/api/v1/hacos/ai-employees/:id/status', [HacosAiController::class, 'transitionAiEmployeeStatus']);
+$router->post('/api/v1/hacos/ai-employees/:id/permissions', [HacosAiController::class, 'setAiPermission']);
+$router->post('/api/v1/hacos/ai-employees/:id/run', [HacosAiController::class, 'runControlledTask']);
+$router->get('/api/v1/hacos/ai-employees/:id/tools', [HacosAiController::class, 'listEmployeeTools']);
+$router->post('/api/v1/hacos/ai-employees/:id/tools', [HacosAiController::class, 'assignEmployeeTool']);
+$router->get('/api/v1/hacos/ai-task-runs', [HacosAiController::class, 'listTaskRuns']);
+
+$router->get('/api/v1/hacos/providers', [HacosAiController::class, 'listProviders']);
+$router->post('/api/v1/hacos/providers', [HacosAiController::class, 'saveProvider']);
+$router->put('/api/v1/hacos/providers/:id', [HacosAiController::class, 'saveProvider']);
+$router->post('/api/v1/hacos/providers/:id/health-test', [HacosAiController::class, 'testProviderHealth']);
+$router->get('/api/v1/hacos/models', [HacosAiController::class, 'listModels']);
+$router->post('/api/v1/hacos/models', [HacosAiController::class, 'saveModel']);
+$router->put('/api/v1/hacos/models/:id', [HacosAiController::class, 'saveModel']);
+$router->post('/api/v1/hacos/models/:id/health-test', [HacosAiController::class, 'testModelHealth']);
+$router->get('/api/v1/hacos/routing-rules', [HacosAiController::class, 'listRoutingRules']);
+$router->post('/api/v1/hacos/routing-rules', [HacosAiController::class, 'saveRoutingRule']);
+$router->put('/api/v1/hacos/routing-rules/:id', [HacosAiController::class, 'saveRoutingRule']);
+$router->delete('/api/v1/hacos/routing-rules/:id', [HacosAiController::class, 'deleteRoutingRule']);
+$router->post('/api/v1/hacos/routing/simulate', [HacosAiController::class, 'simulateRouting']);
+$router->get('/api/v1/hacos/model-policies', [HacosAiController::class, 'listModelPolicies']);
+$router->post('/api/v1/hacos/model-policies', [HacosAiController::class, 'saveModelPolicy']);
+$router->get('/api/v1/hacos/gateway/adapters', [HacosAiController::class, 'listGatewayAdapters']);
+$router->get('/api/v1/hacos/gateway/jobs', [HacosAiController::class, 'listGatewayJobs']);
+$router->post('/api/v1/hacos/gateway/execute', [HacosAiController::class, 'executeGateway']);
+$router->post('/api/v1/hacos/gateway/poll', [HacosAiController::class, 'pollGatewayTask']);
+
+$router->get('/api/v1/hacos/tools', [HacosAiController::class, 'listTools']);
+$router->post('/api/v1/hacos/tools', [HacosAiController::class, 'saveTool']);
+$router->put('/api/v1/hacos/tools/:id', [HacosAiController::class, 'saveTool']);
+$router->get('/api/v1/hacos/tool-logs', [HacosAiController::class, 'listToolLogs']);
+
+// HACOS Phase E — Human/CEO Approvals, AI Budgets, Usage Logs & Performance Analytics
+$router->get('/api/v1/hacos/approvals', [HacosGovernanceController::class, 'listApprovals']);
+$router->post('/api/v1/hacos/approvals', [HacosGovernanceController::class, 'createApproval']);
+$router->post('/api/v1/hacos/approvals/:id/decide', [HacosGovernanceController::class, 'decideApproval']);
+$router->post('/api/v1/hacos/approvals/:id/cancel', [HacosGovernanceController::class, 'cancelApproval']);
+$router->post('/api/v1/hacos/approvals/:id/execute', [HacosGovernanceController::class, 'executeApproval']);
+$router->get('/api/v1/hacos/approvals/:id/history', [HacosGovernanceController::class, 'approvalHistory']);
+
+$router->get('/api/v1/hacos/budgets', [HacosGovernanceController::class, 'listBudgets']);
+$router->post('/api/v1/hacos/budgets', [HacosGovernanceController::class, 'saveBudget']);
+$router->put('/api/v1/hacos/budgets/:id', [HacosGovernanceController::class, 'saveBudget']);
+$router->post('/api/v1/hacos/budgets/:id/request-increase', [HacosGovernanceController::class, 'requestBudgetIncrease']);
+$router->get('/api/v1/hacos/budgets/alerts', [HacosGovernanceController::class, 'listBudgetAlerts']);
+$router->post('/api/v1/hacos/budgets/alerts/:id/ack', [HacosGovernanceController::class, 'acknowledgeBudgetAlert']);
+$router->get('/api/v1/hacos/usage-logs', [HacosGovernanceController::class, 'listUsageLogs']);
+$router->post('/api/v1/hacos/usage-logs/:id/reconcile', [HacosGovernanceController::class, 'reconcileUsageCost']);
+$router->get('/api/v1/hacos/performance', [HacosGovernanceController::class, 'performanceMetrics']);
 
 // Dispatch Request
 $router->dispatch($request);

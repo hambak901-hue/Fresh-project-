@@ -1,0 +1,922 @@
+<?php
+/**
+ * @file AiProviderGateway.php
+ * HACOS Phase F — Unified Multi-Provider AI Gateway & Runware Execution Pipeline.
+ *
+ * Enforces:
+ *  1. Request validation & capability verification (zero unverified provider assumptions).
+ *  2. Budget hard-stop enforcement BEFORE outbound API calls.
+ *  3. Per-provider circuit breaker & RPM rate-limit checks.
+ *  4. Server-side credential resolution (HKDF+AES-256-GCM DB secrets or server env fallback).
+ *  5. Bounded retries (honoring Retry-After / retryable flags) & automatic model failover.
+ *  6. Response normalization, async task tracking (Runware getResponse), and exact usage/cost metering.
+ */
+
+declare(strict_types=1);
+
+namespace HambakTech\Services\Hacos;
+
+use Hambak\Core\Encryption;
+use HambakTech\Core\Database;
+use HambakTech\Core\Security;
+use HambakTech\Services\AdminAuditService;
+use HambakTech\Services\Hacos\Adapters\AiAdapterRegistry;
+use Throwable;
+
+class AiProviderGateway
+{
+    public const VALID_CATEGORIES = ['text', 'image', 'video', 'audio_tts', 'audio_stt', 'embedding', 'multimodal'];
+    private const CIRCUIT_COOLDOWN_SEC = 60;
+    private const DEFAULT_FAILURE_THRESHOLD = 5;
+
+    /**
+     * Resolve effective primary & fallback model chain using explicit model, routing rules,
+     * AI employee assignment, department policies, and category defaults.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function resolveModelChain(
+        Database $db,
+        ?array $aiEmployee,
+        string $deptCode,
+        string $category = 'text',
+        string $countryCode = 'NG',
+        ?string $explicitModelId = null,
+        array $options = []
+    ): array {
+        $plan = self::buildRoutingPlan($db, $aiEmployee, array_merge($options, [
+            'department_code' => $deptCode,
+            'category' => $category,
+            'country_code' => $countryCode,
+            'model_id' => $explicitModelId,
+        ]));
+        return $plan['resolved_rows'];
+    }
+
+    /**
+     * Inspect model routing outcome without executing provider calls (strips all secret fields).
+     *
+     * @return array<string, mixed>
+     */
+    public static function inspectRoutingPlan(Database $db, ?array $aiEmployee, array $request = []): array
+    {
+        $plan = self::buildRoutingPlan($db, $aiEmployee, $request);
+        $safeRows = array_map(function (array $row): array {
+            unset($row['api_key_encrypted']);
+            return HacosAiProviderService::hydrateModelRow($row);
+        }, $plan['resolved_rows']);
+
+        return [
+            'selected_model' => $safeRows[0] ?? null,
+            'fallback_chain' => array_slice($safeRows, 1),
+            'matched_rule_id' => $plan['matched_rule_id'],
+            'matched_rule_code' => $plan['matched_rule_code'],
+            'matched_source' => $plan['matched_source'],
+            'routing_strategy' => $plan['routing_strategy'],
+            'skipped_candidates' => $plan['skipped_candidates'],
+        ];
+    }
+
+    /**
+     * Core routing planner shared by live execution and dry-run routing simulation.
+     *
+     * @return array<string, mixed>
+     */
+    private static function buildRoutingPlan(Database $db, ?array $aiEmployee, array $request): array
+    {
+        $deptCode = strtoupper(trim((string)($request['department_code'] ?? ($aiEmployee['department_code'] ?? 'EXEC')))) ?: 'EXEC';
+        $countryCode = strtoupper(trim((string)($request['country_code'] ?? ($aiEmployee['country_code'] ?? 'NG')))) ?: 'NG';
+        $category = strtolower(trim((string)($request['category'] ?? $request['task_category'] ?? 'text'))) ?: 'text';
+        $taskType = strtolower(trim((string)($request['task_type'] ?? '*'))) ?: '*';
+        $explicitModelId = isset($request['model_id']) ? trim((string)$request['model_id']) : '';
+        $aiEmpId = trim((string)($request['ai_employee_id'] ?? ($aiEmployee['id'] ?? '')));
+
+        $reqCaps = is_array($request['required_capabilities'] ?? null)
+            ? array_values(array_unique(array_filter(array_map(fn($c) => strtolower(trim((string)$c)), $request['required_capabilities']))))
+            : [];
+        $reqInMods = is_array($request['required_input_modalities'] ?? null)
+            ? array_values(array_unique(array_filter(array_map(fn($m) => strtolower(trim((string)$m)), $request['required_input_modalities']))))
+            : [];
+        $reqOutMods = is_array($request['required_output_modalities'] ?? null)
+            ? array_values(array_unique(array_filter(array_map(fn($m) => strtolower(trim((string)$m)), $request['required_output_modalities']))))
+            : [];
+        $requireToolCalling = !empty($request['require_tool_calling']) || !empty($request['tools']);
+        $requireStructured = !empty($request['require_structured_output']) || !empty($request['response_format']);
+
+        $matchedRule = null;
+        $matchedSource = 'none';
+        $strategy = 'priority_order';
+        $candidateIds = [];
+
+        if ($explicitModelId !== '') {
+            $candidateIds[] = $explicitModelId;
+            $matchedSource = 'explicit_model';
+        }
+
+        // 1. Match active hacos_ai_routing_rules ordered by specificity and priority
+        try {
+            $rules = $db->fetchAll(
+                'SELECT * FROM hacos_ai_routing_rules
+                 WHERE status = "active"
+                   AND task_category IN (:tc, "*")
+                   AND department_code IN (:dc, "*")
+                   AND country_code IN (:cc, "*")
+                   AND task_type IN (:tt, "*")
+                   AND (ai_employee_id IS NULL OR ai_employee_id = "" OR ai_employee_id = :eid)
+                 ORDER BY
+                   (CASE WHEN ai_employee_id = :eid2 AND ai_employee_id IS NOT NULL THEN 0 ELSE 1 END) ASC,
+                   (CASE WHEN task_type = :tt2 THEN 0 ELSE 1 END) ASC,
+                   (CASE WHEN department_code = :dc2 THEN 0 ELSE 1 END) ASC,
+                   (CASE WHEN country_code = :cc2 THEN 0 ELSE 1 END) ASC,
+                   priority ASC, created_at ASC
+                 LIMIT 1',
+                [
+                    'tc' => $category, 'dc' => $deptCode, 'cc' => $countryCode, 'tt' => $taskType, 'eid' => $aiEmpId,
+                    'eid2' => $aiEmpId, 'tt2' => $taskType, 'dc2' => $deptCode, 'cc2' => $countryCode,
+                ]
+            );
+            if (!empty($rules)) {
+                $matchedRule = $rules[0];
+                $strategy = (string)($matchedRule['routing_strategy'] ?? 'priority_order');
+                if ($matchedSource === 'none') {
+                    $matchedSource = 'routing_rule';
+                }
+                if (!empty($matchedRule['primary_model_id'])) {
+                    $candidateIds[] = (string)$matchedRule['primary_model_id'];
+                }
+                $ruleFallbacks = json_decode((string)($matchedRule['fallback_model_ids_json'] ?? '[]'), true) ?: [];
+                foreach ($ruleFallbacks as $fid) {
+                    if (is_string($fid) && $fid !== '') {
+                        $candidateIds[] = $fid;
+                    }
+                }
+                $ruleCaps = json_decode((string)($matchedRule['required_capabilities_json'] ?? '[]'), true) ?: [];
+                $ruleIn = json_decode((string)($matchedRule['required_input_modalities_json'] ?? '[]'), true) ?: [];
+                $ruleOut = json_decode((string)($matchedRule['required_output_modalities_json'] ?? '[]'), true) ?: [];
+                $reqCaps = array_values(array_unique(array_merge($reqCaps, array_map('strtolower', $ruleCaps))));
+                $reqInMods = array_values(array_unique(array_merge($reqInMods, array_map('strtolower', $ruleIn))));
+                $reqOutMods = array_values(array_unique(array_merge($reqOutMods, array_map('strtolower', $ruleOut))));
+                $requireToolCalling = $requireToolCalling || !empty($matchedRule['require_tool_calling']);
+                $requireStructured = $requireStructured || !empty($matchedRule['require_structured_output']);
+            }
+        } catch (Throwable) {
+        }
+
+        // 2. AI employee assigned primary & fallback models
+        if ($aiEmployee) {
+            if (!empty($aiEmployee['primary_model_id'])) {
+                if ($matchedSource === 'none') {
+                    $matchedSource = 'ai_employee_assignment';
+                }
+                $candidateIds[] = (string)$aiEmployee['primary_model_id'];
+            }
+            if (!empty($aiEmployee['fallback_model_id'])) {
+                if ($matchedSource === 'none') {
+                    $matchedSource = 'ai_employee_assignment';
+                }
+                $candidateIds[] = (string)$aiEmployee['fallback_model_id'];
+            }
+        }
+
+        // 3. Department model policy
+        $policy = $db->fetchOne(
+            'SELECT primary_model_id, fallback_model_id, allowed_model_ids_json
+             FROM hacos_department_model_policies
+             WHERE department_code = :dc AND task_category = :tc AND status = "active"
+               AND country_code IN (:cc, "*")
+             ORDER BY CASE WHEN country_code = :cc2 THEN 0 ELSE 1 END ASC
+             LIMIT 1',
+            ['dc' => $deptCode, 'tc' => $category, 'cc' => $countryCode, 'cc2' => $countryCode]
+        );
+        if ($policy) {
+            if ($matchedSource === 'none') {
+                $matchedSource = 'department_policy';
+            }
+            if (!empty($policy['primary_model_id'])) {
+                $candidateIds[] = (string)$policy['primary_model_id'];
+            }
+            if (!empty($policy['fallback_model_id'])) {
+                $candidateIds[] = (string)$policy['fallback_model_id'];
+            }
+            $allowedPol = json_decode((string)($policy['allowed_model_ids_json'] ?? '[]'), true) ?: [];
+            foreach ($allowedPol as $amid) {
+                if (is_string($amid) && $amid !== '') {
+                    $candidateIds[] = $amid;
+                }
+            }
+        }
+
+        $candidateIds = array_values(array_unique(array_filter($candidateIds)));
+
+        // If capability_match / lowest_cost / lowest_latency with no candidates yet, gather category models
+        if (empty($candidateIds) || in_array($strategy, ['lowest_cost', 'lowest_latency', 'capability_match'], true)) {
+            $catModels = $db->fetchAll(
+                'SELECT id FROM hacos_ai_models WHERE category = :cat ORDER BY is_default_for_category DESC, created_at ASC',
+                ['cat' => $category]
+            );
+            foreach ($catModels as $cm) {
+                if (!empty($cm['id']) && !in_array((string)$cm['id'], $candidateIds, true)) {
+                    $candidateIds[] = (string)$cm['id'];
+                }
+            }
+            if ($matchedSource === 'none' && !empty($candidateIds)) {
+                $matchedSource = 'category_default';
+            }
+        }
+
+        $resolved = [];
+        $skipped = [];
+
+        foreach ($candidateIds as $mid) {
+            $row = $db->fetchOne(
+                'SELECT m.*, p.provider_code, p.display_name AS provider_name, p.vendor_type, p.base_url,
+                        p.auth_mode, p.auth_header_name, p.api_key_encrypted, p.timeout_sec,
+                        p.rpm_limit AS provider_rpm_limit, p.tpm_limit AS provider_tpm_limit, p.status AS provider_status,
+                        c.circuit_state, c.open_until
+                 FROM hacos_ai_models m
+                 INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
+                 LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id
+                 WHERE m.id = :id LIMIT 1',
+                ['id' => $mid]
+            );
+            if (!$row) {
+                $skipped[] = ['model_id' => $mid, 'display_name' => $mid, 'reason' => 'MODEL_NOT_FOUND'];
+                continue;
+            }
+            if (($row['status'] ?? '') !== 'active') {
+                $skipped[] = ['model_id' => $mid, 'display_name' => (string)$row['display_name'], 'reason' => 'MODEL_STATUS_' . strtoupper((string)$row['status'])];
+                continue;
+            }
+            if (!in_array((string)($row['availability_status'] ?? 'available'), ['available', 'degraded'], true)) {
+                $skipped[] = ['model_id' => $mid, 'display_name' => (string)$row['display_name'], 'reason' => 'MODEL_' . strtoupper((string)$row['availability_status'])];
+                continue;
+            }
+            if (($row['provider_status'] ?? '') !== 'active') {
+                $skipped[] = ['model_id' => $mid, 'display_name' => (string)$row['display_name'], 'reason' => 'PROVIDER_' . strtoupper((string)$row['provider_status'])];
+                continue;
+            }
+            if (($row['circuit_state'] ?? '') === 'open' && !empty($row['open_until']) && strtotime((string)$row['open_until']) > time()) {
+                $skipped[] = ['model_id' => $mid, 'display_name' => (string)$row['display_name'], 'reason' => 'PROVIDER_CIRCUIT_OPEN'];
+                continue;
+            }
+
+            $modelCaps = array_map('strtolower', json_decode((string)($row['capabilities_json'] ?? '[]'), true) ?: []);
+            $modelIn = array_map('strtolower', json_decode((string)($row['input_modalities_json'] ?? '[]'), true) ?: []);
+            $modelOut = array_map('strtolower', json_decode((string)($row['output_modalities_json'] ?? '[]'), true) ?: []);
+
+            if (!empty($reqCaps) && count(array_diff($reqCaps, $modelCaps)) > 0) {
+                $skipped[] = ['model_id' => $mid, 'display_name' => (string)$row['display_name'], 'reason' => 'MISSING_REQUIRED_CAPABILITY'];
+                continue;
+            }
+            if (!empty($reqInMods) && count(array_diff($reqInMods, $modelIn)) > 0) {
+                $skipped[] = ['model_id' => $mid, 'display_name' => (string)$row['display_name'], 'reason' => 'MISSING_INPUT_MODALITY'];
+                continue;
+            }
+            if (!empty($reqOutMods) && count(array_diff($reqOutMods, $modelOut)) > 0) {
+                $skipped[] = ['model_id' => $mid, 'display_name' => (string)$row['display_name'], 'reason' => 'MISSING_OUTPUT_MODALITY'];
+                continue;
+            }
+            if ($requireToolCalling && empty($row['supports_tool_calling'])) {
+                $skipped[] = ['model_id' => $mid, 'display_name' => (string)$row['display_name'], 'reason' => 'NO_TOOL_CALLING_SUPPORT'];
+                continue;
+            }
+            if ($requireStructured && empty($row['supports_structured_output'])) {
+                $skipped[] = ['model_id' => $mid, 'display_name' => (string)$row['display_name'], 'reason' => 'NO_STRUCTURED_OUTPUT_SUPPORT'];
+                continue;
+            }
+
+            $limitCheck = HacosBudgetUsageService::checkModelRequestLimits($db, $row);
+            if (!$limitCheck['allowed']) {
+                $skipped[] = ['model_id' => $mid, 'display_name' => (string)$row['display_name'], 'reason' => $limitCheck['code']];
+                continue;
+            }
+
+            // Preserve provider RPM fallback for legacy checkCircuitAndRateLimit
+            if (empty($row['rpm_limit']) && !empty($row['provider_rpm_limit'])) {
+                $row['rpm_limit'] = (int)$row['provider_rpm_limit'];
+            }
+            $resolved[] = $row;
+        }
+
+        if (count($resolved) > 1 && $explicitModelId === '') {
+            if ($strategy === 'lowest_cost') {
+                usort($resolved, function (array $a, array $b): int {
+                    $ca = self::estimateCostUsd($a, 1000, 1000, 1);
+                    $cb = self::estimateCostUsd($b, 1000, 1000, 1);
+                    return $ca <=> $cb;
+                });
+            } elseif ($strategy === 'lowest_latency') {
+                usort($resolved, function (array $a, array $b): int {
+                    $la = (int)($a['avg_latency_ms'] ?? 0) ?: 999999;
+                    $lb = (int)($b['avg_latency_ms'] ?? 0) ?: 999999;
+                    return $la <=> $lb;
+                });
+            }
+        }
+
+        return [
+            'resolved_rows' => $resolved,
+            'matched_rule_id' => $matchedRule ? (string)$matchedRule['id'] : null,
+            'matched_rule_code' => $matchedRule ? (string)$matchedRule['rule_code'] : null,
+            'matched_source' => $matchedSource,
+            'routing_strategy' => $strategy,
+            'skipped_candidates' => $skipped,
+        ];
+    }
+
+    /**
+     * Backward-compatible entry point for HacosAiEmployeeService::runControlledTask().
+     *
+     * @return array<string, mixed>
+     */
+    public static function invoke(Database $db, array $ctx, array $aiEmployee, string $promptSummary, array $options = []): array
+    {
+        return self::execute($db, $ctx, [
+            'ai_employee' => $aiEmployee,
+            'ai_employee_id' => $aiEmployee['id'] ?? null,
+            'department_code' => (string)($aiEmployee['department_code'] ?? 'EXEC'),
+            'country_code' => (string)($aiEmployee['country_code'] ?? 'NG'),
+            'category' => (string)($options['category'] ?? 'text'),
+            'prompt' => $promptSummary,
+            'max_tokens' => (int)($options['max_tokens'] ?? $aiEmployee['max_tokens_per_run'] ?? 1024),
+            'run_id' => $options['run_id'] ?? null,
+            'model_id' => $options['model_id'] ?? null,
+        ]);
+    }
+
+    /**
+     * Full normalized gateway execution pipeline across adapters, retries, circuit breakers, and cost tracking.
+     *
+     * @return array<string, mixed>
+     */
+    public static function execute(Database $db, array $ctx, array $request, ?callable $httpTransport = null): array
+    {
+        $aiEmployee = is_array($request['ai_employee'] ?? null) ? $request['ai_employee'] : null;
+        $aiEmployeeId = (string)($request['ai_employee_id'] ?? ($aiEmployee['id'] ?? ''));
+        $deptCode = strtoupper(trim((string)($request['department_code'] ?? ($aiEmployee['department_code'] ?? 'EXEC'))));
+        $countryCode = strtoupper(trim((string)($request['country_code'] ?? ($aiEmployee['country_code'] ?? 'NG'))));
+        $category = strtolower(trim((string)($request['category'] ?? 'text')));
+        $requestId = AdminAuditService::resolveRequestReference();
+        $runId = $request['run_id'] ?? null;
+        $explicitModelId = isset($request['model_id']) ? trim((string)$request['model_id']) : null;
+
+        if (!in_array($category, self::VALID_CATEGORIES, true)) {
+            return [
+                'ok' => false,
+                'error_code' => 'INVALID_CATEGORY',
+                'message' => "Unsupported gateway category '{$category}'.",
+                'estimated_cost_usd' => 0.0,
+                'actual_cost_usd' => null,
+            ];
+        }
+
+        $promptText = trim((string)($request['prompt'] ?? ''));
+        if ($promptText === '' && !empty($request['messages']) && is_array($request['messages'])) {
+            $promptText = trim(implode("\n", array_map(fn($m) => (string)($m['content'] ?? ''), $request['messages'])));
+        }
+        if (strlen($promptText) > 32000) {
+            return [
+                'ok' => false,
+                'error_code' => 'PROMPT_TOO_LARGE',
+                'message' => 'Prompt exceeds maximum 32,000-byte gateway ceiling.',
+                'estimated_cost_usd' => 0.0,
+                'actual_cost_usd' => null,
+            ];
+        }
+
+        $plan = self::buildRoutingPlan($db, $aiEmployee, $request);
+        $chain = $plan['resolved_rows'];
+        if (empty($chain)) {
+            HacosBudgetUsageService::recordUsageLog($db, [
+                'request_id' => $requestId,
+                'run_id' => $runId,
+                'ai_employee_id' => $aiEmployeeId ?: null,
+                'department_code' => $deptCode,
+                'country_code' => $countryCode,
+                'capability' => $category,
+                'status' => 'failed',
+                'error_code' => 'NO_ACTIVE_MODEL_CONFIGURED',
+            ]);
+            return [
+                'ok' => false,
+                'error_code' => 'NO_ACTIVE_MODEL_CONFIGURED',
+                'message' => "No eligible active provider model matches the routing policy and capability constraints for '{$category}'.",
+                'skipped_candidates' => $plan['skipped_candidates'],
+                'estimated_cost_usd' => 0.0,
+                'actual_cost_usd' => null,
+            ];
+        }
+
+        if ($aiEmployee) {
+            $reqCheck = HacosBudgetUsageService::checkEmployeeRequestLimits($db, $aiEmployee);
+            if (!$reqCheck['allowed']) {
+                HacosBudgetUsageService::recordUsageLog($db, [
+                    'request_id' => $requestId,
+                    'run_id' => $runId,
+                    'ai_employee_id' => $aiEmployeeId ?: null,
+                    'department_code' => $deptCode,
+                    'country_code' => $countryCode,
+                    'provider_id' => $chain[0]['provider_id'],
+                    'model_id' => $chain[0]['id'],
+                    'capability' => $category,
+                    'status' => 'blocked',
+                    'error_code' => $reqCheck['code'],
+                ]);
+                return [
+                    'ok' => false,
+                    'error_code' => $reqCheck['code'],
+                    'message' => $reqCheck['message'],
+                    'estimated_cost_usd' => 0.0,
+                    'actual_cost_usd' => null,
+                ];
+            }
+        }
+
+        $selected = $chain[0];
+        $estimatedInTokens = in_array($category, ['image', 'video', 'audio_tts'], true) ? 0 : max(32, (int)ceil(strlen($promptText) / 4));
+        $estimatedOutTokens = in_array($category, ['image', 'video', 'audio_tts'], true)
+            ? 0
+            : max(64, min((int)($request['max_tokens'] ?? $aiEmployee['max_tokens_per_run'] ?? 1024), (int)($selected['max_output_tokens'] ?? 4096)));
+        $mediaUnitsRequested = in_array($category, ['image', 'video', 'audio_tts'], true)
+            ? max(1, (int)($request['number_results'] ?? 1))
+            : 0;
+        $estimatedCostUsd = self::estimateCostUsd($selected, $estimatedInTokens, $estimatedOutTokens, $mediaUnitsRequested);
+
+        $budgetCheck = HacosBudgetUsageService::checkBudgetAvailability(
+            $db,
+            $aiEmployeeId,
+            $deptCode,
+            (string)$selected['provider_id'],
+            (string)$selected['id'],
+            $estimatedCostUsd
+        );
+        if (!$budgetCheck['allowed']) {
+            HacosBudgetUsageService::recordUsageLog($db, [
+                'request_id' => $requestId,
+                'run_id' => $runId,
+                'ai_employee_id' => $aiEmployeeId ?: null,
+                'department_code' => $deptCode,
+                'country_code' => $countryCode,
+                'provider_id' => $selected['provider_id'],
+                'model_id' => $selected['id'],
+                'capability' => $category,
+                'input_tokens' => $estimatedInTokens,
+                'output_tokens' => 0,
+                'estimated_cost_usd' => $estimatedCostUsd,
+                'status' => 'budget_blocked',
+                'error_code' => $budgetCheck['code'],
+            ]);
+            return [
+                'ok' => false,
+                'error_code' => $budgetCheck['code'],
+                'message' => $budgetCheck['message'],
+                'estimated_cost_usd' => $estimatedCostUsd,
+                'actual_cost_usd' => null,
+            ];
+        }
+
+        $lastError = 'Provider execution could not be completed.';
+        $lastErrorCode = 'PROVIDER_UNAVAILABLE';
+        $failoverUsed = false;
+
+        foreach ($chain as $idx => $model) {
+            if ($idx > 0) {
+                $failoverUsed = true;
+            }
+            $providerId = (string)$model['provider_id'];
+            $vendorType = strtolower((string)($model['vendor_type'] ?? 'openai_compatible'));
+            $adapter = AiAdapterRegistry::resolve($vendorType);
+
+            $validation = $adapter->validateRequest($model, array_merge($request, ['category' => $category]));
+            if ($validation !== null) {
+                $lastErrorCode = $validation['code'];
+                $lastError = $validation['message'];
+                continue;
+            }
+
+            if (!self::checkCircuitAndRateLimit($db, $providerId, (int)($model['rpm_limit'] ?? 60))) {
+                $lastErrorCode = 'CIRCUIT_OPEN_OR_RATE_LIMITED';
+                $lastError = "Provider {$model['provider_code']} circuit is open or local RPM ceiling reached.";
+                continue;
+            }
+
+            $secret = self::resolveProviderSecret($model);
+            if (($model['auth_mode'] ?? 'bearer') !== 'none' && $vendorType !== 'mock_sandbox' && ($secret === null || $secret === '')) {
+                $lastErrorCode = 'MISSING_CREDENTIALS';
+                $lastError = "Provider {$model['provider_code']} credential missing or failed integrity decryption.";
+                continue;
+            }
+
+            $maxRetries = max(0, min(2, (int)($request['max_retries'] ?? $aiEmployee['retry_limit'] ?? 1)));
+            $attempt = 0;
+            $result = null;
+
+            while ($attempt <= $maxRetries) {
+                $result = $adapter->execute($model, $model, array_merge($request, ['category' => $category]), $secret, $httpTransport);
+                if (!empty($result['ok'])) {
+                    break;
+                }
+                if (empty($result['retryable']) || $attempt >= $maxRetries) {
+                    break;
+                }
+                $attempt++;
+                $waitSec = max(0, min(2, (int)($result['retry_after_sec'] ?? 1)));
+                if ($waitSec > 0 && $httpTransport === null) {
+                    usleep($waitSec * 250000);
+                }
+            }
+
+            if ($result && !empty($result['ok'])) {
+                $inTokens = max((int)($result['input_tokens'] ?? 0), $estimatedInTokens);
+                $outTokens = (int)($result['output_tokens'] ?? 0) ?: $estimatedOutTokens;
+                $mediaUnits = max((int)($result['media_units'] ?? 0), $mediaUnitsRequested);
+                $estUsd = self::estimateCostUsd($model, $inTokens, $outTokens, $mediaUnits);
+                $actualUsd = isset($result['actual_cost_usd']) && $result['actual_cost_usd'] !== null
+                    ? round((float)$result['actual_cost_usd'], 6)
+                    : null;
+                $costBasis = (string)($result['cost_basis'] ?? ($actualUsd !== null ? 'provider_reported' : 'estimated'));
+                $latencyMs = (int)($result['latency_ms'] ?? 0);
+
+                self::recordCircuitSuccess($db, $providerId, $latencyMs);
+                self::recordModelHealthSuccess($db, (string)$model['id'], $latencyMs);
+                self::persistGatewayJob($db, [
+                    'request_id' => $requestId,
+                    'task_uuid' => (string)($result['task_uuid'] ?? Security::generateUuid()),
+                    'provider_id' => $providerId,
+                    'model_id' => (string)$model['id'],
+                    'ai_employee_id' => $aiEmployeeId ?: null,
+                    'department_code' => $deptCode,
+                    'category' => $category,
+                    'status' => ($result['status'] ?? 'completed') === 'processing' ? 'processing' : 'completed',
+                    'retry_count' => $attempt,
+                    'finish_reason' => (string)($result['finish_reason'] ?? 'stop'),
+                    'input_tokens' => $inTokens,
+                    'output_tokens' => $outTokens,
+                    'media_units' => $mediaUnits,
+                    'estimated_cost_usd' => $estUsd,
+                    'actual_cost_usd' => $actualUsd,
+                    'cost_basis' => $costBasis,
+                    'latency_ms' => $latencyMs,
+                    'http_status' => (int)($result['http_status'] ?? 200),
+                    'output_preview' => mb_substr((string)($result['output_text'] ?? ''), 0, 1000),
+                    'media_metadata' => $result['media'] ?? [],
+                ]);
+
+                HacosBudgetUsageService::recordUsageLog($db, [
+                    'request_id' => $requestId,
+                    'run_id' => $runId,
+                    'ai_employee_id' => $aiEmployeeId ?: null,
+                    'department_code' => $deptCode,
+                    'country_code' => $countryCode,
+                    'provider_id' => $providerId,
+                    'model_id' => $model['id'],
+                    'capability' => $category,
+                    'input_tokens' => $inTokens,
+                    'output_tokens' => $outTokens,
+                    'media_units' => $mediaUnits,
+                    'estimated_cost_usd' => $estUsd,
+                    'actual_cost_usd' => $actualUsd,
+                    'cost_basis' => $costBasis,
+                    'latency_ms' => $latencyMs,
+                    'http_status' => (int)($result['http_status'] ?? 200),
+                    'status' => 'success',
+                ]);
+                HacosBudgetUsageService::incrementSpend($db, $aiEmployeeId, $deptCode, $providerId, (string)$model['id'], $estUsd, $actualUsd);
+
+                return [
+                    'ok' => true,
+                    'request_id' => $requestId,
+                    'task_uuid' => $result['task_uuid'] ?? null,
+                    'status' => $result['status'] ?? 'completed',
+                    'progress' => $result['progress'] ?? 100,
+                    'provider_id' => $providerId,
+                    'provider_code' => $model['provider_code'],
+                    'vendor_type' => $vendorType,
+                    'model_id' => $model['id'],
+                    'model_display_name' => $model['display_name'],
+                    'category' => $category,
+                    'matched_rule_id' => $plan['matched_rule_id'],
+                    'matched_source' => $plan['matched_source'],
+                    'failover_used' => $failoverUsed,
+                    'retry_count' => $attempt,
+                    'output_text' => (string)($result['output_text'] ?? ''),
+                    'tool_calls' => $result['tool_calls'] ?? [],
+                    'media' => $result['media'] ?? [],
+                    'finish_reason' => (string)($result['finish_reason'] ?? 'stop'),
+                    'input_tokens' => $inTokens,
+                    'output_tokens' => $outTokens,
+                    'tokens_used' => $inTokens + $outTokens,
+                    'media_units' => $mediaUnits,
+                    'estimated_cost_usd' => $estUsd,
+                    'actual_cost_usd' => $actualUsd,
+                    'cost_basis' => $costBasis,
+                    'latency_ms' => $latencyMs,
+                    'summary' => (string)($result['output_text'] ?: sprintf(
+                        'Completed %s via %s (%s) in %dms [retries=%d, %s $%.6f USD].',
+                        $category,
+                        $model['display_name'],
+                        $model['provider_code'],
+                        $latencyMs,
+                        $attempt,
+                        $costBasis,
+                        $actualUsd ?? $estUsd
+                    )),
+                ];
+            }
+
+            $lastErrorCode = (string)($result['error_code'] ?? 'PROVIDER_UNAVAILABLE');
+            $lastError = (string)($result['message'] ?? 'Provider execution failed.');
+            self::recordCircuitFailure($db, $providerId, $lastErrorCode, $lastError, (int)($result['latency_ms'] ?? 0));
+            self::recordModelHealthFailure($db, (string)$model['id'], $lastError, (int)($result['latency_ms'] ?? 0));
+        }
+
+        HacosBudgetUsageService::recordUsageLog($db, [
+            'request_id' => $requestId,
+            'run_id' => $runId,
+            'ai_employee_id' => $aiEmployeeId ?: null,
+            'department_code' => $deptCode,
+            'country_code' => $countryCode,
+            'provider_id' => $selected['provider_id'],
+            'model_id' => $selected['id'],
+            'capability' => $category,
+            'input_tokens' => $estimatedInTokens,
+            'output_tokens' => 0,
+            'estimated_cost_usd' => 0.0,
+            'status' => 'failed',
+            'error_code' => $lastErrorCode,
+        ]);
+
+        return [
+            'ok' => false,
+            'request_id' => $requestId,
+            'error_code' => $lastErrorCode,
+            'message' => $lastError,
+            'estimated_cost_usd' => 0.0,
+            'actual_cost_usd' => null,
+        ];
+    }
+
+    /**
+     * Poll an async gateway task (e.g. Runware videoInference getResponse) and reconcile cost/media.
+     *
+     * @return array<string, mixed>
+     */
+    public static function pollTask(Database $db, array $ctx, string $taskUuid, ?callable $httpTransport = null): array
+    {
+        $job = $db->fetchOne('SELECT * FROM hacos_ai_gateway_jobs WHERE task_uuid = :tu LIMIT 1', ['tu' => $taskUuid]);
+        if (!$job) {
+            return ['ok' => false, 'error_code' => 'TASK_NOT_FOUND', 'message' => 'Gateway task_uuid not found.'];
+        }
+        $row = $db->fetchOne(
+            'SELECT m.*, p.provider_code, p.vendor_type, p.base_url, p.auth_mode, p.auth_header_name, p.api_key_encrypted, p.timeout_sec
+             FROM hacos_ai_models m
+             INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
+             WHERE m.id = :mid AND p.id = :pid LIMIT 1',
+            ['mid' => $job['model_id'], 'pid' => $job['provider_id']]
+        );
+        if (!$row) {
+            return ['ok' => false, 'error_code' => 'PROVIDER_NOT_FOUND', 'message' => 'Associated provider/model no longer exists.'];
+        }
+
+        $adapter = AiAdapterRegistry::resolve((string)($row['vendor_type'] ?? 'runware'));
+        $secret = self::resolveProviderSecret($row);
+        $res = $adapter->pollTask($row, $row, $taskUuid, $secret, $httpTransport);
+
+        if (!empty($res['ok'])) {
+            $status = ($res['status'] ?? 'completed') === 'processing' ? 'processing' : 'completed';
+            $actualUsd = isset($res['actual_cost_usd']) && $res['actual_cost_usd'] !== null
+                ? round((float)$res['actual_cost_usd'], 6)
+                : ($job['actual_cost_usd'] !== null ? (float)$job['actual_cost_usd'] : null);
+            try {
+                $db->execute(
+                    'UPDATE hacos_ai_gateway_jobs
+                     SET status = :st, actual_cost_usd = :act, cost_basis = :cb,
+                         media_metadata_json = :mm, finish_reason = :fr, latency_ms = :lat
+                     WHERE id = :id',
+                    [
+                        'st' => $status,
+                        'act' => $actualUsd,
+                        'cb' => $res['cost_basis'] ?? ($actualUsd !== null ? 'provider_reported' : 'estimated'),
+                        'mm' => json_encode($res['media'] ?? []),
+                        'fr' => (string)($res['finish_reason'] ?? $status),
+                        'lat' => (int)($res['latency_ms'] ?? 0),
+                        'id' => $job['id'],
+                    ]
+                );
+            } catch (Throwable) {
+            }
+        }
+
+        return $res;
+    }
+
+    public static function estimateCostUsd(array $model, int $inputTokens, int $outputTokens, int $mediaUnits = 0): float
+    {
+        $inRate = (float)($model['input_cost_usd'] ?? 0);
+        $outRate = (float)($model['output_cost_usd'] ?? 0);
+        $unitRate = (float)($model['unit_cost_usd'] ?? 0);
+        $unit = (string)($model['pricing_unit'] ?? 'per_1m_tokens');
+        $divisor = $unit === 'per_1k_tokens' ? 1000.0 : 1000000.0;
+        $unitsMultiplier = max(0, $mediaUnits) ?: 1;
+        $cost = (($inputTokens / $divisor) * $inRate) + (($outputTokens / $divisor) * $outRate) + ($unitRate * ($mediaUnits > 0 ? $unitsMultiplier : ($inRate == 0.0 && $outRate == 0.0 ? 1 : 0)));
+        return round(max(0.0, $cost), 6);
+    }
+
+    public static function resolveProviderSecret(array $providerOrModel): ?string
+    {
+        if (!empty($providerOrModel['api_key_encrypted'])) {
+            $dec = HacosAiProviderService::decryptProviderKey((string)$providerOrModel['api_key_encrypted']);
+            if ($dec !== null && $dec !== '') {
+                return $dec;
+            }
+        }
+        $vendor = strtolower((string)($providerOrModel['vendor_type'] ?? ''));
+        $envMap = [
+            'runware' => 'RUNWARE_API_KEY',
+            'google_gemini' => 'GEMINI_API_KEY',
+            'openai_compatible' => 'OPENAI_API_KEY',
+            'anthropic' => 'ANTHROPIC_API_KEY',
+        ];
+        if (isset($envMap[$vendor])) {
+            $val = $_ENV[$envMap[$vendor]] ?? getenv($envMap[$vendor]) ?: '';
+            return $val !== '' ? (string)$val : null;
+        }
+        return null;
+    }
+
+    private static function checkCircuitAndRateLimit(Database $db, string $providerId, int $rpmLimit): bool
+    {
+        try {
+            $circuit = $db->fetchOne('SELECT * FROM hacos_ai_provider_circuits WHERE provider_id = :pid LIMIT 1', ['pid' => $providerId]);
+            if (!$circuit) {
+                return true;
+            }
+            if (($circuit['circuit_state'] ?? 'closed') === 'open' && !empty($circuit['open_until'])) {
+                if (strtotime((string)$circuit['open_until']) > time()) {
+                    return false;
+                }
+                $db->execute('UPDATE hacos_ai_provider_circuits SET circuit_state = "half_open" WHERE provider_id = :pid', ['pid' => $providerId]);
+            }
+            if (!empty($circuit['rpm_window_start']) && (time() - strtotime((string)$circuit['rpm_window_start'])) < 60) {
+                if ((int)($circuit['rpm_window_count'] ?? 0) >= max(1, $rpmLimit)) {
+                    return false;
+                }
+            }
+        } catch (Throwable) {
+            return true;
+        }
+        return true;
+    }
+
+    private static function recordCircuitSuccess(Database $db, string $providerId, int $latencyMs): void
+    {
+        try {
+            $db->execute(
+                'INSERT INTO hacos_ai_provider_circuits
+                 (provider_id, circuit_state, consecutive_failures, open_until, last_latency_ms, total_requests, rpm_window_start, rpm_window_count)
+                 VALUES (:pid, "closed", 0, NULL, :lat, 1, NOW(), 1)
+                 ON DUPLICATE KEY UPDATE
+                   circuit_state = "closed",
+                   consecutive_failures = 0,
+                   open_until = NULL,
+                   last_latency_ms = :lat2,
+                   total_requests = total_requests + 1,
+                   rpm_window_count = IF(rpm_window_start IS NULL OR TIMESTAMPDIFF(SECOND, rpm_window_start, NOW()) >= 60, 1, rpm_window_count + 1),
+                   rpm_window_start = IF(rpm_window_start IS NULL OR TIMESTAMPDIFF(SECOND, rpm_window_start, NOW()) >= 60, NOW(), rpm_window_start)',
+                ['pid' => $providerId, 'lat' => $latencyMs, 'lat2' => $latencyMs]
+            );
+            $db->execute(
+                'UPDATE hacos_ai_providers SET health_status = "healthy", last_health_check_at = NOW() WHERE id = :pid',
+                ['pid' => $providerId]
+            );
+        } catch (Throwable) {
+        }
+    }
+
+    private static function recordCircuitFailure(Database $db, string $providerId, string $errorCode, string $message, int $latencyMs): void
+    {
+        try {
+            $existing = $db->fetchOne('SELECT consecutive_failures, failure_threshold FROM hacos_ai_provider_circuits WHERE provider_id = :pid LIMIT 1', ['pid' => $providerId]);
+            $fails = (int)($existing['consecutive_failures'] ?? 0) + 1;
+            $thresh = max(2, (int)($existing['failure_threshold'] ?? self::DEFAULT_FAILURE_THRESHOLD));
+            $state = $fails >= $thresh ? 'open' : 'closed';
+            $openUntil = $state === 'open' ? gmdate('Y-m-d H:i:s', time() + self::CIRCUIT_COOLDOWN_SEC) : null;
+
+            $db->execute(
+                'INSERT INTO hacos_ai_provider_circuits
+                 (provider_id, circuit_state, consecutive_failures, failure_threshold, open_until, last_error_code, last_error_message, last_latency_ms, total_requests, total_failures)
+                 VALUES (:pid, :st, :cf, :ft, :ou, :ec, :em, :lat, 1, 1)
+                 ON DUPLICATE KEY UPDATE
+                   circuit_state = :st2,
+                   consecutive_failures = consecutive_failures + 1,
+                   open_until = :ou2,
+                   last_error_code = :ec2,
+                   last_error_message = :em2,
+                   last_latency_ms = :lat2,
+                   total_requests = total_requests + 1,
+                   total_failures = total_failures + 1',
+                [
+                    'pid' => $providerId, 'st' => $state, 'cf' => $fails, 'ft' => $thresh, 'ou' => $openUntil,
+                    'ec' => substr($errorCode, 0, 64), 'em' => mb_substr($message, 0, 250), 'lat' => $latencyMs,
+                    'st2' => $state, 'ou2' => $openUntil, 'ec2' => substr($errorCode, 0, 64),
+                    'em2' => mb_substr($message, 0, 250), 'lat2' => $latencyMs,
+                ]
+            );
+            $health = $state === 'open' ? 'unhealthy' : 'degraded';
+            $db->execute(
+                'UPDATE hacos_ai_providers SET health_status = :hs, last_health_check_at = NOW(), last_health_message = :hm WHERE id = :pid',
+                ['hs' => $health, 'hm' => mb_substr($message, 0, 250), 'pid' => $providerId]
+            );
+        } catch (Throwable) {
+        }
+    }
+
+    private static function recordModelHealthSuccess(Database $db, string $modelId, int $latencyMs): void
+    {
+        try {
+            $row = $db->fetchOne('SELECT avg_latency_ms FROM hacos_ai_models WHERE id = :id LIMIT 1', ['id' => $modelId]);
+            $prev = (int)($row['avg_latency_ms'] ?? 0);
+            $newAvg = $latencyMs > 0 ? ($prev > 0 ? (int)round(($prev + $latencyMs) / 2) : $latencyMs) : $prev;
+            $db->execute(
+                'UPDATE hacos_ai_models
+                 SET health_status = "healthy",
+                     last_health_check_at = NOW(),
+                     last_health_message = "Gateway execution succeeded",
+                     consecutive_failures = 0,
+                     avg_latency_ms = :lat,
+                     total_requests = total_requests + 1
+                 WHERE id = :id',
+                ['lat' => $newAvg, 'id' => $modelId]
+            );
+        } catch (Throwable) {
+        }
+    }
+
+    private static function recordModelHealthFailure(Database $db, string $modelId, string $message, int $latencyMs): void
+    {
+        try {
+            $row = $db->fetchOne('SELECT consecutive_failures FROM hacos_ai_models WHERE id = :id LIMIT 1', ['id' => $modelId]);
+            $fails = (int)($row['consecutive_failures'] ?? 0) + 1;
+            $health = $fails >= 3 ? 'unhealthy' : 'degraded';
+            $db->execute(
+                'UPDATE hacos_ai_models
+                 SET health_status = :hs,
+                     last_health_check_at = NOW(),
+                     last_health_message = :hm,
+                     consecutive_failures = consecutive_failures + 1,
+                     total_requests = total_requests + 1,
+                     total_failures = total_failures + 1,
+                     avg_latency_ms = IF(:lat > 0 AND avg_latency_ms = 0, :lat2, avg_latency_ms)
+                 WHERE id = :id',
+                [
+                    'hs' => $health,
+                    'hm' => mb_substr($message, 0, 250),
+                    'lat' => $latencyMs,
+                    'lat2' => $latencyMs,
+                    'id' => $modelId,
+                ]
+            );
+        } catch (Throwable) {
+        }
+    }
+
+    private static function persistGatewayJob(Database $db, array $job): void
+    {
+        try {
+            $db->execute(
+                'INSERT INTO hacos_ai_gateway_jobs
+                 (id, request_id, task_uuid, provider_id, model_id, ai_employee_id, department_code, category, status,
+                  retry_count, finish_reason, input_tokens, output_tokens, media_units, estimated_cost_usd, actual_cost_usd,
+                  cost_basis, latency_ms, http_status, output_preview, media_metadata_json)
+                 VALUES
+                 (:id, :rid, :tu, :pid, :mid, :eid, :dc, :cat, :st,
+                  :rc, :fr, :itok, :otok, :munits, :est, :act,
+                  :cb, :lat, :http, :prev, :mm)',
+                [
+                    'id' => Security::generateUuid(),
+                    'rid' => $job['request_id'],
+                    'tu' => $job['task_uuid'],
+                    'pid' => $job['provider_id'],
+                    'mid' => $job['model_id'],
+                    'eid' => $job['ai_employee_id'],
+                    'dc' => $job['department_code'],
+                    'cat' => $job['category'],
+                    'st' => $job['status'],
+                    'rc' => $job['retry_count'],
+                    'fr' => $job['finish_reason'],
+                    'itok' => $job['input_tokens'],
+                    'otok' => $job['output_tokens'],
+                    'munits' => $job['media_units'],
+                    'est' => $job['estimated_cost_usd'],
+                    'act' => $job['actual_cost_usd'],
+                    'cb' => $job['cost_basis'],
+                    'lat' => $job['latency_ms'],
+                    'http' => $job['http_status'],
+                    'prev' => $job['output_preview'],
+                    'mm' => json_encode($job['media_metadata']),
+                ]
+            );
+        } catch (Throwable) {
+        }
+    }
+}

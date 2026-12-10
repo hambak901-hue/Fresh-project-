@@ -44,6 +44,21 @@ class HacosPermissionService
         'hacos.roles.manage',
         'hacos.permissions.manage',
         'hacos.sessions.manage',
+        'hacos.org.manage',
+        'hacos.employees.manage',
+        'hacos.ai_employees.view',
+        'hacos.ai_employees.manage',
+        'hacos.providers.manage',
+        'hacos.models.view',
+        'hacos.models.manage',
+        'hacos.tools.view',
+        'hacos.tools.manage',
+        'hacos.tools.execute',
+        'hacos.approvals.view',
+        'hacos.approvals.decide',
+        'hacos.budgets.view',
+        'hacos.budgets.manage',
+        'hacos.usage.view',
     ];
 
     public const CEO_LOCKED_PERMISSIONS = [
@@ -288,12 +303,21 @@ class HacosPermissionService
             return false;
         }
 
-        // Strict read-only enforcement for auditor and reviewer
+        // Strict read-only enforcement for auditor and reviewer across all Phase C/D/E mutation permissions
         if (!empty($ctx['is_read_only']) && in_array($permission, [
             'hacos.data.write',
             'hacos.roles.manage',
             'hacos.permissions.manage',
             'hacos.sessions.manage',
+            'hacos.org.manage',
+            'hacos.employees.manage',
+            'hacos.ai_employees.manage',
+            'hacos.providers.manage',
+            'hacos.models.manage',
+            'hacos.tools.manage',
+            'hacos.tools.execute',
+            'hacos.approvals.decide',
+            'hacos.budgets.manage',
         ], true)) {
             return false;
         }
@@ -311,6 +335,47 @@ class HacosPermissionService
             in_array('hacos.roles.manage', $perms, true)
             || in_array('hacos.permissions.manage', $perms, true)
             || in_array('hacos.sessions.manage', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.ai_employees.view' && (
+            in_array('hacos.ai_employees.manage', $perms, true)
+            || in_array('hacos.tools.execute', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+        if ($permission === 'hacos.models.view' && (
+            in_array('hacos.models.manage', $perms, true)
+            || in_array('hacos.providers.manage', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+        if ($permission === 'hacos.tools.view' && (
+            in_array('hacos.tools.manage', $perms, true)
+            || in_array('hacos.tools.execute', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+        if ($permission === 'hacos.approvals.view' && (
+            in_array('hacos.approvals.decide', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+        if ($permission === 'hacos.budgets.view' && (
+            in_array('hacos.budgets.manage', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+        if ($permission === 'hacos.usage.view' && (
+            in_array('hacos.budgets.view', $perms, true)
+            || in_array('hacos.budgets.manage', $perms, true)
             || in_array('hacos.audit.read', $perms, true)
         )) {
             return true;

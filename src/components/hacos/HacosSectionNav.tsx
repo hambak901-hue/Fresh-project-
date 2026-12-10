@@ -3,7 +3,19 @@
  */
 
 import React from 'react';
-import { LayoutDashboard, Building2, KeyRound, SlidersHorizontal, FileCheck2, Lock } from 'lucide-react';
+import {
+  LayoutDashboard,
+  Building2,
+  KeyRound,
+  Bot,
+  Cpu,
+  Wrench,
+  CheckCircle2,
+  Wallet,
+  SlidersHorizontal,
+  FileCheck2,
+  Lock,
+} from 'lucide-react';
 import type { HacosActorContext, HacosCapabilities, HacosFeatureFlags, HacosSectionKey } from '../../types/hacos';
 
 interface HacosSectionNavProps {
@@ -23,6 +35,11 @@ const NAV_ITEMS: Array<{
   { key: 'overview', label: 'Overview', icon: LayoutDashboard, capKey: 'can_view_overview' },
   { key: 'organization', label: 'Organization & Roles', icon: Building2, capKey: 'can_view_organization' },
   { key: 'identity', label: 'Identity & Access', icon: KeyRound, capKey: 'can_view_identity' },
+  { key: 'ai_employees', label: 'AI Employees', icon: Bot, capKey: 'can_view_ai_employees' },
+  { key: 'ai_providers', label: 'AI Providers & Models', icon: Cpu, capKey: 'can_view_models' },
+  { key: 'ai_tools', label: 'AI Tools', icon: Wrench, capKey: 'can_view_tools' },
+  { key: 'approvals', label: 'Approvals', icon: CheckCircle2, capKey: 'can_view_approvals' },
+  { key: 'budgets_usage', label: 'Budgets & Usage', icon: Wallet, capKey: 'can_view_budgets' },
   { key: 'settings', label: 'Settings & Flags', icon: SlidersHorizontal, capKey: 'can_view_settings' },
   { key: 'audit_preview', label: 'Audit Ledger', icon: FileCheck2, capKey: 'can_read_audit' },
 ];

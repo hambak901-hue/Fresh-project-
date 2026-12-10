@@ -46,11 +46,11 @@ HambakTech Enterprise Portal is a high-availability Nigerian fintech, identity v
 ### 2.3 Provider Adapter Architecture
 The portal abstracts third-party services behind unified PHP interfaces so providers can be swapped or failed-over without changing business logic:
 * **Identity Verification (`VerificationAdapterInterface`)**:
-  * `TwoSureVerifyAdapter`: Primary gateway using API key `664469ea92436a4c7ff997281a32a742dcd84f9a5e6603f0`.
-  * `VeripineAdapter`: Failover gateway using API key `ninbvn_6443d1d6279df9af26b60dc4`.
+  * `TwoSureVerifyAdapter`: Primary gateway configured via server-side `TWOSUREVERIFY_API_KEY` / `SUREVERIFY_API_KEY`.
+  * `VeripineAdapter`: Failover gateway configured via server-side `VERIPINE_API_KEY`.
 * **Telecommunications & VTU (`TelecomAdapterInterface`)**:
-  * `UlamaDataAdapter`: SME & CG data top-ups via API key `7aOkA4OzIF6xfuUIXbvk7ByxVGH0U5gSNy1OfpYb`.
-  * `VTpassAdapter`: Airtime, electricity tokens, and cable TV via Public/Secret keys.
+  * `UlamaDataAdapter`: SME & CG data top-ups configured via server-side `ULAMADATA_API_KEY`.
+  * `VTpassAdapter`: Airtime, electricity tokens, and cable TV via server-side `VTPASS_PUBLIC_KEY` / `VTPASS_SECRET_KEY`.
 * **Payment Gateways (`PaymentGatewayInterface`)**:
   * `FlutterwaveAdapter`: Automated card, USSD, and virtual bank accounts.
   * `MoniepointBankAdapter`: Dedicated virtual accounts for manual/automated bank transfers.
@@ -63,5 +63,5 @@ The portal abstracts third-party services behind unified PHP interfaces so provi
 
 ### 2.5 Mail & Communication Architecture
 * **SMTP Gateway**: Connected directly to `lon110.truehost.cloud:587` with TLS encryption.
-* **Sender Identity**: `notifications@hambaktech.com.ng` (Password: `Hamohullah19@..`).
+* **Sender Identity**: `support@hambaktech.com.ng` / `notifications@hambaktech.com.ng` (credentials loaded solely from server `.env` / `SMTP_PASS`).
 * **Purpose**: Instant transactional emails (Welcome, OTP, KYC status, Wallet credit, Verification slips).

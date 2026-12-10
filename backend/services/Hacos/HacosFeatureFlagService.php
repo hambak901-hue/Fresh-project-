@@ -19,15 +19,39 @@ class HacosFeatureFlagService
 {
     public const SETTING_KEY = 'hacos_feature_flags';
 
-    public const SUBSECTION_KEYS = ['overview', 'organization', 'identity', 'settings', 'audit_preview'];
+    public const SUBSECTION_KEYS = [
+        'overview',
+        'organization',
+        'identity',
+        'ai_employees',
+        'ai_providers',
+        'ai_tools',
+        'approvals',
+        'budgets_usage',
+        'settings',
+        'audit_preview',
+    ];
+
+    public const PHASE_E_FUTURE_KEYS = [
+        'ai_employee_runtime',
+        'ai_provider_gateway',
+        'model_registry',
+        'approval_workflows',
+    ];
+
+    public const PHASE_F_LOCKED_KEYS = [
+        'knowledge_rag',
+        'task_orchestration',
+        'cron_worker',
+    ];
 
     public const FUTURE_PHASE_KEYS = [
         'ai_employee_runtime',
         'ai_provider_gateway',
         'model_registry',
+        'approval_workflows',
         'knowledge_rag',
         'task_orchestration',
-        'approval_workflows',
         'cron_worker',
     ];
 
@@ -47,21 +71,26 @@ class HacosFeatureFlagService
     {
         return [
             'hacos_master_enabled' => true,
-            'phase' => 'Phase D - Identity & Access Control',
+            'phase' => 'Phase E - Organisation, AI Workforce, Providers, Models, Tools, Approvals & Budgets',
             'subsections' => [
                 'overview' => true,
                 'organization' => true,
                 'identity' => true,
+                'ai_employees' => true,
+                'ai_providers' => true,
+                'ai_tools' => true,
+                'approvals' => true,
+                'budgets_usage' => true,
                 'settings' => true,
                 'audit_preview' => true,
             ],
             'future_phases' => [
-                'ai_employee_runtime' => false,
-                'ai_provider_gateway' => false,
-                'model_registry' => false,
+                'ai_employee_runtime' => true,
+                'ai_provider_gateway' => true,
+                'model_registry' => true,
+                'approval_workflows' => true,
                 'knowledge_rag' => false,
                 'task_orchestration' => false,
-                'approval_workflows' => false,
                 'cron_worker' => false,
             ],
             'governance_locks' => [
@@ -102,7 +131,17 @@ class HacosFeatureFlagService
                             }
                         }
                     }
-                    // Future phases & governance locks remain hard-locked in Phase C
+                    if (isset($decoded['future_phases']) && is_array($decoded['future_phases'])) {
+                        foreach (self::PHASE_E_FUTURE_KEYS as $eKey) {
+                            if (array_key_exists($eKey, $decoded['future_phases'])) {
+                                $flags['future_phases'][$eKey] = (bool)$decoded['future_phases'][$eKey];
+                            }
+                        }
+                    }
+                    // Phase F keys (knowledge_rag, task_orchestration, cron_worker) & governance locks remain hard-locked in Phase E
+                    foreach (self::PHASE_F_LOCKED_KEYS as $fKey) {
+                        $flags['future_phases'][$fKey] = false;
+                    }
                     $flags['updated_at'] = $decoded['updated_at'] ?? ($row['updated_at'] ?? null);
                     $flags['updated_by'] = $decoded['updated_by'] ?? null;
                     return $flags;
@@ -174,10 +213,10 @@ class HacosFeatureFlagService
     {
         HacosPermissionService::requireCeo($ctx, $db, $request, 'update_feature_flags');
 
-        // Reject attempts to enable Phase D+ AI features in Phase C
+        // Reject attempts to enable Phase F+ features (Knowledge RAG, Task Orchestration, Cron Worker) during Phase E
         if (isset($payload['future_phases']) && is_array($payload['future_phases'])) {
             foreach ($payload['future_phases'] as $k => $v) {
-                if ((bool)$v === true) {
+                if (in_array((string)$k, self::PHASE_F_LOCKED_KEYS, true) && (bool)$v === true) {
                     HacosFoundationService::appendAuditEvent(
                         $db,
                         $ctx['user'],
@@ -189,7 +228,7 @@ class HacosFeatureFlagService
                         $request
                     );
                     Response::error(
-                        "Cannot enable future Phase D+ capability '{$k}' during Phase C Foundation.",
+                        "Cannot enable Phase F capability '{$k}' during Phase E.",
                         422,
                         ['field' => "future_phases.{$k}"],
                         'FUTURE_PHASE_UNAVAILABLE'
@@ -235,19 +274,30 @@ class HacosFeatureFlagService
                 }
             }
         }
+        if (isset($payload['future_phases']) && is_array($payload['future_phases'])) {
+            foreach (self::PHASE_E_FUTURE_KEYS as $eKey) {
+                if (array_key_exists($eKey, $payload['future_phases'])) {
+                    $next['future_phases'][$eKey] = (bool)$payload['future_phases'][$eKey];
+                }
+            }
+        }
+        foreach (self::PHASE_F_LOCKED_KEYS as $fKey) {
+            $next['future_phases'][$fKey] = false;
+        }
 
+        $next['phase'] = 'Phase E - Organisation, AI Workforce, Providers, Models, Tools, Approvals & Budgets';
         $next['updated_at'] = gmdate('c');
         $next['updated_by'] = (string)($ctx['user']['email'] ?? $ctx['user_id']);
 
         $json = json_encode($next, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         $db->execute(
             'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
-             VALUES (:id, :k, :v, "hacos", "HACOS Phase C governance feature flags and master kill switch", NOW())
+             VALUES (:id, :k, :v, "hacos", "HACOS Phase E governance feature flags and master kill switch", NOW())
              ON DUPLICATE KEY UPDATE setting_value = :v2, updated_at = NOW()',
             ['id' => Security::generateUuid(), 'k' => self::SETTING_KEY, 'v' => $json, 'v2' => $json]
         );
 
-        $diff = AdminAuditService::buildDiff($previous, $next, ['hacos_master_enabled', 'subsections']);
+        $diff = AdminAuditService::buildDiff($previous, $next, ['hacos_master_enabled', 'subsections', 'future_phases']);
         HacosFoundationService::appendAuditEvent(
             $db,
             $ctx['user'],

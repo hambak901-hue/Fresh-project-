@@ -135,7 +135,7 @@ def main():
         "role": "agent",
         "status": "active",
         "tier": 2,
-        "password": "Password123#Agent!",
+        "password": os.environ.get("TEST_AGENT_PASSWORD") or f"QaAgent#{int(time.time())}",
         "initial_balance": 500,
         "notify_customer": False,
     }

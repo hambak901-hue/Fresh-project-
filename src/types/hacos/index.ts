@@ -3,7 +3,17 @@
  * HACOS Phase C — Foundation Types & API Contracts
  */
 
-export type HacosSectionKey = 'overview' | 'organization' | 'identity' | 'settings' | 'audit_preview';
+export type HacosSectionKey =
+  | 'overview'
+  | 'organization'
+  | 'identity'
+  | 'ai_employees'
+  | 'ai_providers'
+  | 'ai_tools'
+  | 'approvals'
+  | 'budgets_usage'
+  | 'settings'
+  | 'audit_preview';
 
 export type HacosRoleSlug =
   | 'ceo'
@@ -20,10 +30,25 @@ export type HacosPermissionKey =
   | 'hacos'
   | 'hacos.overview.view'
   | 'hacos.organization.view'
+  | 'hacos.org.manage'
+  | 'hacos.employees.manage'
   | 'hacos.identity.view'
   | 'hacos.roles.manage'
   | 'hacos.permissions.manage'
   | 'hacos.sessions.manage'
+  | 'hacos.ai_employees.view'
+  | 'hacos.ai_employees.manage'
+  | 'hacos.providers.manage'
+  | 'hacos.models.view'
+  | 'hacos.models.manage'
+  | 'hacos.tools.view'
+  | 'hacos.tools.manage'
+  | 'hacos.tools.execute'
+  | 'hacos.approvals.view'
+  | 'hacos.approvals.decide'
+  | 'hacos.budgets.view'
+  | 'hacos.budgets.manage'
+  | 'hacos.usage.view'
   | 'hacos.settings.view'
   | 'hacos.audit.read'
   | 'hacos.ceo.governance'
@@ -43,6 +68,11 @@ export interface HacosFeatureFlags {
     overview: boolean;
     organization: boolean;
     identity: boolean;
+    ai_employees: boolean;
+    ai_providers: boolean;
+    ai_tools: boolean;
+    approvals: boolean;
+    budgets_usage: boolean;
     settings: boolean;
     audit_preview: boolean;
   };
@@ -90,10 +120,25 @@ export interface HacosActorContext {
 export interface HacosCapabilities {
   can_view_overview: boolean;
   can_view_organization: boolean;
+  can_manage_org?: boolean;
+  can_manage_employees?: boolean;
   can_view_identity: boolean;
   can_manage_roles: boolean;
   can_manage_permissions: boolean;
   can_manage_sessions: boolean;
+  can_view_ai_employees?: boolean;
+  can_manage_ai_employees?: boolean;
+  can_manage_providers?: boolean;
+  can_view_models?: boolean;
+  can_manage_models?: boolean;
+  can_view_tools?: boolean;
+  can_manage_tools?: boolean;
+  can_execute_tools?: boolean;
+  can_view_approvals?: boolean;
+  can_decide_approvals?: boolean;
+  can_view_budgets?: boolean;
+  can_manage_budgets?: boolean;
+  can_view_usage?: boolean;
   can_view_settings: boolean;
   can_read_audit: boolean;
   can_manage_ceo_governance: boolean;
@@ -121,7 +166,8 @@ export interface HacosDepartment {
   is_independent_oversight: boolean;
   kpi_summary: string[];
   display_order: number;
-  status: 'active' | 'paused';
+  status: 'active' | 'paused' | 'disabled';
+  parent_dept_id?: string | null;
   assigned_ai_count: number;
 }
 
@@ -453,3 +499,590 @@ export interface HacosPermissionHistoryResponse {
   success: boolean;
   history: HacosPermissionHistoryEntry[];
 }
+
+// ---- PHASE E DOMAIN TYPES ----
+
+export interface HacosPosition {
+  id: string;
+  tenant_id: string;
+  country_code: string;
+  position_code: string;
+  department_code: string;
+  department_name?: string | null;
+  title: string;
+  level_rank: number;
+  reports_to_position_id?: string | null;
+  reports_to_title?: string | null;
+  reports_to_code?: string | null;
+  employment_type: 'human' | 'ai_employee' | 'hybrid';
+  description?: string | null;
+  is_head_position: boolean;
+  status: 'active' | 'paused' | 'archived';
+}
+
+export interface HacosHumanEmployee {
+  id: string;
+  employee_code: string;
+  user_id?: string | null;
+  department_code: string;
+  department_name?: string | null;
+  country_code: string;
+  position_id?: string | null;
+  position_title?: string | null;
+  manager_employee_id?: string | null;
+  manager_name?: string | null;
+  full_name: string;
+  work_email: string;
+  job_title: string;
+  employment_status: 'active' | 'suspended' | 'on_leave' | 'archived';
+  platform_role?: string | null;
+  hired_at?: string | null;
+  notes?: string | null;
+}
+
+export interface HacosEmployeeTransfer {
+  id: string;
+  employee_type: 'human' | 'ai_employee';
+  employee_id: string;
+  from_department_code?: string | null;
+  to_department_code: string;
+  reason: string;
+  authorized_by_name?: string | null;
+  request_id: string;
+  created_at: string;
+}
+
+export interface HacosOrgChartResponse {
+  success: boolean;
+  ceos: Array<{ id: string; user_id: string; title: string; country_code: string; full_name: string; email: string }>;
+  chiefs_of_staff: Array<{ user_id: string; full_name: string; email: string; country_code: string }>;
+  departments: Array<{
+    id: string;
+    dept_code: string;
+    name: string;
+    reporting_line: string;
+    status: string;
+    is_independent_oversight: boolean;
+    head_name?: string | null;
+    human_employees: Array<{ id: string; employee_code: string; full_name: string; job_title: string; employment_status: string }>;
+    ai_employees: Array<{ id: string; employee_code: string; display_name: string; job_title: string; status: string }>;
+  }>;
+}
+
+export interface HacosAiProvider {
+  id: string;
+  provider_code: string;
+  display_name: string;
+  vendor_type: string;
+  base_url: string;
+  auth_mode: 'bearer' | 'header_key' | 'query_key' | 'none';
+  auth_header_name?: string | null;
+  has_api_key: boolean;
+  secret_masked?: string | null;
+  key_version: number;
+  modalities: string[];
+  rpm_limit: number;
+  tpm_limit: number;
+  timeout_sec: number;
+  data_retention_policy: string;
+  health_status: 'unknown' | 'healthy' | 'degraded' | 'unhealthy';
+  last_health_check_at?: string | null;
+  last_health_message?: string | null;
+  status: 'active' | 'paused' | 'disabled';
+  circuit_state?: string;
+  consecutive_failures?: number;
+  last_latency_ms?: number;
+  total_requests?: number;
+  total_failures?: number;
+}
+
+export interface HacosAiModel {
+  id: string;
+  provider_id: string;
+  provider_code?: string;
+  provider_name?: string;
+  provider_status?: 'active' | 'paused' | 'disabled';
+  provider_model_id: string;
+  display_name: string;
+  category: 'text' | 'image' | 'video' | 'audio_tts' | 'audio_stt' | 'embedding' | 'multimodal';
+  capabilities: string[];
+  input_modalities?: string[];
+  output_modalities?: string[];
+  context_window_tokens: number;
+  max_input_tokens: number;
+  max_output_tokens: number;
+  supports_tool_calling: boolean;
+  supports_structured_output: boolean;
+  pricing_unit: string;
+  input_cost_usd: number;
+  output_cost_usd: number;
+  unit_cost_usd: number;
+  rpm_limit?: number | null;
+  tpm_limit?: number | null;
+  daily_request_limit?: number | null;
+  monthly_request_limit?: number | null;
+  pricing_notes?: string | null;
+  is_default_for_category: boolean;
+  availability_status: 'available' | 'degraded' | 'unavailable' | 'deprecated';
+  health_status?: 'unknown' | 'healthy' | 'degraded' | 'unhealthy';
+  last_health_check_at?: string | null;
+  last_health_message?: string | null;
+  consecutive_failures?: number;
+  avg_latency_ms?: number;
+  total_requests?: number;
+  total_failures?: number;
+  status: 'active' | 'paused' | 'disabled';
+}
+
+export interface HacosDepartmentModelPolicy {
+  id: string;
+  department_code: string;
+  department_name?: string;
+  country_code: string;
+  task_category: string;
+  primary_model_id?: string | null;
+  primary_model_name?: string | null;
+  fallback_model_id?: string | null;
+  fallback_model_name?: string | null;
+  max_tokens_cap: number;
+  temperature_cap: number;
+  require_human_review: boolean;
+  allowed_model_ids: string[];
+  status: 'active' | 'paused';
+}
+
+export type HacosAiEmployeeStatus = 'draft' | 'active' | 'paused' | 'suspended' | 'disabled' | 'archived';
+
+export interface HacosAiEmployee {
+  id: string;
+  employee_code: string;
+  identity_registry_id?: string | null;
+  display_name: string;
+  job_title: string;
+  country_code: string;
+  department_code: string;
+  department_name?: string | null;
+  position_id?: string | null;
+  position_title?: string | null;
+  supervisor_user_id?: string | null;
+  supervisor_name?: string | null;
+  provider_id?: string | null;
+  provider_code?: string | null;
+  primary_model_id?: string | null;
+  primary_model_name?: string | null;
+  fallback_model_id?: string | null;
+  fallback_model_name?: string | null;
+  system_instructions?: string | null;
+  responsibilities: string[];
+  data_access_scopes: string[];
+  permission_ceiling: string[];
+  budget_daily_usd: number;
+  budget_monthly_usd: number;
+  daily_request_limit?: number | null;
+  monthly_request_limit?: number | null;
+  max_tokens_per_run: number;
+  max_steps_per_run: number;
+  max_concurrent_tasks: number;
+  timeout_sec: number;
+  retry_limit: number;
+  schedule_cron?: string | null;
+  approval_required_risk_level: 'low' | 'medium' | 'high' | 'critical';
+  status: HacosAiEmployeeStatus;
+  login_blocked: boolean;
+  total_runs_count?: number;
+  total_spend_usd?: number;
+}
+
+export interface HacosAiEmployeePermission {
+  id: string;
+  ai_employee_id: string;
+  permission_key: string;
+  effect: 'allow' | 'deny';
+  granted_by_name?: string | null;
+  status: 'active' | 'revoked';
+}
+
+export interface HacosAiTool {
+  id: string;
+  tool_key: string;
+  display_name: string;
+  category: string;
+  description?: string | null;
+  required_permission_key: string;
+  permitted_departments: string[];
+  risk_classification: 'low' | 'medium' | 'high' | 'critical';
+  requires_human_approval: boolean;
+  approval_tier: number;
+  rate_limit_per_hour: number;
+  timeout_sec: number;
+  is_hard_blocked: boolean;
+  availability_status: 'available' | 'maintenance' | 'disabled';
+  status: 'active' | 'paused' | 'disabled';
+  assigned_ai_count?: number;
+}
+
+export interface HacosAiToolExecutionLog {
+  id: string;
+  request_id: string;
+  ai_employee_id: string;
+  ai_employee_name?: string | null;
+  employee_code?: string | null;
+  tool_key: string;
+  department_code: string;
+  approval_id?: string | null;
+  result_status: 'success' | 'denied' | 'failed' | 'blocked' | 'pending_approval';
+  error_code?: string | null;
+  error_message?: string | null;
+  duration_ms: number;
+  executed_at: string;
+}
+
+export interface HacosAiTaskRun {
+  id: string;
+  run_code: string;
+  ai_employee_id: string;
+  ai_employee_name?: string | null;
+  employee_code?: string | null;
+  department_code: string;
+  task_title: string;
+  input_summary?: string | null;
+  output_summary?: string | null;
+  provider_code?: string | null;
+  model_name?: string | null;
+  status: 'queued' | 'running' | 'pending_approval' | 'completed' | 'failed' | 'cancelled' | 'blocked';
+  steps_taken: number;
+  tool_calls_count: number;
+  tokens_used: number;
+  estimated_cost_usd: number;
+  actual_cost_usd?: number | null;
+  duration_ms: number;
+  error_code?: string | null;
+  error_message?: string | null;
+  created_at: string;
+}
+
+export interface HacosApproval {
+  id: string;
+  approval_code: string;
+  tier: number;
+  action_type: string;
+  resource_type: string;
+  resource_id?: string | null;
+  department_code: string;
+  country_code: string;
+  risk_level: 'low' | 'medium' | 'high' | 'critical';
+  reason: string;
+  requested_by_type: 'human' | 'ai_employee' | 'system';
+  requested_by_user_id?: string | null;
+  requested_by_user_name?: string | null;
+  requested_by_ai_id?: string | null;
+  requested_by_ai_name?: string | null;
+  required_role: string;
+  payload_snapshot: Record<string, unknown>;
+  payload_sha256: string;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'expired' | 'executed' | 'failed';
+  decided_by_name?: string | null;
+  decision_note?: string | null;
+  decided_at?: string | null;
+  expires_at: string;
+  executed_by_name?: string | null;
+  executed_at?: string | null;
+  execution_result?: Record<string, unknown> | null;
+  is_ai_hard_blocked_action?: boolean;
+  created_at: string;
+}
+
+export interface HacosApprovalHistoryEntry {
+  id: string;
+  from_status?: string | null;
+  to_status: string;
+  actor_type: string;
+  actor_name?: string | null;
+  note?: string | null;
+  audit_ref: string;
+  created_at: string;
+}
+
+export interface HacosBudget {
+  id: string;
+  budget_code: string;
+  scope_type: 'global' | 'department' | 'ai_employee' | 'provider' | 'model';
+  scope_id: string;
+  period_type: 'daily' | 'monthly';
+  period_key: string;
+  currency_code: string;
+  limit_usd: number;
+  spent_estimated_usd: number;
+  spent_actual_usd: number;
+  warning_threshold_pct: number;
+  hard_stop_enabled: boolean;
+  utilization_pct: number;
+  status: 'active' | 'paused' | 'locked' | 'archived';
+}
+
+export interface HacosAiUsageLog {
+  id: string;
+  request_id: string;
+  ai_employee_id?: string | null;
+  ai_employee_name?: string | null;
+  employee_code?: string | null;
+  department_code: string;
+  provider_code?: string | null;
+  model_name?: string | null;
+  capability: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+  actual_cost_usd?: number | null;
+  cost_basis: 'estimated' | 'provider_reported' | 'reconciled';
+  latency_ms: number;
+  status: 'success' | 'failed' | 'blocked' | 'budget_blocked';
+  error_code?: string | null;
+  created_at: string;
+}
+
+export interface HacosPerformanceMetrics {
+  success: boolean;
+  totals: {
+    total_requests: number;
+    successful_requests: number;
+    failed_requests: number;
+    budget_blocked_requests: number;
+    total_tokens: number;
+    estimated_cost_usd: number;
+    actual_cost_usd: number;
+    reconciled_count: number;
+    avg_latency_ms: number;
+    completed_runs: number;
+    failed_runs: number;
+  };
+  by_department: Array<{
+    department_code: string;
+    requests_count: number;
+    total_tokens: number;
+    estimated_cost_usd: number;
+    actual_cost_usd: number;
+    avg_latency_ms: number;
+  }>;
+  by_provider_model: Array<{
+    provider_code: string;
+    provider_name: string;
+    model_name: string;
+    provider_model_id: string;
+    requests_count: number;
+    total_tokens: number;
+    estimated_cost_usd: number;
+    actual_cost_usd: number;
+    avg_latency_ms: number;
+  }>;
+  by_ai_employee: Array<{
+    ai_employee_id: string;
+    employee_code: string;
+    ai_employee_name: string;
+    department_code: string;
+    requests_count: number;
+    successful_requests: number;
+    total_tokens: number;
+    estimated_cost_usd: number;
+    actual_cost_usd: number;
+    avg_latency_ms: number;
+  }>;
+}
+
+// ---- PHASE F: AI PROVIDER GATEWAY & RUNWARE ----
+
+export interface HacosGatewayAdapterCapability {
+  vendor_type: string;
+  display_name: string;
+  official_endpoint?: string;
+  supported_categories: string[];
+  unsupported_categories: string[];
+  supports_tool_calling: boolean;
+  supports_structured_output: boolean;
+  supports_async_polling: boolean;
+  supports_provider_cost_reporting: boolean;
+  auth_modes: string[];
+  url_retention_note?: string;
+}
+
+export interface HacosGatewayNormalizedMediaItem {
+  kind: 'image' | 'video' | 'audio';
+  uuid?: string | null;
+  url?: string | null;
+  base64_data?: string | null;
+  data_uri?: string | null;
+  url_ephemeral_ttl_warning?: boolean;
+}
+
+export interface HacosGatewayJob {
+  id: string;
+  request_id: string;
+  task_uuid?: string | null;
+  provider_id: string;
+  provider_code?: string;
+  vendor_type: string;
+  model_id: string;
+  model_name?: string;
+  department_code: string;
+  category: string;
+  status: 'completed' | 'processing' | 'failed';
+  retry_count: number;
+  finish_reason?: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  media_units: number;
+  estimated_cost_usd: number;
+  actual_cost_usd?: number | null;
+  cost_basis: 'estimated' | 'provider_reported' | 'reconciled';
+  latency_ms: number;
+  http_status?: number | null;
+  error_code?: string | null;
+  error_message?: string | null;
+  created_at: string;
+}
+
+export interface HacosGatewayExecutePayload {
+  category: 'text' | 'image' | 'video' | 'audio_tts' | 'audio_stt' | 'embedding' | 'multimodal';
+  department_code?: string;
+  country_code?: string;
+  ai_employee_id?: string;
+  task_type?: string;
+  model_id?: string;
+  prompt?: string;
+  system_prompt?: string;
+  max_tokens?: number;
+  temperature?: number;
+  required_capabilities?: string[];
+  required_input_modalities?: string[];
+  required_output_modalities?: string[];
+  require_tool_calling?: boolean;
+  require_structured_output?: boolean;
+  width?: number;
+  height?: number;
+  steps?: number;
+  number_results?: number;
+  output_format?: 'JPG' | 'PNG' | 'WEBP';
+  output_type?: 'URL' | 'base64Data' | 'dataURI';
+  duration?: number;
+  delivery_method?: 'sync' | 'async';
+  simulate_error?: string;
+}
+
+export interface HacosGatewayExecuteResponse {
+  success: boolean;
+  ok: boolean;
+  request_id?: string;
+  provider_id?: string;
+  provider_code?: string;
+  vendor_type: string;
+  model_id?: string;
+  model_display_name?: string;
+  category: string;
+  status: 'completed' | 'processing' | 'failed';
+  progress?: number;
+  task_uuid?: string | null;
+  output_text: string;
+  tool_calls: Array<Record<string, unknown>>;
+  media: HacosGatewayNormalizedMediaItem[];
+  input_tokens: number;
+  output_tokens: number;
+  media_units: number;
+  estimated_cost_usd?: number;
+  actual_cost_usd: number | null;
+  cost_basis: 'estimated' | 'provider_reported' | 'reconciled';
+  latency_ms: number;
+  http_status: number;
+  finish_reason: string;
+  retry_count?: number;
+  failover_used?: boolean;
+  error_code?: string;
+  message?: string;
+}
+
+// ---- PHASE G: AI MODEL MANAGEMENT, ROUTING RULES & BUDGET ALERTS ----
+
+export type HacosRoutingStrategy = 'priority_order' | 'lowest_cost' | 'lowest_latency' | 'capability_match';
+
+export interface HacosAiRoutingRule {
+  id: string;
+  rule_code: string;
+  name: string;
+  priority: number;
+  country_code: string;
+  department_code: string;
+  ai_employee_id?: string | null;
+  ai_employee_name?: string | null;
+  ai_employee_code?: string | null;
+  task_type: string;
+  task_category: 'text' | 'image' | 'video' | 'audio_tts' | 'audio_stt' | 'embedding' | 'multimodal' | '*';
+  routing_strategy: HacosRoutingStrategy;
+  primary_model_id?: string | null;
+  primary_model_name?: string | null;
+  primary_provider_model_id?: string | null;
+  fallback_model_ids: string[];
+  required_capabilities: string[];
+  required_input_modalities: string[];
+  required_output_modalities: string[];
+  require_tool_calling: boolean;
+  require_structured_output: boolean;
+  max_tokens_cap: number;
+  temperature_cap: number;
+  status: 'active' | 'paused' | 'disabled';
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface HacosRoutingSimulationCandidate {
+  id: string;
+  provider_model_id: string;
+  display_name: string;
+  provider_id: string;
+  provider_code?: string;
+  provider_name?: string;
+  input_cost_usd: number;
+  output_cost_usd: number;
+  unit_cost_usd: number;
+  avg_latency_ms?: number;
+  health_status?: string;
+}
+
+export interface HacosRoutingSkippedCandidate {
+  model_id: string;
+  display_name?: string | null;
+  provider_code?: string | null;
+  source?: string;
+  reason: string;
+}
+
+export interface HacosRoutingSimulationResult {
+  success?: boolean;
+  matched_source: string;
+  matched_rule_id?: string | null;
+  matched_rule_code?: string | null;
+  routing_strategy: string;
+  selected_model?: HacosRoutingSimulationCandidate | null;
+  fallback_chain: HacosRoutingSimulationCandidate[];
+  skipped_candidates: HacosRoutingSkippedCandidate[];
+}
+
+export interface HacosBudgetAlert {
+  id: string;
+  budget_id?: string | null;
+  budget_code?: string | null;
+  scope_type: 'global' | 'department' | 'ai_employee' | 'provider' | 'model';
+  scope_id: string;
+  alert_type: 'warning_threshold' | 'hard_stop_blocked' | 'employee_limit_exceeded' | 'request_limit_exceeded';
+  severity?: 'info' | 'warning' | 'critical';
+  utilization_pct: number;
+  limit_usd: number;
+  spent_usd: number;
+  message: string;
+  status: 'unread' | 'acknowledged' | 'resolved';
+  acknowledged_by_user_id?: string | null;
+  acknowledged_by_name?: string | null;
+  acknowledged_at?: string | null;
+  created_at: string;
+}
+
+

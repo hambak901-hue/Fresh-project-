@@ -1,19 +1,18 @@
 # Area Q — Security Architecture & Threat Model (`docs/hacos/security-threat-model.md`)
 
-**Status:** Phase C + Phase D Identity Controls Implemented Locally (Backend Tool Policy Gateway Remains Reserved for Phase E+)
+**Status:** Phase C + Phase D + Phase E Security Controls Implemented Locally (AEAD HKDF+AES-256-GCM Provider Key Vault, SSRF-Guarded `AiProviderGateway`, `HacosToolRegistryService` Hard-Blocked Safety Locks, `HacosApprovalService` Anti-Self-Approval + SHA-256 Payload Lock; Background RAG/Cron Workers Remain Reserved for Phase F)
 
 ---
 
 ## 1. Security Architecture Principles & Backend Tool Policy Gateway
 
 ### 1.1 Hard Isolation Invariants
-1. **Zero Direct Infrastructure Access:** AI employees **never** possess database credentials, PDO handles, shell execution (`exec`/`shell_exec`), cPanel/FTP/SFTP APIs, file-system write access outside sandboxed draft records, or plaintext secret stores. Phase D enforces non-interactive isolation via `hacos_ai_identity_registry` (`login_blocked = 1`), zero `users` rows, and `403 AI_ACTOR_FORBIDDEN` in `HacosPermissionService::resolveActorContext()`.
-2. **Backend Tool Policy Gateway (`HacosToolGatewayService`, Planned Phase E+):** Every tool call emitted by an AI model will be treated as an untrusted JSON request. Before running any PHP handler, the Policy Gateway deterministically validates:
-   - Employee `status === 'active'` and budget remaining > 0.
-   - `tool_key` exists in `hacos_employee_tools` for that specific `employee_id`.
-   - Arguments pass strict JSON Schema & path/ID regex validation (zero raw SQL, zero arbitrary URLs/SSRF).
-   - Required `department_id` and `country_code` match the caller's authorized scope.
-   - Action Tier classification: Tier 1 runs read/draft logic; Tier 2–4 halts unless a valid, unconsumed, payload-hashed `hacos_approvals` token exists.
+1. **Zero Direct Infrastructure Access:** AI employees **never** possess database credentials, PDO handles, shell execution (`exec`/`shell_exec`), cPanel/FTP/SFTP APIs, file-system write access outside sandboxed draft records, or plaintext secret stores. Phases D & E enforce non-interactive isolation via `hacos_ai_identity_registry` + `hacos_ai_employees` (`login_blocked = 1`), zero `users` rows, `FORBIDDEN_AI_PERMISSIONS`, and `403 AI_ACTOR_FORBIDDEN` in `HacosPermissionService::resolveActorContext()`.
+2. **Backend Tool Registry & Approval Policy Gate (`HacosToolRegistryService` & `HacosApprovalService`, Phase E):** Every tool call emitted during supervised runs is checked deterministically before execution:
+   - Employee `status === 'active'` and daily/monthly USD budget limits (`hacos_budgets`) have available headroom (`BUDGET_HARD_STOP_REACHED`).
+   - `tool_key` exists in `hacos_ai_tools`, is NOT marked `is_hard_blocked = 1` (`HARD_BLOCKED_TOOL`, e.g., `direct_wallet_mutation`, `modify_system_credentials`), and is assigned actively in `hacos_ai_employee_tools` for that `ai_employee_id`.
+   - Required `department_code` and `country_code` match the caller's authorized scope, and provider endpoints in `HacosAiProviderService::assertSafeProviderUrl()` block loopback/private CIDR SSRF targets.
+   - Action Tier classification: Tier 1 runs read/draft logic; Tier 2–4 halts unless a valid, unconsumed, payload-hashed (`payload_sha256`) `hacos_approvals` record is approved by a non-requestor human (`SELF_APPROVAL_BLOCKED` / `CEO_REQUIRED_TIER4`).
 3. **Phase D Identity & Session Invariants:** `HacosIdentityService` blocks self-escalation (`403 SELF_ESCALATION_FORBIDDEN`), blocks non-CEO role rank escalation (`403 ROLE_RANK_ESCALATION_BLOCKED`), enforces explicit `deny` precedence over `allow` in `hacos_user_permission_overrides`, prevents non-superadmins from injecting `hacos.ceo.governance`/`hacos.role.ceo`, rotates `users.token_version` and revokes active `user_sessions` on every role/permission/CEO mutation, and dual-writes to `hacos_permission_history`, `hacos_audit_events` (SHA-256 hash chain), and `AdminAuditService`.
 
 ---

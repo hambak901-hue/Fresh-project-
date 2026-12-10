@@ -101,10 +101,23 @@ class Request
 
     public function getIp(): string
     {
-        return $_SERVER['HTTP_CF_CONNECTING_IP'] 
-            ?? $_SERVER['HTTP_X_FORWARDED_FOR'] 
-            ?? $_SERVER['REMOTE_ADDR'] 
-            ?? '127.0.0.1';
+        $candidates = [
+            $_SERVER['HTTP_CF_CONNECTING_IP'] ?? null,
+            $_SERVER['HTTP_X_FORWARDED_FOR'] ?? null,
+            $_SERVER['REMOTE_ADDR'] ?? null,
+        ];
+
+        foreach ($candidates as $raw) {
+            if (!is_string($raw) || trim($raw) === '') {
+                continue;
+            }
+            $first = trim(explode(',', $raw)[0]);
+            if (filter_var($first, FILTER_VALIDATE_IP) !== false) {
+                return $first;
+            }
+        }
+
+        return '127.0.0.1';
     }
 
     public function getUserAgent(): string

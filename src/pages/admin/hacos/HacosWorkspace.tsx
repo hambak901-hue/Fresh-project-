@@ -1,6 +1,6 @@
 /**
  * @file src/pages/admin/hacos/HacosWorkspace.tsx
- * Main HACOS Phase C Container Shell managing access context, kill-switch handling, and section routing.
+ * Main HACOS Phase E Container Shell managing access context, kill-switch handling, and section routing.
  */
 
 import React, { useEffect, useState, useCallback } from 'react';
@@ -24,6 +24,11 @@ import {
 import { HacosOverviewPage } from './HacosOverviewPage';
 import { HacosOrganizationPage } from './HacosOrganizationPage';
 import { HacosIdentityPage } from './HacosIdentityPage';
+import { HacosAiEmployeesPage } from './HacosAiEmployeesPage';
+import { HacosAiProvidersPage } from './HacosAiProvidersPage';
+import { HacosAiToolsPage } from './HacosAiToolsPage';
+import { HacosApprovalsPage } from './HacosApprovalsPage';
+import { HacosBudgetsUsagePage } from './HacosBudgetsUsagePage';
 import { HacosSettingsPage } from './HacosSettingsPage';
 import { HacosAuditPreviewPanel } from './HacosAuditPreviewPanel';
 
@@ -36,6 +41,11 @@ const SECTION_LABELS: Record<HacosSectionKey, string> = {
   overview: 'Overview',
   organization: 'Organization & Roles',
   identity: 'Identity & Access',
+  ai_employees: 'AI Employees',
+  ai_providers: 'AI Providers & Models',
+  ai_tools: 'AI Tool Registry',
+  approvals: 'Governance Approvals',
+  budgets_usage: 'Budgets & Usage',
   settings: 'Settings & Feature Flags',
   audit_preview: 'Audit Ledger',
 };
@@ -162,6 +172,21 @@ export function HacosWorkspace({
               capabilities={capabilities}
               refreshSignal={refreshSignal}
             />
+          )}
+          {activeSection === 'ai_employees' && (
+            <HacosAiEmployeesPage actor={actor} refreshSignal={refreshSignal} />
+          )}
+          {activeSection === 'ai_providers' && (
+            <HacosAiProvidersPage actor={actor} refreshSignal={refreshSignal} />
+          )}
+          {activeSection === 'ai_tools' && (
+            <HacosAiToolsPage actor={actor} refreshSignal={refreshSignal} />
+          )}
+          {activeSection === 'approvals' && (
+            <HacosApprovalsPage actor={actor} refreshSignal={refreshSignal} />
+          )}
+          {activeSection === 'budgets_usage' && (
+            <HacosBudgetsUsagePage actor={actor} refreshSignal={refreshSignal} />
           )}
           {activeSection === 'settings' && (
             <HacosSettingsPage

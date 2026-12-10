@@ -426,12 +426,13 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
 
       if (testId === 'int_03') {
         const testEmail = `testqa_${Date.now()}@hambaktech.com.ng`;
+        const ephemeralQaPassword = `QaTest_${Date.now().toString(36)}!A1`;
         const res = await fetch('/api/auth/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             email: testEmail,
-            password: 'TestingSecurePass2026!',
+            password: ephemeralQaPassword,
             full_name: 'QA Integration Tester',
             phone_number: '+2348099887766',
           }),

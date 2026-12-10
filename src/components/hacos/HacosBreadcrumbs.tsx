@@ -10,6 +10,11 @@ const SECTION_TITLES: Record<HacosSectionKey, string> = {
   overview: 'Overview',
   organization: 'Organization & Roles',
   identity: 'Identity & Access',
+  ai_employees: 'AI Employees',
+  ai_providers: 'AI Providers & Models',
+  ai_tools: 'AI Tool Registry',
+  approvals: 'Governance Approvals',
+  budgets_usage: 'Budgets & Usage',
   settings: 'Settings & Feature Flags',
   audit_preview: 'Audit Ledger',
 };

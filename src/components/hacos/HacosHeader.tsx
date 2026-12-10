@@ -42,12 +42,12 @@ export function HacosHeader({
               HAMBAK Executive Operating System (HACOS)
             </h2>
             <HacosStatusBadge
-              label={flags.hacos_master_enabled ? 'Phase C Active' : 'Module Disabled'}
+              label={flags.hacos_master_enabled ? 'Phase E Active' : 'Module Disabled'}
               tone={flags.hacos_master_enabled ? 'emerald' : 'red'}
             />
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400 max-w-3xl">
-            Enterprise governance foundation: corporate departments, 9-role hierarchy, server-enforced RBAC, immutable CEO locks, and hash-chained governance auditing.
+            Enterprise governance &amp; AI Company OS: corporate departments, positions, human &amp; non-login AI workforce, encrypted multi-provider gateway, tool registry, approval queues, budgets, and hash-chained auditing.
           </p>
         </div>
 

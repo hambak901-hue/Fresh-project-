@@ -82,6 +82,8 @@ import {
   XCircle,
   History,
   ListChecks,
+  Bot,
+  Wrench,
 } from 'lucide-react';
 import {
   canAccessManualSection,
@@ -195,6 +197,11 @@ export type AdminTabKey =
   | 'hacos_overview'
   | 'hacos_organization'
   | 'hacos_identity'
+  | 'hacos_ai_employees'
+  | 'hacos_ai_providers'
+  | 'hacos_ai_tools'
+  | 'hacos_approvals'
+  | 'hacos_budgets'
   | 'hacos_settings'
   | 'hacos_audit';
 
@@ -339,6 +346,12 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     hacos_overview: 'hacos_overview',
     hacos_organization: 'hacos_organization',
     hacos_identity: 'hacos_identity',
+    hacos_ai_employees: 'hacos_ai_employees',
+    hacos_ai_providers: 'hacos_ai_providers',
+    hacos_ai_tools: 'hacos_ai_tools',
+    hacos_approvals: 'hacos_approvals',
+    hacos_budgets: 'hacos_budgets',
+    hacos_budgets_usage: 'hacos_budgets',
     hacos_settings: 'hacos_settings',
     hacos_audit: 'hacos_audit',
   };
@@ -375,6 +388,11 @@ const CONSOLE_TAB_MODULE_MAP: Record<string, string> = {
   hacos_overview: 'hacos',
   hacos_organization: 'hacos',
   hacos_identity: 'hacos',
+  hacos_ai_employees: 'hacos',
+  hacos_ai_providers: 'hacos',
+  hacos_ai_tools: 'hacos',
+  hacos_approvals: 'hacos',
+  hacos_budgets: 'hacos',
   hacos_settings: 'hacos',
   hacos_audit: 'hacos',
 };
@@ -425,6 +443,11 @@ const CONSOLE_TAB_REQUIRED_PERMS: Record<string, string[]> = {
   hacos_overview: ['hacos', 'hacos.overview.view'],
   hacos_organization: ['hacos', 'hacos.organization.view'],
   hacos_identity: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'],
+  hacos_ai_employees: ['hacos.ai_employees.view', 'hacos.ai_employees.manage', 'hacos.tools.execute', 'hacos.audit.read'],
+  hacos_ai_providers: ['hacos.models.view', 'hacos.models.manage', 'hacos.providers.manage', 'hacos.audit.read'],
+  hacos_ai_tools: ['hacos.tools.view', 'hacos.tools.manage', 'hacos.tools.execute', 'hacos.audit.read'],
+  hacos_approvals: ['hacos.approvals.view', 'hacos.approvals.decide', 'hacos.audit.read'],
+  hacos_budgets: ['hacos.budgets.view', 'hacos.budgets.manage', 'hacos.usage.view', 'hacos.audit.read'],
   hacos_settings: ['hacos.settings.view'],
   hacos_audit: ['hacos.audit.read'],
 };
@@ -1164,9 +1187,14 @@ export function SuperAdminDashboard({
     {
       title: 'Executive Operating System (HACOS)',
       items: [
-        { id: 'hacos_overview', label: 'HACOS Overview', icon: LayoutDashboard, badge: 'Phase D', permissionsAny: ['hacos', 'hacos.overview.view'] },
-        { id: 'hacos_organization', label: 'Organization & Roles', icon: Layers, permissionsAny: ['hacos', 'hacos.organization.view'] },
-        { id: 'hacos_identity', label: 'Identity & Access', icon: KeyRound, badge: 'Phase D', permissionsAny: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'] },
+        { id: 'hacos_overview', label: 'HACOS Overview', icon: LayoutDashboard, badge: 'Phase E', permissionsAny: ['hacos', 'hacos.overview.view'] },
+        { id: 'hacos_organization', label: 'Organization & Staff', icon: Layers, badge: 'Phase E', permissionsAny: ['hacos', 'hacos.organization.view'] },
+        { id: 'hacos_identity', label: 'Identity & Access', icon: KeyRound, permissionsAny: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'] },
+        { id: 'hacos_ai_employees', label: 'AI Employees', icon: Bot, badge: 'Phase E', permissionsAny: ['hacos.ai_employees.view', 'hacos.ai_employees.manage', 'hacos.tools.execute', 'hacos.audit.read'] },
+        { id: 'hacos_ai_providers', label: 'AI Providers & Models', icon: Cpu, badge: 'Phase E', permissionsAny: ['hacos.models.view', 'hacos.models.manage', 'hacos.providers.manage', 'hacos.audit.read'] },
+        { id: 'hacos_ai_tools', label: 'AI Tool Registry', icon: Wrench, permissionsAny: ['hacos.tools.view', 'hacos.tools.manage', 'hacos.tools.execute', 'hacos.audit.read'] },
+        { id: 'hacos_approvals', label: 'Governance Approvals', icon: CheckCircle2, badge: 'Phase E', permissionsAny: ['hacos.approvals.view', 'hacos.approvals.decide', 'hacos.audit.read'] },
+        { id: 'hacos_budgets', label: 'AI Budgets & Usage', icon: Wallet, badge: 'Phase E', permissionsAny: ['hacos.budgets.view', 'hacos.budgets.manage', 'hacos.usage.view', 'hacos.audit.read'] },
         { id: 'hacos_settings', label: 'HACOS Settings & Flags', icon: Sliders, permission: 'hacos.settings.view' },
         { id: 'hacos_audit', label: 'HACOS Audit Ledger', icon: ShieldCheck, permission: 'hacos.audit.read' },
       ],
@@ -1526,13 +1554,33 @@ export function SuperAdminDashboard({
                       ? 'organization'
                       : safeActiveTab === 'hacos_identity'
                       ? 'identity'
+                      : safeActiveTab === 'hacos_ai_employees'
+                      ? 'ai_employees'
+                      : safeActiveTab === 'hacos_ai_providers'
+                      ? 'ai_providers'
+                      : safeActiveTab === 'hacos_ai_tools'
+                      ? 'ai_tools'
+                      : safeActiveTab === 'hacos_approvals'
+                      ? 'approvals'
+                      : safeActiveTab === 'hacos_budgets'
+                      ? 'budgets_usage'
                       : safeActiveTab === 'hacos_settings'
                       ? 'settings'
                       : safeActiveTab === 'hacos_audit'
                       ? 'audit_preview'
                       : 'overview'
                   }
-                  onSelectSection={sec => setActiveTab(`hacos_${sec === 'audit_preview' ? 'audit' : sec}` as AdminTabKey)}
+                  onSelectSection={sec =>
+                    setActiveTab(
+                      `hacos_${
+                        sec === 'audit_preview'
+                          ? 'audit'
+                          : sec === 'budgets_usage'
+                          ? 'budgets'
+                          : sec
+                      }` as AdminTabKey
+                    )
+                  }
                 />
               )}
             </Suspense>

@@ -1,0 +1,699 @@
+<?php
+/**
+ * @file HacosAiEmployeeService.php
+ * HACOS Phase E — Managed Non-Human AI Employees, Lifecycle State Machine, Permissions & Controlled Task Runs.
+ *
+ * Security Guarantees:
+ * - AI Employees NEVER create `users` credentials and ALWAYS enforce `login_blocked = 1`.
+ * - Lifecycle state machine strictly validates transitions (`draft|active|paused|suspended|disabled|archived`).
+ * - Forbidden administrative/financial/CEO permissions cannot be granted to AI Employees.
+ * - Task execution goes through unified `AiProviderGateway` + `HacosBudgetUsageService` + `HacosToolRegistryService`.
+ */
+
+declare(strict_types=1);
+
+namespace HambakTech\Services\Hacos;
+
+use HambakTech\Core\Auth;
+use HambakTech\Core\Database;
+use HambakTech\Core\Request;
+use HambakTech\Core\Response;
+use HambakTech\Core\Security;
+use HambakTech\Services\AdminAuditService;
+
+class HacosAiEmployeeService
+{
+    public const VALID_STATUSES = ['draft', 'active', 'paused', 'suspended', 'disabled', 'archived'];
+
+    public const ALLOWED_TRANSITIONS = [
+        'draft'     => ['active', 'paused', 'disabled', 'archived'],
+        'active'    => ['paused', 'suspended', 'disabled', 'archived'],
+        'paused'    => ['active', 'suspended', 'disabled', 'archived'],
+        'suspended' => ['active', 'paused', 'disabled', 'archived'],
+        'disabled'  => ['paused', 'archived'],
+        'archived'  => [],
+    ];
+
+    public const FORBIDDEN_AI_PERMISSIONS = [
+        '*',
+        'hacos.ceo.governance',
+        'hacos.role.ceo',
+        'hacos.roles.manage',
+        'hacos.permissions.manage',
+        'hacos.sessions.manage',
+        'hacos.approvals.decide',
+        'hacos.org.manage',
+        'hacos.employees.manage',
+        'hacos.providers.manage',
+        'hacos.ai_employees.manage',
+        'wallet',
+        'withdrawals',
+        'accounting_adjust',
+        'accounting_config',
+        'staff',
+        'security',
+        'routing_config',
+    ];
+
+    public static function listAiEmployees(Database $db, array $ctx, Request $request, array $filters = []): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.ai_employees.view', $db, $request);
+
+        $dept = strtoupper(trim((string)($filters['department'] ?? '')));
+        $status = strtolower(trim((string)($filters['status'] ?? '')));
+        $q = strtolower(trim((string)($filters['q'] ?? '')));
+        $page = max(1, (int)($filters['page'] ?? 1));
+        $limit = max(1, min(100, (int)($filters['limit'] ?? 25)));
+        $offset = ($page - 1) * $limit;
+
+        if ($dept !== '') {
+            HacosPermissionService::assertDepartmentScope($ctx, $dept, $db, $request);
+        }
+
+        $where = ['1=1'];
+        $params = [];
+        if (!empty($ctx['is_department_scoped'])) {
+            $allowed = array_map('strtoupper', $ctx['scoped_departments'] ?? []);
+            if (empty($allowed)) {
+                return ['ai_employees' => [], 'total' => 0, 'page' => $page, 'limit' => $limit];
+            }
+            $ph = [];
+            foreach ($allowed as $i => $dc) {
+                $k = 'aedc_' . $i;
+                $ph[] = ':' . $k;
+                $params[$k] = $dc;
+            }
+            $where[] = 'ae.department_code IN (' . implode(', ', $ph) . ')';
+        }
+        if ($dept !== '') {
+            $where[] = 'ae.department_code = :dept';
+            $params['dept'] = $dept;
+        }
+        if ($status !== '' && in_array($status, self::VALID_STATUSES, true)) {
+            $where[] = 'ae.status = :st';
+            $params['st'] = $status;
+        }
+        if ($q !== '') {
+            $where[] = '(LOWER(ae.display_name) LIKE :q1 OR LOWER(ae.employee_code) LIKE :q2 OR LOWER(ae.job_title) LIKE :q3)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+        }
+
+        $whereSql = implode(' AND ', $where);
+        $cnt = $db->fetchOne("SELECT COUNT(*) AS cnt FROM hacos_ai_employees ae WHERE {$whereSql}", $params);
+        $rows = $db->fetchAll(
+            "SELECT ae.*,
+                    d.name AS department_name,
+                    pos.title AS position_title,
+                    su.full_name AS supervisor_name, su.email AS supervisor_email,
+                    p.provider_code, p.display_name AS provider_name,
+                    pm.display_name AS primary_model_name, pm.provider_model_id AS primary_provider_model_id,
+                    fm.display_name AS fallback_model_name,
+                    (SELECT COUNT(*) FROM hacos_ai_task_runs tr WHERE tr.ai_employee_id = ae.id) AS total_runs_count,
+                    (SELECT COALESCE(SUM(COALESCE(ul.actual_cost_usd, ul.estimated_cost_usd)), 0) FROM hacos_ai_usage_logs ul WHERE ul.ai_employee_id = ae.id) AS total_spend_usd
+             FROM hacos_ai_employees ae
+             LEFT JOIN hacos_departments d ON d.dept_code = ae.department_code
+             LEFT JOIN hacos_positions pos ON pos.id = ae.position_id
+             LEFT JOIN users su ON su.id = ae.supervisor_user_id
+             LEFT JOIN hacos_ai_providers p ON p.id = ae.provider_id
+             LEFT JOIN hacos_ai_models pm ON pm.id = ae.primary_model_id
+             LEFT JOIN hacos_ai_models fm ON fm.id = ae.fallback_model_id
+             WHERE {$whereSql}
+             ORDER BY ae.department_code ASC, ae.display_name ASC
+             LIMIT {$limit} OFFSET {$offset}",
+            $params
+        );
+
+        foreach ($rows as &$r) {
+            $r = self::hydrateAiEmployeeRow($r);
+        }
+        unset($r);
+
+        return [
+            'ai_employees' => $rows,
+            'total' => (int)($cnt['cnt'] ?? 0),
+            'page' => $page,
+            'limit' => $limit,
+        ];
+    }
+
+    public static function getAiEmployeeDetail(Database $db, array $ctx, string $aiId, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        $ai = $db->fetchOne('SELECT * FROM hacos_ai_employees WHERE id = :id LIMIT 1', ['id' => $aiId]);
+        if (!$ai) {
+            Response::notFound('AI Employee not found.');
+        }
+        HacosPermissionService::requirePermission($ctx, 'hacos.ai_employees.view', $db, $request, (string)$ai['department_code']);
+
+        $permissions = $db->fetchAll(
+            'SELECT p.*, u.full_name AS granted_by_name
+             FROM hacos_ai_employee_permissions p
+             LEFT JOIN users u ON u.id = p.granted_by_user_id
+             WHERE p.ai_employee_id = :eid AND p.status = "active"
+             ORDER BY p.effect DESC, p.permission_key ASC',
+            ['eid' => $aiId]
+        );
+        $tools = HacosToolRegistryService::listEmployeeTools($db, $ctx, $request, $aiId);
+        $recentRuns = $db->fetchAll(
+            'SELECT * FROM hacos_ai_task_runs WHERE ai_employee_id = :eid ORDER BY created_at DESC LIMIT 20',
+            ['eid' => $aiId]
+        );
+
+        return [
+            'ai_employee' => self::hydrateAiEmployeeRow($ai),
+            'permissions' => $permissions,
+            'assigned_tools' => $tools,
+            'recent_runs' => $recentRuns,
+            'allowed_transitions' => self::ALLOWED_TRANSITIONS[(string)$ai['status']] ?? [],
+        ];
+    }
+
+    public static function saveAiEmployee(Database $db, array $ctx, array $payload, Request $request, ?string $aiId = null): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+
+        $empCode = strtoupper(preg_replace('/[^A-Z0-9_-]/', '', strtoupper(trim((string)($payload['employee_code'] ?? '')))) ?: '');
+        $displayName = mb_substr(trim((string)($payload['display_name'] ?? '')), 0, 150);
+        $jobTitle = mb_substr(trim((string)($payload['job_title'] ?? '')), 0, 120);
+        $deptCode = strtoupper(trim((string)($payload['department_code'] ?? '')));
+        $countryCode = strtoupper(trim((string)($payload['country_code'] ?? 'NG'))) ?: 'NG';
+        $positionId = trim((string)($payload['position_id'] ?? '')) ?: null;
+        $supervisorId = trim((string)($payload['supervisor_user_id'] ?? '')) ?: null;
+        $providerId = trim((string)($payload['provider_id'] ?? '')) ?: null;
+        $primaryModelId = trim((string)($payload['primary_model_id'] ?? '')) ?: null;
+        $fallbackModelId = trim((string)($payload['fallback_model_id'] ?? '')) ?: null;
+        $sysInstructions = mb_substr(trim((string)($payload['system_instructions'] ?? '')), 0, 4000);
+        $responsibilities = self::cleanStringArray($payload['responsibilities'] ?? []);
+        $dataScopes = self::cleanStringArray($payload['data_access_scopes'] ?? ['department_readonly']);
+        $rawCeiling = self::cleanStringArray($payload['permission_ceiling'] ?? ['hacos.data.read']);
+        $safeCeiling = array_values(array_diff($rawCeiling, self::FORBIDDEN_AI_PERMISSIONS));
+
+        $budgetDaily = round(max(0.05, (float)($payload['budget_daily_usd'] ?? 5.0)), 4);
+        $budgetMonthly = round(max($budgetDaily, (float)($payload['budget_monthly_usd'] ?? 100.0)), 4);
+        $dailyReqLimit = isset($payload['daily_request_limit']) && $payload['daily_request_limit'] !== '' && $payload['daily_request_limit'] !== null
+            ? max(1, (int)$payload['daily_request_limit'])
+            : null;
+        $monthlyReqLimit = isset($payload['monthly_request_limit']) && $payload['monthly_request_limit'] !== '' && $payload['monthly_request_limit'] !== null
+            ? max($dailyReqLimit ?? 1, (int)$payload['monthly_request_limit'])
+            : null;
+        $maxTokens = max(256, min(200000, (int)($payload['max_tokens_per_run'] ?? 8000)));
+        $maxSteps = max(1, min(25, (int)($payload['max_steps_per_run'] ?? 8)));
+        $maxConcurrent = max(1, min(10, (int)($payload['max_concurrent_tasks'] ?? 2)));
+        $timeoutSec = max(5, min(120, (int)($payload['timeout_sec'] ?? 45)));
+        $retryLimit = max(0, min(3, (int)($payload['retry_limit'] ?? 1)));
+        $scheduleCron = mb_substr(trim((string)($payload['schedule_cron'] ?? '')), 0, 64) ?: null;
+        $approvalRisk = strtolower(trim((string)($payload['approval_required_risk_level'] ?? 'medium')));
+
+        if ($displayName === '' || $jobTitle === '' || $deptCode === '') {
+            Response::error('display_name, job_title, and department_code are required.', 422);
+        }
+        if (!in_array($approvalRisk, ['low', 'medium', 'high', 'critical'], true)) {
+            $approvalRisk = 'medium';
+        }
+
+        HacosPermissionService::requirePermission($ctx, 'hacos.ai_employees.manage', $db, $request, $deptCode, $countryCode);
+
+        $dept = $db->fetchOne('SELECT id FROM hacos_departments WHERE dept_code = :dc LIMIT 1', ['dc' => $deptCode]);
+        if (!$dept) {
+            Response::notFound("Department '{$deptCode}' does not exist.");
+        }
+        if ($supervisorId !== null) {
+            $sup = $db->fetchOne('SELECT id, role, status FROM users WHERE id = :id LIMIT 1', ['id' => $supervisorId]);
+            if (!$sup || ($sup['status'] ?? '') !== 'active' || !Auth::isConsoleRole((string)$sup['role'])) {
+                Response::error('Supervisor must be an active internal console user.', 422);
+            }
+        }
+        if ($primaryModelId !== null) {
+            $mdl = $db->fetchOne('SELECT id, provider_id FROM hacos_ai_models WHERE id = :id LIMIT 1', ['id' => $primaryModelId]);
+            if (!$mdl) {
+                Response::error('Selected primary_model_id does not exist.', 422);
+            }
+            if ($providerId === null) {
+                $providerId = (string)$mdl['provider_id'];
+            }
+        }
+
+        $existing = null;
+        if ($aiId !== null && $aiId !== '') {
+            $existing = $db->fetchOne('SELECT * FROM hacos_ai_employees WHERE id = :id LIMIT 1', ['id' => $aiId]);
+            if (!$existing) {
+                Response::notFound('AI Employee not found.');
+            }
+            HacosPermissionService::assertDepartmentScope($ctx, (string)$existing['department_code'], $db, $request);
+        }
+
+        $targetId = $existing ? (string)$existing['id'] : ('aie_' . substr(bin2hex(random_bytes(8)), 0, 14));
+        if ($empCode === '') {
+            $empCode = $existing ? (string)$existing['employee_code'] : ('AI-' . $deptCode . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 4)));
+        }
+
+        $dup = $db->fetchOne(
+            'SELECT id FROM hacos_ai_employees WHERE employee_code = :ec AND id != :id LIMIT 1',
+            ['ec' => $empCode, 'id' => $targetId]
+        );
+        if ($dup) {
+            Response::error("AI employee code '{$empCode}' is already assigned.", 409);
+        }
+
+        $identityRegId = $existing ? ($existing['identity_registry_id'] ?? null) : null;
+
+        $db->withTransaction(function (Database $tx) use (
+            $existing, $targetId, &$identityRegId, $empCode, $displayName, $jobTitle, $deptCode, $countryCode,
+            $positionId, $supervisorId, $providerId, $primaryModelId, $fallbackModelId, $sysInstructions,
+            $responsibilities, $dataScopes, $safeCeiling, $budgetDaily, $budgetMonthly, $dailyReqLimit, $monthlyReqLimit,
+            $maxTokens, $maxSteps, $maxConcurrent, $timeoutSec, $retryLimit, $scheduleCron, $approvalRisk, $ctx
+        ): void {
+            // Sync non-login AI identity boundary record (login_blocked ALWAYS 1)
+            if ($identityRegId === null || $identityRegId === '') {
+                $identityRegId = Security::generateUuid();
+                $tx->execute(
+                    'INSERT IGNORE INTO hacos_ai_identity_registry
+                     (id, employee_code, display_name, department_code, country_code, supervisor_user_id, permission_ceiling_json, login_blocked, status, created_by_user_id)
+                     VALUES (:id, :ec, :dn, :dc, :cc, :sup, :ceil, 1, "active", :cby)',
+                    [
+                        'id' => $identityRegId, 'ec' => $empCode, 'dn' => mb_substr($displayName, 0, 120),
+                        'dc' => $deptCode, 'cc' => substr($countryCode, 0, 2), 'sup' => $supervisorId,
+                        'ceil' => json_encode($safeCeiling), 'cby' => $ctx['user_id'],
+                    ]
+                );
+            } else {
+                $tx->execute(
+                    'UPDATE hacos_ai_identity_registry
+                     SET display_name = :dn, department_code = :dc, country_code = :cc, supervisor_user_id = :sup,
+                         permission_ceiling_json = :ceil, login_blocked = 1
+                     WHERE id = :id',
+                    [
+                        'dn' => mb_substr($displayName, 0, 120), 'dc' => $deptCode, 'cc' => substr($countryCode, 0, 2),
+                        'sup' => $supervisorId, 'ceil' => json_encode($safeCeiling), 'id' => $identityRegId,
+                    ]
+                );
+            }
+
+            if ($existing) {
+                $tx->execute(
+                    'UPDATE hacos_ai_employees
+                     SET employee_code = :ec, display_name = :dn, job_title = :jt, country_code = :cc,
+                         department_code = :dc, position_id = :pid, supervisor_user_id = :sup,
+                         provider_id = :prvid, primary_model_id = :pmid, fallback_model_id = :fmid,
+                         system_instructions = :si, responsibilities_json = :resp, data_access_scopes_json = :das,
+                         permission_ceiling_json = :pc, budget_daily_usd = :bd, budget_monthly_usd = :bm,
+                         daily_request_limit = :drl, monthly_request_limit = :mrl,
+                         max_tokens_per_run = :mt, max_steps_per_run = :ms, max_concurrent_tasks = :mc,
+                         timeout_sec = :to, retry_limit = :rl, schedule_cron = :sc,
+                         approval_required_risk_level = :arrl, login_blocked = 1
+                     WHERE id = :id',
+                    [
+                        'ec' => $empCode, 'dn' => $displayName, 'jt' => $jobTitle, 'cc' => $countryCode,
+                        'dc' => $deptCode, 'pid' => $positionId, 'sup' => $supervisorId,
+                        'prvid' => $providerId, 'pmid' => $primaryModelId, 'fmid' => $fallbackModelId,
+                        'si' => $sysInstructions, 'resp' => json_encode($responsibilities),
+                        'das' => json_encode($dataScopes), 'pc' => json_encode($safeCeiling),
+                        'bd' => $budgetDaily, 'bm' => $budgetMonthly,
+                        'drl' => $dailyReqLimit, 'mrl' => $monthlyReqLimit,
+                        'mt' => $maxTokens, 'ms' => $maxSteps,
+                        'mc' => $maxConcurrent, 'to' => $timeoutSec, 'rl' => $retryLimit,
+                        'sc' => $scheduleCron, 'arrl' => $approvalRisk, 'id' => $targetId,
+                    ]
+                );
+            } else {
+                $tx->execute(
+                    'INSERT INTO hacos_ai_employees
+                     (id, employee_code, identity_registry_id, display_name, job_title, tenant_id, country_code,
+                      department_code, position_id, supervisor_user_id, provider_id, primary_model_id, fallback_model_id,
+                      system_instructions, responsibilities_json, data_access_scopes_json, permission_ceiling_json,
+                      budget_daily_usd, budget_monthly_usd, daily_request_limit, monthly_request_limit,
+                      max_tokens_per_run, max_steps_per_run, max_concurrent_tasks,
+                      timeout_sec, retry_limit, schedule_cron, approval_required_risk_level, status, login_blocked, created_by_user_id)
+                     VALUES
+                     (:id, :ec, :irid, :dn, :jt, "hambak_ng", :cc,
+                      :dc, :pid, :sup, :prvid, :pmid, :fmid,
+                      :si, :resp, :das, :pc,
+                      :bd, :bm, :drl, :mrl, :mt, :ms, :mc,
+                      :to, :rl, :sc, :arrl, "draft", 1, :cby)',
+                    [
+                        'id' => $targetId, 'ec' => $empCode, 'irid' => $identityRegId, 'dn' => $displayName,
+                        'jt' => $jobTitle, 'cc' => $countryCode, 'dc' => $deptCode, 'pid' => $positionId,
+                        'sup' => $supervisorId, 'prvid' => $providerId, 'pmid' => $primaryModelId, 'fmid' => $fallbackModelId,
+                        'si' => $sysInstructions, 'resp' => json_encode($responsibilities),
+                        'das' => json_encode($dataScopes), 'pc' => json_encode($safeCeiling),
+                        'bd' => $budgetDaily, 'bm' => $budgetMonthly,
+                        'drl' => $dailyReqLimit, 'mrl' => $monthlyReqLimit,
+                        'mt' => $maxTokens, 'ms' => $maxSteps,
+                        'mc' => $maxConcurrent, 'to' => $timeoutSec, 'rl' => $retryLimit,
+                        'sc' => $scheduleCron, 'arrl' => $approvalRisk, 'cby' => $ctx['user_id'],
+                    ]
+                );
+            }
+        });
+
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            $existing ? 'HACOS_AI_EMPLOYEE_UPDATED' : 'HACOS_AI_EMPLOYEE_CREATED',
+            'ai_employee',
+            $targetId,
+            ['employee_code' => $empCode, 'department_code' => $deptCode, 'login_blocked' => true],
+            'success',
+            $request,
+            (string)$dept['id']
+        );
+
+        return self::getAiEmployeeDetail($db, $ctx, $targetId, $request)['ai_employee'];
+    }
+
+    public static function transitionStatus(Database $db, array $ctx, string $aiId, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        $nextStatus = strtolower(trim((string)($payload['status'] ?? '')));
+        $reason = mb_substr(trim((string)($payload['reason'] ?? 'AI lifecycle state transition')), 0, 255);
+
+        if (!in_array($nextStatus, self::VALID_STATUSES, true)) {
+            Response::error('Invalid AI employee lifecycle status.', 422);
+        }
+
+        $ai = $db->fetchOne('SELECT * FROM hacos_ai_employees WHERE id = :id LIMIT 1', ['id' => $aiId]);
+        if (!$ai) {
+            Response::notFound('AI Employee not found.');
+        }
+
+        HacosPermissionService::requirePermission($ctx, 'hacos.ai_employees.manage', $db, $request, (string)$ai['department_code']);
+
+        $current = (string)$ai['status'];
+        if ($current === $nextStatus) {
+            return self::hydrateAiEmployeeRow($ai);
+        }
+
+        $allowedNext = self::ALLOWED_TRANSITIONS[$current] ?? [];
+        if (!in_array($nextStatus, $allowedNext, true)) {
+            Response::error("Lifecycle transition '{$current}' -> '{$nextStatus}' is not permitted.", 422, null, 'INVALID_STATE_TRANSITION');
+        }
+
+        // Activating requires an active department and an active model chain
+        if ($nextStatus === 'active') {
+            $dept = $db->fetchOne('SELECT status FROM hacos_departments WHERE dept_code = :dc LIMIT 1', ['dc' => $ai['department_code']]);
+            if (!$dept || ($dept['status'] ?? '') !== 'active') {
+                Response::error('Cannot activate AI Employee while its department is paused or disabled.', 422);
+            }
+            $chain = AiProviderGateway::resolveModelChain($db, $ai, (string)$ai['department_code']);
+            if (empty($chain)) {
+                Response::error('Cannot activate AI Employee until an active Provider & Model (or Department Model Policy) is configured.', 422, null, 'MODEL_POLICY_REQUIRED');
+            }
+        }
+
+        $db->execute('UPDATE hacos_ai_employees SET status = :st, login_blocked = 1 WHERE id = :id', ['st' => $nextStatus, 'id' => $aiId]);
+        if (!empty($ai['identity_registry_id'])) {
+            $regStatus = $nextStatus === 'active' ? 'active' : 'suspended';
+            $db->execute('UPDATE hacos_ai_identity_registry SET status = :rs, login_blocked = 1 WHERE id = :id', ['rs' => $regStatus, 'id' => $ai['identity_registry_id']]);
+        }
+
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_AI_EMPLOYEE_STATUS_CHANGED',
+            'ai_employee',
+            $aiId,
+            ['from_status' => $current, 'to_status' => $nextStatus, 'reason' => $reason],
+            'success',
+            $request
+        );
+
+        $updated = $db->fetchOne('SELECT * FROM hacos_ai_employees WHERE id = :id LIMIT 1', ['id' => $aiId]);
+        return self::hydrateAiEmployeeRow($updated ?: $ai);
+    }
+
+    public static function setAiPermission(Database $db, array $ctx, string $aiId, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        $ai = $db->fetchOne('SELECT * FROM hacos_ai_employees WHERE id = :id LIMIT 1', ['id' => $aiId]);
+        if (!$ai) {
+            Response::notFound('AI Employee not found.');
+        }
+        HacosPermissionService::requirePermission($ctx, 'hacos.ai_employees.manage', $db, $request, (string)$ai['department_code']);
+
+        $permKey = trim((string)($payload['permission_key'] ?? ''));
+        $effect = strtolower(trim((string)($payload['effect'] ?? 'allow')));
+        $status = strtolower(trim((string)($payload['status'] ?? 'active')));
+
+        if ($permKey === '' || !in_array($effect, ['allow', 'deny'], true) || !in_array($status, ['active', 'revoked'], true)) {
+            Response::error('permission_key, effect (allow|deny), and status (active|revoked) are required.', 422);
+        }
+
+        if ($effect === 'allow' && in_array($permKey, self::FORBIDDEN_AI_PERMISSIONS, true)) {
+            HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_FORBIDDEN_AI_PERM_BLOCKED', 'ai_employee_permission', $aiId, ['permission_key' => $permKey], 'blocked', $request);
+            Response::error("Security lock forbids granting '{$permKey}' to non-human AI employees.", 403, null, 'FORBIDDEN_AI_PERMISSION');
+        }
+
+        $id = Security::generateUuid();
+        $db->execute(
+            'INSERT INTO hacos_ai_employee_permissions (id, ai_employee_id, permission_key, effect, granted_by_user_id, status)
+             VALUES (:id, :eid, :pk, :eff, :gby, :st)
+             ON DUPLICATE KEY UPDATE effect = :eff2, granted_by_user_id = :gby2, status = :st2',
+            [
+                'id' => $id, 'eid' => $aiId, 'pk' => $permKey, 'eff' => $effect, 'gby' => $ctx['user_id'], 'st' => $status,
+                'eff2' => $effect, 'gby2' => $ctx['user_id'], 'st2' => $status,
+            ]
+        );
+
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_AI_PERMISSION_UPDATED',
+            'ai_employee_permission',
+            $aiId,
+            ['permission_key' => $permKey, 'effect' => $effect, 'status' => $status],
+            'success',
+            $request
+        );
+
+        return $db->fetchAll(
+            'SELECT * FROM hacos_ai_employee_permissions WHERE ai_employee_id = :eid AND status = "active" ORDER BY permission_key ASC',
+            ['eid' => $aiId]
+        );
+    }
+
+    public static function listTaskRuns(Database $db, array $ctx, Request $request, array $filters = []): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.ai_employees.view', $db, $request);
+
+        $aiId = trim((string)($filters['ai_employee_id'] ?? ''));
+        $dept = strtoupper(trim((string)($filters['department'] ?? '')));
+        $status = strtolower(trim((string)($filters['status'] ?? '')));
+        $limit = max(1, min(100, (int)($filters['limit'] ?? 30)));
+
+        $where = ['1=1'];
+        $params = [];
+        if (!empty($ctx['is_department_scoped'])) {
+            $allowed = array_map('strtoupper', $ctx['scoped_departments'] ?? []);
+            if (empty($allowed)) {
+                return [];
+            }
+            $ph = [];
+            foreach ($allowed as $i => $dc) {
+                $k = 'trdc_' . $i;
+                $ph[] = ':' . $k;
+                $params[$k] = $dc;
+            }
+            $where[] = 'r.department_code IN (' . implode(', ', $ph) . ')';
+        }
+        if ($aiId !== '') {
+            $where[] = 'r.ai_employee_id = :eid';
+            $params['eid'] = $aiId;
+        }
+        if ($dept !== '') {
+            HacosPermissionService::assertDepartmentScope($ctx, $dept, $db, $request);
+            $where[] = 'r.department_code = :dc';
+            $params['dc'] = $dept;
+        }
+        if ($status !== '') {
+            $where[] = 'r.status = :st';
+            $params['st'] = $status;
+        }
+
+        $whereSql = implode(' AND ', $where);
+        return $db->fetchAll(
+            "SELECT r.*, ae.employee_code, ae.display_name AS ai_employee_name,
+                    u.full_name AS initiated_by_name, p.provider_code, m.display_name AS model_name
+             FROM hacos_ai_task_runs r
+             LEFT JOIN hacos_ai_employees ae ON ae.id = r.ai_employee_id
+             LEFT JOIN users u ON u.id = r.initiated_by_user_id
+             LEFT JOIN hacos_ai_providers p ON p.id = r.provider_id
+             LEFT JOIN hacos_ai_models m ON m.id = r.model_id
+             WHERE {$whereSql}
+             ORDER BY r.created_at DESC
+             LIMIT {$limit}",
+            $params
+        );
+    }
+
+    /**
+     * Execute a single governed, budget-metered AI task run (manual human-initiated supervised execution).
+     */
+    public static function runControlledTask(Database $db, array $ctx, string $aiId, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        $ai = $db->fetchOne('SELECT * FROM hacos_ai_employees WHERE id = :id LIMIT 1', ['id' => $aiId]);
+        if (!$ai) {
+            Response::notFound('AI Employee not found.');
+        }
+
+        $deptCode = strtoupper((string)$ai['department_code']);
+        HacosPermissionService::requirePermission($ctx, 'hacos.tools.execute', $db, $request, $deptCode);
+
+        $title = mb_substr(trim((string)($payload['task_title'] ?? '')), 0, 180);
+        $inputSummary = mb_substr(trim((string)($payload['input_summary'] ?? '')), 0, 2000);
+        $toolKey = strtolower(trim((string)($payload['tool_key'] ?? '')));
+        $approvalId = trim((string)($payload['approval_id'] ?? '')) ?: null;
+
+        if ($title === '') {
+            Response::error('task_title is required.', 422);
+        }
+        if ((string)$ai['status'] !== 'active') {
+            Response::error("AI Employee '{$ai['display_name']}' is '{$ai['status']}' and cannot run tasks.", 422, null, 'AI_NOT_ACTIVE');
+        }
+
+        // Enforce concurrency cap
+        $runningRow = $db->fetchOne(
+            'SELECT COUNT(*) AS cnt FROM hacos_ai_task_runs WHERE ai_employee_id = :eid AND status IN ("queued", "running")',
+            ['eid' => $aiId]
+        );
+        if ((int)($runningRow['cnt'] ?? 0) >= max(1, (int)$ai['max_concurrent_tasks'])) {
+            Response::error('AI Employee concurrency limit reached. Wait for active runs to finish.', 429, null, 'CONCURRENCY_LIMIT_REACHED');
+        }
+
+        $runId = Security::generateUuid();
+        $runCode = 'RUN-' . gmdate('YmdHis') . '-' . strtoupper(substr(bin2hex(random_bytes(2)), 0, 4));
+        $start = microtime(true);
+
+        $db->execute(
+            'INSERT INTO hacos_ai_task_runs
+             (id, run_code, ai_employee_id, department_code, country_code, initiated_by_user_id, approval_id, task_title, input_summary, status, started_at)
+             VALUES (:id, :rc, :eid, :dc, :cc, :uid, :aid, :ti, :inp, "running", NOW())',
+            [
+                'id' => $runId, 'rc' => $runCode, 'eid' => $aiId, 'dc' => $deptCode,
+                'cc' => (string)$ai['country_code'], 'uid' => $ctx['user_id'], 'aid' => $approvalId,
+                'ti' => $title, 'inp' => $inputSummary,
+            ]
+        );
+
+        $steps = 0;
+        $toolCalls = 0;
+        $toolSummary = null;
+        if ($toolKey !== '') {
+            $steps++;
+            $toolCalls++;
+            $toolRes = HacosToolRegistryService::executeToolForAiEmployee(
+                $db,
+                $ctx,
+                $ai,
+                $toolKey,
+                ['topic' => $inputSummary ?: $title],
+                $request,
+                $runId,
+                $approvalId
+            );
+            if (!$toolRes['ok']) {
+                $dur = (int)round((microtime(true) - $start) * 1000);
+                $runStatus = $toolRes['status'] === 'pending_approval' ? 'pending_approval' : 'blocked';
+                $db->execute(
+                    'UPDATE hacos_ai_task_runs
+                     SET status = :st, steps_taken = :steps, tool_calls_count = :tc, duration_ms = :dur,
+                         error_code = :ec, error_message = :emsg, finished_at = NOW()
+                     WHERE id = :id',
+                    [
+                        'st' => $runStatus, 'steps' => $steps, 'tc' => $toolCalls, 'dur' => $dur,
+                        'ec' => $toolRes['error_code'] ?? 'TOOL_BLOCKED', 'emsg' => $toolRes['message'] ?? 'Tool rejected',
+                        'id' => $runId,
+                    ]
+                );
+                return $db->fetchOne('SELECT * FROM hacos_ai_task_runs WHERE id = :id LIMIT 1', ['id' => $runId]) ?: [];
+            }
+            $toolSummary = json_encode($toolRes['output'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        }
+
+        $steps++;
+        $gwRes = AiProviderGateway::invoke($db, $ctx, $ai, $title . ' — ' . $inputSummary, ['run_id' => $runId]);
+        $dur = (int)round((microtime(true) - $start) * 1000);
+
+        if (!empty($gwRes['ok'])) {
+            $outText = (string)$gwRes['summary'] . ($toolSummary ? ("\nTool output: " . mb_substr($toolSummary, 0, 500)) : '');
+            $db->execute(
+                'UPDATE hacos_ai_task_runs
+                 SET provider_id = :pid, model_id = :mid, output_summary = :out, status = "completed",
+                     steps_taken = :steps, tool_calls_count = :tc, tokens_used = :tok,
+                     estimated_cost_usd = :est, actual_cost_usd = :act, duration_ms = :dur, finished_at = NOW()
+                 WHERE id = :id',
+                [
+                    'pid' => $gwRes['provider_id'], 'mid' => $gwRes['model_id'], 'out' => $outText,
+                    'steps' => $steps, 'tc' => $toolCalls, 'tok' => (int)($gwRes['tokens_used'] ?? 0),
+                    'est' => (float)($gwRes['estimated_cost_usd'] ?? 0), 'act' => $gwRes['actual_cost_usd'],
+                    'dur' => $dur, 'id' => $runId,
+                ]
+            );
+        } else {
+            $db->execute(
+                'UPDATE hacos_ai_task_runs
+                 SET status = "failed", steps_taken = :steps, tool_calls_count = :tc,
+                     estimated_cost_usd = :est, duration_ms = :dur,
+                     error_code = :ec, error_message = :emsg, finished_at = NOW()
+                 WHERE id = :id',
+                [
+                    'steps' => $steps, 'tc' => $toolCalls, 'est' => (float)($gwRes['estimated_cost_usd'] ?? 0),
+                    'dur' => $dur, 'ec' => $gwRes['error_code'] ?? 'RUN_FAILED',
+                    'emsg' => mb_substr((string)($gwRes['message'] ?? 'Provider execution failed'), 0, 250),
+                    'id' => $runId,
+                ]
+            );
+        }
+
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_AI_TASK_RUN_EXECUTED',
+            'ai_task_run',
+            $runId,
+            ['run_code' => $runCode, 'ai_employee_id' => $aiId, 'ok' => !empty($gwRes['ok']), 'tool_key' => $toolKey ?: null],
+            !empty($gwRes['ok']) ? 'success' : 'failed',
+            $request
+        );
+
+        return $db->fetchOne('SELECT * FROM hacos_ai_task_runs WHERE id = :id LIMIT 1', ['id' => $runId]) ?: [];
+    }
+
+    private static function cleanStringArray(mixed $val): array
+    {
+        if (!is_array($val)) {
+            return [];
+        }
+        return array_values(array_unique(array_filter(array_map(fn($x) => mb_substr(trim((string)$x), 0, 160), $val))));
+    }
+
+    private static function hydrateAiEmployeeRow(array $r): array
+    {
+        $r['responsibilities'] = json_decode((string)($r['responsibilities_json'] ?? '[]'), true) ?: [];
+        $r['data_access_scopes'] = json_decode((string)($r['data_access_scopes_json'] ?? '[]'), true) ?: [];
+        $r['permission_ceiling'] = json_decode((string)($r['permission_ceiling_json'] ?? '[]'), true) ?: [];
+        $r['budget_daily_usd'] = (float)($r['budget_daily_usd'] ?? 0);
+        $r['budget_monthly_usd'] = (float)($r['budget_monthly_usd'] ?? 0);
+        $r['daily_request_limit'] = isset($r['daily_request_limit']) && $r['daily_request_limit'] !== null ? (int)$r['daily_request_limit'] : null;
+        $r['monthly_request_limit'] = isset($r['monthly_request_limit']) && $r['monthly_request_limit'] !== null ? (int)$r['monthly_request_limit'] : null;
+        $r['max_tokens_per_run'] = (int)($r['max_tokens_per_run'] ?? 8000);
+        $r['max_steps_per_run'] = (int)($r['max_steps_per_run'] ?? 8);
+        $r['max_concurrent_tasks'] = (int)($r['max_concurrent_tasks'] ?? 2);
+        $r['timeout_sec'] = (int)($r['timeout_sec'] ?? 45);
+        $r['retry_limit'] = (int)($r['retry_limit'] ?? 1);
+        $r['login_blocked'] = true;
+        if (isset($r['total_runs_count'])) {
+            $r['total_runs_count'] = (int)$r['total_runs_count'];
+        }
+        if (isset($r['total_spend_usd'])) {
+            $r['total_spend_usd'] = (float)$r['total_spend_usd'];
+        }
+        unset($r['responsibilities_json'], $r['data_access_scopes_json'], $r['permission_ceiling_json']);
+        return $r;
+    }
+}

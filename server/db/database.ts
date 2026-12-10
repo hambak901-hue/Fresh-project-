@@ -4,6 +4,7 @@
  * Ready for Node.js hosting / cPanel MySQL migration in Phase 10.
  */
 
+import 'dotenv/config';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -68,6 +69,16 @@ export interface User {
     provider?: string;
     assigned_at?: string;
   };
+  mfa_enabled?: boolean;
+  mfa_method?: 'totp' | 'email' | null;
+  mfa_totp_secret?: string;
+  mfa_totp_pending_secret?: string;
+  mfa_recovery_codes?: string[];
+  pin_reset_otp_hash?: string;
+  pin_reset_otp_expires?: string;
+  pin_reset_otp_attempts?: number;
+  last_login_at?: string;
+  last_login_ip?: string;
 }
 
 export interface KycSubmission {
@@ -666,9 +677,26 @@ export interface EmailVerificationRecord {
   created_at: string;
 }
 
+export interface UserSessionRecord {
+  id: string;
+  jti: string;
+  user_id: string;
+  ip_address: string;
+  user_agent: string;
+  device_label: string;
+  revoked: boolean;
+  revoked_reason?: string;
+  revoked_at?: string;
+  expires_at: string;
+  last_active_at: string;
+  created_at: string;
+}
+
 interface DatabaseSchema {
   users: User[];
   email_verifications?: EmailVerificationRecord[];
+  user_sessions?: UserSessionRecord[];
+  revoked_jtis?: string[];
   transactions: Transaction[];
   verifications: VerificationRecord[];
   telecom_orders: TelecomOrder[];
@@ -719,6 +747,17 @@ interface DatabaseSchema {
   academy_account_invitations?: any[];
   printing_payments?: any[];
   printing_settings?: any;
+  hacos_providers?: any[];
+  hacos_models?: any[];
+  hacos_model_policies?: any[];
+  hacos_routing_rules?: any[];
+  hacos_ai_employees?: any[];
+  hacos_provider_circuits?: Record<string, any>;
+  hacos_gateway_jobs?: any[];
+  hacos_usage_logs?: any[];
+  hacos_budgets?: any[];
+  hacos_budget_alerts?: any[];
+  hacos_ai_task_runs?: any[];
 }
 
 const DB_DIR = path.resolve(process.cwd(), 'server', 'db');
@@ -787,6 +826,8 @@ function getDefaultData(): DatabaseSchema {
       created_at: new Date('2026-01-01').toISOString(),
       updated_at: new Date().toISOString(),
       status: 'active',
+      email_verified: true,
+      email_verification_required: false,
     },
   ];
 
@@ -801,6 +842,8 @@ function getDefaultData(): DatabaseSchema {
       full_name: 'Fatimoh Musbau',
       phone_number: '+2348123456789',
       role: 'customer',
+      assigned_dashboard: 'customer',
+      token_version: 1,
       wallet_balance: 50000,
       kyc_status: 'verified',
       nin: '12345678901',
@@ -810,6 +853,8 @@ function getDefaultData(): DatabaseSchema {
       created_at: new Date('2026-02-15').toISOString(),
       updated_at: new Date().toISOString(),
       status: 'active',
+      email_verified: true,
+      email_verification_required: false,
     });
   }
 
@@ -1608,7 +1653,7 @@ function getDefaultData(): DatabaseSchema {
     ],
     sms_config: {
       provider: 'termii',
-      api_key: 'termii_sec_7a09f872b26c449018e69',
+      api_key: process.env.TERMII_API_KEY || '',
       sender_id: 'HAMBAKTECH',
       route: 'generic',
       webhook_url: 'https://hambaktech.com.ng/api/telecom/bulksms/webhook',
@@ -2300,6 +2345,12 @@ export function initDatabase(): void {
       if (!Array.isArray(dbData.email_verifications)) {
         dbData.email_verifications = [];
       }
+      if (!Array.isArray(dbData.user_sessions)) {
+        dbData.user_sessions = [];
+      }
+      if (!Array.isArray(dbData.revoked_jtis)) {
+        dbData.revoked_jtis = [];
+      }
       if (Array.isArray(dbData.users)) {
         for (const u of dbData.users) {
           if (!u.assigned_dashboard) {
@@ -2313,6 +2364,23 @@ export function initDatabase(): void {
           }
           if (u.email_verified === undefined) {
             u.email_verified = !u.email_verification_required;
+          }
+        }
+        if (
+          process.env.SEED_DEMO_CUSTOMER === 'true' &&
+          process.env.DEMO_CUSTOMER_PASSWORD &&
+          !dbData.users.some(u => u.id === 'usr_customer_demo' || u.email.toLowerCase() === 'customer@hambaktech.com.ng')
+        ) {
+          const demoUser = defaults.users.find(u => u.id === 'usr_customer_demo');
+          if (demoUser) {
+            dbData.users.push(demoUser);
+          }
+        }
+        if (process.env.SYNC_ADMIN_PASSWORD_FROM_ENV === 'true' && process.env.INITIAL_ADMIN_PASSWORD) {
+          const sa = dbData.users.find(u => u.id === 'usr_superadmin' || u.role === 'superadmin');
+          if (sa) {
+            sa.password_hash = hashPassword(process.env.INITIAL_ADMIN_PASSWORD);
+            sa.updated_at = new Date().toISOString();
           }
         }
       }
@@ -2397,6 +2465,17 @@ export function initDatabase(): void {
       if (!dbData.service_security_rules || dbData.service_security_rules.length === 0) {
         dbData.service_security_rules = defaults.service_security_rules;
       }
+      if (!Array.isArray(dbData.hacos_providers)) dbData.hacos_providers = [];
+      if (!Array.isArray(dbData.hacos_models)) dbData.hacos_models = [];
+      if (!Array.isArray(dbData.hacos_model_policies)) dbData.hacos_model_policies = [];
+      if (!Array.isArray(dbData.hacos_routing_rules)) dbData.hacos_routing_rules = [];
+      if (!Array.isArray(dbData.hacos_ai_employees)) dbData.hacos_ai_employees = [];
+      if (!dbData.hacos_provider_circuits || typeof dbData.hacos_provider_circuits !== 'object') dbData.hacos_provider_circuits = {};
+      if (!Array.isArray(dbData.hacos_gateway_jobs)) dbData.hacos_gateway_jobs = [];
+      if (!Array.isArray(dbData.hacos_usage_logs)) dbData.hacos_usage_logs = [];
+      if (!Array.isArray(dbData.hacos_budgets)) dbData.hacos_budgets = [];
+      if (!Array.isArray(dbData.hacos_budget_alerts)) dbData.hacos_budget_alerts = [];
+      if (!Array.isArray(dbData.hacos_ai_task_runs)) dbData.hacos_ai_task_runs = [];
       if (!dbData.kyc_submissions) {
         dbData.kyc_submissions = defaults.kyc_submissions || [];
       }
@@ -2465,7 +2544,38 @@ export const db = {
 
   // Users
   findUserByEmail(email: string): User | undefined {
-    return this.data.users.find(u => u.email.toLowerCase() === email.toLowerCase());
+    const clean = email.trim().toLowerCase();
+    return this.data.users.find(u => u.email.toLowerCase() === clean);
+  },
+  findUserByIdentifier(identifier: string): User | undefined {
+    const raw = String(identifier || '').trim();
+    if (!raw) return undefined;
+    const cleanEmail = raw.toLowerCase();
+    const digits = raw.replace(/\D/g, '');
+    const normalizedPhone = digits.startsWith('234') && digits.length >= 13
+      ? `0${digits.slice(3)}`
+      : digits.length === 10 && /^[789]/.test(digits)
+        ? `0${digits}`
+        : digits;
+
+    const matches = this.data.users.filter((u) => {
+      if (u.email.toLowerCase() === cleanEmail) return true;
+      if (u.phone_number && u.phone_number.trim() === raw) return true;
+      if (digits.length >= 10 && u.phone_number) {
+        const uDigits = u.phone_number.replace(/\D/g, '');
+        const uNorm = uDigits.startsWith('234') && uDigits.length >= 13
+          ? `0${uDigits.slice(3)}`
+          : uDigits.length === 10 && /^[789]/.test(uDigits)
+            ? `0${uDigits}`
+            : uDigits;
+        return uDigits === digits || (normalizedPhone !== '' && uNorm === normalizedPhone);
+      }
+      return false;
+    });
+
+    if (matches.length === 0) return undefined;
+    matches.sort((a, b) => (a.role === 'superadmin' ? -1 : b.role === 'superadmin' ? 1 : 0));
+    return matches[0];
   },
   findUserById(id: string): User | undefined {
     return this.data.users.find(u => u.id === id);

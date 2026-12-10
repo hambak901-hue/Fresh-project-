@@ -112,22 +112,64 @@ function base64UrlDecode(str: string): string {
   return Buffer.from(base64, 'base64').toString('utf-8');
 }
 
-export function generateToken(
+export function getPublicPinPolicy() {
+  return {
+    pin_length: 4,
+    allow_weak_pins: false,
+    max_attempts: MAX_PIN_ATTEMPTS,
+    lockout_minutes: Math.round(PIN_LOCKOUT_MS / 60000),
+    required_for_transactions: true,
+  };
+}
+
+function isWeakPin(pin: string): boolean {
+  if (/^(\d)\1+$/.test(pin)) return true;
+  if ('01234567890'.includes(pin) || '9876543210'.includes(pin)) return true;
+  const common = new Set([
+    '0000', '1111', '1234', '4321', '1122', '1212', '2000', '2020', '2024', '2025', '2026', '2580',
+  ]);
+  return common.has(pin);
+}
+
+function describeUserAgent(ua: string): string {
+  const lower = String(ua || '').toLowerCase();
+  let browser = 'Client';
+  if (lower.includes('edg/')) browser = 'Edge';
+  else if (lower.includes('opr/') || lower.includes('opera')) browser = 'Opera';
+  else if (lower.includes('chrome/')) browser = 'Chrome';
+  else if (lower.includes('firefox/')) browser = 'Firefox';
+  else if (lower.includes('safari/')) browser = 'Safari';
+  else if (lower.includes('curl') || lower.includes('node')) browser = 'API Client';
+
+  let os = 'Unknown OS';
+  if (lower.includes('windows')) os = 'Windows';
+  else if (lower.includes('android')) os = 'Android';
+  else if (lower.includes('iphone') || lower.includes('ipad')) os = 'iOS';
+  else if (lower.includes('macintosh') || lower.includes('mac os')) os = 'macOS';
+  else if (lower.includes('linux')) os = 'Linux';
+
+  return `${browser} on ${os}`;
+}
+
+export function generateTokenWithJti(
   userId: string,
   role: string,
   expiresInSeconds: number = 86400 * 7,
   tokenVersion: number = 1
-): string {
+): { token: string; jti: string; expiresAt: string } {
   const secret = CREDENTIALS.app.jwtSecret;
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const now = Math.floor(Date.now() / 1000);
+  const jti = crypto.randomBytes(16).toString('hex');
+  const exp = now + expiresInSeconds;
   const payload = base64UrlEncode(JSON.stringify({
     sub: userId,
     userId,
     role,
+    jti,
     tv: tokenVersion,
     iat: now,
-    exp: now + expiresInSeconds,
+    exp,
   }));
 
   const signature = crypto
@@ -135,10 +177,80 @@ export function generateToken(
     .update(`${header}.${payload}`)
     .digest('base64url');
 
-  return `${header}.${payload}.${signature}`;
+  return {
+    token: `${header}.${payload}.${signature}`,
+    jti,
+    expiresAt: new Date(exp * 1000).toISOString(),
+  };
 }
 
-export function parseToken(tokenHeader?: string): { userId: string; role: string } | null {
+export function generateToken(
+  userId: string,
+  role: string,
+  expiresInSeconds: number = 86400 * 7,
+  tokenVersion: number = 1
+): string {
+  return generateTokenWithJti(userId, role, expiresInSeconds, tokenVersion).token;
+}
+
+export function recordExpressSession(user: User, req: any, expiresInSeconds: number = 86400 * 7): string {
+  const { token, jti, expiresAt } = generateTokenWithJti(
+    user.id,
+    user.role,
+    expiresInSeconds,
+    Number(user.token_version ?? 1)
+  );
+  if (!Array.isArray(db.data.user_sessions)) {
+    db.data.user_sessions = [];
+  }
+  const nowIso = new Date().toISOString();
+  const ua = String(req?.headers?.['user-agent'] || '');
+  db.data.user_sessions.unshift({
+    id: `sess_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+    jti,
+    user_id: user.id,
+    ip_address: getClientIp(req),
+    user_agent: ua.slice(0, 250),
+    device_label: describeUserAgent(ua),
+    revoked: false,
+    expires_at: expiresAt,
+    last_active_at: nowIso,
+    created_at: nowIso,
+  });
+  if (db.data.user_sessions.length > 500) {
+    db.data.user_sessions = db.data.user_sessions.slice(0, 500);
+  }
+  db.saveDatabase();
+  return token;
+}
+
+export function revokeAllExpressSessionsForUser(user: User, reason: string): number {
+  user.token_version = Number(user.token_version ?? 1) + 1;
+  user.updated_at = new Date().toISOString();
+  const nowIso = new Date().toISOString();
+  if (!Array.isArray(db.data.revoked_jtis)) {
+    db.data.revoked_jtis = [];
+  }
+  if (Array.isArray(db.data.user_sessions)) {
+    for (const s of db.data.user_sessions) {
+      if (s.user_id === user.id && !s.revoked) {
+        s.revoked = true;
+        s.revoked_reason = reason;
+        s.revoked_at = nowIso;
+        if (s.jti && !db.data.revoked_jtis.includes(s.jti)) {
+          db.data.revoked_jtis.unshift(s.jti);
+        }
+      }
+    }
+  }
+  if (db.data.revoked_jtis.length > 1000) {
+    db.data.revoked_jtis = db.data.revoked_jtis.slice(0, 1000);
+  }
+  db.saveDatabase();
+  return user.token_version;
+}
+
+export function parseToken(tokenHeader?: string): { userId: string; role: string; jti?: string } | null {
   if (!tokenHeader) return null;
   try {
     const raw = tokenHeader.replace(/^Bearer\s+/i, '').trim();
@@ -175,16 +287,28 @@ export function parseToken(tokenHeader?: string): { userId: string; role: string
     if (!userId) return null;
 
     const user = db.findUserById(userId);
-    if (!user || user.status === 'suspended') {
+    if (!user || user.status !== 'active' || (user as any).is_ai_actor || (user as any).login_blocked) {
       return null;
     }
     if (payloadJson.tv !== undefined && Number(user.token_version ?? 1) !== Number(payloadJson.tv)) {
-      return null; // Immediately revoked after role/permission/password change
+      return null; // Immediately revoked after role/permission/password change or logout-all
+    }
+    if (payloadJson.jti) {
+      if (Array.isArray(db.data.revoked_jtis) && db.data.revoked_jtis.includes(payloadJson.jti)) {
+        return null;
+      }
+      const sess = Array.isArray(db.data.user_sessions)
+        ? db.data.user_sessions.find((s) => s.jti === payloadJson.jti && s.user_id === userId)
+        : undefined;
+      if (sess && sess.revoked) {
+        return null;
+      }
     }
 
     return {
       userId,
       role: normalizeRole(user.role),
+      jti: payloadJson.jti,
     };
   } catch {
     return null;
@@ -214,7 +338,7 @@ export function resolveUserPermissions(user: any): string[] {
 }
 
 export function hasUserPermission(user: any, permission: string): boolean {
-  if (!user || user.status === 'suspended') return false;
+  if (!user || user.status !== 'active') return false;
   const role = normalizeRole(user.role);
   if (role === 'superadmin') return true;
   if (!isConsoleRole(role)) return false;
@@ -223,7 +347,7 @@ export function hasUserPermission(user: any, permission: string): boolean {
 }
 
 export function hasAnyUserPermission(user: any, permissions: string[]): boolean {
-  if (!user || user.status === 'suspended') return false;
+  if (!user || user.status !== 'active') return false;
   if (normalizeRole(user.role) === 'superadmin') return true;
   return permissions.some((p) => hasUserPermission(user, p));
 }
@@ -265,14 +389,25 @@ export function sanitizeUser(user: any, includeDashboardConfig: boolean = false)
   delete safe.password_hash;
   delete safe.transaction_pin_hash;
   delete safe.reset_password_token;
+  delete safe.reset_password_raw_token;
+  delete safe.reset_password_otp;
   delete safe.reset_password_expires;
+  delete safe.reset_password_attempts;
   delete safe.token_version;
+  delete safe.mfa_totp_secret;
+  delete safe.mfa_totp_pending_secret;
+  delete safe.mfa_recovery_codes;
+  delete safe.pin_reset_otp_hash;
+  delete safe.pin_reset_otp_expires;
+  delete safe.pin_reset_otp_attempts;
   safe.role = normalizeRole(safe.role);
   safe.assigned_dashboard = normalizeDashboardKey(safe.assigned_dashboard, safe.role);
   safe.has_transaction_pin = hasPin;
   safe.has_pin_set = hasPin;
   safe.email_verified = Boolean(safe.email_verified);
   safe.email_verification_required = Boolean(safe.email_verification_required);
+  safe.mfa_enabled = Boolean(safe.mfa_enabled);
+  safe.mfa_method = safe.mfa_enabled ? (safe.mfa_method || 'email') : null;
   safe.permissions = resolveUserPermissions(safe);
   if (includeDashboardConfig) {
     safe.dashboard_config = getDashboardConfig(safe.assigned_dashboard, 'published');
@@ -448,7 +583,7 @@ authRouter.post('/register', async (req, res) => {
     db.logAudit('USER_REGISTERED', { email: newUser.email, phone: newUser.phone_number }, newUser.id, newUser.email, clientIp);
 
     const verificationDispatch = await issueExpressEmailVerification(newUser, false);
-    const token = generateToken(newUser.id, newUser.role, 86400 * 7, newUser.token_version ?? 1);
+    const token = recordExpressSession(newUser, req, 86400 * 7);
     const safeUser = sanitizeUser(newUser, true);
     const verificationSent = Boolean(verificationDispatch.sent);
     const registerMessage = verificationSent
@@ -460,6 +595,7 @@ authRouter.post('/register', async (req, res) => {
       token,
       user: safeUser,
       dashboard_config: safeUser.dashboard_config,
+      pin_policy: getPublicPinPolicy(),
       email_verification_required: true,
       verification_sent: verificationSent,
       verification_expires_in_minutes: verificationDispatch.expiresInMinutes,
@@ -688,60 +824,110 @@ authRouter.post('/resend-verification', async (req, res) => {
 // POST /api/auth/login
 authRouter.post('/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const rawIdent = String(req.body?.email ?? req.body?.identifier ?? '').trim();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const clientIp = getClientIp(req);
 
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password are required.' });
+    if (!rawIdent || !password) {
+      return res.status(400).json({ error: 'Email/phone and password are required.' });
     }
 
-    const cleanEmail = String(email).trim().toLowerCase();
+    const cleanIdent = rawIdent.toLowerCase();
 
-    // Check IP & Email Lockout
+    // Check IP & Identifier Lockout
     const ipLock = checkLockout(loginAttemptsByIp, clientIp, MAX_LOGIN_ATTEMPTS, LOGIN_LOCKOUT_MS);
     if (ipLock.locked) {
-      db.logAudit('LOGIN_LOCKED_OUT', { ip: clientIp, email: cleanEmail }, undefined, cleanEmail, clientIp);
+      db.logAudit('LOGIN_LOCKED_OUT', { ip: clientIp, identifier: cleanIdent }, undefined, cleanIdent, clientIp);
       return res.status(429).json({
         error: `Too many failed login attempts from this network. Please try again in ${ipLock.waitSeconds} seconds.`,
       });
     }
 
-    const emailLock = checkLockout(loginAttemptsByEmail, cleanEmail, MAX_LOGIN_ATTEMPTS, LOGIN_LOCKOUT_MS);
+    const emailLock = checkLockout(loginAttemptsByEmail, cleanIdent, MAX_LOGIN_ATTEMPTS, LOGIN_LOCKOUT_MS);
     if (emailLock.locked) {
-      db.logAudit('ACCOUNT_LOCKED_OUT', { email: cleanEmail }, undefined, cleanEmail, clientIp);
+      db.logAudit('ACCOUNT_LOCKED_OUT', { identifier: cleanIdent }, undefined, cleanIdent, clientIp);
       return res.status(429).json({
         error: `Account is temporarily locked due to repeated failed logins. Please try again in ${emailLock.waitSeconds} seconds.`,
       });
     }
 
-    const user = db.findUserByEmail(cleanEmail);
+    const user = db.findUserByIdentifier(rawIdent);
     if (!user) {
       recordFailedAttempt(loginAttemptsByIp, clientIp, MAX_LOGIN_ATTEMPTS, LOGIN_LOCKOUT_MS);
-      recordFailedAttempt(loginAttemptsByEmail, cleanEmail, MAX_LOGIN_ATTEMPTS, LOGIN_LOCKOUT_MS);
-      db.logAudit('LOGIN_FAILED', { reason: 'User not found' }, undefined, cleanEmail, clientIp);
+      recordFailedAttempt(loginAttemptsByEmail, cleanIdent, MAX_LOGIN_ATTEMPTS, LOGIN_LOCKOUT_MS);
+      db.logAudit('LOGIN_FAILED', { reason: 'User not found' }, undefined, cleanIdent, clientIp);
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
-    if (user.status === 'suspended') {
+    if ((user as any).is_ai_actor || (user as any).login_blocked) {
+      db.logAudit('AI_ACTOR_LOGIN_BLOCKED', { userId: user.id }, user.id, user.email, clientIp);
+      return res.status(403).json({
+        code: 'AI_ACTOR_FORBIDDEN',
+        error: 'AI employee service identities cannot authenticate into interactive portal sessions.',
+      });
+    }
+
+    const accountStatus = String(user.status || 'active').trim().toLowerCase();
+    if (accountStatus === 'suspended') {
       return res.status(403).json({ error: 'Your account has been suspended. Please contact support@hambaktech.com.ng.' });
+    }
+    if (accountStatus !== 'active') {
+      return res.status(403).json({ error: 'Your account is currently inactive. Please contact support@hambaktech.com.ng.' });
     }
 
     const isMatch = verifyPassword(password, user.password_hash, user.email);
     if (!isMatch) {
       recordFailedAttempt(loginAttemptsByIp, clientIp, MAX_LOGIN_ATTEMPTS, LOGIN_LOCKOUT_MS);
-      recordFailedAttempt(loginAttemptsByEmail, cleanEmail, MAX_LOGIN_ATTEMPTS, LOGIN_LOCKOUT_MS);
+      recordFailedAttempt(loginAttemptsByEmail, cleanIdent, MAX_LOGIN_ATTEMPTS, LOGIN_LOCKOUT_MS);
+      recordFailedAttempt(loginAttemptsByEmail, user.email.toLowerCase(), MAX_LOGIN_ATTEMPTS, LOGIN_LOCKOUT_MS);
       db.logAudit('LOGIN_FAILED', { reason: 'Incorrect password', userId: user.id }, user.id, user.email, clientIp);
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
     // Clear failed attempts upon successful authentication
     clearAttempts(loginAttemptsByIp, clientIp);
-    clearAttempts(loginAttemptsByEmail, cleanEmail);
+    clearAttempts(loginAttemptsByEmail, cleanIdent);
+    clearAttempts(loginAttemptsByEmail, user.email.toLowerCase());
 
     // Auto-migrate legacy hashes to standard bcrypt on successful login
     if (!user.password_hash.startsWith('$2')) {
       user.password_hash = hashPassword(password);
+    }
+    user.last_login_at = new Date().toISOString();
+    user.last_login_ip = clientIp;
+
+    if (user.mfa_enabled && user.mfa_method) {
+      const mfaCode = String(crypto.randomInt(100000, 999999));
+      const challengePayload = {
+        uid: user.id,
+        tv: Number(user.token_version ?? 1),
+        method: user.mfa_method,
+        codeHash: user.mfa_method === 'email' ? crypto.createHash('sha256').update(mfaCode).digest('hex') : undefined,
+        exp: Math.floor(Date.now() / 1000) + 300,
+      };
+      const chB64 = base64UrlEncode(JSON.stringify(challengePayload));
+      const chSig = crypto.createHmac('sha256', CREDENTIALS.app.jwtSecret).update(chB64).digest('base64url');
+      if (user.mfa_method === 'email') {
+        sendEmail(
+          user.email,
+          'HAMBAKTECH Multi-Factor Login Verification Code',
+          `<p>Your login verification code is <strong>${mfaCode}</strong>. It expires in 5 minutes.</p>`
+        ).catch(() => {});
+      }
       db.saveDatabase();
+      return res.json({
+        success: true,
+        mfa_required: true,
+        challenge: {
+          challenge_token: `${chB64}.${chSig}`,
+          method: user.mfa_method,
+          expires_in_seconds: 300,
+          masked_destination: user.mfa_method === 'email'
+            ? user.email.replace(/(^.).*(@.*$)/, '$1***$2')
+            : 'Authenticator App',
+        },
+        message: 'Multi-factor verification required to complete login.',
+      });
     }
 
     if (user.email_verified !== false) {
@@ -749,7 +935,7 @@ authRouter.post('/login', async (req, res) => {
     }
     const freshLoginUser = db.findUserById(user.id) || user;
 
-    const token = generateToken(freshLoginUser.id, freshLoginUser.role, 86400 * 7, freshLoginUser.token_version ?? 1);
+    const token = recordExpressSession(freshLoginUser, req, 86400 * 7);
     const safeUser = sanitizeUser(freshLoginUser, true);
 
     db.logAudit('USER_LOGIN', { role: user.role, assigned_dashboard: safeUser.assigned_dashboard }, user.id, user.email, clientIp);
@@ -759,6 +945,7 @@ authRouter.post('/login', async (req, res) => {
       token,
       user: safeUser,
       dashboard_config: safeUser.dashboard_config,
+      pin_policy: getPublicPinPolicy(),
       message: 'Logged in successfully',
     });
   } catch (error: any) {
@@ -784,6 +971,74 @@ authRouter.get('/me', (req, res) => {
     success: true,
     user: safeUser,
     dashboard_config: safeUser.dashboard_config,
+    pin_policy: getPublicPinPolicy(),
+  });
+});
+
+// PUT /api/auth/profile
+authRouter.put('/profile', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const user = db.findUserById(session.userId);
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  const updates: Partial<User> = {};
+  if (req.body.full_name !== undefined) updates.full_name = String(req.body.full_name).trim();
+  if (req.body.phone_number !== undefined) updates.phone_number = String(req.body.phone_number).trim();
+  const addr = req.body.address ?? req.body.residential_address;
+  if (addr !== undefined) updates.address = String(addr).trim();
+  if (req.body.state !== undefined) updates.state = String(req.body.state).trim();
+  if (req.body.lga !== undefined) updates.lga = String(req.body.lga).trim();
+  if (req.body.bio !== undefined) updates.bio = String(req.body.bio).trim();
+  const dob = req.body.date_of_birth ?? req.body.dob;
+  if (dob !== undefined) updates.date_of_birth = String(dob).trim();
+  if (req.body.avatar_url !== undefined) updates.avatar_url = String(req.body.avatar_url).trim();
+
+  const updated = db.updateUser(user.id, updates) || user;
+  db.logAudit('CUSTOMER_PROFILE_UPDATED', updates, user.id, user.email, getClientIp(req));
+  return res.json({
+    success: true,
+    user: sanitizeUser(updated, true),
+    message: 'Profile updated successfully',
+  });
+});
+
+// POST /api/auth/change-password
+authRouter.post('/change-password', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const user = db.findUserById(session.userId);
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  const currentPass = typeof req.body?.current_password === 'string' ? req.body.current_password : '';
+  const newPass = typeof req.body?.new_password === 'string' ? req.body.new_password : '';
+
+  if (!currentPass || !newPass) {
+    return res.status(422).json({ error: 'Current password and new password are required.' });
+  }
+  if (!verifyPassword(currentPass, user.password_hash, user.email)) {
+    db.logAudit('PASSWORD_CHANGE_FAILED', { reason: 'Incorrect current password' }, user.id, user.email, getClientIp(req));
+    return res.status(400).json({ error: 'Incorrect current password.' });
+  }
+  if (newPass.length < 8) {
+    return res.status(422).json({ error: 'New password must be at least 8 characters.' });
+  }
+
+  user.password_hash = hashPassword(newPass);
+  revokeAllExpressSessionsForUser(user, 'password_changed');
+  const freshToken = recordExpressSession(user, req, 86400 * 7);
+  db.logAudit('PASSWORD_CHANGED', { sessions_revoked: true }, user.id, user.email, getClientIp(req));
+
+  return res.json({
+    success: true,
+    token: freshToken,
+    message: 'Password updated successfully',
   });
 });
 
@@ -791,44 +1046,124 @@ authRouter.get('/me', (req, res) => {
 authRouter.post('/logout', (req, res) => {
   const session = parseToken(req.headers.authorization);
   if (session) {
+    if (session.jti) {
+      if (!Array.isArray(db.data.revoked_jtis)) db.data.revoked_jtis = [];
+      if (!db.data.revoked_jtis.includes(session.jti)) {
+        db.data.revoked_jtis.unshift(session.jti);
+      }
+      if (Array.isArray(db.data.user_sessions)) {
+        const s = db.data.user_sessions.find((item) => item.jti === session.jti && item.user_id === session.userId);
+        if (s) {
+          s.revoked = true;
+          s.revoked_reason = 'logout';
+          s.revoked_at = new Date().toISOString();
+        }
+      }
+      db.saveDatabase();
+    }
     db.logAudit('USER_LOGOUT', { userId: session.userId }, session.userId, undefined, getClientIp(req));
   }
   return res.json({ success: true, message: 'Logged out successfully' });
 });
 
+// POST /api/auth/logout-all
+authRouter.post('/logout-all', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const user = db.findUserById(session.userId);
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  revokeAllExpressSessionsForUser(user, 'logout_all');
+  db.logAudit('USER_LOGOUT_ALL', { userId: user.id }, user.id, user.email, getClientIp(req));
+  return res.json({
+    success: true,
+    message: 'All active sessions have been signed out cleanly.',
+  });
+});
+
+// GET /api/auth/sessions
+authRouter.get('/sessions', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const rows = (Array.isArray(db.data.user_sessions) ? db.data.user_sessions : [])
+    .filter((s) => s.user_id === session.userId && !s.revoked && new Date(s.expires_at).getTime() > Date.now())
+    .map((s) => ({
+      id: s.id,
+      device_label: s.device_label,
+      ip_address: s.ip_address,
+      created_at: s.created_at,
+      last_active_at: s.last_active_at,
+      expires_at: s.expires_at,
+      is_current: Boolean(session.jti && s.jti === session.jti),
+    }));
+  return res.json({ success: true, sessions: rows });
+});
+
+// DELETE /api/auth/sessions/:id
+authRouter.delete('/sessions/:id', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const targetId = String(req.params.id || '');
+  const list = Array.isArray(db.data.user_sessions) ? db.data.user_sessions : [];
+  const target = list.find((s) => s.id === targetId && s.user_id === session.userId);
+  if (!target) {
+    return res.status(404).json({ error: 'Session not found' });
+  }
+  target.revoked = true;
+  target.revoked_reason = 'user_revoked';
+  target.revoked_at = new Date().toISOString();
+  if (!Array.isArray(db.data.revoked_jtis)) db.data.revoked_jtis = [];
+  if (target.jti && !db.data.revoked_jtis.includes(target.jti)) {
+    db.data.revoked_jtis.unshift(target.jti);
+  }
+  db.saveDatabase();
+  db.logAudit('SESSION_REVOKED', { sessionId: targetId }, session.userId, undefined, getClientIp(req));
+  return res.json({ success: true, message: 'Session revoked successfully.' });
+});
+
 // POST /api/auth/forgot-password
 authRouter.post('/forgot-password', async (req, res) => {
   try {
-    const { email } = req.body;
-    if (!email) {
-      return res.status(400).json({ error: 'Email address is required.' });
+    const rawIdent = String(req.body?.email ?? req.body?.identifier ?? '').trim();
+    if (!rawIdent) {
+      return res.status(400).json({ error: 'Email address or registered phone number is required.' });
     }
 
-    const cleanEmail = String(email).trim().toLowerCase();
-    const user = db.findUserByEmail(cleanEmail);
-
-    if (!user) {
-      return res.status(404).json({ error: 'No registered account was found with this email address.' });
+    const user = db.findUserByIdentifier(rawIdent);
+    if (!user || user.status === 'suspended') {
+      return res.json({
+        success: true,
+        message: 'If a registered account matches the provided contact details, a 6-digit verification code has been dispatched.',
+        expires_in_minutes: 15,
+      });
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const resetToken = crypto.randomBytes(32).toString('hex');
+    const cleanEmail = user.email.toLowerCase();
+    const otp = String(crypto.randomInt(100000, 999999));
+    const resetToken = crypto.randomBytes(24).toString('hex');
     const resetTokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
-    const resetExpires = new Date(Date.now() + 15 * 60 * 1000).toISOString(); // 15 mins
+    const resetExpires = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
     (user as any).reset_password_otp = otp;
     (user as any).reset_password_token = resetTokenHash;
     (user as any).reset_password_raw_token = resetToken;
     (user as any).reset_password_expires = resetExpires;
+    (user as any).reset_password_attempts = 0;
     db.saveDatabase();
 
-    const resetLink = `${CREDENTIALS.app.appUrl}/reset-password?token=${resetToken}&email=${encodeURIComponent(cleanEmail)}`;
     sendEmail(
       user.email,
       'HambakTech Enterprise - Password Reset Code',
       `<div style="font-family: Arial, sans-serif; padding: 20px;">
         <h3>Password Reset Request</h3>
-        <p>Hello ${user.full_name},</p>
+        <p>Hello ${escapeHtml(user.full_name)},</p>
         <p>Your 6-digit verification code is: <strong style="font-size: 20px; color: #10b981; letter-spacing: 4px;">${otp}</strong></p>
         <p>This code will expire in 15 minutes. If you did not request this, please ignore this email.</p>
       </div>`
@@ -838,9 +1173,8 @@ authRouter.post('/forgot-password', async (req, res) => {
 
     return res.json({
       success: true,
-      message: 'A 6-digit verification code has been dispatched to your email address.',
+      message: 'If a registered account matches the provided contact details, a 6-digit verification code has been dispatched.',
       email: cleanEmail,
-      token: resetToken,
       expires_in_minutes: 15,
     });
   } catch (err: any) {
@@ -853,7 +1187,7 @@ authRouter.post('/verify-otp', async (req, res) => {
   try {
     const { email, otp_code, otp } = req.body;
     const cleanEmail = String(email || '').trim().toLowerCase();
-    const code = String(otp_code || otp || '').trim();
+    const code = String(otp_code || otp || '').replace(/\s+/g, '').trim();
 
     if (!cleanEmail || !code) {
       return res.status(400).json({ error: 'Email and verification code are required.' });
@@ -869,7 +1203,14 @@ authRouter.post('/verify-otp', async (req, res) => {
       return res.status(400).json({ error: 'Verification code has expired. Please request a new one.' });
     }
 
+    const attempts = Number((user as any).reset_password_attempts || 0);
+    if (attempts >= 5) {
+      return res.status(429).json({ error: 'Too many incorrect verification attempts. Please request a fresh code.' });
+    }
+
     if ((user as any).reset_password_otp !== code) {
+      (user as any).reset_password_attempts = attempts + 1;
+      db.saveDatabase();
       return res.status(400).json({ error: 'Invalid verification code. Please check and try again.' });
     }
 
@@ -910,13 +1251,13 @@ authRouter.post('/reset-password', async (req, res) => {
       return res.status(400).json({ error: 'Password reset authorization has expired. Please request a new code.' });
     }
 
-    const code = String(otp_code || otp || '').trim();
+    const code = String(otp_code || otp || '').replace(/\s+/g, '').trim();
     let isAuthorized = false;
 
-    if (code && (user as any).reset_password_otp === code) {
+    if (code && (user as any).reset_password_otp === code && Number((user as any).reset_password_attempts || 0) < 5) {
       isAuthorized = true;
     } else if (token) {
-      const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+      const tokenHash = crypto.createHash('sha256').update(String(token)).digest('hex');
       if (tokenHash === (user as any).reset_password_token) {
         isAuthorized = true;
       }
@@ -926,26 +1267,29 @@ authRouter.post('/reset-password', async (req, res) => {
       return res.status(400).json({ error: 'Invalid or expired password reset authorization.' });
     }
 
-    // Update password hash and clear reset state
+    // Update password hash, clear reset state, clear lockouts, and revoke prior sessions
     user.password_hash = hashPassword(targetPassword);
     delete (user as any).reset_password_token;
     delete (user as any).reset_password_raw_token;
     delete (user as any).reset_password_otp;
     delete (user as any).reset_password_expires;
-    user.updated_at = new Date().toISOString();
-    db.saveDatabase();
+    delete (user as any).reset_password_attempts;
+    clearAttempts(loginAttemptsByEmail, cleanEmail);
+    clearAttempts(loginAttemptsByIp, getClientIp(req));
+    revokeAllExpressSessionsForUser(user, 'password_reset');
 
     db.logAudit('PASSWORD_RESET_COMPLETED', { email: user.email }, user.id, user.email, getClientIp(req));
 
-    // Generate authenticated session token
-    const jwtToken = generateToken(user.id, user.role);
-    const sanitizedUser = sanitizeUser(user);
+    const jwtToken = recordExpressSession(user, req, 86400 * 7);
+    const sanitizedUser = sanitizeUser(user, true);
 
     return res.json({
       success: true,
       message: 'Password reset successfully! You are now logged in.',
       token: jwtToken,
       user: sanitizedUser,
+      dashboard_config: sanitizedUser.dashboard_config,
+      pin_policy: getPublicPinPolicy(),
     });
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to reset password' });
@@ -953,8 +1297,24 @@ authRouter.post('/reset-password', async (req, res) => {
 });
 
 // -------------------------------------------------------------------
-// TRANSACTION PIN MANAGEMENT
+// TRANSACTION PIN POLICY & RESET FLOWS
 // -------------------------------------------------------------------
+
+// GET /api/auth/pin-policy
+authRouter.get('/pin-policy', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  const user = session ? db.findUserById(session.userId) : undefined;
+  const pinLock = user ? checkLockout(pinAttemptsByUser, user.id, MAX_PIN_ATTEMPTS, PIN_LOCKOUT_MS) : { locked: false };
+  return res.json({
+    success: true,
+    pin_policy: getPublicPinPolicy(),
+    has_transaction_pin: user ? Boolean(user.transaction_pin_hash) : undefined,
+    pin_is_locked: user ? Boolean(pinLock.locked) : false,
+    pin_locked_until: pinLock.locked && pinLock.waitSeconds
+      ? new Date(Date.now() + pinLock.waitSeconds * 1000).toISOString()
+      : null,
+  });
+});
 
 // POST /api/auth/set-pin
 authRouter.post('/set-pin', (req, res) => {
@@ -968,30 +1328,43 @@ authRouter.post('/set-pin', (req, res) => {
     return res.status(404).json({ error: 'User not found' });
   }
 
-  const { pin, current_password } = req.body;
-  if (!pin || !/^\d{4}$/.test(String(pin))) {
-    return res.status(400).json({ error: 'PIN must be exactly 4 numeric digits' });
+  const pin = String(req.body?.pin ?? req.body?.new_pin ?? req.body?.newPin ?? '').trim();
+  const currentPassword = typeof req.body?.current_password === 'string' ? req.body.current_password : '';
+  const currentPin = typeof (req.body?.current_pin ?? req.body?.currentPin) === 'string'
+    ? String(req.body?.current_pin ?? req.body?.currentPin).trim()
+    : '';
+
+  if (!pin || !/^\d{4}$/.test(pin)) {
+    return res.status(422).json({ error: 'PIN must be exactly 4 numeric digits' });
+  }
+  if (isWeakPin(pin)) {
+    return res.status(422).json({ error: 'Please choose a stronger 4-digit PIN (avoid repeated or sequential digits).' });
   }
 
-  // Require current password for security verification if changing PIN
-  if (user.transaction_pin_hash && !current_password) {
-    return res.status(400).json({ error: 'Current account password is required to change transaction PIN' });
+  if (user.transaction_pin_hash) {
+    if (currentPin) {
+      if (!verifyPin(currentPin, user.transaction_pin_hash)) {
+        return res.status(401).json({ error: 'Incorrect current transaction PIN' });
+      }
+    } else if (currentPassword) {
+      if (!verifyPassword(currentPassword, user.password_hash, user.email)) {
+        return res.status(401).json({ error: 'Incorrect account password' });
+      }
+    } else {
+      return res.status(400).json({ error: 'Current transaction PIN or account password is required to update PIN' });
+    }
   }
 
-  if (current_password && !verifyPassword(current_password, user.password_hash)) {
-    return res.status(401).json({ error: 'Incorrect account password' });
-  }
-
-  user.transaction_pin_hash = hashPin(String(pin));
+  user.transaction_pin_hash = hashPin(pin);
   user.updated_at = new Date().toISOString();
   db.saveDatabase();
 
   clearAttempts(pinAttemptsByUser, user.id);
-
   db.logAudit('TRANSACTION_PIN_CONFIGURED', { userId: user.id }, user.id, user.email, getClientIp(req));
 
   return res.json({
     success: true,
+    has_transaction_pin: true,
     message: 'Transaction PIN configured securely',
   });
 });
@@ -1012,7 +1385,6 @@ authRouter.post('/verify-pin', (req, res) => {
     return res.status(400).json({ error: 'Transaction PIN has not been configured for this account' });
   }
 
-  // Check PIN lockout
   const pinLock = checkLockout(pinAttemptsByUser, user.id, MAX_PIN_ATTEMPTS, PIN_LOCKOUT_MS);
   if (pinLock.locked) {
     db.logAudit('PIN_LOCKED_OUT', { userId: user.id }, user.id, user.email, getClientIp(req));
@@ -1022,7 +1394,7 @@ authRouter.post('/verify-pin', (req, res) => {
   }
 
   const { pin } = req.body;
-  const isMatch = verifyPin(String(pin), user.transaction_pin_hash);
+  const isMatch = verifyPin(String(pin || ''), user.transaction_pin_hash);
 
   if (!isMatch) {
     recordFailedAttempt(pinAttemptsByUser, user.id, MAX_PIN_ATTEMPTS, PIN_LOCKOUT_MS);
@@ -1034,6 +1406,347 @@ authRouter.post('/verify-pin', (req, res) => {
 
   return res.json({
     success: true,
+    valid: true,
+    verified: true,
     message: 'PIN verified successfully',
   });
+});
+
+// POST /api/auth/pin/request-otp
+authRouter.post('/pin/request-otp', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const user = db.findUserById(session.userId);
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  const otp = String(crypto.randomInt(100000, 999999));
+  user.pin_reset_otp_hash = crypto.createHash('sha256').update(otp).digest('hex');
+  user.pin_reset_otp_expires = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+  user.pin_reset_otp_attempts = 0;
+  db.saveDatabase();
+
+  sendEmail(
+    user.email,
+    'HAMBAKTECH Transaction PIN Reset Code',
+    `<p>Your 6-digit Transaction PIN reset code is <strong>${otp}</strong> (valid for 15 minutes).</p>`
+  ).catch(() => {});
+
+  db.logAudit('PIN_RESET_OTP_REQUESTED', { userId: user.id }, user.id, user.email, getClientIp(req));
+  return res.json({
+    success: true,
+    expires_in_minutes: 15,
+    message: 'A 6-digit PIN reset verification code has been sent to your registered email address.',
+  });
+});
+
+// POST /api/auth/pin/reset-otp
+authRouter.post('/pin/reset-otp', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const user = db.findUserById(session.userId);
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  const otpCode = String(req.body?.otp_code ?? req.body?.otp ?? '').replace(/\s+/g, '').trim();
+  const newPin = String(req.body?.new_pin ?? req.body?.pin ?? '').trim();
+
+  if (!otpCode || !/^\d{4}$/.test(newPin)) {
+    return res.status(422).json({ error: 'Valid 6-digit OTP code and 4-digit PIN are required.' });
+  }
+  if (isWeakPin(newPin)) {
+    return res.status(422).json({ error: 'Please choose a stronger 4-digit PIN.' });
+  }
+  if (!user.pin_reset_otp_hash || !user.pin_reset_otp_expires || new Date(user.pin_reset_otp_expires).getTime() < Date.now()) {
+    return res.status(400).json({ error: 'PIN reset code has expired or was not requested.' });
+  }
+  if (Number(user.pin_reset_otp_attempts || 0) >= 5) {
+    return res.status(429).json({ error: 'Too many invalid attempts. Request a new PIN reset code.' });
+  }
+  const otpHash = crypto.createHash('sha256').update(otpCode).digest('hex');
+  if (otpHash !== user.pin_reset_otp_hash) {
+    user.pin_reset_otp_attempts = Number(user.pin_reset_otp_attempts || 0) + 1;
+    db.saveDatabase();
+    return res.status(400).json({ error: 'Invalid verification code.' });
+  }
+
+  user.transaction_pin_hash = hashPin(newPin);
+  delete user.pin_reset_otp_hash;
+  delete user.pin_reset_otp_expires;
+  delete user.pin_reset_otp_attempts;
+  user.updated_at = new Date().toISOString();
+  clearAttempts(pinAttemptsByUser, user.id);
+  db.saveDatabase();
+  db.logAudit('PIN_RESET_VIA_OTP', { userId: user.id }, user.id, user.email, getClientIp(req));
+
+  return res.json({
+    success: true,
+    has_transaction_pin: true,
+    message: 'Transaction PIN reset successfully.',
+  });
+});
+
+// -------------------------------------------------------------------
+// MULTI-FACTOR AUTHENTICATION (MFA)
+// -------------------------------------------------------------------
+
+function base32Encode(buf: Buffer): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0;
+  let value = 0;
+  let output = '';
+  for (const byte of buf) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      output += alphabet[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    output += alphabet[(value << (5 - bits)) & 31];
+  }
+  return output;
+}
+
+function base32Decode(str: string): Buffer {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const clean = str.toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const ch of clean) {
+    const idx = alphabet.indexOf(ch);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+function verifyTotpCode(secret: string, code: string): boolean {
+  const clean = String(code || '').replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(clean) || !secret) return false;
+  const key = base32Decode(secret);
+  const counter = Math.floor(Date.now() / 1000 / 30);
+  for (let offset = -1; offset <= 1; offset++) {
+    const msg = Buffer.alloc(8);
+    msg.writeBigUInt64BE(BigInt(counter + offset));
+    const hmac = crypto.createHmac('sha1', key).update(msg).digest();
+    const pos = hmac[hmac.length - 1] & 0x0f;
+    const binary = ((hmac[pos] & 0x7f) << 24) |
+      ((hmac[pos + 1] & 0xff) << 16) |
+      ((hmac[pos + 2] & 0xff) << 8) |
+      (hmac[pos + 3] & 0xff);
+    const otp = String(binary % 1000000).padStart(6, '0');
+    if (otp === clean) return true;
+  }
+  return false;
+}
+
+function generateRecoveryCodes(): { plain: string[]; hashed: string[] } {
+  const plain: string[] = [];
+  const hashed: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const code = `${crypto.randomBytes(2).toString('hex').toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    plain.push(code);
+    hashed.push(crypto.createHash('sha256').update(code).digest('hex'));
+  }
+  return { plain, hashed };
+}
+
+authRouter.get('/mfa/status', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const user = db.findUserById(session.userId);
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  return res.json({
+    success: true,
+    mfa: {
+      enabled: Boolean(user.mfa_enabled),
+      method: user.mfa_enabled ? (user.mfa_method || 'email') : null,
+      recovery_codes_remaining: Array.isArray(user.mfa_recovery_codes) ? user.mfa_recovery_codes.length : 0,
+    },
+    policy: {
+      require_for_admins: false,
+      allow_totp: true,
+      allow_email: true,
+    },
+  });
+});
+
+authRouter.post('/mfa/totp/setup', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const user = db.findUserById(session.userId);
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  const secret = base32Encode(crypto.randomBytes(20));
+  user.mfa_totp_pending_secret = secret;
+  db.saveDatabase();
+  const issuer = 'HambakTech';
+  const otpauthUrl = `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(user.email)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}`;
+  return res.json({
+    success: true,
+    secret,
+    otpauth_url: otpauthUrl,
+    issuer,
+    message: 'Scan the QR code or enter the secret in your authenticator app, then verify with a 6-digit code.',
+  });
+});
+
+authRouter.post('/mfa/totp/confirm', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const user = db.findUserById(session.userId);
+  if (!user || !user.mfa_totp_pending_secret) {
+    return res.status(400).json({ error: 'No pending authenticator setup found.' });
+  }
+  const code = String(req.body?.code || '').trim();
+  if (!verifyTotpCode(user.mfa_totp_pending_secret, code)) {
+    return res.status(400).json({ error: 'Invalid 6-digit authenticator code.' });
+  }
+  const recovery = generateRecoveryCodes();
+  user.mfa_totp_secret = user.mfa_totp_pending_secret;
+  delete user.mfa_totp_pending_secret;
+  user.mfa_enabled = true;
+  user.mfa_method = 'totp';
+  user.mfa_recovery_codes = recovery.hashed;
+  db.saveDatabase();
+  db.logAudit('MFA_TOTP_ENABLED', { userId: user.id }, user.id, user.email, getClientIp(req));
+  return res.json({
+    success: true,
+    recovery_codes: recovery.plain,
+    message: 'Authenticator MFA enabled successfully.',
+  });
+});
+
+authRouter.post('/mfa/email', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const user = db.findUserById(session.userId);
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  const enabled = Boolean(req.body?.enabled);
+  if (enabled) {
+    const recovery = generateRecoveryCodes();
+    user.mfa_enabled = true;
+    user.mfa_method = 'email';
+    user.mfa_recovery_codes = recovery.hashed;
+    db.saveDatabase();
+    db.logAudit('MFA_EMAIL_ENABLED', { userId: user.id }, user.id, user.email, getClientIp(req));
+    return res.json({
+      success: true,
+      recovery_codes: recovery.plain,
+      message: 'Email MFA verification enabled.',
+    });
+  }
+  user.mfa_enabled = false;
+  user.mfa_method = null;
+  delete user.mfa_totp_secret;
+  delete user.mfa_recovery_codes;
+  db.saveDatabase();
+  db.logAudit('MFA_DISABLED', { userId: user.id }, user.id, user.email, getClientIp(req));
+  return res.json({ success: true, message: 'Email MFA disabled.' });
+});
+
+authRouter.post('/mfa/disable', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const user = db.findUserById(session.userId);
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!password || !verifyPassword(password, user.password_hash, user.email)) {
+    return res.status(401).json({ error: 'Incorrect account password.' });
+  }
+  user.mfa_enabled = false;
+  user.mfa_method = null;
+  delete user.mfa_totp_secret;
+  delete user.mfa_totp_pending_secret;
+  delete user.mfa_recovery_codes;
+  db.saveDatabase();
+  db.logAudit('MFA_DISABLED', { userId: user.id }, user.id, user.email, getClientIp(req));
+  return res.json({ success: true, message: 'Multi-factor authentication disabled.' });
+});
+
+authRouter.post('/mfa/verify', (req, res) => {
+  try {
+    const challengeToken = String(req.body?.challenge_token || '');
+    const code = String(req.body?.code || '').trim();
+    const [chB64, chSig] = challengeToken.split('.');
+    if (!chB64 || !chSig || !code) {
+      return res.status(400).json({ error: 'Challenge token and verification code are required.' });
+    }
+    const expectedSig = crypto.createHmac('sha256', CREDENTIALS.app.jwtSecret).update(chB64).digest('base64url');
+    const a = Buffer.from(chSig);
+    const b = Buffer.from(expectedSig);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(401).json({ error: 'Invalid MFA challenge token.' });
+    }
+    const payload = JSON.parse(base64UrlDecode(chB64));
+    if (!payload.exp || payload.exp < Math.floor(Date.now() / 1000)) {
+      return res.status(401).json({ error: 'MFA challenge expired. Please sign in again.' });
+    }
+    const user = db.findUserById(payload.uid);
+    if (!user || user.status !== 'active' || Number(user.token_version ?? 1) !== Number(payload.tv ?? 1)) {
+      return res.status(401).json({ error: 'MFA challenge is no longer valid.' });
+    }
+
+    let ok = false;
+    if (payload.method === 'totp' && user.mfa_totp_secret) {
+      ok = verifyTotpCode(user.mfa_totp_secret, code);
+    } else if (payload.method === 'email' && payload.codeHash) {
+      ok = crypto.createHash('sha256').update(code.replace(/\s+/g, '')).digest('hex') === payload.codeHash;
+    }
+
+    if (!ok && Array.isArray(user.mfa_recovery_codes)) {
+      const recHash = crypto.createHash('sha256').update(code.toUpperCase()).digest('hex');
+      const idx = user.mfa_recovery_codes.indexOf(recHash);
+      if (idx !== -1) {
+        ok = true;
+        user.mfa_recovery_codes.splice(idx, 1);
+      }
+    }
+
+    if (!ok) {
+      return res.status(401).json({ error: 'Invalid verification code.' });
+    }
+
+    const token = recordExpressSession(user, req, 86400 * 7);
+    const safeUser = sanitizeUser(user, true);
+    db.logAudit('MFA_LOGIN_VERIFIED', { method: payload.method }, user.id, user.email, getClientIp(req));
+    return res.json({
+      success: true,
+      token,
+      user: safeUser,
+      dashboard_config: safeUser.dashboard_config,
+      pin_policy: getPublicPinPolicy(),
+    });
+  } catch {
+    return res.status(400).json({ error: 'Invalid MFA challenge request.' });
+  }
 });

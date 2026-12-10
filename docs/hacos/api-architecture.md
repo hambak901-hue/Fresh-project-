@@ -1,6 +1,6 @@
 # Area P — API & Integration Contract Architecture (`docs/hacos/api-architecture.md`)
 
-**Status:** Phase C Foundation + Phase D Identity & Access Control Endpoints Implemented Locally (`/api/v1/hacos/*`)
+**Status:** Phase C Foundation + Phase D Identity + Phase E Organisation, AI Workforce, Providers, Models, Tools, Approvals & Budgets Endpoints Implemented Locally (`/api/v1/hacos/*`)
 
 ---
 
@@ -11,7 +11,7 @@
 - **Versioning Prefix:** HACOS routes live cleanly under **`/api/v1/hacos/*`** to prevent collisions with existing customer/admin routes (`/api/telecom/*`, `/api/verification/*`, `/api/neco/*`, `/api/admin/*`) and to enable future backward-compatible `/api/v2/hacos/*` evolution.
 - **Boundary Split:**
   1. **Internal Console API (`/api/v1/hacos/*`):** Authenticated by human HS256 JWT (`HambakTech\Core\Auth::requireAuth()`) + `user_sessions` validation + `HacosPermissionService` granular permission, country & department scope checks.
-  2. **Internal Worker Callback API (`/api/v1/hacos/worker/*`):** Used ONLY if Stage 2 isolated external worker is enabled; secured via **HMAC-SHA256 request signing + timestamp replay window (`<= 60s`) + per-request nonce + IP/mTLS allowlist** (distinct from human JWTs).
+  2. **Internal Worker Callback API (`/api/v1/hacos/worker/*`):** Reserved for **Phase F** (Stage 2 isolated external worker if enabled); secured via **HMAC-SHA256 request signing + timestamp replay window (`<= 60s`) + per-request nonce + IP/mTLS allowlist** (distinct from human JWTs).
   3. **External Webhooks Boundary:** Existing vendor webhooks stay isolated under `/api/wallet/paystack/webhook`, `/api/telecom/webhook`, etc. Future AI async media webhooks route to `/api/v1/hacos/webhooks/:provider` with signature verification + `webhook_deliveries` replay deduplication before touching any state.
 
 ---
@@ -45,16 +45,17 @@ Extends `Response::error()` cleanly:
 
 ---
 
-## 3. Implemented Phase C + D Endpoints & Future Specifications
+## 3. Implemented Phase C, D & E Endpoints
 
+### 3.1 Phase C + D Foundation & Identity Endpoints
 | Method & Route | Purpose | Required Role / Permission | Rate Tier |
 |---|---|---|---|
 | `GET /api/v1/hacos/access-context` | Resolved actor role, dept/country scopes, capabilities & flags | Active console role + HACOS grant | `hacos_read` |
-| `GET /api/v1/hacos/overview` | Executive summary metrics, country posture & audit chain status | `hacos.overview.view` | `hacos_read` |
+| `GET /api/v1/hacos/overview` | Executive summary metrics, AI counts, budgets, approvals & audit chain status | `hacos.overview.view` | `hacos_read` |
 | `GET /api/v1/hacos/organization` | Departments, 9 canonical roles & scoped staff bindings | `hacos.organization.view` | `hacos_read` |
 | `GET/PUT /api/v1/hacos/departments/:code` | Inspect or mutate department governance record | `hacos.organization.view` / `ceo` | `hacos_read` / `hacos_governance_write` |
 | `POST/DELETE /api/v1/hacos/organization/scopes` | Assign or revoke department scope bindings | `ceo` | `hacos_governance_write` |
-| `GET /api/v1/hacos/settings` & `PUT /flags` | Inspect/toggle kill switch & subsection flags | `hacos.settings.view` / `ceo` | `hacos_read` / `hacos_governance_write` |
+| `GET /api/v1/hacos/settings` & `PUT /flags` | Inspect/toggle kill switch & subsection flags (Phase F flags remain hard-locked) | `hacos.settings.view` / `ceo` | `hacos_read` / `hacos_governance_write` |
 | `GET /api/v1/hacos/audit` | Query SHA-256 hash-chained `hacos_audit_events` | `hacos.audit.read` | `hacos_read` |
 | `GET /api/v1/hacos/identity/directory` | Employee directory, active roles, overrides, policies & AI boundaries | `hacos.identity.view` (+ Dept/Country Scope) | `hacos_read` |
 | `GET /api/v1/hacos/identity/users/:id` | Inspect resolved permissions, explicit denies, active sessions & history | `hacos.identity.view` (+ Scope) | `hacos_read` |
@@ -65,6 +66,25 @@ Extends `Response::error()` cleanly:
 | `GET /api/v1/hacos/identity/sessions` & `DELETE /sessions/:id` | Inspect/revoke active console sessions or force-logout user | `hacos.identity.view` / `hacos.sessions.manage` | `hacos_read` / `hacos_governance_write` |
 | `PUT /api/v1/hacos/identity/session-policy` | Update console idle timeout, concurrent cap, UA/MFA/rotation rules | `ceo` | `hacos_governance_write` |
 | `GET /api/v1/hacos/identity/history` | Query immutable `hacos_permission_history` change stream | `hacos.identity.view` | `hacos_read` |
+
+### 3.2 Phase E Organisation, AI Workforce, Providers, Models, Tools, Approvals & Budgets Endpoints
+| Method & Route | Purpose | Required Role / Permission | Rate Tier |
+|---|---|---|---|
+| `POST /api/v1/hacos/org/departments` & `PUT /org/departments/:code` | Full department create & governance/hierarchy/status edit | `hacos.org.manage` | `hacos_governance_write` |
+| `GET/POST/PUT /api/v1/hacos/org/positions` | List/create/update corporate positions with hierarchy cycle validation | `hacos.organization.view` / `hacos.org.manage` | `hacos_read` / `hacos_governance_write` |
+| `GET/POST/PUT /api/v1/hacos/org/human-employees`, `PATCH/POST /status` | List (paginated/filtered), create/edit structured human employees & status lifecycle | `hacos.organization.view` / `hacos.employees.manage` | `hacos_read` / `hacos_governance_write` |
+| `POST /api/v1/hacos/org/transfers` & `GET /org/chart` | Execute audited department/position/manager transfer & query Org Chart tree | `hacos.employees.manage` / `hacos.organization.view` | `hacos_governance_write` / `hacos_read` |
+| `GET/POST/PUT /api/v1/hacos/ai-employees`, `PATCH/POST /:id/status` | Provision, inspect, edit, and transition non-login AI employees (`login_blocked = 1`) | `hacos.ai_employees.view` / `hacos.ai_employees.manage` | `hacos_read` / `hacos_governance_write` |
+| `POST /api/v1/hacos/ai-employees/:id/permissions` | Set explicit AI employee `allow`/`deny` permission matrix (blocks forbidden system/money keys) | `hacos.ai_employees.manage` | `hacos_governance_write` |
+| `GET/POST /api/v1/hacos/ai-employees/:id/tools` | Inspect or manage per-AI-employee tool allowlists | `hacos.tools.view` / `hacos.tools.manage` | `hacos_read` / `hacos_governance_write` |
+| `POST /api/v1/hacos/ai-employees/:id/run` & `GET /ai-task-runs` | Run supervised AI task through `AiProviderGateway` + budget & tool enforcement | `hacos.tools.execute` / `hacos.ai_employees.view` | `hacos_ai_invoke` / `hacos_read` |
+| `GET/POST/PUT /api/v1/hacos/providers` & `POST /:id/health-test` | Manage encrypted AI providers (never returns `api_key_encrypted`) & live TLS health test | `hacos.models.view` / `hacos.providers.manage` | `hacos_read` / `hacos_governance_write` |
+| `GET/POST/PUT /api/v1/hacos/models` & `GET/POST /model-policies` | Zero-hardcoding model catalogue & department model/fallback routing policies | `hacos.models.view` / `hacos.models.manage` | `hacos_read` / `hacos_governance_write` |
+| `GET/POST/PUT /api/v1/hacos/tools` & `GET /tool-logs` | Central AI tool registry (`is_hard_blocked` enforced) & execution audit logs | `hacos.tools.view` / `hacos.tools.manage` | `hacos_read` / `hacos_governance_write` |
+| `GET/POST /api/v1/hacos/approvals`, `/:id/decide`, `/:id/cancel`, `/:id/execute`, `/:id/history` | 4-tier approval queue with anti-self-approval, CEO Tier 4 enforcement, & SHA-256 payload check | `hacos.approvals.view` / `hacos.approvals.decide` | `hacos_read` / `hacos_governance_write` |
+| `GET/POST/PUT /api/v1/hacos/budgets` & `POST /:id/request-increase` | Multi-scope AI spending ceilings & approval-gated increase requests | `hacos.budgets.view` / `hacos.budgets.manage` | `hacos_read` / `hacos_governance_write` |
+| `GET /api/v1/hacos/usage-logs`, `POST /:id/reconcile`, `GET /performance` | Estimated vs provider-reported actual USD usage ledger & analytics | `hacos.usage.view` / `hacos.budgets.manage` | `hacos_read` / `hacos_governance_write` |
+
 
 ### 3.1 Representative Request / Response Example: `POST /api/v1/hacos/approvals/:id/decide`
 **Request:**

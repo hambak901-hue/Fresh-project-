@@ -15,12 +15,27 @@ export const HACOS_PERMISSION_DEFINITIONS: ReadonlyArray<{
 }> = [
   { id: 'hacos', label: 'HACOS Executive OS (Core Access)', description: 'Entry access to HACOS console navigation and baseline overview/organization views' },
   { id: 'hacos.overview.view', label: 'HACOS: Executive Overview', description: 'View executive summary, governance posture, and country baseline' },
-  { id: 'hacos.organization.view', label: 'HACOS: Organization & Departments', description: 'Inspect corporate departments, governance roles, and scoped staff assignments' },
+  { id: 'hacos.organization.view', label: 'HACOS: Organization & Departments', description: 'Inspect corporate departments, positions, human employees, and org chart' },
+  { id: 'hacos.org.manage', label: 'HACOS: Manage Departments & Positions', description: 'Create/edit departments, positions, and organizational hierarchy' },
+  { id: 'hacos.employees.manage', label: 'HACOS: Human Employee & Transfers Management', description: 'Manage structured human employee profiles, status lifecycle, and department transfers' },
   { id: 'hacos.identity.view', label: 'HACOS: Identity Directory & Access Inspection', description: 'Inspect employee roles, effective permissions, session posture, and identity change history' },
   { id: 'hacos.roles.manage', label: 'HACOS: Scoped Role Assignment', description: 'Assign and revoke department/country-scoped HACOS governance roles (cannot assign CEO)' },
   { id: 'hacos.permissions.manage', label: 'HACOS: Granular Permission Overrides', description: 'Manage explicit allow/deny user permission overrides (cannot escalate CEO locks or self)' },
   { id: 'hacos.sessions.manage', label: 'HACOS: Console Session Enforcement', description: 'Revoke active console sessions across employees (cannot terminate Primary CEO)' },
-  { id: 'hacos.settings.view', label: 'HACOS: Feature Flags & Governance Settings', description: 'Inspect master kill switch, subsection flags, and Phase D+ lock posture' },
+  { id: 'hacos.ai_employees.view', label: 'HACOS: View AI Employees & Runs', description: 'Inspect non-human AI employees, permissions, and task execution history' },
+  { id: 'hacos.ai_employees.manage', label: 'HACOS: Manage AI Employees', description: 'Create/configure AI employees, lifecycle transitions, and permission ceilings' },
+  { id: 'hacos.providers.manage', label: 'HACOS: Manage AI Providers & Keys', description: 'Register encrypted AI providers, configure endpoints, and run TLS health tests' },
+  { id: 'hacos.models.view', label: 'HACOS: View AI Models & Policies', description: 'Inspect registered AI models and department routing policies' },
+  { id: 'hacos.models.manage', label: 'HACOS: Manage AI Models & Policies', description: 'Register AI models, pricing metadata, and department fallback routing policies' },
+  { id: 'hacos.tools.view', label: 'HACOS: View AI Tool Registry & Logs', description: 'Inspect AI tools, assignments, and execution audit logs' },
+  { id: 'hacos.tools.manage', label: 'HACOS: Manage AI Tool Registry', description: 'Register/enable tools and manage AI employee tool allowlists' },
+  { id: 'hacos.tools.execute', label: 'HACOS: Execute Supervised AI Tasks & Tools', description: 'Trigger governed supervised AI task runs within active budgets' },
+  { id: 'hacos.approvals.view', label: 'HACOS: View Governance Approvals Queue', description: 'Inspect pending, approved, rejected, and executed human/CEO approval workflows' },
+  { id: 'hacos.approvals.decide', label: 'HACOS: Decide & Execute Governance Approvals', description: 'Approve, reject, or execute pending governance requests (anti-self-approval enforced)' },
+  { id: 'hacos.budgets.view', label: 'HACOS: View AI Budgets', description: 'Inspect global, department, AI employee, provider, and model spend ceilings' },
+  { id: 'hacos.budgets.manage', label: 'HACOS: Manage AI Budgets & Cost Reconciliation', description: 'Create/edit AI budgets and reconcile provider-reported actual costs' },
+  { id: 'hacos.usage.view', label: 'HACOS: AI Usage & Performance Analytics', description: 'Inspect token telemetry, estimated vs actual USD costs, and AI performance metrics' },
+  { id: 'hacos.settings.view', label: 'HACOS: Feature Flags & Governance Settings', description: 'Inspect master kill switch, subsection flags, and Phase F lock posture' },
   { id: 'hacos.audit.read', label: 'HACOS: Immutable Audit Ledger', description: 'Inspect hash-chained HACOS governance audit events and integrity verification' },
   { id: 'hacos.role.chief_of_staff', label: 'HACOS Role Marker: Chief of Staff', description: 'Cross-department executive coordination visibility (cannot override CEO locks)' },
   { id: 'hacos.role.dept_head', label: 'HACOS Role Marker: Department Head', description: 'Department leadership restricted strictly to assigned department scopes' },
@@ -47,9 +62,30 @@ export const SECTION_REQUIRED_PERMISSION: Record<HacosSectionKey, string> = {
   overview: 'hacos.overview.view',
   organization: 'hacos.organization.view',
   identity: 'hacos.identity.view',
+  ai_employees: 'hacos.ai_employees.view',
+  ai_providers: 'hacos.models.view',
+  ai_tools: 'hacos.tools.view',
+  approvals: 'hacos.approvals.view',
+  budgets_usage: 'hacos.budgets.view',
   settings: 'hacos.settings.view',
   audit_preview: 'hacos.audit.read',
 };
+
+const READ_ONLY_BLOCKED_PERMISSIONS = new Set([
+  'hacos.data.write',
+  'hacos.roles.manage',
+  'hacos.permissions.manage',
+  'hacos.sessions.manage',
+  'hacos.org.manage',
+  'hacos.employees.manage',
+  'hacos.ai_employees.manage',
+  'hacos.providers.manage',
+  'hacos.models.manage',
+  'hacos.tools.manage',
+  'hacos.tools.execute',
+  'hacos.approvals.decide',
+  'hacos.budgets.manage',
+]);
 
 export function hasAnyHacosAccess(user: { role?: string; permissions?: string[] } | null | undefined): boolean {
   if (!user) return false;
@@ -80,21 +116,13 @@ export function hasHacosPermission(
   if ('is_ceo' in actorOrUser && actorOrUser.is_ceo) return true;
   if ('role' in actorOrUser && actorOrUser.role === 'superadmin') return true;
 
-  // Enforce CEO authority boundary on client as well
   if (permission === 'hacos.ceo.governance' || permission === 'hacos.role.ceo' || permission === '*') {
     return false;
   }
 
   const perms = Array.isArray(actorOrUser.permissions) ? actorOrUser.permissions : [];
 
-  if (
-    'is_read_only' in actorOrUser &&
-    actorOrUser.is_read_only &&
-    (permission === 'hacos.data.write' ||
-      permission === 'hacos.roles.manage' ||
-      permission === 'hacos.permissions.manage' ||
-      permission === 'hacos.sessions.manage')
-  ) {
+  if ('is_read_only' in actorOrUser && actorOrUser.is_read_only && READ_ONLY_BLOCKED_PERMISSIONS.has(permission)) {
     return false;
   }
 
@@ -111,6 +139,42 @@ export function hasHacosPermission(
       perms.includes('hacos.permissions.manage') ||
       perms.includes('hacos.sessions.manage') ||
       perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.ai_employees.view' &&
+    (perms.includes('hacos.ai_employees.manage') || perms.includes('hacos.tools.execute') || perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.models.view' &&
+    (perms.includes('hacos.models.manage') || perms.includes('hacos.providers.manage') || perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.tools.view' &&
+    (perms.includes('hacos.tools.manage') || perms.includes('hacos.tools.execute') || perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (permission === 'hacos.approvals.view' && (perms.includes('hacos.approvals.decide') || perms.includes('hacos.audit.read'))) {
+    return true;
+  }
+
+  if (permission === 'hacos.budgets.view' && (perms.includes('hacos.budgets.manage') || perms.includes('hacos.audit.read'))) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.usage.view' &&
+    (perms.includes('hacos.budgets.view') || perms.includes('hacos.budgets.manage') || perms.includes('hacos.audit.read'))
   ) {
     return true;
   }
@@ -140,45 +204,45 @@ export function formatFuturePhaseLabel(key: string): { label: string; phase: str
   const map: Record<string, { label: string; phase: string; summary: string }> = {
     ai_employee_runtime: {
       label: 'AI Employee Runtime',
-      phase: 'Phase D',
-      summary: 'Non-human worker execution loop and identity binding are locked in Phase C.',
+      phase: 'Phase E Active',
+      summary: 'Non-human AI employee registry, lifecycle governance, and supervised execution are enabled in Phase E.',
     },
     ai_provider_gateway: {
       label: 'AI Provider Gateway',
-      phase: 'Phase D',
-      summary: 'Server-side model routing and token budget governance are not enabled.',
+      phase: 'Phase E Active',
+      summary: 'Unified AEAD-encrypted multi-provider gateway with SSRF & budget gates is active in Phase E.',
     },
     model_registry: {
-      label: 'Model Registry',
-      phase: 'Phase D',
-      summary: 'Vendor model bindings and fallback routing tables are unavailable in Phase C.',
+      label: 'Model Registry & Policies',
+      phase: 'Phase E Active',
+      summary: 'Dynamic DB-backed model catalog and department fallback policies are active in Phase E.',
+    },
+    approval_workflows: {
+      label: 'Human / CEO Approval Queue',
+      phase: 'Phase E Active',
+      summary: 'Anti-self-approval & SHA-256 tamper-protected Tier 1–4 governance queue is active in Phase E.',
     },
     knowledge_rag: {
       label: 'Knowledge & SOP RAG Store',
-      phase: 'Phase E',
-      summary: 'Department SOP ingestion and verified retrieval pipelines are deferred.',
+      phase: 'Phase F',
+      summary: 'Department SOP ingestion and verified retrieval pipelines remain locked for Phase F.',
     },
     task_orchestration: {
-      label: 'Task Orchestration Engine',
-      phase: 'Phase E',
-      summary: 'Structured directive dispatch and inter-department handoffs are deferred.',
-    },
-    approval_workflows: {
-      label: '4-Tier Approval Queue',
+      label: 'Autonomous Multi-Agent Orchestration',
       phase: 'Phase F',
-      summary: 'Automated Tier 1–4 execution approval queues are scheduled for Phase F.',
+      summary: 'Autonomous inter-department directive handoffs remain locked for Phase F.',
     },
     cron_worker: {
       label: 'Scheduled Cron Workers',
       phase: 'Phase F',
-      summary: 'Autonomous cPanel cron briefings and monitors remain disabled in Phase C.',
+      summary: 'Unattended background cPanel cron execution remains locked for Phase F.',
     },
   };
   return (
     map[key] || {
       label: key.replace(/_/g, ' '),
       phase: 'Future Phase',
-      summary: 'Deferred beyond Phase C Foundation.',
+      summary: 'Deferred to Phase F.',
     }
   );
 }

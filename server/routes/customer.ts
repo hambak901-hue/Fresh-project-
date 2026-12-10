@@ -7,7 +7,7 @@
 
 import { Router } from 'express';
 import { db, hashPassword, verifyPassword, hashPin, verifyPin, User } from '../db/database.js';
-import { parseToken, sanitizeUser, requireVerifiedEmail } from './auth.js';
+import { parseToken, sanitizeUser, requireVerifiedEmail, generateToken, recordExpressSession, revokeAllExpressSessionsForUser } from './auth.js';
 import { getDashboardConfig, normalizeDashboardKey } from '../services/dashboardConfig.js';
 import { sendEmail } from '../services/mailer.js';
 import { validateUploadFile, validateUploadBuffer, generateSecureFilename } from '../services/security.js';
@@ -162,29 +162,30 @@ customerRouter.put('/password', requireCustomer, (req: any, res) => {
     return res.status(400).json({ error: 'Both current password and new password are required' });
   }
 
-  if (new_password.length < 6) {
-    return res.status(400).json({ error: 'New password must be at least 6 characters' });
+  if (typeof new_password !== 'string' || new_password.length < 8) {
+    return res.status(400).json({ error: 'New password must be at least 8 characters' });
   }
 
-  if (!verifyPassword(current_password, req.user.password_hash)) {
+  if (!verifyPassword(current_password, req.user.password_hash, req.user.email)) {
     return res.status(401).json({ error: 'Current password is incorrect' });
   }
 
-  const updated = db.updateUser(req.user.id, {
-    password_hash: hashPassword(new_password),
-  });
+  req.user.password_hash = hashPassword(new_password);
+  revokeAllExpressSessionsForUser(req.user, 'password_changed');
+  const freshToken = recordExpressSession(req.user, req, 86400 * 7);
 
-  db.logAudit('CUSTOMER_PASSWORD_CHANGED', {}, req.user.id, req.user.email);
+  db.logAudit('CUSTOMER_PASSWORD_CHANGED', { sessions_revoked: true }, req.user.id, req.user.email);
 
   db.addNotification(
     req.user.id,
     'Password Changed',
-    'Your account password was updated successfully. If this was not you, contact security immediately.',
+    'Your account password was updated successfully. Other active sessions were signed out.',
     'warning'
   );
 
   res.json({
     success: true,
+    token: freshToken,
     message: 'Password changed successfully',
   });
 });

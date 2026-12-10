@@ -74,6 +74,21 @@ class DashboardConfigService
         'hacos.roles.manage',
         'hacos.permissions.manage',
         'hacos.sessions.manage',
+        'hacos.org.manage',
+        'hacos.employees.manage',
+        'hacos.ai_employees.view',
+        'hacos.ai_employees.manage',
+        'hacos.providers.manage',
+        'hacos.models.view',
+        'hacos.models.manage',
+        'hacos.tools.view',
+        'hacos.tools.manage',
+        'hacos.tools.execute',
+        'hacos.approvals.view',
+        'hacos.approvals.decide',
+        'hacos.budgets.view',
+        'hacos.budgets.manage',
+        'hacos.usage.view',
     ];
 
     public static function normalizeRole(?string $role): string

@@ -94,7 +94,12 @@ export const TelecomPage: React.FC = () => {
   const [airtimeNetwork, setAirtimeNetwork] = useState<'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE'>('MTN');
   const [airtimePhone, setAirtimePhone] = useState('');
   const [airtimeAmount, setAirtimeAmount] = useState<number>(1000);
-  const [airtimeDiscountPercent, setAirtimeDiscountPercent] = useState<number>(1);
+  const [airtimeDiscountPercent, setAirtimeDiscountPercent] = useState<number>(0);
+
+  // Centralized Service Availability State (driven by backend /api/telecom/plans)
+  const [availableCategories, setAvailableCategories] = useState<Set<string> | null>(null);
+  const [availableAirtimeNetworks, setAvailableAirtimeNetworks] = useState<Array<'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE'>>(['MTN', 'AIRTEL', 'GLO', '9MOBILE']);
+  const [availableDataNetworks, setAvailableDataNetworks] = useState<Array<'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE'>>(['MTN', 'AIRTEL', 'GLO', '9MOBILE']);
 
   // 2. Data State
   const [dataPlans, setDataPlans] = useState<TelecomPlanItem[]>([]);
@@ -251,21 +256,55 @@ export const TelecomPage: React.FC = () => {
 
   const loadDataPlans = async () => {
     try {
-      const res = await api.getTelecomPlans();
-      const loadedPlans = res.plans || [];
+      const res: any = await api.getTelecomPlans();
+      const loadedPlans: TelecomPlanItem[] = res.plans || [];
       setDataPlans(loadedPlans);
       setCategoriesByNetwork(res.categories_by_network || {});
       if (typeof res.airtime_discount_percent === 'number') {
         setAirtimeDiscountPercent(res.airtime_discount_percent);
       }
-      const mtnCats =
-        res.categories_by_network?.['MTN'] ||
-        Array.from(new Set(loadedPlans.filter(p => p.network === 'MTN').map(p => p.type)));
-      const firstCat = mtnCats[0] || '';
-      setDataCategory(prev => (prev && mtnCats.includes(prev) ? prev : firstCat));
+
+      // Sync centralized backend availability for tabs and networks
+      const validNets = ['MTN', 'AIRTEL', 'GLO', '9MOBILE'] as const;
+      if (Array.isArray(res.available_categories)) {
+        const catSet = new Set<string>(res.available_categories.map((c: string) => String(c).toLowerCase()));
+        setAvailableCategories(catSet);
+        setActiveTab(prev => {
+          if (prev === 'history' || catSet.has(prev)) return prev;
+          const ordered: Array<typeof prev> = ['airtime', 'data', 'cable', 'electricity', 'exam', 'bulksms', 'airtime_pin', 'data_pin', 'airtime_swap'];
+          const fallback = ordered.find(t => catSet.has(t));
+          return fallback || 'history';
+        });
+      }
+      if (Array.isArray(res.available_airtime_networks)) {
+        const filtered = res.available_airtime_networks
+          .map((n: string) => String(n).toUpperCase())
+          .filter((n: string): n is 'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE' => (validNets as readonly string[]).includes(n));
+        setAvailableAirtimeNetworks(filtered);
+        if (filtered.length > 0) {
+          setAirtimeNetwork(prev => (filtered.includes(prev) ? prev : filtered[0]));
+        }
+      }
+      let activeDataNet: 'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE' = 'MTN';
+      if (Array.isArray(res.available_data_networks)) {
+        const filteredData = res.available_data_networks
+          .map((n: string) => String(n).toUpperCase())
+          .filter((n: string): n is 'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE' => (validNets as readonly string[]).includes(n));
+        setAvailableDataNetworks(filteredData);
+        if (filteredData.length > 0) {
+          activeDataNet = filteredData.includes('MTN') ? 'MTN' : filteredData[0];
+          setDataNetwork(prev => (filteredData.includes(prev) ? prev : filteredData[0]));
+        }
+      }
+
+      const netCats =
+        res.categories_by_network?.[activeDataNet] ||
+        Array.from(new Set(loadedPlans.filter(p => p.network === activeDataNet).map(p => p.type)));
+      const firstCat = netCats[0] || '';
+      setDataCategory(prev => (prev && netCats.includes(prev) ? prev : firstCat));
       const first =
-        loadedPlans.find(p => p.network === 'MTN' && (!firstCat || p.type === firstCat)) ||
-        loadedPlans.find(p => p.network === 'MTN');
+        loadedPlans.find(p => p.network === activeDataNet && (!firstCat || p.type === firstCat)) ||
+        loadedPlans.find(p => p.network === activeDataNet);
       if (first) setSelectedPlanId(first.id);
     } catch (err: any) {
       setCatalogError(err?.message || 'Unable to load live telecom catalog. Please check your connection and retry.');
@@ -1455,9 +1494,10 @@ export const TelecomPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 10-Service Tab Navigation Bar */}
+      {/* Dynamic Service Tab Navigation Bar (auto-hides unavailable backend services) */}
       <div className="overflow-x-auto pb-2 scrollbar-none">
         <div className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-max text-xs font-bold">
+          {(!availableCategories || availableCategories.has('airtime')) && (
           <button
             onClick={() => { setActiveTab('airtime'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
@@ -1465,9 +1505,11 @@ export const TelecomPage: React.FC = () => {
             }`}
           >
             <Zap className="w-3.5 h-3.5" />
-            <span>Airtime ({airtimeDiscountPercent}% Off)</span>
+            <span>{airtimeDiscountPercent > 0 ? `Airtime (${airtimeDiscountPercent}% Off)` : 'Airtime'}</span>
           </button>
+          )}
 
+          {(!availableCategories || availableCategories.has('data')) && (
           <button
             onClick={() => { setActiveTab('data'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
@@ -1477,7 +1519,9 @@ export const TelecomPage: React.FC = () => {
             <Smartphone className="w-3.5 h-3.5" />
             <span>Data Bundles</span>
           </button>
+          )}
 
+          {(!availableCategories || availableCategories.has('airtime_pin')) && (
           <button
             onClick={() => { setActiveTab('airtime_pin'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
@@ -1487,7 +1531,9 @@ export const TelecomPage: React.FC = () => {
             <Printer className="w-3.5 h-3.5" />
             <span>Airtime PINs</span>
           </button>
+          )}
 
+          {(!availableCategories || availableCategories.has('data_pin')) && (
           <button
             onClick={() => { setActiveTab('data_pin'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
@@ -1497,7 +1543,9 @@ export const TelecomPage: React.FC = () => {
             <CreditCard className="w-3.5 h-3.5" />
             <span>Data PINs</span>
           </button>
+          )}
 
+          {(!availableCategories || availableCategories.has('airtime_swap')) && (
           <button
             onClick={() => { setActiveTab('airtime_swap'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
@@ -1507,7 +1555,9 @@ export const TelecomPage: React.FC = () => {
             <Repeat className="w-3.5 h-3.5" />
             <span>Airtime to Cash</span>
           </button>
+          )}
 
+          {(!availableCategories || availableCategories.has('cable')) && (
           <button
             onClick={() => { setActiveTab('cable'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
@@ -1517,7 +1567,9 @@ export const TelecomPage: React.FC = () => {
             <Tv className="w-3.5 h-3.5" />
             <span>Cable TV</span>
           </button>
+          )}
 
+          {(!availableCategories || availableCategories.has('electricity')) && (
           <button
             onClick={() => { setActiveTab('electricity'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
@@ -1527,7 +1579,9 @@ export const TelecomPage: React.FC = () => {
             <Lightbulb className="w-3.5 h-3.5" />
             <span>Electricity</span>
           </button>
+          )}
 
+          {(!availableCategories || availableCategories.has('exam')) && (
           <button
             onClick={() => { setActiveTab('exam'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
@@ -1537,7 +1591,9 @@ export const TelecomPage: React.FC = () => {
             <GraduationCap className="w-3.5 h-3.5" />
             <span>Exam Cards</span>
           </button>
+          )}
 
+          {(!availableCategories || availableCategories.has('bulksms')) && (
           <button
             onClick={() => { setActiveTab('bulksms'); setError(null); setSuccessMsg(null); }}
             className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
@@ -1547,6 +1603,7 @@ export const TelecomPage: React.FC = () => {
             <MessageSquare className="w-3.5 h-3.5" />
             <span>Bulk SMS</span>
           </button>
+          )}
 
           <button
             onClick={() => { setActiveTab('history'); setError(null); setSuccessMsg(null); loadOrders(); }}
@@ -1611,7 +1668,7 @@ export const TelecomPage: React.FC = () => {
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Select Network Carrier</label>
                 <div className="grid grid-cols-4 gap-2">
-                  {(['MTN', 'AIRTEL', 'GLO', '9MOBILE'] as const).map(net => (
+                  {availableAirtimeNetworks.map(net => (
                     <button
                       key={net}
                       type="button"
@@ -1759,7 +1816,7 @@ export const TelecomPage: React.FC = () => {
                   1. Select Network Carrier
                 </label>
                 <div className="grid grid-cols-4 gap-2">
-                  {(['MTN', 'AIRTEL', 'GLO', '9MOBILE'] as const).map(net => (
+                  {availableDataNetworks.map(net => (
                     <button
                       key={net}
                       type="button"

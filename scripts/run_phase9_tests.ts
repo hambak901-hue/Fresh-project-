@@ -30,6 +30,13 @@ async function runTests() {
     }
   }
 
+  const qaAdminEmail = process.env.QA_ADMIN_EMAIL || process.env.INITIAL_ADMIN_EMAIL || 'admin@hambaktech.com.ng';
+  const qaAdminPassword = process.env.QA_ADMIN_PASSWORD || process.env.INITIAL_ADMIN_PASSWORD || '';
+  const qaCustomerPassword = process.env.QA_TEST_PASSWORD || `QaPass_${Date.now()}!`;
+  if (!qaAdminPassword) {
+    throw new Error('QA_ADMIN_PASSWORD or INITIAL_ADMIN_PASSWORD environment variable is required to run Phase 9 tests.');
+  }
+
   let customerToken = '';
   let adminToken = '';
 
@@ -55,7 +62,7 @@ async function runTests() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email,
-        password: 'Password123!',
+        password: qaCustomerPassword,
         full_name: 'QA Real Tester',
         phone_number: '+2348011223344',
       }),
@@ -71,8 +78,8 @@ async function runTests() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        email: 'admin@hambaktech.com.ng',
-        password: 'Hamohullah19@..',
+        email: qaAdminEmail,
+        password: qaAdminPassword,
       }),
     });
     const json = await res.json();

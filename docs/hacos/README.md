@@ -1,9 +1,9 @@
 # HACOS — HambakTech AI Company Operating System
-## Master Architecture & Governance Documentation (Phase B Spec + Phase C Foundation Implemented)
+## Master Architecture & Governance Documentation (Phases C, D & E Implemented Locally)
 
-**Document Version:** 1.1 (Phase C Foundation Module Implemented Locally)  
+**Document Version:** 1.5 (Phase E Organisation, AI Workforce, Providers, Models, Tools, Approvals & Budgets Preserved + 2026-12-10 Recovery Reconciled)  
 **Target Platform:** HambakTech Smart Digital Platform  
-**Status:** Phase C Foundation (Departments, 9 Roles, Server RBAC, Feature Flags & Kill Switch, Audit Chain, Organization/Settings/Overview UI) implemented and verified locally (`tsc --noEmit`, `vite build`, static security checks). AI Runtime, Provider Gateway, RAG, Tasks, Approvals & Cron remain deferred to Phases D–F.
+**Status:** Phases C (Foundation), D (Identity & Access Governance), and E (Organisation, Human/AI Workforce, Encrypted Multi-Provider Gateway, Model Registry, Tool Registry, 4-Tier Approvals & AI Budgets) implemented and verified locally (`npx tsx --test scripts/tests/hacos_phase_e.test.ts` 6/6, `vite build`, `tsc --noEmit` 0 errors project-wide). Staging (`staging.hambaktech.com.ng`) remains at Phase C+D pending external deployment; Phase F (`knowledge_rag`, `task_orchestration`, `cron_worker`) remains hard-locked. External PHP/MySQL/browser checks and remote GitHub push remain pending external host/remote configuration.
 
 ---
 

@@ -1120,7 +1120,7 @@ admin_methods = '''
 
         $config = $configSetting ? json_decode($configSetting['setting_value'], true) : [
             'provider' => 'termii',
-            'api_key' => 'termii_sec_7a09f872b26c449018e69',
+            'api_key' => getenv('TERMII_API_KEY') ?: '',
             'sender_id' => 'HAMBAKTECH',
             'route' => 'generic',
             'webhook_url' => 'https://hambaktech.com.ng/api/telecom/bulksms/webhook',

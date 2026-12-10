@@ -21,6 +21,7 @@ import { adminRouter } from './server/routes/admin.js';
 import { kycRouter } from './server/routes/kyc.js';
 import { printingRouter, adminPrintingRouter } from './server/routes/printing.js';
 import { academyRouter, customerAcademyRouter, adminAcademyRouter } from './server/routes/academy.js';
+import { hacosRouter } from './server/routes/hacos.js';
 import { parseToken } from './server/routes/auth.js';
 import { getDashboardConfig, normalizeDashboardKey } from './server/services/dashboardConfig.js';
 import { db } from './server/db/database.js';
@@ -104,6 +105,7 @@ async function startServer() {
   app.use('/api/kyc', kycRouter);
   app.use('/api/printing', printingRouter);
   app.use('/api/admin/printing', adminPrintingRouter);
+  app.use('/api/v1/hacos', hacosRouter);
   app.get('/api/dashboard/config', (req, res) => {
     const session = parseToken(req.headers.authorization);
     if (!session) {

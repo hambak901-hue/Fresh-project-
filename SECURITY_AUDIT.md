@@ -54,7 +54,7 @@ All 6 Critical Security Findings reported during Phase 9 quality assurance have 
 ### 2.3 Password & Transaction PIN Security (Finding 5)
 - **Vulnerabilities Prior to Audit**:
   - Passwords and transaction PINs used fixed-salt SHA-256.
-  - Default production credentials (`Hamohullah19@..`, default PIN 1234) were hardcoded into initialization routines.
+  - Default production credentials (pre-rotation admin password, default PIN 1234) were hardcoded into initialization routines.
 - **Remediation**:
   - Integrated `bcryptjs` with work factor 10.
   - Implemented `hashPassword()`, `verifyPassword()`, `hashPin()`, and `verifyPin()`.

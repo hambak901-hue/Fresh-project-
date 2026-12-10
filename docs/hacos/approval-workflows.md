@@ -1,6 +1,6 @@
 # Area L — Approval Workflows & Decision Gates (`docs/hacos/approval-workflows.md`)
 
-**Status:** Phase B Architecture Design Specification
+**Status:** Phase E Implemented Locally (`HacosApprovalService`, `HacosGovernanceController`, `HacosApprovalsPage.tsx`, `hacos_approvals`, `hacos_approval_history` — Tier 1–4 classification, anti-self-approval, CEO Tier 4 enforcement, hard-blocked AI actions, SHA-256 payload lock)
 
 ---
 

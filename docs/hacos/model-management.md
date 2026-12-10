@@ -1,6 +1,6 @@
 # Area I — Model Catalogue & Management Architecture (`docs/hacos/model-management.md`)
 
-**Status:** Phase B Architecture Design Specification
+**Status:** Phase E Implemented Locally (`HacosAiProviderService`, `hacos_ai_models`, `hacos_department_model_policies`, `HacosAiProvidersPage.tsx`; zero hardcoded AI model slugs or pricing)
 
 ---
 

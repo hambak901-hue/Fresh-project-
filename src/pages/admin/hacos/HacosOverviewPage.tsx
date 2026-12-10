@@ -1,10 +1,22 @@
 /**
  * @file src/pages/admin/hacos/HacosOverviewPage.tsx
- * Phase C — Executive Overview Page (real database counts + governance invariants + honest 0 AI counters).
+ * Phase E — Executive Overview Page (real DB counts across org, AI workforce, approvals, audit chain & governance invariants).
  */
 
 import React, { useEffect, useState, useCallback } from 'react';
-import { Building2, Users, ShieldCheck, Globe2, Lock, FileCheck2, ArrowRight } from 'lucide-react';
+import {
+  Building2,
+  Users,
+  ShieldCheck,
+  Globe2,
+  Bot,
+  CheckCircle2,
+  Wallet,
+  Cpu,
+  FileCheck2,
+  ArrowRight,
+  Activity,
+} from 'lucide-react';
 import { hacosApi } from '../../../lib/hacos/api';
 import type { HacosActorContext, HacosOverviewResponse, HacosSectionKey } from '../../../types/hacos';
 import { HacosSummaryCards, HacosSummaryCardItem } from '../../../components/hacos/HacosSummaryCards';
@@ -57,25 +69,25 @@ export function HacosOverviewPage({
       value: `${data.summary.active_departments_count} / ${data.summary.visible_departments_count}`,
       helper: actor.is_department_scoped
         ? `Restricted to ${actor.scoped_departments.join(', ') || 'assigned units'}`
-        : 'Canonical enterprise units seeded',
+        : 'Canonical & custom corporate units',
       icon: Building2,
       tone: 'indigo',
     },
     {
-      id: 'roles',
-      label: 'Governance Roles',
-      value: data.summary.governance_roles_count,
-      helper: '9 canonical roles (8 human + 1 locked AI spec)',
-      icon: ShieldCheck,
+      id: 'ai_workforce',
+      label: 'Managed AI Employees',
+      value: data.summary.provisioned_ai_employees_count,
+      helper: `${data.summary.active_ai_tasks_count} recent or active task runs`,
+      icon: Bot,
       tone: 'emerald',
     },
     {
-      id: 'humans',
-      label: 'Console Humans & Scopes',
-      value: `${data.summary.active_console_humans_count} / ${data.summary.active_department_scopes_count}`,
-      helper: 'Active console staff / assigned dept bindings',
-      icon: Users,
-      tone: 'default',
+      id: 'approvals',
+      label: 'Pending Tier 4 Approvals',
+      value: data.summary.pending_tier4_approvals_count,
+      helper: 'Human / CEO sign-off queue (anti-self-approval active)',
+      icon: CheckCircle2,
+      tone: data.summary.pending_tier4_approvals_count > 0 ? 'amber' : 'default',
     },
     {
       id: 'audit',
@@ -108,6 +120,43 @@ export function HacosOverviewPage({
     },
   ];
 
+  const quickActions: Array<{
+    key: HacosSectionKey;
+    title: string;
+    desc: string;
+    icon: React.FC<{ className?: string }>;
+    stat: string;
+  }> = [
+    {
+      key: 'ai_employees',
+      title: 'AI Workforce Console',
+      desc: 'Provision non-login AI employees, inspect permissions, and dispatch supervised runs.',
+      icon: Bot,
+      stat: `${data.summary.provisioned_ai_employees_count} provisioned`,
+    },
+    {
+      key: 'ai_providers',
+      title: 'Providers & Model Policies',
+      desc: 'AEAD-encrypted API keys, SSRF-guarded endpoints, and department routing.',
+      icon: Cpu,
+      stat: `${data.summary.active_console_humans_count} staff / ${data.summary.active_department_scopes_count} scopes`,
+    },
+    {
+      key: 'approvals',
+      title: 'CEO / Human Approvals',
+      desc: 'Review Tier 1–4 workflows, enforce anti-self-approval, and execute verified payloads.',
+      icon: CheckCircle2,
+      stat: `${data.summary.pending_tier4_approvals_count} Tier 4 pending`,
+    },
+    {
+      key: 'budgets_usage',
+      title: 'Budgets & Usage Ledger',
+      desc: 'Hard-stop USD spend caps, token telemetry, and actual cost reconciliation.',
+      icon: Wallet,
+      stat: `${data.summary.active_ai_tasks_count} task runs`,
+    },
+  ];
+
   return (
     <div className="space-y-5">
       <HacosFuturePhaseBanner
@@ -116,6 +165,37 @@ export function HacosOverviewPage({
       />
 
       <HacosSummaryCards items={cards} />
+
+      <HacosDataPanel
+        title="Phase E Operations Quick Launch"
+        description="Direct navigation across organisation, AI workforce, provider gateway, approvals, and spend controls."
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {quickActions.map(qa => {
+            const Icon = qa.icon;
+            return (
+              <button
+                key={qa.key}
+                type="button"
+                onClick={() => onNavigateSection(qa.key)}
+                className="text-left p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/50 transition space-y-2 group"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-500 transition" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">{qa.title}</p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 mt-0.5">{qa.desc}</p>
+                </div>
+                <p className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400">{qa.stat}</p>
+              </button>
+            );
+          })}
+        </div>
+      </HacosDataPanel>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <HacosDataPanel
@@ -151,8 +231,8 @@ export function HacosOverviewPage({
         </HacosDataPanel>
 
         <HacosDataPanel
-          title="Multi-Country Readiness Baseline"
-          description="Tenant & currency registry supporting Nigeria primary operations and future regional rollout."
+          title="Multi-Country Readiness & Human Console"
+          description="Tenant & currency registry supporting Nigeria primary operations and governed staff."
         >
           <div className="space-y-2.5">
             {data.countries.map(c => (
@@ -178,13 +258,23 @@ export function HacosOverviewPage({
               </div>
             ))}
 
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-dashed border-slate-300 dark:border-slate-800 flex items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400">
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>AI Workforce / Model Telemetry (Phase D+)</span>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                <Users className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <span>Console Staff / Active Scopes</span>
               </div>
-              <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 tabular-nums whitespace-nowrap">
-                {data.summary.provisioned_ai_employees_count} Active / Locked
+              <span className="font-mono text-[11px] text-slate-900 dark:text-white font-semibold tabular-nums whitespace-nowrap">
+                {data.summary.active_console_humans_count} humans / {data.summary.active_department_scopes_count} scopes
+              </span>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                <Activity className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Governance Roles</span>
+              </div>
+              <span className="font-mono text-[11px] text-slate-900 dark:text-white font-semibold tabular-nums whitespace-nowrap">
+                {data.summary.governance_roles_count} canonical roles
               </span>
             </div>
           </div>
@@ -224,9 +314,12 @@ export function HacosOverviewPage({
               <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2">
                 {dept.mission}
               </p>
-              <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
-                Head: {dept.head_name || 'Unassigned'}
-              </p>
+              <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                <span className="truncate">Head: {dept.head_name || 'Unassigned'}</span>
+                <span className="shrink-0 text-indigo-600 dark:text-indigo-400">
+                  AI: {dept.assigned_ai_count}
+                </span>
+              </div>
             </div>
           ))}
         </div>

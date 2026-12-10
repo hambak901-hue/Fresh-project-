@@ -1988,11 +1988,16 @@ export const api = {
     });
   },
 
-  async updateCustomerPassword(passwords: { current_password: string; new_password: string }): Promise<{ success: boolean; message: string }> {
-    return request('/api/customer/password', {
+  async updateCustomerPassword(passwords: { current_password: string; new_password: string }): Promise<{ success: boolean; message: string; token?: string }> {
+    const res = await request<{ success: boolean; message: string; token?: string; data?: { token?: string } }>('/api/customer/password', {
       method: 'PUT',
       body: JSON.stringify(passwords),
     });
+    const freshToken = res.token || res.data?.token || '';
+    if (freshToken && freshToken !== 'undefined') {
+      setStoredToken(freshToken);
+    }
+    return res;
   },
 
   async updateCustomerPin(pinData: { pin: string; current_pin?: string }): Promise<{ success: boolean; message: string; has_transaction_pin: boolean }> {
@@ -3772,6 +3777,15 @@ export const api = {
     });
   },
 
+  async runAdminAvailabilityHealthCheck(): Promise<{
+    success: boolean;
+    checked_at: string;
+    providers: Record<string, any>;
+    note?: string;
+  }> {
+    return this.runAdminProviderHealthCheck();
+  },
+
   async getAdminAvailabilityNotificationsOverview(params?: {
     view?: string;
     search?: string;
@@ -3794,6 +3808,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(settings),
     });
+  },
+
+  async updateAdminAvailabilityNotificationSettings(
+    settings: Partial<import('../types').AvailabilityNotificationSettings>
+  ): Promise<{
+    success: boolean;
+    message: string;
+    settings: import('../types').AvailabilityNotificationSettings;
+  }> {
+    return this.saveAdminAvailabilityNotificationSettings(settings);
   },
 
   async markAdminAvailabilityIncidentRead(id: string): Promise<{ success: boolean; id: string; is_read: boolean }> {

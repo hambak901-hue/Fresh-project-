@@ -1,6 +1,6 @@
 # Area R — MySQL 8.0 Database Architecture (`docs/hacos/database-architecture.md`)
 
-**Status:** Phase C Foundation + Phase D Identity & Access Control Migrations Validated on Disposable DB (`qfqzpeqx_stg_rb`: upgrade, idempotency, rollback, re-apply) & Applied to Staging (`qfqzpeqx_staging`, MySQL `8.0.42`); Production (`qfqzpeqx_hambak`) untouched.
+**Status:** Phase C + Phase D Migrations Applied to Staging (`qfqzpeqx_staging`, MySQL `8.0.42`); **Phase E Migration & Reverse Rollback Implemented Locally** (`2026_12_hacos_phase_e_org_ai_upgrade.sql` / `2026_12_hacos_phase_e_org_ai_rollback.sql` + `SchemaSync::syncHacosPhaseESchema()`, 16 additive `hacos_*` tables, awaiting staging DB execution); Production (`qfqzpeqx_hambak`) untouched.
 
 ---
 
@@ -15,7 +15,8 @@
   - `providers`, `IntegrationProvider`, `service_availability_states`, `service_availability_incidents`, `financial_alerts`, `accounting_entries`, `accounting_periodic_report_logs`, `uploaded_documents` (read-only operational sources & file vault registry)
 - **Additive Phase C Tables Implemented:** `hacos_departments`, `hacos_employee_roles`, `hacos_user_department_scopes`, `hacos_country_configs`, `hacos_audit_events`.
 - **Additive Phase D Tables Implemented:** `hacos_ceo_appointments`, `hacos_user_role_assignments`, `hacos_user_permission_overrides`, `hacos_permission_history`, `hacos_session_policies`, `hacos_ai_identity_registry`.
-- **Remaining Additive Namespace:** All future Phase E+ AI runtime/knowledge/task/approval tables remain unapplied and strictly isolated under the **`hacos_`** prefix.
+- **Additive Phase E Tables Implemented Locally (`2026_12_hacos_phase_e_org_ai_upgrade.sql`):** `hacos_positions`, `hacos_human_employees`, `hacos_employee_transfers`, `hacos_ai_providers`, `hacos_ai_models`, `hacos_department_model_policies`, `hacos_ai_employees`, `hacos_ai_employee_permissions`, `hacos_ai_tools`, `hacos_ai_employee_tools`, `hacos_ai_tool_execution_logs`, `hacos_approvals`, `hacos_approval_history`, `hacos_budgets`, `hacos_ai_usage_logs`, `hacos_ai_task_runs` (plus `hacos_departments.status` expanded to `active|paused|disabled`).
+- **Remaining Phase F Tables (Unapplied / Locked):** `hacos_knowledge_documents`, `hacos_knowledge_chunks`, `hacos_projects`, `hacos_tasks`, `hacos_task_dependencies`, `hacos_jobs`, `hacos_job_dead_letters`, `hacos_worker_heartbeats`, `hacos_reports`, `hacos_notification_deliveries`.
 
 ---
 

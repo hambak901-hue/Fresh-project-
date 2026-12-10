@@ -33,6 +33,7 @@ class HacosFoundationService
         $ready = true;
         SchemaSync::syncHacosFoundationSchema($db);
         SchemaSync::syncHacosIdentityPhaseDSchema($db);
+        SchemaSync::syncHacosPhaseESchema($db);
     }
 
     /**
@@ -163,12 +164,25 @@ class HacosFoundationService
             $recentEvents = self::listAuditEvents($db, 10);
         }
 
+        $aiEmployeesCount = 0;
+        $activeAiTasksCount = 0;
+        $pendingApprovalsCount = 0;
+        try {
+            $aiRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE status != "archived"');
+            $aiEmployeesCount = (int)($aiRow['cnt'] ?? 0);
+            $taskRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_task_runs WHERE status IN ("queued", "running", "pending_approval")');
+            $activeAiTasksCount = (int)($taskRow['cnt'] ?? 0);
+            $apprRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status = "pending"');
+            $pendingApprovalsCount = (int)($apprRow['cnt'] ?? 0);
+        } catch (Throwable) {
+        }
+
         return [
             'phase' => [
-                'current' => 'Phase C — Foundation Module',
-                'status' => 'foundation_active',
-                'ai_runtime_available' => false,
-                'ai_runtime_message' => 'AI Employees, Provider Gateway, Model Registry, Knowledge RAG, and Task Execution Engine are deferred to Phase D+ and are disabled in Phase C.',
+                'current' => 'Phase E — Organisation, AI Workforce & Governance',
+                'status' => 'phase_e_active',
+                'ai_runtime_available' => !empty($flags['future_phases']['ai_employee_runtime']),
+                'ai_runtime_message' => 'Phase E Organisation, AI Employees, Multi-Provider Gateway, Model Registry, Tool Registry, Human/CEO Approvals & AI Budgets are active. Phase F (Knowledge RAG & Cron Worker) remains deferred.',
             ],
             'summary' => [
                 'visible_departments_count' => count($allDepts),
@@ -178,10 +192,9 @@ class HacosFoundationService
                 'active_department_scopes_count' => (int)($scopeBindingsRow['cnt'] ?? 0),
                 'configured_countries_count' => count($countries),
                 'audit_events_count' => (int)($auditCountRow['cnt'] ?? 0),
-                // Honest explicit zero metrics for Phase D+ domains (no fake telemetry)
-                'provisioned_ai_employees_count' => 0,
-                'active_ai_tasks_count' => 0,
-                'pending_tier4_approvals_count' => 0,
+                'provisioned_ai_employees_count' => $aiEmployeesCount,
+                'active_ai_tasks_count' => $activeAiTasksCount,
+                'pending_tier4_approvals_count' => $pendingApprovalsCount,
             ],
             'feature_flags' => $flags,
             'countries' => $countries,
@@ -271,6 +284,13 @@ class HacosFoundationService
              ORDER BY country_code ASC'
         );
 
+        $aiEmpCount = 0;
+        try {
+            $aiCntRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE status != "archived"');
+            $aiEmpCount = (int)($aiCntRow['cnt'] ?? 0);
+        } catch (Throwable) {
+        }
+
         return [
             'departments' => $departments,
             'roles' => $roles,
@@ -278,9 +298,9 @@ class HacosFoundationService
             'eligible_console_users' => $consoleStaff,
             'countries' => $countries,
             'ai_workforce_status' => [
-                'phase_c_status' => 'not_provisioned',
-                'provisioned_count' => 0,
-                'message' => 'Non-human AI Employee accounts are structurally modeled in the 9-role hierarchy and reserved for Phase D+ provisioning.',
+                'phase_c_status' => 'phase_e_active',
+                'provisioned_count' => $aiEmpCount,
+                'message' => 'Non-human AI Employees are managed under governed department boundaries with login permanently blocked.',
             ],
         ];
     }
@@ -312,11 +332,23 @@ class HacosFoundationService
             ['code' => $cleanCode]
         );
 
+        $aiEmployees = [];
+        try {
+            $aiEmployees = $db->fetchAll(
+                'SELECT id, employee_code, display_name, job_title, status, login_blocked
+                 FROM hacos_ai_employees
+                 WHERE department_code = :code AND status != "archived"
+                 ORDER BY display_name ASC',
+                ['code' => $cleanCode]
+            );
+        } catch (Throwable) {
+        }
+
         return [
             'department' => $dept,
             'assigned_humans' => $members,
-            'ai_employees' => [],
-            'ai_employees_phase_notice' => 'AI Employee roster is locked until Phase D.',
+            'ai_employees' => $aiEmployees,
+            'ai_employees_phase_notice' => 'Non-human AI employees strictly inherit department governance boundaries and cannot authenticate interactively.',
         ];
     }
 
@@ -620,10 +652,18 @@ class HacosFoundationService
 
         $sql .= ' ORDER BY d.display_order ASC, d.dept_code ASC';
         $rows = $db->fetchAll($sql, $params);
+        $aiCounts = [];
+        try {
+            $cntRows = $db->fetchAll('SELECT department_code, COUNT(*) AS cnt FROM hacos_ai_employees WHERE status != "archived" GROUP BY department_code');
+            foreach ($cntRows as $cr) {
+                $aiCounts[strtoupper((string)$cr['department_code'])] = (int)$cr['cnt'];
+            }
+        } catch (Throwable) {
+        }
         foreach ($rows as &$r) {
             $r['kpi_summary'] = json_decode((string)($r['kpi_summary_json'] ?? '[]'), true) ?: [];
             $r['is_independent_oversight'] = (bool)($r['is_independent_oversight'] ?? false);
-            $r['assigned_ai_count'] = 0;
+            $r['assigned_ai_count'] = $aiCounts[strtoupper((string)$r['dept_code'])] ?? 0;
             unset($r['kpi_summary_json']);
         }
         unset($r);

@@ -1,6 +1,6 @@
 /**
  * @file src/pages/admin/hacos/HacosSettingsPage.tsx
- * Phase C — CEO Master Kill Switch, Subsection Flags, Immutable Security Locks & Locked Phase D+ Capabilities.
+ * Phase E — CEO Master Kill Switch, All 10 Subsection Flags, Phase E Runtime Controls & Locked Phase F Capabilities.
  */
 
 import React, { useEffect, useState, useCallback } from 'react';
@@ -20,11 +20,29 @@ interface HacosSettingsPageProps {
 }
 
 const SUBSECTION_META: Array<{ key: keyof HacosFeatureFlags['subsections']; label: string; desc: string }> = [
-  { key: 'overview', label: 'Executive Overview', desc: 'Master governance summary and country baseline metrics.' },
-  { key: 'organization', label: 'Organization & Roles', desc: 'Department directory, 9-role hierarchy, and staff department scopes.' },
-  { key: 'identity', label: 'Identity & Access Control', desc: 'CEO governance, scoped role assignments, allow/deny permission overrides, sessions, and change history.' },
-  { key: 'settings', label: 'Governance Settings', desc: 'Read-only visibility over feature flags and locks (CEO always retains recovery access).' },
-  { key: 'audit_preview', label: 'Audit Ledger Preview', desc: 'Hash-chained append-only governance audit stream.' },
+  { key: 'overview', label: 'Executive Overview', desc: 'Master governance summary, KPI telemetry, and country baseline metrics.' },
+  { key: 'organization', label: 'Organization, Positions & Staff', desc: 'Departments, reporting hierarchy, positions, structured human employees, transfers, and org chart.' },
+  { key: 'identity', label: 'Identity & Access Control', desc: 'CEO governance, scoped role assignments, allow/deny permission overrides, sessions, and history.' },
+  { key: 'ai_employees', label: 'AI Employees Console', desc: 'Non-login AI workforce profiles, lifecycle state machine, permission ceilings, and supervised task runs.' },
+  { key: 'ai_providers', label: 'AI Providers & Model Policies', desc: 'AEAD-encrypted provider registry, TLS health checks, model catalog, and department routing.' },
+  { key: 'ai_tools', label: 'AI Tool Registry & Logs', desc: 'Risk-classified AI tool allowlists, hard-blocked safety locks, and tool execution audit trail.' },
+  { key: 'approvals', label: 'Human / CEO Approval Queue', desc: 'Anti-self-approval & SHA-256 tamper-protected Tier 1–4 governance workflows.' },
+  { key: 'budgets_usage', label: 'AI Budgets & Usage Ledger', desc: 'Hard-stop USD spend limits, estimated vs actual cost tracking, and performance analytics.' },
+  { key: 'settings', label: 'Governance Settings', desc: 'Feature flags and immutable security locks (CEO always retains recovery access).' },
+  { key: 'audit_preview', label: 'Audit Ledger', desc: 'Hash-chained append-only governance audit stream.' },
+];
+
+const PHASE_E_FUTURE_KEYS: ReadonlyArray<keyof HacosFeatureFlags['future_phases']> = [
+  'ai_employee_runtime',
+  'ai_provider_gateway',
+  'model_registry',
+  'approval_workflows',
+];
+
+const PHASE_F_LOCKED_KEYS: ReadonlyArray<keyof HacosFeatureFlags['future_phases']> = [
+  'knowledge_rag',
+  'task_orchestration',
+  'cron_worker',
 ];
 
 export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: HacosSettingsPageProps) {
@@ -37,7 +55,11 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
     title: string;
     description: string;
     tone: 'danger' | 'primary';
-    payload: { hacos_master_enabled?: boolean; subsections?: Partial<HacosFeatureFlags['subsections']> };
+    payload: {
+      hacos_master_enabled?: boolean;
+      subsections?: Partial<HacosFeatureFlags['subsections']>;
+      future_phases?: Partial<HacosFeatureFlags['future_phases']>;
+    };
   } | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -89,7 +111,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
         <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-2.5">
           <Lock className="w-4 h-4 shrink-0" />
           <span>
-            Read-only view: Only the verified CEO (Super Admin) can toggle the Master Kill Switch or subsection feature flags.
+            Read-only view: Only the verified CEO (Super Admin) can toggle the Master Kill Switch, subsection flags, or Phase E runtime modules.
           </span>
         </div>
       )}
@@ -135,7 +157,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
               <p className="text-[11px] text-slate-600 dark:text-slate-400">
                 {flags.updated_by
                   ? `Last modified by ${flags.updated_by}`
-                  : 'Initialized with Phase C Foundation defaults.'}
+                  : 'Initialized with Phase E governance defaults.'}
               </p>
             </div>
           </div>
@@ -169,8 +191,8 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
 
       {/* Subsection Flags */}
       <HacosDataPanel
-        title="Phase C Subsection Controls"
-        description="Granular server-enforced toggles for each Foundation workspace section."
+        title="Workspace Subsection Controls (Phases C–E)"
+        description="Granular server-enforced toggles for all 10 HACOS workspace sections."
       >
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {SUBSECTION_META.map(sub => {
@@ -221,7 +243,60 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
         </div>
       </HacosDataPanel>
 
-      {/* Immutable Governance Security Locks + Phase D+ Capabilities */}
+      {/* Phase E Runtime Modules */}
+      <HacosDataPanel
+        title="Phase E Runtime Module Controls"
+        description="CEO-controlled runtime flags governing AI Employee execution, Gateway failover, Model Registry, and Approvals."
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {PHASE_E_FUTURE_KEYS.map(fk => {
+            const info = formatFuturePhaseLabel(fk);
+            const enabled = Boolean(flags.future_phases[fk]);
+            return (
+              <div
+                key={fk}
+                className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 text-xs"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-900 dark:text-white">{info.label}</span>
+                    <HacosStatusBadge
+                      label={enabled ? 'Active' : 'Paused'}
+                      tone={enabled ? 'emerald' : 'amber'}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">{info.summary}</p>
+                </div>
+
+                {canMutate ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPendingAction({
+                        title: `${enabled ? 'Pause' : 'Activate'} ${info.label}?`,
+                        description: `Phase E runtime module '${fk}' will immediately be ${enabled ? 'paused' : 'activated'} across HACOS.`,
+                        tone: enabled ? 'danger' : 'primary',
+                        payload: { future_phases: { [fk]: !enabled } },
+                      })
+                    }
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold transition whitespace-nowrap shrink-0 ${
+                      enabled
+                        ? 'bg-slate-200 dark:bg-slate-800 hover:bg-red-600 hover:text-white text-slate-800 dark:text-slate-200'
+                        : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                    }`}
+                  >
+                    {enabled ? 'Turn Off' : 'Turn On'}
+                  </button>
+                ) : (
+                  <HacosStatusBadge label="CEO Only" tone="slate" />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </HacosDataPanel>
+
+      {/* Immutable Governance Security Locks + Phase F Locked Capabilities */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <HacosDataPanel
           title="Immutable Governance Security Locks"
@@ -246,11 +321,11 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
         </HacosDataPanel>
 
         <HacosDataPanel
-          title="Deferred Future Phase Capabilities (Phases D–F)"
-          description="Non-functional in Phase C Foundation. Server rejects any activation attempt with HTTP 422."
+          title="Deferred Phase F Capabilities (Locked)"
+          description="Explicitly out-of-scope for Phase E. Server rejects any activation attempt with HTTP 422."
         >
           <div className="space-y-2">
-            {data.future_phase_keys.map(fk => {
+            {PHASE_F_LOCKED_KEYS.map(fk => {
               const info = formatFuturePhaseLabel(fk);
               return (
                 <div
@@ -264,7 +339,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
                     </p>
                     <p className="text-[11px] text-slate-600 dark:text-slate-400">{info.summary}</p>
                   </div>
-                  <HacosStatusBadge label="Unavailable" tone="slate" />
+                  <HacosStatusBadge label="Phase F Locked" tone="slate" />
                 </div>
               );
             })}

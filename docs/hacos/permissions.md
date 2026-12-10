@@ -1,6 +1,6 @@
 # Area G — Granular RBAC, Roles & Permission Matrix (`docs/hacos/permissions.md`)
 
-**Status:** Phase C + Phase D Identity & RBAC Enforced (`HambakTech\Services\Hacos\HacosPermissionService`, `HacosIdentityService`, `DashboardConfigService::ALLOWED_PERMISSIONS`, `src/lib/hacos/permissions.ts`)
+**Status:** Phase C + Phase D + Phase E RBAC Enforced (`HambakTech\Services\Hacos\HacosPermissionService`, `HacosIdentityService`, `HacosAiEmployeeService`, `HacosApprovalService`, `DashboardConfigService::ALLOWED_PERMISSIONS`, `src/lib/hacos/permissions.ts`)
 
 ---
 
@@ -8,8 +8,8 @@
 
 - **Verified Existing System:** `HambakTech\Core\Auth` authenticates Bearer HS256 JWTs backed by `user_sessions` (`jti`, `token_version`, `uaf`, idle timeout), while `DashboardConfigService` defines:
   - Portal roles: `customer`, `student`, `agent`, `instructor` (strictly excluded from HACOS via `403 HACOS_PORTAL_ROLE_FORBIDDEN`).
-  - Console roles: `support`, `staff`, `manager`, `admin`, `superadmin`, plus 55 `ALLOWED_PERMISSIONS` in `DashboardConfigService` (37 existing + 18 `hacos.*` governance permissions including Phase D `hacos.identity.view`, `hacos.roles.manage`, `hacos.permissions.manage`, `hacos.sessions.manage`).
-- **HACOS Phase C & D Enforcement:** `HacosPermissionService::resolveActorContext()` enforces portal isolation, blocks non-human/AI actor claims (`403 AI_ACTOR_FORBIDDEN`), supports primary `superadmin` CEO + explicit global/regional `hacos_ceo_appointments`, applies `hacos_user_role_assignments` + `hacos_user_permission_overrides` (explicit `deny` always supersedes `allow`, while `hacos.ceo.governance`/`hacos.role.ceo`/`*` remain strictly CEO-locked), blocks Chief of Staff / Admin from mutating CEO-locked governance rules (`403 CEO_OVERRIDE_FORBIDDEN` / `CEO_AUTHORITY_REQUIRED`), enforces `assertDepartmentScope()` and `assertCountryScope()`, and triggers `Auth::revokeAllUserSessions(..., true)` on identity mutations.
+  - Console roles: `support`, `staff`, `manager`, `admin`, `superadmin`, plus **69 `ALLOWED_PERMISSIONS`** in `DashboardConfigService` (36 existing operational permissions + **33 `hacos.*` governance permissions** across Phases C, D, and E: adding `hacos.org.manage`, `hacos.employees.manage`, `hacos.ai_employees.view/manage`, `hacos.providers.manage`, `hacos.models.view/manage`, `hacos.tools.view/manage/execute`, `hacos.approvals.view/decide`, `hacos.budgets.view/manage`, `hacos.usage.view`).
+- **HACOS Phase C, D & E Enforcement:** `HacosPermissionService::resolveActorContext()` enforces portal isolation, blocks non-human/AI actor claims (`403 AI_ACTOR_FORBIDDEN`), supports primary `superadmin` CEO + explicit global/regional `hacos_ceo_appointments`, applies `hacos_user_role_assignments` + `hacos_user_permission_overrides` (explicit `deny` always supersedes `allow`, while `hacos.ceo.governance`/`hacos.role.ceo`/`*` remain strictly CEO-locked), enforces `is_read_only` guards on Phase E mutation scopes (`auditor`/`reviewer`), blocks Chief of Staff / Admin from mutating CEO-locked governance rules (`403 CEO_OVERRIDE_FORBIDDEN` / `CEO_AUTHORITY_REQUIRED`), enforces `assertDepartmentScope()` and `assertCountryScope()`, and triggers `Auth::revokeAllUserSessions(..., true)` on identity mutations.
 
 
 ---
