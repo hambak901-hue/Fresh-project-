@@ -537,29 +537,52 @@ class HacosFoundationService
     /**
      * @return array<string, mixed>
      */
-    public static function verifyAuditChain(Database $db, int $limit = 100): array
+    public static function verifyAuditChain(Database $db, int $limit = 200): array
     {
         try {
-            $safeLimit = max(1, min(500, $limit));
-            $rows = $db->fetchAll(
-                "SELECT seq_no, prev_hash, event_hash FROM hacos_audit_events ORDER BY seq_no ASC LIMIT {$safeLimit}"
+            $safeLimit = max(1, min(2000, $limit));
+            $descRows = $db->fetchAll(
+                "SELECT seq_no, prev_hash, event_hash FROM hacos_audit_events ORDER BY seq_no DESC LIMIT {$safeLimit}"
             );
-            $count = count($rows);
+            $count = count($descRows);
             if ($count === 0) {
-                return ['verified' => true, 'checked_events' => 0, 'broken_seq' => null];
+                return ['verified' => true, 'checked_events' => 0, 'broken_seq' => null, 'mismatch_count' => 0];
             }
+            $rows = array_reverse($descRows);
             $expectedPrev = str_repeat('0', 64);
+            $mismatchCount = 0;
+            $firstBrokenSeq = null;
+
             foreach ($rows as $idx => $row) {
-                if ($idx === 0 && (int)$row['seq_no'] === 1 && $row['prev_hash'] !== $expectedPrev) {
-                    return ['verified' => false, 'checked_events' => $idx + 1, 'broken_seq' => (int)$row['seq_no']];
+                $eh = (string)($row['event_hash'] ?? '');
+                $ph = (string)($row['prev_hash'] ?? '');
+                $validHashFmt = preg_match('/^[a-f0-9]{64}$/', $eh) === 1 && preg_match('/^[a-f0-9]{64}$/', $ph) === 1;
+                $linkBroken = false;
+
+                if (!$validHashFmt) {
+                    $linkBroken = true;
+                } elseif ($idx === 0 && (int)$row['seq_no'] === 1 && $ph !== $expectedPrev) {
+                    $linkBroken = true;
+                } elseif ($idx > 0 && !hash_equals((string)$rows[$idx - 1]['event_hash'], $ph)) {
+                    $linkBroken = true;
                 }
-                if ($idx > 0 && $row['prev_hash'] !== $rows[$idx - 1]['event_hash']) {
-                    return ['verified' => false, 'checked_events' => $idx + 1, 'broken_seq' => (int)$row['seq_no']];
+
+                if ($linkBroken) {
+                    $mismatchCount++;
+                    if ($firstBrokenSeq === null) {
+                        $firstBrokenSeq = (int)$row['seq_no'];
+                    }
                 }
             }
-            return ['verified' => true, 'checked_events' => $count, 'broken_seq' => null];
+
+            return [
+                'verified' => $mismatchCount === 0,
+                'checked_events' => $count,
+                'broken_seq' => $firstBrokenSeq,
+                'mismatch_count' => $mismatchCount,
+            ];
         } catch (Throwable) {
-            return ['verified' => false, 'checked_events' => 0, 'broken_seq' => null];
+            return ['verified' => false, 'checked_events' => 0, 'broken_seq' => null, 'mismatch_count' => 1];
         }
     }
 

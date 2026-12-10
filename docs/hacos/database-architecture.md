@@ -1,6 +1,6 @@
 # Area R — MySQL 8.0 Database Architecture (`docs/hacos/database-architecture.md`)
 
-**Status:** Phase C Foundation + Phase D Identity & Access Control Migrations Created Locally (`2026_12_hacos_phase_c_*` & `2026_12_hacos_phase_d_*`; Pending Staging MySQL Execution)
+**Status:** Phase C Foundation + Phase D Identity & Access Control Migrations Validated on Disposable DB (`qfqzpeqx_stg_rb`: upgrade, idempotency, rollback, re-apply) & Applied to Staging (`qfqzpeqx_staging`, MySQL `8.0.42`); Production (`qfqzpeqx_hambak`) untouched.
 
 ---
 

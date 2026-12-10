@@ -1,6 +1,6 @@
 # Area S — Hosting-Compatible Deployment & Execution Architecture (`docs/hacos/deployment-architecture.md`)
 
-**Status:** Phase C Foundation Deployment Spec — Migrations Ready (`2026_12_hacos_phase_c_foundation_upgrade.sql` & `2026_12_hacos_phase_c_foundation_rollback.sql`); Staging Deployment (`staging.hambaktech.com.ng`) Pending/Blocked from Offline Sandbox (Production Untouched; confirm exact staging document root before upload—never assume `/public_html/`).
+**Status:** Phase C Foundation + Phase D Identity & Access Control Deployed & Backend-Verified on Staging (`https://staging.hambaktech.com.ng`, docroot `/home/qfqzpeqx/staging.hambaktech.com.ng`, DB `qfqzpeqx_staging`, isolated `.env` at `/home/qfqzpeqx/hambaktech_staging/.env`, pre-deploy backups in `/home/qfqzpeqx/backups/staging_pre_hacos_20261210/`); Production (`hambaktech.com.ng` / `qfqzpeqx_hambak`) untouched. Live browser UI tests & Git commit remain gated.
 
 ---
 

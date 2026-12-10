@@ -400,43 +400,61 @@ class HacosIdentityService
         $targetUser = self::requireConsoleTargetUser($db, $targetUserId, true);
 
         $id = Security::generateUuid();
-        $db->execute(
-            'INSERT INTO hacos_ceo_appointments
-             (id, user_id, tenant_id, country_code, appointment_type, title, appointed_by_user_id, is_primary, status, effective_from, expires_at, revoked_by_user_id, revoked_at, notes)
-             VALUES (:id, :uid, "hambak_ng", :cc, :atype, :title, :aby, 0, "active", NOW(), :exp, NULL, NULL, :notes)
-             ON DUPLICATE KEY UPDATE
-               appointment_type = :atype2,
-               title = :title2,
-               appointed_by_user_id = :aby2,
-               status = "active",
-               expires_at = :exp2,
-               revoked_by_user_id = NULL,
-               revoked_at = NULL,
-               notes = :notes2',
-            [
-                'id' => $id,
-                'uid' => $targetUserId,
-                'cc' => $countryCode,
-                'atype' => $appointmentType,
-                'title' => $title,
-                'aby' => $ctx['user_id'],
-                'exp' => $expiresAt,
-                'notes' => $notes,
-                'atype2' => $appointmentType,
-                'title2' => $title,
-                'aby2' => $ctx['user_id'],
-                'exp2' => $expiresAt,
-                'notes2' => $notes,
-            ]
-        );
+        $saved = $db->withTransaction(function (Database $tx) use (
+            $id,
+            $targetUserId,
+            $countryCode,
+            $appointmentType,
+            $title,
+            $ctx,
+            $expiresAt,
+            $notes
+        ): ?array {
+            $tx->fetchOne(
+                'SELECT id FROM hacos_ceo_appointments
+                 WHERE user_id = :uid AND tenant_id = "hambak_ng" AND country_code = :cc
+                 FOR UPDATE',
+                ['uid' => $targetUserId, 'cc' => $countryCode]
+            );
 
-        $saved = $db->fetchOne(
-            'SELECT a.*, u.full_name AS user_name, u.email AS user_email, u.role AS platform_role
-             FROM hacos_ceo_appointments a
-             INNER JOIN users u ON u.id = a.user_id
-             WHERE a.user_id = :uid AND a.tenant_id = "hambak_ng" AND a.country_code = :cc LIMIT 1',
-            ['uid' => $targetUserId, 'cc' => $countryCode]
-        );
+            $tx->execute(
+                'INSERT INTO hacos_ceo_appointments
+                 (id, user_id, tenant_id, country_code, appointment_type, title, appointed_by_user_id, is_primary, status, effective_from, expires_at, revoked_by_user_id, revoked_at, notes)
+                 VALUES (:id, :uid, "hambak_ng", :cc, :atype, :title, :aby, 0, "active", NOW(), :exp, NULL, NULL, :notes)
+                 ON DUPLICATE KEY UPDATE
+                   appointment_type = :atype2,
+                   title = :title2,
+                   appointed_by_user_id = :aby2,
+                   status = "active",
+                   expires_at = :exp2,
+                   revoked_by_user_id = NULL,
+                   revoked_at = NULL,
+                   notes = :notes2',
+                [
+                    'id' => $id,
+                    'uid' => $targetUserId,
+                    'cc' => $countryCode,
+                    'atype' => $appointmentType,
+                    'title' => $title,
+                    'aby' => $ctx['user_id'],
+                    'exp' => $expiresAt,
+                    'notes' => $notes,
+                    'atype2' => $appointmentType,
+                    'title2' => $title,
+                    'aby2' => $ctx['user_id'],
+                    'exp2' => $expiresAt,
+                    'notes2' => $notes,
+                ]
+            );
+
+            return $tx->fetchOne(
+                'SELECT a.*, u.full_name AS user_name, u.email AS user_email, u.role AS platform_role
+                 FROM hacos_ceo_appointments a
+                 INNER JOIN users u ON u.id = a.user_id
+                 WHERE a.user_id = :uid AND a.tenant_id = "hambak_ng" AND a.country_code = :cc LIMIT 1',
+                ['uid' => $targetUserId, 'cc' => $countryCode]
+            );
+        });
 
         Auth::revokeAllUserSessions($targetUserId, 'hacos_ceo_appointed', true);
 
@@ -468,36 +486,46 @@ class HacosIdentityService
         HacosFoundationService::ensureInitialized($db);
         HacosPermissionService::requireCeo($ctx, $db, $request, 'revoke_ceo_appointment', true);
 
-        $existing = $db->fetchOne('SELECT * FROM hacos_ceo_appointments WHERE id = :id LIMIT 1', ['id' => $appointmentId]);
-        if (!$existing) {
-            Response::notFound('CEO appointment was not found.');
-        }
-        if (($existing['appointment_type'] ?? '') === 'bootstrap_superadmin' || !empty($existing['is_primary'])) {
-            Response::error(
-                'Primary bootstrap Super Admin CEO authority cannot be revoked through this endpoint.',
-                403,
-                null,
-                'PRIMARY_CEO_PROTECTED'
+        $existing = $db->withTransaction(function (Database $tx) use ($appointmentId, $ctx): array {
+            $row = $tx->fetchOne('SELECT * FROM hacos_ceo_appointments WHERE id = :id FOR UPDATE', ['id' => $appointmentId]);
+            if (!$row) {
+                Response::notFound('CEO appointment was not found.');
+            }
+            if (($row['appointment_type'] ?? '') === 'bootstrap_superadmin' || !empty($row['is_primary'])) {
+                Response::error(
+                    'Primary bootstrap Super Admin CEO authority cannot be revoked through this endpoint.',
+                    403,
+                    null,
+                    'PRIMARY_CEO_PROTECTED'
+                );
+            }
+            if ((string)$row['user_id'] === (string)$ctx['user_id']) {
+                Response::error('You cannot revoke your own active CEO appointment.', 403, null, 'SELF_REVOKE_FORBIDDEN');
+            }
+
+            $activeRows = $tx->fetchAll(
+                'SELECT id, is_primary FROM hacos_ceo_appointments WHERE status = "active" AND id != :id FOR UPDATE',
+                ['id' => $appointmentId]
             );
-        }
-        if ((string)$existing['user_id'] === (string)$ctx['user_id']) {
-            Response::error('You cannot revoke your own active CEO appointment.', 403, null, 'SELF_REVOKE_FORBIDDEN');
-        }
+            $activePrimaryCount = 0;
+            foreach ($activeRows as $ar) {
+                if (!empty($ar['is_primary'])) {
+                    $activePrimaryCount++;
+                }
+            }
+            if ($activePrimaryCount < 1) {
+                Response::error('At least one active Primary CEO must remain registered on HAMBAKTECH.', 403, null, 'LAST_CEO_PROTECTED');
+            }
 
-        $activePrimary = $db->fetchOne(
-            'SELECT COUNT(*) AS cnt FROM hacos_ceo_appointments WHERE status = "active" AND is_primary = 1 AND id != :id',
-            ['id' => $appointmentId]
-        );
-        if ((int)($activePrimary['cnt'] ?? 0) < 1) {
-            Response::error('At least one active Primary CEO must remain registered on HAMBAKTECH.', 403, null, 'LAST_CEO_PROTECTED');
-        }
+            $tx->execute(
+                'UPDATE hacos_ceo_appointments
+                 SET status = "revoked", revoked_by_user_id = :rby, revoked_at = NOW()
+                 WHERE id = :id',
+                ['rby' => $ctx['user_id'], 'id' => $appointmentId]
+            );
 
-        $db->execute(
-            'UPDATE hacos_ceo_appointments
-             SET status = "revoked", revoked_by_user_id = :rby, revoked_at = NOW()
-             WHERE id = :id',
-            ['rby' => $ctx['user_id'], 'id' => $appointmentId]
-        );
+            return $row;
+        });
 
         Auth::revokeAllUserSessions((string)$existing['user_id'], 'hacos_ceo_revoked', true);
 

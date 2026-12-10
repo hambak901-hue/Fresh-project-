@@ -39,6 +39,16 @@ export function sanitizeString(input: string): string {
     .trim();
 }
 
+const RAW_CREDENTIAL_KEYS = new Set([
+  'password',
+  'new_password',
+  'current_password',
+  'confirm_password',
+  'old_password',
+  'pass',
+  'passwordHash',
+]);
+
 /**
  * Recursively sanitizes request body fields and blocks prototype pollution
  */
@@ -52,7 +62,9 @@ export function sanitizeBody(obj: any): any {
       continue; // Block prototype pollution
     }
     if (typeof value === 'string') {
-      clean[key] = sanitizeString(value);
+      clean[key] = RAW_CREDENTIAL_KEYS.has(key)
+        ? value.replace(/\0/g, '')
+        : sanitizeString(value);
     } else if (typeof value === 'object') {
       clean[key] = sanitizeBody(value);
     } else {

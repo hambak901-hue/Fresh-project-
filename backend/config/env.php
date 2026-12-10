@@ -16,8 +16,16 @@ declare(strict_types=1);
 
     $backendRoot = defined('HAMBAKTECH_ROOT') ? rtrim((string)HAMBAKTECH_ROOT, '/') : dirname(__DIR__);
     $appRoot = dirname($backendRoot);
-    $homeDir = getenv('HOME') ? rtrim((string)getenv('HOME'), '/') : null;
+    $homeDir = getenv('HOME') ? rtrim((string)getenv('HOME'), '/') : (!empty($_SERVER['HOME']) ? rtrim((string)$_SERVER['HOME'], '/') : null);
     $docRoot = (!empty($_SERVER['DOCUMENT_ROOT'])) ? rtrim((string)$_SERVER['DOCUMENT_ROOT'], '/') : null;
+    if ($homeDir === null) {
+        foreach ([$docRoot, $appRoot, $backendRoot] as $probePath) {
+            if (is_string($probePath) && preg_match('#^(/home(?:2|3|4)?/[^/]+)#', $probePath, $m)) {
+                $homeDir = $m[1];
+                break;
+            }
+        }
+    }
 
     $normEnvFlag = static function (string $key): string {
         $v = getenv($key);
@@ -94,11 +102,12 @@ declare(strict_types=1);
     } elseif ($isStagingContext) {
         // Staging isolation: ONLY search dedicated staging locations; NEVER load shared /home/.env or /home/hambaktech_env/.env
         $parentOfApp = dirname($appRoot);
+        $parentOfDocRoot = ($docRoot !== null && !str_ends_with($docRoot, '/public_html')) ? dirname($docRoot) : null;
         $stagingCandidates = array_values(array_filter([
             $homeDir ? $homeDir . '/hambaktech_staging/.env' : null,
             $homeDir ? $homeDir . '/.env.staging' : null,
-            ($docRoot !== null && !str_ends_with($docRoot, '/public_html')) ? dirname($docRoot) . '/.env.staging' : null,
-            ($docRoot !== null && !str_ends_with($docRoot, '/public_html')) ? dirname($docRoot) . '/.env' : null,
+            ($parentOfDocRoot !== null) ? $parentOfDocRoot . '/.env.staging' : null,
+            ($parentOfDocRoot !== null && $parentOfDocRoot !== $homeDir) ? $parentOfDocRoot . '/.env' : null,
             ($parentOfApp !== $homeDir) ? $parentOfApp . '/.env.staging' : null,
             ($parentOfApp !== $homeDir) ? $parentOfApp . '/.env' : null,
             $appRoot . '/.env.staging',
