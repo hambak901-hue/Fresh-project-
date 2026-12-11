@@ -1,7 +1,7 @@
 # HACOS Phases A–N Architecture & Verification Traceability Matrix
 
-**Status Scope:** Phases A–N Complete Locally (`tsc`, `vite build`, `lint_applet`, **45/45** HACOS tests, and live headless Chromium 19-tab + 5-viewport QA **PASS**). Live container PHP `8.3` / MySQL `8.0` J–N execution & staging J–N deployment remain **BLOCKED** pending external credentials/runtimes.  
-**Production Boundary:** Production (`hambaktech.com.ng` / `qfqzpeqx_hambak`) untouched. Phase I/J unattended runtime keys (`task_orchestration`, `cron_worker`) remain hard-locked `false`.
+**Status Scope:** Phases A–N Deployed & Verified on Staging (`https://staging.hambaktech.com.ng`, PHP `8.3.37`, MySQL `8.0.42`, **76** `hacos_*` tables). Local `tsc`, `npm run build`, `lint_applet`, **45/45** HACOS automated tests, live staging PHP/API/RBAC governance & CEO acceptance exercise, and headless Chromium **19/19 section** sweeps across Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`375x812`) all **PASS**.  
+**Production Boundary:** Production (`hambaktech.com.ng` / `qfqzpeqx_hambak`) untouched. Phase I/J unattended runtime keys (`task_orchestration`, `cron_worker`) remain hard-locked `false` (`422 FUTURE_PHASE_UNAVAILABLE`), and commercial live billing/Runware standalone resale remain disabled.
 
 | Phase | Domain / Milestone | SQL Migrations (Upgrade / Rollback) | Tables / Schema Additions | PHP Services & Controllers | Express Parity Services & Routes | Frontend UI & Client API | Automated Verification Suite |
 |---|---|---|---|---|---|---|---|
