@@ -19,6 +19,11 @@ import {
   Store,
   BookOpen,
   Crown,
+  FolderKanban,
+  Workflow,
+  Plug,
+  Headset,
+  Scale,
 } from 'lucide-react';
 import type { HacosActorContext, HacosCapabilities, HacosFeatureFlags, HacosSectionKey } from '../../types/hacos';
 
@@ -38,6 +43,11 @@ const NAV_ITEMS: Array<{
 }> = [
   { key: 'overview', label: 'Overview', icon: LayoutDashboard, capKey: 'can_view_overview' },
   { key: 'command_centre', label: 'CEO Command Centre', icon: Crown, capKey: 'can_view_command_centre' },
+  { key: 'tasks_projects', label: 'Tasks & Projects', icon: FolderKanban, capKey: 'can_view_projects' },
+  { key: 'department_workflows', label: 'Dept Workflows & Templates', icon: Workflow, capKey: 'can_view_workflows' },
+  { key: 'business_integrations', label: 'Business Integrations', icon: Plug, capKey: 'can_view_integrations' },
+  { key: 'customer_service', label: 'Customer Service AI', icon: Headset, capKey: 'can_view_cs' },
+  { key: 'finance_recon', label: 'Finance & Recon', icon: Scale, capKey: 'can_view_finance' },
   { key: 'organization', label: 'Organization & Roles', icon: Building2, capKey: 'can_view_organization' },
   { key: 'identity', label: 'Identity & Access', icon: KeyRound, capKey: 'can_view_identity' },
   { key: 'ai_employees', label: 'AI Employees', icon: Bot, capKey: 'can_view_ai_employees' },

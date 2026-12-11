@@ -32,6 +32,11 @@ class HacosFeatureFlagService
         'developer_workforce',
         'knowledge',
         'command_centre',
+        'tasks_projects',
+        'department_workflows',
+        'business_integrations',
+        'customer_service',
+        'finance_recon',
         'settings',
         'audit_preview',
     ];
@@ -77,7 +82,7 @@ class HacosFeatureFlagService
     {
         return [
             'hacos_master_enabled' => true,
-            'phase' => 'Phases C–I — Complete HACOS Executive Operating System & Command Centre',
+            'phase' => 'Phases C–N — Complete HACOS Executive Operating System & Operations Suite',
             'subsections' => [
                 'overview' => true,
                 'organization' => true,
@@ -91,6 +96,11 @@ class HacosFeatureFlagService
                 'developer_workforce' => true,
                 'knowledge' => true,
                 'command_centre' => true,
+                'tasks_projects' => true,
+                'department_workflows' => true,
+                'business_integrations' => true,
+                'customer_service' => true,
+                'finance_recon' => true,
                 'settings' => true,
                 'audit_preview' => true,
             ],
@@ -296,7 +306,7 @@ class HacosFeatureFlagService
             $next['future_phases'][$fKey] = false;
         }
 
-        $next['phase'] = 'Phases C–I — Complete HACOS Executive Operating System & Command Centre';
+        $next['phase'] = 'Phases C–N — Complete HACOS Executive Operating System & Operations Suite';
         $next['updated_at'] = gmdate('c');
         $next['updated_by'] = (string)($ctx['user']['email'] ?? $ctx['user_id']);
 

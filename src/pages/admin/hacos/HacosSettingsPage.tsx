@@ -1,6 +1,6 @@
 /**
  * @file src/pages/admin/hacos/HacosSettingsPage.tsx
- * Phases C–I — CEO Master Kill Switch, Subsection Flags, Runtime Module Controls & Locked Autonomous Capabilities.
+ * Phases C–N — CEO Master Kill Switch, Subsection Flags, Runtime Module Controls & Locked Autonomous Capabilities.
  */
 
 import React, { useEffect, useState, useCallback } from 'react';
@@ -32,6 +32,11 @@ const SUBSECTION_META: Array<{ key: keyof HacosFeatureFlags['subsections']; labe
   { key: 'developer_workforce', label: 'Developer Workforce & Code Intelligence', desc: 'Grounded architecture knowledge, secret-excluded source search, 16-step workflows, escalations, and quality audits.' },
   { key: 'knowledge', label: 'Corporate Knowledge Repository', desc: 'Dual-control SOP ingestion, injection sanitization, conflict detection, and hybrid RAG retrieval.' },
   { key: 'command_centre', label: 'Chief of Staff & CEO Command Centre', desc: 'Executive overview widgets, grounded Chief of Staff advisor, briefs, department reports, tasks, decisions, and alerts.' },
+  { key: 'tasks_projects', label: 'Tasks & Projects Engine (Phase J)', desc: 'Central project/task DAG dependency board, human/AI assignment, grounded execution, and anti-self-verification.' },
+  { key: 'department_workflows', label: 'Department Workflows & 40 Role Templates (Phase K)', desc: 'Standard workflows across 12 departments, 40 canonical position templates, and approval-gated workflow runs.' },
+  { key: 'business_integrations', label: 'Read-Only Business Integrations (Phase L)', desc: 'PII-masked domain telemetry across 8 HambakTech operations with zero direct wallet/ledger mutations.' },
+  { key: 'customer_service', label: 'Customer Service Intelligence (Phase M)', desc: 'PII-masked ticket triage, Phase H KB reply drafting, mandatory human dispatch review, and Phase I escalations.' },
+  { key: 'finance_recon', label: 'Finance & Reconciliation Governance (Phase N)', desc: 'Authoritative wallet liability reconciliation, AI spend rollups, and Tier 3/4 SHA-256 correction proposals.' },
   { key: 'settings', label: 'Governance Settings', desc: 'Feature flags and immutable security locks (CEO always retains recovery access).' },
   { key: 'audit_preview', label: 'Audit Ledger', desc: 'Hash-chained append-only governance audit stream.' },
 ];
@@ -196,7 +201,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
 
       {/* Subsection Flags */}
       <HacosDataPanel
-        title="Workspace Subsection Controls (Phases C–I)"
+        title="Workspace Subsection Controls (Phases C–N)"
         description={`Granular server-enforced toggles for all ${SUBSECTION_META.length} HACOS workspace sections.`}
       >
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

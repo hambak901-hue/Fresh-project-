@@ -77,6 +77,25 @@ import type {
   HacosUserDepartmentScope,
   HacosUserIdentityInspectionResponse,
   HacosUserRoleAssignment,
+  HacosProject,
+  HacosProjectTask,
+  HacosTaskDependency,
+  HacosTasksProjectsOverviewResponse,
+  HacosPositionTemplate,
+  HacosDepartmentWorkflow,
+  HacosDepartmentWorkflowRun,
+  HacosDepartmentWorkflowsOverviewResponse,
+  HacosBusinessIntegrationAdapter,
+  HacosBusinessIntegrationSnapshot,
+  HacosBusinessActionProposal,
+  HacosIntegrationsOverviewResponse,
+  HacosCsTicketAnalysis,
+  HacosCsReplyDraft,
+  HacosCsEscalation,
+  HacosCustomerServiceOverviewResponse,
+  HacosFinanceCorrectionProposal,
+  HacosFinanceAuditBrief,
+  HacosFinanceOverviewResponse,
 } from '../../types/hacos';
 
 async function hacosRequest<T>(
@@ -1481,7 +1500,312 @@ export const hacosApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  // ---- PHASE J — CENTRAL TASK & PROJECT ENGINE ----
+  getProjectsOverview(): Promise<HacosTasksProjectsOverviewResponse> {
+    return hacosRequest<HacosTasksProjectsOverviewResponse>('/api/v1/hacos/projects/overview');
+  },
+
+  createProject(payload: {
+    title: string;
+    objective?: string;
+    department_code: string;
+    country_code?: string;
+    priority?: 'low' | 'medium' | 'high' | 'critical';
+    target_date?: string;
+  }): Promise<{ success: boolean; project: HacosProject }> {
+    return hacosRequest('/api/v1/hacos/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createProjectTask(payload: {
+    project_id?: string | null;
+    title: string;
+    description?: string;
+    department_code: string;
+    country_code?: string;
+    priority?: 'low' | 'medium' | 'high' | 'critical';
+    assignee_type?: 'human' | 'ai_employee' | 'unassigned';
+    assignee_user_id?: string | null;
+    assignee_ai_employee_id?: string | null;
+    requires_approval?: boolean;
+    due_at?: string;
+  }): Promise<{ success: boolean; task: HacosProjectTask }> {
+    return hacosRequest('/api/v1/hacos/project-tasks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  assignProjectTask(
+    taskId: string,
+    payload: {
+      assignee_type: 'human' | 'ai_employee' | 'unassigned';
+      assignee_user_id?: string | null;
+      assignee_ai_employee_id?: string | null;
+    }
+  ): Promise<{ success: boolean; task: HacosProjectTask }> {
+    return hacosRequest(`/api/v1/hacos/project-tasks/${encodeURIComponent(taskId)}/assign`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  addTaskDependency(
+    taskId: string,
+    payload: { depends_on_task_id: string; dependency_type?: 'finish_to_start' | 'approval_gate' }
+  ): Promise<{ success: boolean; dependency: HacosTaskDependency }> {
+    return hacosRequest(`/api/v1/hacos/project-tasks/${encodeURIComponent(taskId)}/dependencies`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  transitionProjectTaskStatus(
+    taskId: string,
+    payload: {
+      status: HacosProjectTask['status'];
+      deliverable_summary?: string;
+      verification_notes?: string;
+    }
+  ): Promise<{ success: boolean; task: HacosProjectTask }> {
+    return hacosRequest(`/api/v1/hacos/project-tasks/${encodeURIComponent(taskId)}/status`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  executeProjectTaskAiRun(
+    taskId: string,
+    payload: { ai_employee_id?: string | null } = {}
+  ): Promise<{
+    success: boolean;
+    run_id: string;
+    task_id: string;
+    status: string;
+    output_summary: string;
+    citations: Array<{ doc_code?: string; title?: string; citation?: string }>;
+  }> {
+    return hacosRequest(`/api/v1/hacos/project-tasks/${encodeURIComponent(taskId)}/execute`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  addProjectTaskComment(
+    taskId: string,
+    payload: { comment_text: string }
+  ): Promise<{ success: boolean; comment: { id: string; task_id: string; comment_text: string } }> {
+    return hacosRequest(`/api/v1/hacos/project-tasks/${encodeURIComponent(taskId)}/comments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // ---- PHASE K — DEPARTMENT WORKFLOWS & 40 CANONICAL POSITION TEMPLATES ----
+  getWorkflowsOverview(): Promise<HacosDepartmentWorkflowsOverviewResponse> {
+    return hacosRequest<HacosDepartmentWorkflowsOverviewResponse>('/api/v1/hacos/workflows/overview');
+  },
+
+  getPositionTemplates(department?: string): Promise<{ success: boolean; position_templates: HacosPositionTemplate[] }> {
+    const qs = department ? `?department=${encodeURIComponent(department)}` : '';
+    return hacosRequest(`/api/v1/hacos/position-templates${qs}`);
+  },
+
+  instantiatePositionTemplate(
+    templateCode: string,
+    payload: { title?: string; country_code?: string } = {}
+  ): Promise<{
+    success: boolean;
+    position_id: string;
+    position_code: string;
+    template_code: string;
+    department_code: string;
+  }> {
+    return hacosRequest(`/api/v1/hacos/position-templates/${encodeURIComponent(templateCode)}/instantiate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createDepartmentWorkflow(payload: {
+    department_code: string;
+    country_code?: string;
+    name: string;
+    description?: string;
+    trigger_type?: string;
+    sla_hours?: number;
+    steps?: Array<{
+      step_title: string;
+      owner_template_code?: string | null;
+      actor_type?: 'human' | 'ai_employee' | 'human_approval';
+      requires_approval?: boolean;
+      approval_tier?: number;
+      instructions?: string;
+    }>;
+  }): Promise<{ success: boolean; workflow: HacosDepartmentWorkflow }> {
+    return hacosRequest('/api/v1/hacos/workflows', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  startWorkflowRun(
+    workflowId: string,
+    payload: { context?: Record<string, unknown> } = {}
+  ): Promise<{ success: boolean; run: HacosDepartmentWorkflowRun }> {
+    return hacosRequest(`/api/v1/hacos/workflows/${encodeURIComponent(workflowId)}/runs`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  advanceWorkflowRun(runId: string): Promise<{ success: boolean; run: HacosDepartmentWorkflowRun }> {
+    return hacosRequest(`/api/v1/hacos/workflow-runs/${encodeURIComponent(runId)}/advance`, {
+      method: 'POST',
+    });
+  },
+
+  // ---- PHASE L — READ-ONLY BUSINESS INTEGRATION ADAPTERS ----
+  getIntegrationsOverview(): Promise<HacosIntegrationsOverviewResponse> {
+    return hacosRequest<HacosIntegrationsOverviewResponse>('/api/v1/hacos/integrations/overview');
+  },
+
+  toggleIntegrationAdapter(
+    adapterKey: string,
+    payload: { is_enabled: boolean }
+  ): Promise<{ success: boolean; adapter: HacosBusinessIntegrationAdapter }> {
+    return hacosRequest(`/api/v1/hacos/integrations/adapters/${encodeURIComponent(adapterKey)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  captureIntegrationSnapshot(adapterKey: string): Promise<{ success: boolean; snapshot: HacosBusinessIntegrationSnapshot }> {
+    return hacosRequest(`/api/v1/hacos/integrations/adapters/${encodeURIComponent(adapterKey)}/snapshot`, {
+      method: 'POST',
+    });
+  },
+
+  proposeBusinessAction(payload: {
+    adapter_key: string;
+    action_type: string;
+    rationale: string;
+    target_ref?: string | null;
+    approval_tier?: number;
+    proposed_payload?: Record<string, unknown>;
+  }): Promise<{ success: boolean; proposal: HacosBusinessActionProposal }> {
+    return hacosRequest('/api/v1/hacos/integrations/proposals', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // ---- PHASE M — CUSTOMER SERVICE INTELLIGENCE ----
+  getCustomerServiceOverview(): Promise<HacosCustomerServiceOverviewResponse> {
+    return hacosRequest<HacosCustomerServiceOverviewResponse>('/api/v1/hacos/customer-service/overview');
+  },
+
+  triageCustomerTicket(payload: {
+    ticket_id: string;
+    subject?: string;
+    message?: string;
+    requested_action?: string;
+  }): Promise<{ success: boolean; analysis: HacosCsTicketAnalysis }> {
+    return hacosRequest('/api/v1/hacos/customer-service/triage', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createCsReplyDraft(payload: {
+    ticket_id: string;
+    subject?: string;
+    guidance?: string;
+    draft_text?: string;
+  }): Promise<{ success: boolean; reply_draft: HacosCsReplyDraft }> {
+    return hacosRequest('/api/v1/hacos/customer-service/drafts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  approveCsReplyDraft(
+    draftId: string,
+    payload: { decision: 'approve' | 'reject'; edited_text?: string; review_notes?: string }
+  ): Promise<{ success: boolean; reply_draft: HacosCsReplyDraft }> {
+    return hacosRequest(`/api/v1/hacos/customer-service/drafts/${encodeURIComponent(draftId)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  escalateCsTicket(payload: {
+    ticket_id: string;
+    target_department_code: string;
+    severity?: 'medium' | 'high' | 'critical';
+    reason: string;
+  }): Promise<{ success: boolean; escalation: HacosCsEscalation }> {
+    return hacosRequest('/api/v1/hacos/customer-service/escalations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // ---- PHASE N — FINANCE & RECONCILIATION GOVERNANCE ----
+  getFinanceOverview(): Promise<HacosFinanceOverviewResponse> {
+    return hacosRequest<HacosFinanceOverviewResponse>('/api/v1/hacos/finance/overview');
+  },
+
+  runFinanceReconciliation(): Promise<{
+    success: boolean;
+    non_destructive: boolean;
+    suite_overview: Record<string, unknown>;
+    newly_recorded_discrepancies: unknown[];
+  }> {
+    return hacosRequest('/api/v1/hacos/finance/reconcile', {
+      method: 'POST',
+    });
+  },
+
+  linkFinanceDiscrepancyToTask(discrepancyId: string): Promise<{
+    success: boolean;
+    discrepancy_id: string;
+    linked_task_id: string;
+    task_code: string;
+    status: string;
+  }> {
+    return hacosRequest(`/api/v1/hacos/finance/discrepancies/${encodeURIComponent(discrepancyId)}/link-task`, {
+      method: 'POST',
+    });
+  },
+
+  createFinanceCorrectionProposal(payload: {
+    discrepancy_id?: string | null;
+    adjustment_type: string;
+    account_code: string;
+    amount_ngn: number;
+    rationale: string;
+  }): Promise<{ success: boolean; proposal: HacosFinanceCorrectionProposal }> {
+    return hacosRequest('/api/v1/hacos/finance/proposals', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  generateFinanceAuditBrief(payload: { period_label?: string } = {}): Promise<{
+    success: boolean;
+    brief: HacosFinanceAuditBrief;
+  }> {
+    return hacosRequest('/api/v1/hacos/finance/briefs/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 };
+
 
 
 

@@ -86,6 +86,10 @@ import {
   Wrench,
   Terminal,
   Crown,
+  FolderKanban,
+  Workflow,
+  Plug,
+  Headset,
 } from 'lucide-react';
 import {
   canAccessManualSection,
@@ -198,6 +202,11 @@ export type AdminTabKey =
   | 'acc_config'
   | 'hacos_overview'
   | 'hacos_command_centre'
+  | 'hacos_tasks_projects'
+  | 'hacos_department_workflows'
+  | 'hacos_business_integrations'
+  | 'hacos_customer_service'
+  | 'hacos_finance_recon'
   | 'hacos_organization'
   | 'hacos_identity'
   | 'hacos_ai_employees'
@@ -352,6 +361,16 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     hacos_overview: 'hacos_overview',
     hacos_command_centre: 'hacos_command_centre',
     command_centre: 'hacos_command_centre',
+    hacos_tasks_projects: 'hacos_tasks_projects',
+    tasks_projects: 'hacos_tasks_projects',
+    hacos_department_workflows: 'hacos_department_workflows',
+    department_workflows: 'hacos_department_workflows',
+    hacos_business_integrations: 'hacos_business_integrations',
+    business_integrations: 'hacos_business_integrations',
+    hacos_customer_service: 'hacos_customer_service',
+    customer_service: 'hacos_customer_service',
+    hacos_finance_recon: 'hacos_finance_recon',
+    finance_recon: 'hacos_finance_recon',
     hacos_organization: 'hacos_organization',
     hacos_identity: 'hacos_identity',
     hacos_ai_employees: 'hacos_ai_employees',
@@ -400,6 +419,11 @@ const CONSOLE_TAB_MODULE_MAP: Record<string, string> = {
   footprints: 'security_audit',
   hacos_overview: 'hacos',
   hacos_command_centre: 'hacos',
+  hacos_tasks_projects: 'hacos',
+  hacos_department_workflows: 'hacos',
+  hacos_business_integrations: 'hacos',
+  hacos_customer_service: 'hacos',
+  hacos_finance_recon: 'hacos',
   hacos_organization: 'hacos',
   hacos_identity: 'hacos',
   hacos_ai_employees: 'hacos',
@@ -459,6 +483,11 @@ const CONSOLE_TAB_REQUIRED_PERMS: Record<string, string[]> = {
   audit: ['audit'],
   hacos_overview: ['hacos', 'hacos.overview.view'],
   hacos_command_centre: ['hacos.command_centre.view', 'hacos.command_centre.manage', 'hacos.briefs.generate', 'hacos.tasks.view', 'hacos.tasks.manage', 'hacos.audit.read'],
+  hacos_tasks_projects: ['hacos.projects.view', 'hacos.projects.manage', 'hacos.tasks.view', 'hacos.tasks.manage', 'hacos.tasks.assign', 'hacos.tasks.verify', 'hacos.audit.read'],
+  hacos_department_workflows: ['hacos.workflows.view', 'hacos.workflows.manage', 'hacos.workflows.execute', 'hacos.organization.view', 'hacos.org.manage', 'hacos.audit.read'],
+  hacos_business_integrations: ['hacos.integrations.view', 'hacos.integrations.manage', 'hacos.integrations.execute', 'hacos.audit.read'],
+  hacos_customer_service: ['hacos.cs.view', 'hacos.cs.triage', 'hacos.cs.approve_reply', 'hacos.audit.read'],
+  hacos_finance_recon: ['hacos.finance.view', 'hacos.finance.reconcile', 'hacos.finance.propose_correction', 'hacos.audit.read'],
   hacos_organization: ['hacos', 'hacos.organization.view'],
   hacos_identity: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'],
   hacos_ai_employees: ['hacos.ai_employees.view', 'hacos.ai_employees.manage', 'hacos.tools.execute', 'hacos.audit.read'],
@@ -1266,6 +1295,11 @@ export function SuperAdminDashboard({
       items: [
         { id: 'hacos_overview', label: 'HACOS Overview', icon: LayoutDashboard, badge: 'Phase E', permissionsAny: ['hacos', 'hacos.overview.view'] },
         { id: 'hacos_command_centre', label: 'CEO Command Centre', icon: Crown, badge: 'Phase I', permissionsAny: ['hacos.command_centre.view', 'hacos.command_centre.manage', 'hacos.briefs.generate', 'hacos.tasks.view', 'hacos.tasks.manage', 'hacos.audit.read'] },
+        { id: 'hacos_tasks_projects', label: 'Tasks & Projects', icon: FolderKanban, badge: 'Phase J', permissionsAny: ['hacos.projects.view', 'hacos.projects.manage', 'hacos.tasks.view', 'hacos.tasks.manage', 'hacos.tasks.assign', 'hacos.tasks.verify', 'hacos.audit.read'] },
+        { id: 'hacos_department_workflows', label: 'Dept Workflows & Templates', icon: Workflow, badge: 'Phase K', permissionsAny: ['hacos.workflows.view', 'hacos.workflows.manage', 'hacos.workflows.execute', 'hacos.organization.view', 'hacos.org.manage', 'hacos.audit.read'] },
+        { id: 'hacos_business_integrations', label: 'Business Integrations', icon: Plug, badge: 'Phase L', permissionsAny: ['hacos.integrations.view', 'hacos.integrations.manage', 'hacos.integrations.execute', 'hacos.audit.read'] },
+        { id: 'hacos_customer_service', label: 'Customer Service AI', icon: Headset, badge: 'Phase M', permissionsAny: ['hacos.cs.view', 'hacos.cs.triage', 'hacos.cs.approve_reply', 'hacos.audit.read'] },
+        { id: 'hacos_finance_recon', label: 'Finance & Reconciliation', icon: Scale, badge: 'Phase N', permissionsAny: ['hacos.finance.view', 'hacos.finance.reconcile', 'hacos.finance.propose_correction', 'hacos.audit.read'] },
         { id: 'hacos_organization', label: 'Organization & Staff', icon: Layers, badge: 'Phase E', permissionsAny: ['hacos', 'hacos.organization.view'] },
         { id: 'hacos_identity', label: 'Identity & Access', icon: KeyRound, permissionsAny: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'] },
         { id: 'hacos_ai_employees', label: 'AI Employees', icon: Bot, badge: 'Phase E', permissionsAny: ['hacos.ai_employees.view', 'hacos.ai_employees.manage', 'hacos.tools.execute', 'hacos.audit.read'] },
@@ -1633,6 +1667,16 @@ export function SuperAdminDashboard({
                   section={
                     safeActiveTab === 'hacos_command_centre'
                       ? 'command_centre'
+                      : safeActiveTab === 'hacos_tasks_projects'
+                      ? 'tasks_projects'
+                      : safeActiveTab === 'hacos_department_workflows'
+                      ? 'department_workflows'
+                      : safeActiveTab === 'hacos_business_integrations'
+                      ? 'business_integrations'
+                      : safeActiveTab === 'hacos_customer_service'
+                      ? 'customer_service'
+                      : safeActiveTab === 'hacos_finance_recon'
+                      ? 'finance_recon'
                       : safeActiveTab === 'hacos_organization'
                       ? 'organization'
                       : safeActiveTab === 'hacos_identity'

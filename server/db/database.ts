@@ -759,6 +759,25 @@ interface DatabaseSchema {
   hacos_budget_alerts?: any[];
   hacos_budget_reservations?: any[];
   hacos_ai_task_runs?: any[];
+  hacos_projects?: any[];
+  hacos_project_tasks?: any[];
+  hacos_task_dependencies?: any[];
+  hacos_task_comments?: any[];
+  hacos_task_attachments?: any[];
+  hacos_task_execution_runs?: any[];
+  hacos_position_templates?: any[];
+  hacos_department_workflows?: any[];
+  hacos_department_workflow_steps?: any[];
+  hacos_department_workflow_runs?: any[];
+  hacos_business_integration_adapters?: any[];
+  hacos_business_integration_snapshots?: any[];
+  hacos_business_action_proposals?: any[];
+  hacos_cs_ticket_analyses?: any[];
+  hacos_cs_reply_drafts?: any[];
+  hacos_cs_escalations?: any[];
+  hacos_finance_discrepancies?: any[];
+  hacos_finance_correction_proposals?: any[];
+  hacos_finance_audit_briefs?: any[];
 }
 
 const DB_DIR = path.resolve(process.cwd(), 'server', 'db');
@@ -2477,6 +2496,29 @@ export function initDatabase(): void {
       if (!Array.isArray(dbData.hacos_budgets)) dbData.hacos_budgets = [];
       if (!Array.isArray(dbData.hacos_budget_alerts)) dbData.hacos_budget_alerts = [];
       if (!Array.isArray(dbData.hacos_ai_task_runs)) dbData.hacos_ai_task_runs = [];
+      for (const jnKey of [
+        'hacos_projects',
+        'hacos_project_tasks',
+        'hacos_task_dependencies',
+        'hacos_task_comments',
+        'hacos_task_attachments',
+        'hacos_task_execution_runs',
+        'hacos_position_templates',
+        'hacos_department_workflows',
+        'hacos_department_workflow_steps',
+        'hacos_department_workflow_runs',
+        'hacos_business_integration_adapters',
+        'hacos_business_integration_snapshots',
+        'hacos_business_action_proposals',
+        'hacos_cs_ticket_analyses',
+        'hacos_cs_reply_drafts',
+        'hacos_cs_escalations',
+        'hacos_finance_discrepancies',
+        'hacos_finance_correction_proposals',
+        'hacos_finance_audit_briefs',
+      ] as const) {
+        if (!Array.isArray((dbData as any)[jnKey])) (dbData as any)[jnKey] = [];
+      }
       if (!dbData.kyc_submissions) {
         dbData.kyc_submissions = defaults.kyc_submissions || [];
       }

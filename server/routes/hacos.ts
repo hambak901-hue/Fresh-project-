@@ -65,6 +65,46 @@ import {
   submitDepartmentReport,
   updateDepartmentTaskStatus,
 } from '../services/hacosCommandCentreService.js';
+import {
+  addDependency as addProjectTaskDependency,
+  addTaskComment,
+  assignTask as assignProjectTask,
+  createProject,
+  createTask as createProjectTask,
+  executeAiTaskRun,
+  getProjectsOverview,
+  listProjects,
+  listTasks as listProjectTasks,
+  transitionTaskStatus,
+} from '../services/hacosTaskProjectService.js';
+import {
+  advanceWorkflowRun,
+  createWorkflow,
+  getWorkflowsOverview,
+  instantiatePositionTemplate,
+  listPositionTemplates,
+  startWorkflowRun,
+} from '../services/hacosDepartmentWorkflowService.js';
+import {
+  captureAdapterSnapshot,
+  getIntegrationsOverview,
+  proposeBusinessAction,
+  toggleAdapter,
+} from '../services/hacosIntegrationService.js';
+import {
+  approveReplyDraft,
+  createReplyDraft,
+  escalateCustomerTicket,
+  getCustomerServiceOverview,
+  triageCustomerTicket,
+} from '../services/hacosCustomerService.js';
+import {
+  createCorrectionProposal,
+  generateFinanceAuditBrief,
+  getFinanceOverview,
+  linkDiscrepancyToTask,
+  runExpressReconciliation,
+} from '../services/hacosFinanceService.js';
 
 export const hacosRouter = Router();
 
@@ -135,7 +175,7 @@ function getExpressFeatureFlags() {
   const savedFuture = saved.future_phases || {};
   return {
     hacos_master_enabled: saved.hacos_master_enabled !== undefined ? Boolean(saved.hacos_master_enabled) : true,
-    phase: 'Phases C–I — Complete HACOS Executive Operating System & Command Centre',
+    phase: 'Phases C–N — Complete HACOS Executive Operating System & Operations Suite',
     subsections: {
       overview: true,
       organization: true,
@@ -147,6 +187,11 @@ function getExpressFeatureFlags() {
       budgets_usage: true,
       knowledge: savedSub.knowledge !== undefined ? Boolean(savedSub.knowledge) : true,
       command_centre: savedSub.command_centre !== undefined ? Boolean(savedSub.command_centre) : true,
+      tasks_projects: savedSub.tasks_projects !== undefined ? Boolean(savedSub.tasks_projects) : true,
+      department_workflows: savedSub.department_workflows !== undefined ? Boolean(savedSub.department_workflows) : true,
+      business_integrations: savedSub.business_integrations !== undefined ? Boolean(savedSub.business_integrations) : true,
+      customer_service: savedSub.customer_service !== undefined ? Boolean(savedSub.customer_service) : true,
+      finance_recon: savedSub.finance_recon !== undefined ? Boolean(savedSub.finance_recon) : true,
       commercial_admin: true,
       developer_workforce: true,
       settings: true,
@@ -173,77 +218,197 @@ function getExpressFeatureFlags() {
   };
 }
 
-function buildKnowledgeCtx(user: any): ExpressKnowledgeCtx {
+const EXPRESS_READ_ONLY_BLOCKED = new Set([
+  'hacos.data.write',
+  'hacos.roles.manage',
+  'hacos.permissions.manage',
+  'hacos.sessions.manage',
+  'hacos.org.manage',
+  'hacos.employees.manage',
+  'hacos.ai_employees.manage',
+  'hacos.providers.manage',
+  'hacos.models.manage',
+  'hacos.tools.manage',
+  'hacos.tools.execute',
+  'hacos.approvals.decide',
+  'hacos.budgets.manage',
+  'hacos.developer.execute',
+  'hacos.developer.escalate',
+  'hacos.commercial.manage',
+  'hacos.knowledge.write',
+  'hacos.knowledge.publish',
+  'hacos.knowledge.manage',
+  'hacos.command_centre.manage',
+  'hacos.briefs.generate',
+  'hacos.tasks.manage',
+  'hacos.projects.manage',
+  'hacos.tasks.assign',
+  'hacos.tasks.verify',
+  'hacos.workflows.manage',
+  'hacos.workflows.execute',
+  'hacos.integrations.manage',
+  'hacos.integrations.execute',
+  'hacos.cs.triage',
+  'hacos.cs.approve_reply',
+  'hacos.finance.reconcile',
+  'hacos.finance.propose_correction',
+]);
+
+export interface ExpressHacosCtx extends ExpressKnowledgeCtx {
+  denied_permissions: string[];
+  hacos_role: string;
+  platform_role: string;
+}
+
+export function buildExpressCtx(user: any): ExpressHacosCtx {
   const roleLower = String(user?.role || '').toLowerCase();
   const isCeo = roleLower === 'superadmin';
-  const isAdmin = roleLower === 'superadmin' || roleLower === 'admin';
-  const isReadOnly = roleLower === 'support';
-  const canManage = isAdmin || roleLower === 'manager';
+  const isAdmin = isCeo || roleLower === 'admin';
+  const isManager = roleLower === 'manager';
+  const isReadOnly = roleLower === 'support' || Boolean(user?.is_read_only);
+  const explicitDepts = Array.isArray(user?.scoped_departments)
+    ? user.scoped_departments.map((d: any) => String(d).trim().toUpperCase()).filter(Boolean)
+    : [];
+  const isDeptScoped = !isCeo && !isAdmin && explicitDepts.length > 0;
+  const deniedPerms = Array.isArray(user?.denied_permissions)
+    ? user.denied_permissions.map((p: any) => String(p).trim()).filter(Boolean)
+    : [];
+
+  let permissions: string[];
+  if (Array.isArray(user?.permissions) && user.permissions.length > 0 && !isAdmin) {
+    permissions = user.permissions.map((p: any) => String(p).trim()).filter(Boolean);
+  } else if (isAdmin) {
+    permissions = ['*'];
+  } else if (isManager) {
+    permissions = [
+      'hacos',
+      'hacos.overview.view',
+      'hacos.organization.view',
+      'hacos.ai_employees.view',
+      'hacos.ai_employees.manage',
+      'hacos.providers.manage',
+      'hacos.models.view',
+      'hacos.models.manage',
+      'hacos.tools.view',
+      'hacos.tools.execute',
+      'hacos.approvals.view',
+      'hacos.budgets.view',
+      'hacos.budgets.manage',
+      'hacos.usage.view',
+      'hacos.knowledge.view',
+      'hacos.knowledge.read',
+      'hacos.knowledge.write',
+      'hacos.command_centre.view',
+      'hacos.command_centre.manage',
+      'hacos.briefs.generate',
+      'hacos.tasks.view',
+      'hacos.tasks.manage',
+      'hacos.projects.view',
+      'hacos.projects.manage',
+      'hacos.tasks.assign',
+      'hacos.tasks.verify',
+      'hacos.workflows.view',
+      'hacos.workflows.manage',
+      'hacos.workflows.execute',
+      'hacos.integrations.view',
+      'hacos.integrations.manage',
+      'hacos.integrations.execute',
+      'hacos.cs.view',
+      'hacos.cs.triage',
+      'hacos.cs.approve_reply',
+      'hacos.finance.view',
+      'hacos.finance.reconcile',
+      'hacos.audit.read',
+    ];
+  } else {
+    permissions = [
+      'hacos',
+      'hacos.overview.view',
+      'hacos.organization.view',
+      'hacos.ai_employees.view',
+      'hacos.models.view',
+      'hacos.tools.view',
+      'hacos.approvals.view',
+      'hacos.budgets.view',
+      'hacos.usage.view',
+      'hacos.knowledge.view',
+      'hacos.knowledge.read',
+      'hacos.command_centre.view',
+      'hacos.tasks.view',
+      'hacos.projects.view',
+      'hacos.workflows.view',
+      'hacos.integrations.view',
+      'hacos.cs.view',
+      'hacos.finance.view',
+      'hacos.audit.read',
+    ];
+  }
+
   return {
     user_id: String(user.id),
     full_name: String(user.full_name || user.email || 'Console User'),
+    platform_role: String(user.role || 'staff'),
+    hacos_role: String(
+      user?.hacos_role ||
+        (isCeo ? 'ceo' : isAdmin ? 'admin' : isManager ? 'manager' : isReadOnly ? 'auditor' : 'reviewer')
+    ),
     is_ceo: isCeo,
-    is_chief_of_staff: false,
+    is_chief_of_staff: String(user?.hacos_role || '').toLowerCase() === 'chief_of_staff',
     is_auditor: isReadOnly,
     is_read_only: isReadOnly,
-    is_department_scoped: false,
-    scoped_departments: [],
-    country_scope: 'NG',
-    permissions: isAdmin
-      ? ['*']
-      : canManage
-        ? [
-            'hacos',
-            'hacos.overview.view',
-            'hacos.organization.view',
-            'hacos.ai_employees.view',
-            'hacos.ai_employees.manage',
-            'hacos.providers.manage',
-            'hacos.models.view',
-            'hacos.models.manage',
-            'hacos.tools.view',
-            'hacos.approvals.view',
-            'hacos.budgets.view',
-            'hacos.budgets.manage',
-            'hacos.usage.view',
-            'hacos.knowledge.view',
-            'hacos.knowledge.read',
-            'hacos.knowledge.write',
-            'hacos.command_centre.view',
-            'hacos.command_centre.manage',
-            'hacos.briefs.generate',
-            'hacos.tasks.view',
-            'hacos.tasks.manage',
-            'hacos.audit.read',
-          ]
-        : [
-            'hacos',
-            'hacos.overview.view',
-            'hacos.organization.view',
-            'hacos.ai_employees.view',
-            'hacos.models.view',
-            'hacos.tools.view',
-            'hacos.approvals.view',
-            'hacos.budgets.view',
-            'hacos.usage.view',
-            'hacos.knowledge.view',
-            'hacos.knowledge.read',
-            'hacos.command_centre.view',
-            'hacos.tasks.view',
-            'hacos.audit.read',
-          ],
+    is_department_scoped: isDeptScoped,
+    scoped_departments: explicitDepts,
+    country_scope: String(user?.country_scope || 'NG'),
+    permissions,
+    denied_permissions: deniedPerms,
   };
+}
+
+function buildKnowledgeCtx(user: any): ExpressKnowledgeCtx {
+  return buildExpressCtx(user);
+}
+
+export function hasExpressPermission(ctx: ExpressHacosCtx, permission: string): boolean {
+  if (ctx.denied_permissions.includes(permission)) return false;
+  if (ctx.is_ceo) return true;
+  if (permission === 'hacos.ceo.governance' || permission === 'hacos.role.ceo' || permission === '*') return false;
+  if (ctx.is_read_only && EXPRESS_READ_ONLY_BLOCKED.has(permission)) return false;
+  const perms = ctx.permissions || [];
+  if (perms.includes('*') || perms.includes(permission)) return true;
+
+  const impliedBy: Record<string, string[]> = {
+    'hacos.overview.view': ['hacos', 'hacos.audit.read'],
+    'hacos.organization.view': ['hacos', 'hacos.org.manage', 'hacos.employees.manage', 'hacos.audit.read'],
+    'hacos.identity.view': ['hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'],
+    'hacos.ai_employees.view': ['hacos.ai_employees.manage', 'hacos.tools.execute', 'hacos.audit.read'],
+    'hacos.models.view': ['hacos.models.manage', 'hacos.providers.manage', 'hacos.audit.read'],
+    'hacos.tools.view': ['hacos.tools.manage', 'hacos.tools.execute', 'hacos.audit.read'],
+    'hacos.approvals.view': ['hacos.approvals.decide', 'hacos.audit.read'],
+    'hacos.budgets.view': ['hacos.budgets.manage', 'hacos.audit.read'],
+    'hacos.usage.view': ['hacos.budgets.view', 'hacos.budgets.manage', 'hacos.audit.read'],
+    'hacos.developer.view': ['hacos.developer.audit', 'hacos.developer.execute', 'hacos.developer.escalate', 'hacos.role.developer', 'hacos.audit.read'],
+    'hacos.commercial.view': ['hacos.commercial.manage', 'hacos.audit.read'],
+    'hacos.knowledge.view': ['hacos.knowledge.read', 'hacos.knowledge.write', 'hacos.knowledge.publish', 'hacos.knowledge.manage', 'hacos.audit.read'],
+    'hacos.knowledge.read': ['hacos.knowledge.view', 'hacos.knowledge.write', 'hacos.knowledge.publish', 'hacos.knowledge.manage', 'hacos.audit.read'],
+    'hacos.knowledge.write': ['hacos.knowledge.manage'],
+    'hacos.knowledge.publish': ['hacos.knowledge.manage'],
+    'hacos.command_centre.view': ['hacos.command_centre.manage', 'hacos.briefs.generate', 'hacos.tasks.view', 'hacos.tasks.manage', 'hacos.role.chief_of_staff', 'hacos.audit.read'],
+    'hacos.tasks.view': ['hacos.tasks.manage', 'hacos.tasks.assign', 'hacos.tasks.verify', 'hacos.projects.view', 'hacos.projects.manage', 'hacos.command_centre.view', 'hacos.command_centre.manage', 'hacos.audit.read'],
+    'hacos.projects.view': ['hacos.projects.manage', 'hacos.tasks.view', 'hacos.tasks.manage', 'hacos.tasks.assign', 'hacos.tasks.verify', 'hacos.audit.read'],
+    'hacos.workflows.view': ['hacos.workflows.manage', 'hacos.workflows.execute', 'hacos.organization.view', 'hacos.org.manage', 'hacos.audit.read'],
+    'hacos.integrations.view': ['hacos.integrations.manage', 'hacos.integrations.execute', 'hacos.audit.read'],
+    'hacos.cs.view': ['hacos.cs.triage', 'hacos.cs.approve_reply', 'hacos.audit.read'],
+    'hacos.finance.view': ['hacos.finance.reconcile', 'hacos.finance.propose_correction', 'hacos.audit.read'],
+    'hacos.settings.view': ['hacos.audit.read'],
+    'hacos.audit.read': [],
+  };
+  return (impliedBy[permission] || []).some((p) => perms.includes(p));
 }
 
 hacosRouter.get('/access-context', (req, res) => {
   const auth = requireHacosConsole(req, res);
   if (!auth) return;
-  const roleLower = String(auth.user.role || '').toLowerCase();
-  const isCeo = roleLower === 'superadmin';
-  const isAdmin = roleLower === 'superadmin' || roleLower === 'admin';
-  const isReadOnly = roleLower === 'support';
-  const canManage = isAdmin || roleLower === 'manager';
-  const ctxInfo = buildKnowledgeCtx(auth.user);
+  const ctxInfo = buildExpressCtx(auth.user);
   return res.json({
     success: true,
     actor: {
@@ -251,63 +416,79 @@ hacosRouter.get('/access-context', (req, res) => {
       email: auth.user.email,
       full_name: auth.user.full_name,
       platform_role: auth.user.role,
-      hacos_role: isCeo ? 'ceo' : isAdmin ? 'admin' : roleLower === 'manager' ? 'manager' : 'auditor',
+      hacos_role: ctxInfo.hacos_role,
       role: auth.user.role,
-      is_ceo: isCeo,
-      is_primary_superadmin: isCeo,
-      ceo_country_scope: 'GLOBAL',
-      is_chief_of_staff: false,
-      is_auditor: isReadOnly,
-      is_read_only: isReadOnly,
-      is_department_scoped: false,
-      scoped_departments: [],
-      scoped_countries: ['NG'],
-      country_scope: 'NG',
+      is_ceo: ctxInfo.is_ceo,
+      is_primary_superadmin: ctxInfo.is_ceo,
+      ceo_country_scope: ctxInfo.is_ceo ? 'GLOBAL' : ctxInfo.country_scope,
+      is_chief_of_staff: ctxInfo.is_chief_of_staff,
+      is_auditor: ctxInfo.is_auditor,
+      is_read_only: ctxInfo.is_read_only,
+      is_department_scoped: ctxInfo.is_department_scoped,
+      scoped_departments: ctxInfo.scoped_departments,
+      scoped_countries: [ctxInfo.country_scope],
+      country_scope: ctxInfo.country_scope,
       permissions: ctxInfo.permissions,
-      denied_permissions: [],
+      denied_permissions: ctxInfo.denied_permissions,
     },
     capabilities: {
-      can_view_overview: true,
-      can_view_organization: true,
-      can_manage_org: isAdmin,
-      can_manage_employees: isAdmin,
-      can_view_identity: isAdmin,
-      can_manage_roles: isAdmin,
-      can_manage_permissions: isAdmin,
-      can_manage_sessions: isAdmin,
-      can_view_ai_employees: true,
-      can_manage_ai_employees: canManage,
-      can_manage_providers: canManage,
-      can_view_models: true,
-      can_manage_models: canManage,
-      can_view_tools: true,
-      can_manage_tools: canManage,
-      can_execute_tools: canManage,
-      can_view_approvals: true,
-      can_decide_approvals: isAdmin,
-      can_view_budgets: true,
-      can_manage_budgets: canManage,
-      can_view_usage: true,
-      can_view_developer: isAdmin || roleLower === 'manager',
-      can_audit_developer: isAdmin || roleLower === 'manager',
-      can_execute_developer: isAdmin,
-      can_escalate_developer: isAdmin || roleLower === 'manager',
-      can_view_commercial: isAdmin || roleLower === 'manager' || isReadOnly,
-      can_manage_commercial: isAdmin,
-      can_view_knowledge: true,
-      can_read_knowledge: true,
-      can_write_knowledge: !isReadOnly && (isAdmin || canManage),
-      can_publish_knowledge: !isReadOnly && isAdmin,
-      can_manage_knowledge: !isReadOnly && isAdmin,
-      can_view_command_centre: true,
-      can_manage_command_centre: !isReadOnly && (isAdmin || canManage),
-      can_generate_briefs: !isReadOnly && (isAdmin || canManage),
-      can_view_tasks: true,
-      can_manage_tasks: !isReadOnly && (isAdmin || canManage),
-      can_view_settings: isAdmin,
-      can_read_audit: true,
-      can_manage_ceo_governance: isCeo,
-      can_manage_ceo_appointments: isCeo,
+      can_view_overview: hasExpressPermission(ctxInfo, 'hacos.overview.view'),
+      can_view_organization: hasExpressPermission(ctxInfo, 'hacos.organization.view'),
+      can_manage_org: hasExpressPermission(ctxInfo, 'hacos.org.manage'),
+      can_manage_employees: hasExpressPermission(ctxInfo, 'hacos.employees.manage'),
+      can_view_identity: hasExpressPermission(ctxInfo, 'hacos.identity.view'),
+      can_manage_roles: hasExpressPermission(ctxInfo, 'hacos.roles.manage'),
+      can_manage_permissions: hasExpressPermission(ctxInfo, 'hacos.permissions.manage'),
+      can_manage_sessions: hasExpressPermission(ctxInfo, 'hacos.sessions.manage'),
+      can_view_ai_employees: hasExpressPermission(ctxInfo, 'hacos.ai_employees.view'),
+      can_manage_ai_employees: hasExpressPermission(ctxInfo, 'hacos.ai_employees.manage'),
+      can_manage_providers: hasExpressPermission(ctxInfo, 'hacos.providers.manage'),
+      can_view_models: hasExpressPermission(ctxInfo, 'hacos.models.view'),
+      can_manage_models: hasExpressPermission(ctxInfo, 'hacos.models.manage'),
+      can_view_tools: hasExpressPermission(ctxInfo, 'hacos.tools.view'),
+      can_manage_tools: hasExpressPermission(ctxInfo, 'hacos.tools.manage'),
+      can_execute_tools: hasExpressPermission(ctxInfo, 'hacos.tools.execute'),
+      can_view_approvals: hasExpressPermission(ctxInfo, 'hacos.approvals.view'),
+      can_decide_approvals: hasExpressPermission(ctxInfo, 'hacos.approvals.decide'),
+      can_view_budgets: hasExpressPermission(ctxInfo, 'hacos.budgets.view'),
+      can_manage_budgets: hasExpressPermission(ctxInfo, 'hacos.budgets.manage'),
+      can_view_usage: hasExpressPermission(ctxInfo, 'hacos.usage.view'),
+      can_view_developer: hasExpressPermission(ctxInfo, 'hacos.developer.view'),
+      can_audit_developer: hasExpressPermission(ctxInfo, 'hacos.developer.audit'),
+      can_execute_developer: hasExpressPermission(ctxInfo, 'hacos.developer.execute'),
+      can_escalate_developer: hasExpressPermission(ctxInfo, 'hacos.developer.escalate'),
+      can_view_commercial: hasExpressPermission(ctxInfo, 'hacos.commercial.view'),
+      can_manage_commercial: hasExpressPermission(ctxInfo, 'hacos.commercial.manage'),
+      can_view_knowledge: hasExpressPermission(ctxInfo, 'hacos.knowledge.view'),
+      can_read_knowledge: hasExpressPermission(ctxInfo, 'hacos.knowledge.read'),
+      can_write_knowledge: hasExpressPermission(ctxInfo, 'hacos.knowledge.write'),
+      can_publish_knowledge: hasExpressPermission(ctxInfo, 'hacos.knowledge.publish'),
+      can_manage_knowledge: hasExpressPermission(ctxInfo, 'hacos.knowledge.manage'),
+      can_view_command_centre: hasExpressPermission(ctxInfo, 'hacos.command_centre.view'),
+      can_manage_command_centre: hasExpressPermission(ctxInfo, 'hacos.command_centre.manage'),
+      can_generate_briefs: hasExpressPermission(ctxInfo, 'hacos.briefs.generate'),
+      can_view_tasks: hasExpressPermission(ctxInfo, 'hacos.tasks.view'),
+      can_manage_tasks: hasExpressPermission(ctxInfo, 'hacos.tasks.manage'),
+      can_view_projects: hasExpressPermission(ctxInfo, 'hacos.projects.view'),
+      can_manage_projects: hasExpressPermission(ctxInfo, 'hacos.projects.manage'),
+      can_assign_tasks: hasExpressPermission(ctxInfo, 'hacos.tasks.assign'),
+      can_verify_tasks: hasExpressPermission(ctxInfo, 'hacos.tasks.verify'),
+      can_view_workflows: hasExpressPermission(ctxInfo, 'hacos.workflows.view'),
+      can_manage_workflows: hasExpressPermission(ctxInfo, 'hacos.workflows.manage'),
+      can_execute_workflows: hasExpressPermission(ctxInfo, 'hacos.workflows.execute'),
+      can_view_integrations: hasExpressPermission(ctxInfo, 'hacos.integrations.view'),
+      can_manage_integrations: hasExpressPermission(ctxInfo, 'hacos.integrations.manage'),
+      can_execute_integrations: hasExpressPermission(ctxInfo, 'hacos.integrations.execute'),
+      can_view_cs: hasExpressPermission(ctxInfo, 'hacos.cs.view'),
+      can_triage_cs: hasExpressPermission(ctxInfo, 'hacos.cs.triage'),
+      can_approve_cs_reply: hasExpressPermission(ctxInfo, 'hacos.cs.approve_reply'),
+      can_view_finance: hasExpressPermission(ctxInfo, 'hacos.finance.view'),
+      can_reconcile_finance: hasExpressPermission(ctxInfo, 'hacos.finance.reconcile'),
+      can_propose_finance_correction: hasExpressPermission(ctxInfo, 'hacos.finance.propose_correction'),
+      can_view_settings: hasExpressPermission(ctxInfo, 'hacos.settings.view'),
+      can_read_audit: hasExpressPermission(ctxInfo, 'hacos.audit.read'),
+      can_manage_ceo_governance: ctxInfo.is_ceo,
+      can_manage_ceo_appointments: ctxInfo.is_ceo,
     },
     feature_flags: getExpressFeatureFlags(),
   });
@@ -384,10 +565,10 @@ hacosRouter.get('/overview', (req, res) => {
   return res.json({
     success: true,
     phase: {
-      current: 'Phases C–I — HACOS Executive Operating System & CEO Command Centre',
-      status: 'phase_i_active',
+      current: 'Phases C–N — Complete HACOS Executive Operating System & Operations Suite',
+      status: 'phase_n_active',
       ai_runtime_available: true,
-      ai_runtime_message: 'HACOS preview runtime active across Org, AI Workforce, Provider Gateway, Knowledge RAG, Commercial Safeguards, Developer Workforce & CEO Command Centre.',
+      ai_runtime_message: 'HACOS preview runtime active across Org, AI Workforce, Gateway, Knowledge RAG, Command Centre, Projects/Tasks, Workflows, Business Integrations, CS Intelligence & Finance Reconciliation.',
     },
     summary: {
       visible_departments_count: depts.length,
@@ -406,6 +587,11 @@ hacosRouter.get('/overview', (req, res) => {
       open_department_tasks_count: ((db.data as any).hacos_department_tasks || []).filter((t: any) => !['completed', 'cancelled'].includes(t.status)).length,
       critical_executive_alerts_count: ((db.data as any).hacos_executive_alerts || []).filter((a: any) => a.status === 'open' && ['high', 'critical'].includes(a.severity)).length,
       published_knowledge_docs_count: ((db.data as any).hacos_knowledge_documents || []).filter((d: any) => d.lifecycle_status === 'published').length,
+      active_projects_count: ((db.data as any).hacos_projects || []).filter((p: any) => !['archived', 'cancelled'].includes(p.status)).length,
+      open_project_tasks_count: ((db.data as any).hacos_project_tasks || []).filter((t: any) => !['verified', 'cancelled', 'archived'].includes(t.status)).length,
+      active_workflows_count: ((db.data as any).hacos_department_workflows || []).filter((w: any) => w.status === 'active').length,
+      pending_cs_drafts_count: ((db.data as any).hacos_cs_reply_drafts || []).filter((d: any) => d.status === 'pending_approval').length,
+      open_finance_discrepancies_count: ((db.data as any).hacos_finance_discrepancies || []).filter((d: any) => d.status === 'open').length,
     },
     feature_flags: getExpressFeatureFlags(),
     countries: DEFAULT_COUNTRIES,
@@ -473,8 +659,19 @@ hacosRouter.put('/settings/flags', (req, res) => {
     }
   }
   if (body.subsections && typeof body.subsections === 'object') {
-    if ('knowledge' in body.subsections) flags.subsections.knowledge = Boolean(body.subsections.knowledge);
-    if ('command_centre' in body.subsections) flags.subsections.command_centre = Boolean(body.subsections.command_centre);
+    for (const subKey of [
+      'knowledge',
+      'command_centre',
+      'tasks_projects',
+      'department_workflows',
+      'business_integrations',
+      'customer_service',
+      'finance_recon',
+    ] as const) {
+      if (subKey in body.subsections) {
+        (flags.subsections as any)[subKey] = Boolean(body.subsections[subKey]);
+      }
+    }
   }
   (db.data as any).hacos_feature_flags = flags;
   db.saveDatabase();
@@ -483,7 +680,16 @@ hacosRouter.put('/settings/flags', (req, res) => {
 
 hacosRouter.get('/audit', (req, res) => {
   if (!requireHacosConsole(req, res)) return;
-  const events = (db.data as any).hacos_audit_events || [];
+  const rawEvents = (db.data as any).hacos_audit_events || [];
+  const events = rawEvents.map((ev: any) => ({
+    ...ev,
+    event_hash:
+      ev.event_hash ||
+      crypto
+        .createHash('sha256')
+        .update(`${ev.seq_no || 0}|${ev.id || ''}|${ev.action || ''}|${ev.created_at_utc || ''}`)
+        .digest('hex'),
+  }));
   return res.json({
     success: true,
     events,
@@ -562,6 +768,88 @@ hacosRouter.get('/identity/directory', (req, res) => {
     roles: [],
     countries: DEFAULT_COUNTRIES.map((c) => ({ country_code: c.country_code, country_name: c.country_name, currency_code: c.currency_code, status: c.status })),
     assignable_permissions: ['hacos.overview.view', 'hacos.commercial.view', 'hacos.commercial.manage', 'hacos.developer.view'],
+  });
+});
+
+hacosRouter.get('/identity/sessions', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const userIdFilter = String(req.query.user_id || '').trim();
+  const userMap = new Map((db.data.users || []).map((u: any) => [u.id, u]));
+  const rawSessions = Array.isArray(db.data.user_sessions) ? db.data.user_sessions : [];
+  const sessions = rawSessions
+    .filter((s: any) => !s.revoked && (!userIdFilter || s.user_id === userIdFilter))
+    .map((s: any) => {
+      const u = userMap.get(s.user_id) as any;
+      return {
+        id: s.id,
+        user_id: s.user_id,
+        jti_prefix: String(s.jti || s.id || '').slice(0, 8),
+        ip_address: s.ip_address || '127.0.0.1',
+        device_label: s.device_label || 'Console Browser',
+        is_revoked: Boolean(s.revoked),
+        revoked_reason: s.revoked_reason || null,
+        last_seen_at: s.last_active_at || s.created_at,
+        expires_at: s.expires_at,
+        created_at: s.created_at,
+        user_name: u?.full_name || 'Console User',
+        user_email: u?.email || '',
+        platform_role: u?.role || 'staff',
+        mfa_enabled: Boolean(u?.mfa_enabled),
+      };
+    });
+  return res.json({
+    success: true,
+    sessions,
+    policies: [
+      {
+        policy_key: 'ceo_executive',
+        idle_timeout_minutes: 30,
+        max_concurrent_sessions: 2,
+        require_mfa_for_ceo_actions: true,
+        require_ua_binding: true,
+        revoke_on_role_change: true,
+        allow_ai_interactive_login: false,
+      },
+      {
+        policy_key: 'default_console',
+        idle_timeout_minutes: 60,
+        max_concurrent_sessions: 3,
+        require_mfa_for_ceo_actions: true,
+        require_ua_binding: false,
+        revoke_on_role_change: true,
+        allow_ai_interactive_login: false,
+      },
+    ],
+  });
+});
+
+hacosRouter.get('/identity/history', (req, res) => {
+  if (!requireHacosConsole(req, res)) return;
+  const limit = Math.max(1, Math.min(200, Number(req.query.limit || 80)));
+  const history = (((db.data as any).hacos_permission_history || []) as any[]).slice(0, limit);
+  return res.json({ success: true, history });
+});
+
+hacosRouter.get('/identity/users/:id', (req, res) => {
+  if (!requireHacosConsole(req, res)) return;
+  const target = (db.data.users || []).find((u: any) => String(u.id) === String(req.params.id));
+  if (!target) {
+    return res.status(404).json({ success: false, error: 'Console user not found.' });
+  }
+  const ctxInfo = buildExpressCtx(target);
+  return res.json({
+    success: true,
+    user: {
+      user_id: target.id,
+      full_name: target.full_name,
+      email: target.email,
+      platform_role: target.role,
+      hacos_role: ctxInfo.hacos_role,
+      is_ceo: ctxInfo.is_ceo,
+      effective_permissions: ctxInfo.permissions,
+      denied_permissions: ctxInfo.denied_permissions,
+    },
   });
 });
 
@@ -2988,6 +3276,245 @@ hacosRouter.post('/command-centre/alerts/:id/ack', (req, res) => {
   const out = acknowledgeExecutiveAlert(auth.ctx, req.params.id, req.body || {});
   if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
   return res.json({ success: true, ...(out as any).data });
+});
+
+// ---- PHASE J-N EXPRESS PREVIEW PARITY ROUTES ----
+
+function requireHacosSubsectionPermission(
+  req: any,
+  res: any,
+  subsection: 'tasks_projects' | 'department_workflows' | 'business_integrations' | 'customer_service' | 'finance_recon',
+  permission: string
+) {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return null;
+  const flags = getExpressFeatureFlags();
+  if (!flags.hacos_master_enabled) {
+    res.status(403).json({ success: false, code: 'HACOS_MODULE_DISABLED', error: 'HACOS module disabled by CEO kill switch.' });
+    return null;
+  }
+  if (!flags.subsections[subsection]) {
+    res.status(403).json({ success: false, code: 'HACOS_SUBSECTION_DISABLED', error: `HACOS subsection '${subsection}' is disabled.` });
+    return null;
+  }
+  const ctx = buildExpressCtx(auth.user);
+  if (!hasExpressPermission(ctx, permission)) {
+    res.status(403).json({
+      success: false,
+      code: ctx.is_read_only ? 'READ_ONLY_BLOCKED' : 'HACOS_PERMISSION_DENIED',
+      error: `Permission '${permission}' denied.`,
+    });
+    return null;
+  }
+  return { ...auth, flags, ctx };
+}
+
+function sendServiceResult(res: any, out: { status: number; code?: string; error?: string; data?: any }, successCode = 200) {
+  if (out.status >= 400) {
+    return res.status(out.status).json({ success: false, code: out.code, error: out.error });
+  }
+  return res.status(out.status || successCode).json({ success: true, ...(out.data || {}) });
+}
+
+// Phase J — Central Task & Project Engine
+hacosRouter.get('/projects/overview', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'tasks_projects', 'hacos.projects.view');
+  if (!auth) return;
+  return res.json({ success: true, ...getProjectsOverview(auth.ctx) });
+});
+
+hacosRouter.get('/projects', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'tasks_projects', 'hacos.projects.view');
+  if (!auth) return;
+  return res.json({ success: true, projects: listProjects(auth.ctx) });
+});
+
+hacosRouter.post('/projects', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'tasks_projects', 'hacos.projects.manage');
+  if (!auth) return;
+  return sendServiceResult(res, createProject(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.get('/project-tasks', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'tasks_projects', 'hacos.projects.view');
+  if (!auth) return;
+  return res.json({
+    success: true,
+    tasks: listProjectTasks(auth.ctx, {
+      project_id: String(req.query.project_id || ''),
+      status: String(req.query.status || ''),
+    }),
+  });
+});
+
+hacosRouter.post('/project-tasks', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'tasks_projects', 'hacos.projects.manage');
+  if (!auth) return;
+  return sendServiceResult(res, createProjectTask(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/project-tasks/:id/assign', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'tasks_projects', 'hacos.tasks.assign');
+  if (!auth) return;
+  return sendServiceResult(res, assignProjectTask(auth.ctx, req.params.id, req.body || {}));
+});
+
+hacosRouter.post('/project-tasks/:id/dependencies', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'tasks_projects', 'hacos.projects.manage');
+  if (!auth) return;
+  return sendServiceResult(res, addProjectTaskDependency(auth.ctx, req.params.id, req.body || {}), 201);
+});
+
+hacosRouter.patch('/project-tasks/:id/status', (req, res) => {
+  const nextStatus = String(req.body?.status || '').toLowerCase();
+  const perm = nextStatus === 'verified' ? 'hacos.tasks.verify' : 'hacos.projects.manage';
+  const auth = requireHacosSubsectionPermission(req, res, 'tasks_projects', perm);
+  if (!auth) return;
+  return sendServiceResult(res, transitionTaskStatus(auth.ctx, req.params.id, req.body || {}));
+});
+
+hacosRouter.post('/project-tasks/:id/status', (req, res) => {
+  const nextStatus = String(req.body?.status || '').toLowerCase();
+  const perm = nextStatus === 'verified' ? 'hacos.tasks.verify' : 'hacos.projects.manage';
+  const auth = requireHacosSubsectionPermission(req, res, 'tasks_projects', perm);
+  if (!auth) return;
+  return sendServiceResult(res, transitionTaskStatus(auth.ctx, req.params.id, req.body || {}));
+});
+
+hacosRouter.post('/project-tasks/:id/execute', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'tasks_projects', 'hacos.tools.execute');
+  if (!auth) return;
+  return sendServiceResult(res, executeAiTaskRun(auth.ctx, req.params.id, req.body || {}));
+});
+
+hacosRouter.post('/project-tasks/:id/comments', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'tasks_projects', 'hacos.projects.manage');
+  if (!auth) return;
+  return sendServiceResult(res, addTaskComment(auth.ctx, req.params.id, req.body || {}), 201);
+});
+
+// Phase K — Department Workflows & 40 Canonical Position Templates
+hacosRouter.get('/workflows/overview', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'department_workflows', 'hacos.workflows.view');
+  if (!auth) return;
+  return res.json({ success: true, ...getWorkflowsOverview(auth.ctx) });
+});
+
+hacosRouter.get('/position-templates', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'department_workflows', 'hacos.workflows.view');
+  if (!auth) return;
+  return res.json({ success: true, position_templates: listPositionTemplates(auth.ctx, String(req.query.department || '')) });
+});
+
+hacosRouter.post('/position-templates/:code/instantiate', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'department_workflows', 'hacos.org.manage');
+  if (!auth) return;
+  return sendServiceResult(res, instantiatePositionTemplate(auth.ctx, req.params.code, req.body || {}), 201);
+});
+
+hacosRouter.post('/workflows', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'department_workflows', 'hacos.workflows.manage');
+  if (!auth) return;
+  return sendServiceResult(res, createWorkflow(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/workflows/:id/runs', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'department_workflows', 'hacos.workflows.execute');
+  if (!auth) return;
+  return sendServiceResult(res, startWorkflowRun(auth.ctx, req.params.id, req.body || {}), 201);
+});
+
+hacosRouter.post('/workflow-runs/:id/advance', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'department_workflows', 'hacos.workflows.execute');
+  if (!auth) return;
+  return sendServiceResult(res, advanceWorkflowRun(auth.ctx, req.params.id));
+});
+
+// Phase L — Business Integration Adapters
+hacosRouter.get('/integrations/overview', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'business_integrations', 'hacos.integrations.view');
+  if (!auth) return;
+  return res.json({ success: true, ...getIntegrationsOverview(auth.ctx) });
+});
+
+hacosRouter.patch('/integrations/adapters/:key', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'business_integrations', 'hacos.integrations.manage');
+  if (!auth) return;
+  return sendServiceResult(res, toggleAdapter(auth.ctx, req.params.key, req.body || {}));
+});
+
+hacosRouter.post('/integrations/adapters/:key/snapshot', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'business_integrations', 'hacos.integrations.view');
+  if (!auth) return;
+  return sendServiceResult(res, captureAdapterSnapshot(auth.ctx, req.params.key), 201);
+});
+
+hacosRouter.post('/integrations/proposals', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'business_integrations', 'hacos.integrations.execute');
+  if (!auth) return;
+  return sendServiceResult(res, proposeBusinessAction(auth.ctx, req.body || {}), 201);
+});
+
+// Phase M — Customer Service Intelligence
+hacosRouter.get('/customer-service/overview', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'customer_service', 'hacos.cs.view');
+  if (!auth) return;
+  return sendServiceResult(res, getCustomerServiceOverview(auth.ctx));
+});
+
+hacosRouter.post('/customer-service/triage', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'customer_service', 'hacos.cs.triage');
+  if (!auth) return;
+  return sendServiceResult(res, triageCustomerTicket(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/customer-service/drafts', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'customer_service', 'hacos.cs.triage');
+  if (!auth) return;
+  return sendServiceResult(res, createReplyDraft(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/customer-service/drafts/:id/approve', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'customer_service', 'hacos.cs.approve_reply');
+  if (!auth) return;
+  return sendServiceResult(res, approveReplyDraft(auth.ctx, req.params.id, req.body || {}));
+});
+
+hacosRouter.post('/customer-service/escalations', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'customer_service', 'hacos.cs.triage');
+  if (!auth) return;
+  return sendServiceResult(res, escalateCustomerTicket(auth.ctx, req.body || {}), 201);
+});
+
+// Phase N — Finance & Reconciliation Governance
+hacosRouter.get('/finance/overview', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'finance_recon', 'hacos.finance.view');
+  if (!auth) return;
+  return sendServiceResult(res, getFinanceOverview(auth.ctx));
+});
+
+hacosRouter.post('/finance/reconcile', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'finance_recon', 'hacos.finance.reconcile');
+  if (!auth) return;
+  return sendServiceResult(res, runExpressReconciliation(auth.ctx));
+});
+
+hacosRouter.post('/finance/discrepancies/:id/link-task', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'finance_recon', 'hacos.finance.reconcile');
+  if (!auth) return;
+  return sendServiceResult(res, linkDiscrepancyToTask(auth.ctx, req.params.id));
+});
+
+hacosRouter.post('/finance/proposals', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'finance_recon', 'hacos.finance.propose_correction');
+  if (!auth) return;
+  return sendServiceResult(res, createCorrectionProposal(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/finance/briefs/generate', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'finance_recon', 'hacos.finance.reconcile');
+  if (!auth) return;
+  return sendServiceResult(res, generateFinanceAuditBrief(auth.ctx, req.body || {}), 201);
 });
 
 

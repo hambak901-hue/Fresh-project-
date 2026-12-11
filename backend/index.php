@@ -47,6 +47,11 @@ use HambakTech\Controllers\HacosDeveloperController;
 use HambakTech\Controllers\HacosCommercialController;
 use HambakTech\Controllers\HacosKnowledgeController;
 use HambakTech\Controllers\HacosCommandCentreController;
+use HambakTech\Controllers\HacosTaskProjectController;
+use HambakTech\Controllers\HacosDepartmentWorkflowController;
+use HambakTech\Controllers\HacosIntegrationsController;
+use HambakTech\Controllers\HacosCustomerServiceController;
+use HambakTech\Controllers\HacosFinanceController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -1099,6 +1104,47 @@ $router->get('/api/v1/hacos/command-centre/decisions', [HacosCommandCentreContro
 $router->post('/api/v1/hacos/command-centre/decisions', [HacosCommandCentreController::class, 'recordDecision']);
 $router->get('/api/v1/hacos/command-centre/alerts', [HacosCommandCentreController::class, 'listAlerts']);
 $router->post('/api/v1/hacos/command-centre/alerts/:id/ack', [HacosCommandCentreController::class, 'acknowledgeAlert']);
+
+// HACOS Phase J — Central Task & Project Execution Engine
+$router->get('/api/v1/hacos/projects/overview', [HacosTaskProjectController::class, 'overview']);
+$router->get('/api/v1/hacos/projects', [HacosTaskProjectController::class, 'listProjects']);
+$router->post('/api/v1/hacos/projects', [HacosTaskProjectController::class, 'createProject']);
+$router->get('/api/v1/hacos/project-tasks', [HacosTaskProjectController::class, 'listTasks']);
+$router->post('/api/v1/hacos/project-tasks', [HacosTaskProjectController::class, 'createTask']);
+$router->post('/api/v1/hacos/project-tasks/:id/assign', [HacosTaskProjectController::class, 'assignTask']);
+$router->post('/api/v1/hacos/project-tasks/:id/dependencies', [HacosTaskProjectController::class, 'addDependency']);
+$router->patch('/api/v1/hacos/project-tasks/:id/status', [HacosTaskProjectController::class, 'transitionTask']);
+$router->post('/api/v1/hacos/project-tasks/:id/status', [HacosTaskProjectController::class, 'transitionTask']);
+$router->post('/api/v1/hacos/project-tasks/:id/execute', [HacosTaskProjectController::class, 'executeAiRun']);
+$router->post('/api/v1/hacos/project-tasks/:id/comments', [HacosTaskProjectController::class, 'addComment']);
+
+// HACOS Phase K — Department Workflows & 40 Canonical Position Templates
+$router->get('/api/v1/hacos/workflows/overview', [HacosDepartmentWorkflowController::class, 'overview']);
+$router->get('/api/v1/hacos/position-templates', [HacosDepartmentWorkflowController::class, 'listTemplates']);
+$router->post('/api/v1/hacos/position-templates/:code/instantiate', [HacosDepartmentWorkflowController::class, 'instantiateTemplate']);
+$router->post('/api/v1/hacos/workflows', [HacosDepartmentWorkflowController::class, 'createWorkflow']);
+$router->post('/api/v1/hacos/workflows/:id/runs', [HacosDepartmentWorkflowController::class, 'startRun']);
+$router->post('/api/v1/hacos/workflow-runs/:id/advance', [HacosDepartmentWorkflowController::class, 'advanceRun']);
+
+// HACOS Phase L — Read-Only Business Integration Adapters
+$router->get('/api/v1/hacos/integrations/overview', [HacosIntegrationsController::class, 'overview']);
+$router->patch('/api/v1/hacos/integrations/adapters/:key', [HacosIntegrationsController::class, 'toggleAdapter']);
+$router->post('/api/v1/hacos/integrations/adapters/:key/snapshot', [HacosIntegrationsController::class, 'captureSnapshot']);
+$router->post('/api/v1/hacos/integrations/proposals', [HacosIntegrationsController::class, 'proposeAction']);
+
+// HACOS Phase M — Customer Service Intelligence
+$router->get('/api/v1/hacos/customer-service/overview', [HacosCustomerServiceController::class, 'overview']);
+$router->post('/api/v1/hacos/customer-service/triage', [HacosCustomerServiceController::class, 'triage']);
+$router->post('/api/v1/hacos/customer-service/drafts', [HacosCustomerServiceController::class, 'createDraft']);
+$router->post('/api/v1/hacos/customer-service/drafts/:id/approve', [HacosCustomerServiceController::class, 'approveDraft']);
+$router->post('/api/v1/hacos/customer-service/escalations', [HacosCustomerServiceController::class, 'escalate']);
+
+// HACOS Phase N — Finance & Reconciliation Governance
+$router->get('/api/v1/hacos/finance/overview', [HacosFinanceController::class, 'overview']);
+$router->post('/api/v1/hacos/finance/reconcile', [HacosFinanceController::class, 'runReconciliation']);
+$router->post('/api/v1/hacos/finance/discrepancies/:id/link-task', [HacosFinanceController::class, 'linkTask']);
+$router->post('/api/v1/hacos/finance/proposals', [HacosFinanceController::class, 'proposeCorrection']);
+$router->post('/api/v1/hacos/finance/briefs/generate', [HacosFinanceController::class, 'generateBrief']);
 
 // Dispatch Request
 $router->dispatch($request);

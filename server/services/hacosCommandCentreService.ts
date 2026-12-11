@@ -60,9 +60,19 @@ function isDeptAllowed(ctx: ExpressKnowledgeCtx, deptCode: string): boolean {
 function appendAudit(actorId: string, action: string, resourceType: string, resourceId: string, details: Record<string, unknown>, status = 'success') {
   const s = store();
   if (!Array.isArray(s.hacos_audit_events)) s.hacos_audit_events = [];
+  const prevHash = String(s.hacos_audit_events[0]?.event_hash || 'GENESIS');
+  const seqNo = s.hacos_audit_events.length + 1;
+  const createdAt = new Date().toISOString();
+  const id = 'haud_' + crypto.randomBytes(6).toString('hex');
+  const eventHash = crypto
+    .createHash('sha256')
+    .update(`${seqNo}|${prevHash}|${actorId}|${action}|${resourceType}|${resourceId}|${createdAt}`)
+    .digest('hex');
   s.hacos_audit_events.unshift({
-    id: 'haud_' + crypto.randomBytes(6).toString('hex'),
-    seq_no: s.hacos_audit_events.length + 1,
+    id,
+    seq_no: seqNo,
+    prev_event_hash: prevHash,
+    event_hash: eventHash,
     actor_type: 'human',
     human_user_id: actorId,
     action,
@@ -70,7 +80,7 @@ function appendAudit(actorId: string, action: string, resourceType: string, reso
     resource_id: resourceId,
     before_after_diff: details,
     result_status: status,
-    created_at_utc: new Date().toISOString(),
+    created_at_utc: createdAt,
   });
 }
 

@@ -51,6 +51,22 @@ export const HACOS_PERMISSION_DEFINITIONS: ReadonlyArray<{
   { id: 'hacos.briefs.generate', label: 'HACOS: Generate Executive Briefs & Department Reports', description: 'Synthesize verified executive briefs and submit department status reports' },
   { id: 'hacos.tasks.view', label: 'HACOS: View Department Tasks & Escalations', description: 'Inspect cross-department or scoped tasks, SLA deadlines, and escalations' },
   { id: 'hacos.tasks.manage', label: 'HACOS: Manage Department Tasks & Escalations', description: 'Create, assign, update, and escalate departmental execution tasks' },
+  { id: 'hacos.projects.view', label: 'HACOS: View Projects & Task Engine', description: 'Inspect cross-department projects, DAG task boards, dependencies, and execution runs' },
+  { id: 'hacos.projects.manage', label: 'HACOS: Manage Projects & Task Lifecycle', description: 'Create/edit projects, tasks, dependencies, and cancel or archive deliverables' },
+  { id: 'hacos.tasks.assign', label: 'HACOS: Assign Project Tasks', description: 'Assign project tasks to active human staff or AI employees' },
+  { id: 'hacos.tasks.verify', label: 'HACOS: Verify Completed Deliverables', description: 'Approve or request revision on completed project tasks (anti-self-verification)' },
+  { id: 'hacos.workflows.view', label: 'HACOS: View Department Workflows & 40 Role Templates', description: 'Inspect standard department workflows, triggers, and 40 canonical position templates' },
+  { id: 'hacos.workflows.manage', label: 'HACOS: Manage Department Workflows & Position Templates', description: 'Create/update workflows and apply canonical position templates across 12 departments' },
+  { id: 'hacos.workflows.execute', label: 'HACOS: Execute Department Workflow Runs', description: 'Launch and advance governed department workflow runs' },
+  { id: 'hacos.integrations.view', label: 'HACOS: View Business Integration Adapters', description: 'Inspect masked read-only telemetry across HambakTech core operational domains' },
+  { id: 'hacos.integrations.manage', label: 'HACOS: Manage Business Adapter Configurations', description: 'Toggle adapter read scopes and refresh domain integration snapshots' },
+  { id: 'hacos.integrations.execute', label: 'HACOS: Propose Governed Business Actions', description: 'Create approval-gated operational action proposals without direct ledger/wallet mutation' },
+  { id: 'hacos.cs.view', label: 'HACOS: View Customer Service Intelligence', description: 'Inspect ticket triage queue, SLA risk, reply drafts, and CS escalations' },
+  { id: 'hacos.cs.triage', label: 'HACOS: Triage Tickets & Generate Knowledge Drafts', description: 'Run grounded ticket triage and draft Phase H-cited customer responses' },
+  { id: 'hacos.cs.approve_reply', label: 'HACOS: Approve & Dispatch Human-Reviewed CS Replies', description: 'Approve or reject AI/staff reply drafts before posting to support tickets' },
+  { id: 'hacos.finance.view', label: 'HACOS: View Finance & Reconciliation Governance', description: 'Inspect authoritative wallet/ledger reconciliation posture, discrepancies, and audit briefs' },
+  { id: 'hacos.finance.reconcile', label: 'HACOS: Run Authoritative Finance Reconciliation', description: 'Trigger non-destructive reconciliation scans and link discrepancies to Finance tasks' },
+  { id: 'hacos.finance.propose_correction', label: 'HACOS: Propose Governance Finance Corrections', description: 'Submit Tier 3/4 approval-linked correction proposals (never mutates wallets directly)' },
   { id: 'hacos.settings.view', label: 'HACOS: Feature Flags & Governance Settings', description: 'Inspect master kill switch, subsection flags, and Phase F lock posture' },
   { id: 'hacos.audit.read', label: 'HACOS: Immutable Audit Ledger', description: 'Inspect hash-chained HACOS governance audit events and integrity verification' },
   { id: 'hacos.role.chief_of_staff', label: 'HACOS Role Marker: Chief of Staff', description: 'Cross-department executive coordination visibility (cannot override CEO locks)' },
@@ -85,6 +101,11 @@ export const SECTION_REQUIRED_PERMISSION: Record<HacosSectionKey, string> = {
   budgets_usage: 'hacos.budgets.view',
   knowledge: 'hacos.knowledge.view',
   command_centre: 'hacos.command_centre.view',
+  tasks_projects: 'hacos.projects.view',
+  department_workflows: 'hacos.workflows.view',
+  business_integrations: 'hacos.integrations.view',
+  customer_service: 'hacos.cs.view',
+  finance_recon: 'hacos.finance.view',
   commercial_admin: 'hacos.commercial.view',
   developer_workforce: 'hacos.developer.view',
   settings: 'hacos.settings.view',
@@ -114,6 +135,17 @@ const READ_ONLY_BLOCKED_PERMISSIONS = new Set([
   'hacos.command_centre.manage',
   'hacos.briefs.generate',
   'hacos.tasks.manage',
+  'hacos.projects.manage',
+  'hacos.tasks.assign',
+  'hacos.tasks.verify',
+  'hacos.workflows.manage',
+  'hacos.workflows.execute',
+  'hacos.integrations.manage',
+  'hacos.integrations.execute',
+  'hacos.cs.triage',
+  'hacos.cs.approve_reply',
+  'hacos.finance.reconcile',
+  'hacos.finance.propose_correction',
 ]);
 
 export function hasAnyHacosAccess(user: { role?: string; permissions?: string[] } | null | undefined): boolean {
@@ -260,8 +292,62 @@ export function hasHacosPermission(
   if (
     permission === 'hacos.tasks.view' &&
     (perms.includes('hacos.tasks.manage') ||
+      perms.includes('hacos.tasks.assign') ||
+      perms.includes('hacos.tasks.verify') ||
+      perms.includes('hacos.projects.view') ||
+      perms.includes('hacos.projects.manage') ||
       perms.includes('hacos.command_centre.view') ||
       perms.includes('hacos.command_centre.manage') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.projects.view' &&
+    (perms.includes('hacos.projects.manage') ||
+      perms.includes('hacos.tasks.view') ||
+      perms.includes('hacos.tasks.manage') ||
+      perms.includes('hacos.tasks.assign') ||
+      perms.includes('hacos.tasks.verify') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.workflows.view' &&
+    (perms.includes('hacos.workflows.manage') ||
+      perms.includes('hacos.workflows.execute') ||
+      perms.includes('hacos.organization.view') ||
+      perms.includes('hacos.org.manage') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.integrations.view' &&
+    (perms.includes('hacos.integrations.manage') ||
+      perms.includes('hacos.integrations.execute') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.cs.view' &&
+    (perms.includes('hacos.cs.triage') ||
+      perms.includes('hacos.cs.approve_reply') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.finance.view' &&
+    (perms.includes('hacos.finance.reconcile') ||
+      perms.includes('hacos.finance.propose_correction') ||
       perms.includes('hacos.audit.read'))
   ) {
     return true;

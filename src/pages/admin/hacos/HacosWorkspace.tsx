@@ -35,6 +35,11 @@ import { HacosCommercialPage } from './HacosCommercialPage';
 import { HacosDeveloperWorkforcePage } from './HacosDeveloperWorkforcePage';
 import { HacosKnowledgeRepositoryPage } from './HacosKnowledgeRepositoryPage';
 import { HacosCommandCentrePage } from './HacosCommandCentrePage';
+import { HacosTasksProjectsPage } from './HacosTasksProjectsPage';
+import { HacosDepartmentWorkflowsPage } from './HacosDepartmentWorkflowsPage';
+import { HacosIntegrationsPage } from './HacosIntegrationsPage';
+import { HacosCustomerServicePage } from './HacosCustomerServicePage';
+import { HacosFinancePage } from './HacosFinancePage';
 
 interface HacosWorkspaceProps {
   section?: HacosSectionKey;
@@ -44,6 +49,11 @@ interface HacosWorkspaceProps {
 const SECTION_LABELS: Record<HacosSectionKey, string> = {
   overview: 'Overview',
   command_centre: 'Chief of Staff & CEO Command Centre',
+  tasks_projects: 'Tasks & Projects Engine',
+  department_workflows: 'Department Workflows & Role Templates',
+  business_integrations: 'Business Integration Adapters',
+  customer_service: 'Customer Service Intelligence',
+  finance_recon: 'Finance & Reconciliation Governance',
   organization: 'Organization & Roles',
   identity: 'Identity & Access',
   ai_employees: 'AI Employees',
@@ -177,6 +187,41 @@ export function HacosWorkspace({
               capabilities={capabilities}
               refreshSignal={refreshSignal}
               onNavigateSection={handleNavigateSection}
+            />
+          )}
+          {activeSection === 'tasks_projects' && (
+            <HacosTasksProjectsPage
+              actor={actor}
+              capabilities={capabilities}
+              refreshSignal={refreshSignal}
+            />
+          )}
+          {activeSection === 'department_workflows' && (
+            <HacosDepartmentWorkflowsPage
+              actor={actor}
+              capabilities={capabilities}
+              refreshSignal={refreshSignal}
+            />
+          )}
+          {activeSection === 'business_integrations' && (
+            <HacosIntegrationsPage
+              actor={actor}
+              capabilities={capabilities}
+              refreshSignal={refreshSignal}
+            />
+          )}
+          {activeSection === 'customer_service' && (
+            <HacosCustomerServicePage
+              actor={actor}
+              capabilities={capabilities}
+              refreshSignal={refreshSignal}
+            />
+          )}
+          {activeSection === 'finance_recon' && (
+            <HacosFinancePage
+              actor={actor}
+              capabilities={capabilities}
+              refreshSignal={refreshSignal}
             />
           )}
           {activeSection === 'organization' && (

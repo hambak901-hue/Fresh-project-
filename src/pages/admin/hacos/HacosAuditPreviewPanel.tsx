@@ -118,7 +118,7 @@ export function HacosAuditPreviewPanel({ refreshSignal }: HacosAuditPreviewPanel
                     />
                   </td>
                   <td className="py-2.5 font-mono text-[10px] text-slate-500 whitespace-nowrap">
-                    {ev.event_hash.slice(0, 16)}&hellip;
+                    {String(ev.event_hash || 'pending_sha256').slice(0, 16)}&hellip;
                   </td>
                 </tr>
               ))}

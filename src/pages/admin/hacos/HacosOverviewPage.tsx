@@ -18,6 +18,11 @@ import {
   Activity,
   BookOpen,
   Crown,
+  FolderKanban,
+  Workflow,
+  Plug,
+  Headset,
+  Scale,
 } from 'lucide-react';
 import { hacosApi } from '../../../lib/hacos/api';
 import type { HacosActorContext, HacosOverviewResponse, HacosSectionKey } from '../../../types/hacos';
@@ -187,6 +192,41 @@ export function HacosOverviewPage({
       icon: BookOpen,
       stat: 'Phase H active',
     },
+    {
+      key: 'tasks_projects',
+      title: 'Tasks & Projects Engine',
+      desc: 'DAG task dependencies, grounded AI execution, and anti-self-verification.',
+      icon: FolderKanban,
+      stat: 'Phase J active',
+    },
+    {
+      key: 'department_workflows',
+      title: 'Dept Workflows & Templates',
+      desc: '40 canonical position templates across 12 departments and governed workflow runs.',
+      icon: Workflow,
+      stat: 'Phase K active',
+    },
+    {
+      key: 'business_integrations',
+      title: 'Business Integrations',
+      desc: 'Read-only PII-masked adapters across 8 core HambakTech operations.',
+      icon: Plug,
+      stat: 'Phase L active',
+    },
+    {
+      key: 'customer_service',
+      title: 'Customer Service AI',
+      desc: 'Grounded ticket triage, KB drafts, mandatory human approval, and alerts.',
+      icon: Headset,
+      stat: 'Phase M active',
+    },
+    {
+      key: 'finance_recon',
+      title: 'Finance & Reconciliation',
+      desc: 'Authoritative wallet reconciliation and SHA-256 correction proposals.',
+      icon: Scale,
+      stat: 'Phase N active',
+    },
   ];
 
   return (
@@ -199,8 +239,8 @@ export function HacosOverviewPage({
       <HacosSummaryCards items={cards} />
 
       <HacosDataPanel
-        title="Phase E Operations Quick Launch"
-        description="Direct navigation across organisation, AI workforce, provider gateway, approvals, and spend controls."
+        title="HACOS Operations Quick Launch (Phases E–N)"
+        description="Direct navigation across organisation, AI workforce, provider gateway, projects, workflows, integrations, CS, finance, and spend controls."
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {quickActions.map(qa => {

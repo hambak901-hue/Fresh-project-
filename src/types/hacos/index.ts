@@ -14,6 +14,11 @@ export type HacosSectionKey =
   | 'budgets_usage'
   | 'knowledge'
   | 'command_centre'
+  | 'tasks_projects'
+  | 'department_workflows'
+  | 'business_integrations'
+  | 'customer_service'
+  | 'finance_recon'
   | 'commercial_admin'
   | 'developer_workforce'
   | 'settings'
@@ -69,6 +74,22 @@ export type HacosPermissionKey =
   | 'hacos.briefs.generate'
   | 'hacos.tasks.view'
   | 'hacos.tasks.manage'
+  | 'hacos.projects.view'
+  | 'hacos.projects.manage'
+  | 'hacos.tasks.assign'
+  | 'hacos.tasks.verify'
+  | 'hacos.workflows.view'
+  | 'hacos.workflows.manage'
+  | 'hacos.workflows.execute'
+  | 'hacos.integrations.view'
+  | 'hacos.integrations.manage'
+  | 'hacos.integrations.execute'
+  | 'hacos.cs.view'
+  | 'hacos.cs.triage'
+  | 'hacos.cs.approve_reply'
+  | 'hacos.finance.view'
+  | 'hacos.finance.reconcile'
+  | 'hacos.finance.propose_correction'
   | 'hacos.settings.view'
   | 'hacos.audit.read'
   | 'hacos.ceo.governance'
@@ -95,6 +116,11 @@ export interface HacosFeatureFlags {
     budgets_usage: boolean;
     knowledge?: boolean;
     command_centre?: boolean;
+    tasks_projects?: boolean;
+    department_workflows?: boolean;
+    business_integrations?: boolean;
+    customer_service?: boolean;
+    finance_recon?: boolean;
     commercial_admin?: boolean;
     developer_workforce?: boolean;
     settings: boolean;
@@ -180,6 +206,22 @@ export interface HacosCapabilities {
   can_generate_briefs?: boolean;
   can_view_tasks?: boolean;
   can_manage_tasks?: boolean;
+  can_view_projects?: boolean;
+  can_manage_projects?: boolean;
+  can_assign_tasks?: boolean;
+  can_verify_tasks?: boolean;
+  can_view_workflows?: boolean;
+  can_manage_workflows?: boolean;
+  can_execute_workflows?: boolean;
+  can_view_integrations?: boolean;
+  can_manage_integrations?: boolean;
+  can_execute_integrations?: boolean;
+  can_view_cs?: boolean;
+  can_triage_cs?: boolean;
+  can_approve_cs_reply?: boolean;
+  can_view_finance?: boolean;
+  can_reconcile_finance?: boolean;
+  can_propose_finance_correction?: boolean;
   can_view_settings: boolean;
   can_read_audit: boolean;
   can_manage_ceo_governance: boolean;
@@ -1970,6 +2012,376 @@ export interface HacosCommandCentreOverviewResponse {
   departments: Array<{ dept_code: string; name: string; status: string }>;
   approvals_available: Array<{ id: string; approval_code: string; action_type: string; status: string; tier: number; department_code: string }>;
 }
+
+// ---- PHASE J — TASKS & PROJECTS ENGINE ----
+
+export type HacosProjectTaskStatus =
+  | 'draft'
+  | 'queued'
+  | 'blocked'
+  | 'assigned'
+  | 'in_progress'
+  | 'awaiting_approval'
+  | 'completed_pending_verify'
+  | 'verified'
+  | 'failed'
+  | 'cancelled'
+  | 'archived';
+
+export interface HacosProject {
+  id: string;
+  project_code: string;
+  title: string;
+  objective?: string;
+  description?: string;
+  department_code: string;
+  country_code: string;
+  priority?: 'low' | 'medium' | 'high' | 'critical';
+  owner_user_id?: string | null;
+  target_date?: string | null;
+  status: 'draft' | 'active' | 'blocked' | 'completed' | 'cancelled' | 'archived';
+  created_by_user_id?: string;
+  created_at: string;
+}
+
+export interface HacosProjectTask {
+  id: string;
+  task_code: string;
+  project_id?: string | null;
+  department_code: string;
+  country_code: string;
+  title: string;
+  description: string;
+  priority: 'low' | 'medium' | 'high' | 'critical';
+  status: HacosProjectTaskStatus;
+  assignee_type: 'human' | 'ai_employee' | 'unassigned';
+  assignee_user_id?: string | null;
+  assignee_ai_employee_id?: string | null;
+  requires_approval: boolean | number;
+  approval_id?: string | null;
+  due_at?: string | null;
+  deliverable_summary?: string | null;
+  verification_notes?: string | null;
+  verified_by_user_id?: string | null;
+  verified_at?: string | null;
+  created_by_user_id?: string;
+  created_at: string;
+}
+
+export interface HacosTaskDependency {
+  id: string;
+  task_id: string;
+  depends_on_task_id: string;
+  dependency_type: 'finish_to_start' | 'approval_gate';
+  created_at: string;
+}
+
+export interface HacosTaskExecutionRun {
+  id: string;
+  task_id: string;
+  ai_employee_id?: string | null;
+  model_id?: string | null;
+  model_name?: string | null;
+  prompt_summary?: string | null;
+  output_summary: string;
+  citations?: Array<{ doc_code?: string; title?: string; citation?: string }>;
+  citations_json?: string;
+  estimated_cost_usd: number;
+  status: string;
+  created_at: string;
+}
+
+export interface HacosTasksProjectsOverviewResponse {
+  success: boolean;
+  summary: {
+    total_projects: number;
+    active_projects: number;
+    total_tasks: number;
+    in_progress_tasks: number;
+    pending_verify_tasks: number;
+    verified_tasks: number;
+    blocked_tasks: number;
+    execution_runs_count: number;
+  };
+  projects: HacosProject[];
+  tasks: HacosProjectTask[];
+  dependencies: HacosTaskDependency[];
+  execution_runs: HacosTaskExecutionRun[];
+}
+
+// ---- PHASE K — DEPARTMENT WORKFLOWS & 40 CANONICAL POSITION TEMPLATES ----
+
+export interface HacosPositionTemplate {
+  id: string;
+  template_code: string;
+  department_code: string;
+  title: string;
+  actor_class: 'human' | 'ai_employee' | 'hybrid';
+  hierarchy_level: number;
+  reports_to_template_code?: string | null;
+  default_permissions?: string[];
+  default_permissions_json?: string;
+  responsibilities?: string[];
+  responsibilities_json?: string;
+  restrictions?: string[];
+  restrictions_json?: string;
+  is_active?: boolean | number;
+}
+
+export interface HacosDepartmentWorkflowStep {
+  id: string;
+  workflow_id: string;
+  step_order: number;
+  step_title: string;
+  owner_template_code?: string | null;
+  actor_type: 'human' | 'ai_employee' | 'human_approval';
+  requires_approval: boolean | number;
+  approval_tier: number;
+  instructions?: string;
+}
+
+export interface HacosDepartmentWorkflow {
+  id: string;
+  workflow_code: string;
+  department_code: string;
+  country_code: string;
+  name: string;
+  description: string;
+  trigger_type: string;
+  sla_hours: number;
+  status: 'draft' | 'active' | 'paused' | 'archived';
+  steps: HacosDepartmentWorkflowStep[];
+  created_at: string;
+}
+
+export interface HacosDepartmentWorkflowRun {
+  id: string;
+  run_code: string;
+  workflow_id: string;
+  department_code: string;
+  country_code: string;
+  current_step_order: number;
+  status: 'running' | 'awaiting_approval' | 'completed' | 'failed' | 'cancelled';
+  approval_id?: string | null;
+  started_by_user_id?: string;
+  completed_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosDepartmentWorkflowsOverviewResponse {
+  success: boolean;
+  summary: {
+    position_templates_count: number;
+    departments_covered: number;
+    workflows_count: number;
+    active_workflows: number;
+    workflow_runs_count: number;
+    awaiting_approval_runs: number;
+  };
+  department_template_counts: Record<string, number>;
+  position_templates: HacosPositionTemplate[];
+  workflows: HacosDepartmentWorkflow[];
+  runs: HacosDepartmentWorkflowRun[];
+}
+
+// ---- PHASE L — BUSINESS INTEGRATION ADAPTERS ----
+
+export interface HacosBusinessIntegrationAdapter {
+  id: string;
+  adapter_key: string;
+  domain_name: string;
+  department_code: string;
+  source_table: string;
+  read_only: boolean | number;
+  pii_masking_enabled: boolean | number;
+  is_enabled: boolean | number;
+  last_synced_at?: string | null;
+}
+
+export interface HacosBusinessIntegrationSnapshot {
+  id: string;
+  adapter_key: string;
+  department_code: string;
+  country_code?: string;
+  summary_metrics?: Record<string, unknown>;
+  summary_metrics_json?: string;
+  masked_sample?: Array<Record<string, unknown>>;
+  masked_sample_json?: string;
+  captured_by_user_id?: string | null;
+  captured_at: string;
+}
+
+export interface HacosBusinessActionProposal {
+  id: string;
+  proposal_code: string;
+  adapter_key: string;
+  department_code: string;
+  country_code?: string;
+  action_type: string;
+  target_ref?: string | null;
+  rationale: string;
+  approval_tier: number;
+  approval_id?: string | null;
+  status: 'awaiting_approval' | 'approved' | 'rejected' | 'executed' | 'blocked';
+  proposed_by_user_id?: string;
+  created_at: string;
+}
+
+export interface HacosIntegrationsOverviewResponse {
+  success: boolean;
+  summary: {
+    adapters_count: number;
+    enabled_adapters: number;
+    snapshots_count: number;
+    awaiting_approval_proposals: number;
+    zero_duplicate_ledgers: boolean;
+  };
+  adapters: HacosBusinessIntegrationAdapter[];
+  snapshots: HacosBusinessIntegrationSnapshot[];
+  proposals: HacosBusinessActionProposal[];
+}
+
+// ---- PHASE M — CUSTOMER SERVICE INTELLIGENCE ----
+
+export interface HacosCsTicketAnalysis {
+  id: string;
+  ticket_id: string;
+  ticket_reference?: string;
+  department_code: string;
+  country_code?: string;
+  intent_category: string;
+  sentiment: string;
+  sla_risk: string;
+  masked_customer_label: string;
+  grounded_summary: string;
+  citations?: Array<{ doc_code?: string; title?: string; citation?: string }>;
+  citations_json?: string;
+  analyzed_by_user_id?: string | null;
+  created_at: string;
+}
+
+export interface HacosCsReplyDraft {
+  id: string;
+  draft_code: string;
+  ticket_id: string;
+  department_code: string;
+  draft_text: string;
+  citations?: Array<{ doc_code?: string; title?: string; citation?: string }>;
+  citations_json?: string;
+  requires_human_review: boolean | number;
+  status: 'pending_approval' | 'approved_sent' | 'rejected';
+  created_by_user_id?: string | null;
+  reviewed_by_user_id?: string | null;
+  review_notes?: string | null;
+  reviewed_at?: string | null;
+  dispatched_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosCsEscalation {
+  id: string;
+  escalation_code: string;
+  ticket_id: string;
+  from_department_code: string;
+  target_department_code: string;
+  severity: string;
+  reason: string;
+  linked_task_id?: string | null;
+  linked_alert_id?: string | null;
+  status: 'open' | 'acknowledged' | 'resolved';
+  escalated_by_user_id?: string;
+  created_at: string;
+}
+
+export interface HacosCustomerServiceOverviewResponse {
+  success: boolean;
+  summary: {
+    open_tickets_count: number;
+    analyses_count: number;
+    pending_reply_drafts: number;
+    approved_replies_sent: number;
+    open_escalations: number;
+  };
+  tickets: Array<{
+    id: string;
+    subject: string;
+    category: string;
+    priority: string;
+    status: string;
+    masked_customer: string;
+    created_at: string;
+  }>;
+  analyses: HacosCsTicketAnalysis[];
+  reply_drafts: HacosCsReplyDraft[];
+  escalations: HacosCsEscalation[];
+}
+
+// ---- PHASE N — FINANCE & RECONCILIATION GOVERNANCE ----
+
+export interface HacosFinanceDiscrepancy {
+  id: string;
+  discrepancy_code: string;
+  source_check: string;
+  department_code?: string;
+  country_code?: string;
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  classification: string;
+  amount_ngn: number;
+  description: string;
+  reference_entity: string;
+  status: 'open' | 'investigating' | 'proposal_submitted' | 'resolved';
+  linked_task_id?: string | null;
+  created_at: string;
+}
+
+export interface HacosFinanceCorrectionProposal {
+  id: string;
+  proposal_code: string;
+  discrepancy_id?: string | null;
+  department_code?: string;
+  adjustment_type: string;
+  account_code: string;
+  amount_ngn: number;
+  rationale: string;
+  approval_tier: number;
+  approval_id?: string | null;
+  status: 'awaiting_approval' | 'approved' | 'rejected' | 'executed' | 'blocked';
+  proposed_by_user_id?: string;
+  created_at: string;
+}
+
+export interface HacosFinanceAuditBrief {
+  id: string;
+  brief_code: string;
+  period_label: string;
+  department_code?: string;
+  summary_text: string;
+  metrics_snapshot?: { calls?: number; total_usd?: number };
+  metrics_snapshot_json?: string;
+  discrepancy_count: number;
+  ai_budget_usd_used: number;
+  generated_by_user_id?: string;
+  created_at: string;
+}
+
+export interface HacosFinanceOverviewResponse {
+  success: boolean;
+  summary: {
+    authoritative_wallet_liability_ngn: number;
+    open_discrepancies: number;
+    pending_correction_proposals: number;
+    audit_briefs_count: number;
+    ai_spend_usd_total: number;
+    zero_duplicate_ledgers: boolean;
+  };
+  allowed_adjustment_types: string[];
+  allowed_accounts: string[];
+  discrepancies: HacosFinanceDiscrepancy[];
+  correction_proposals: HacosFinanceCorrectionProposal[];
+  audit_briefs: HacosFinanceAuditBrief[];
+}
+
+
 
 
 

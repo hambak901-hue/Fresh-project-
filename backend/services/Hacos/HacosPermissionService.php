@@ -75,6 +75,22 @@ class HacosPermissionService
         'hacos.briefs.generate',
         'hacos.tasks.view',
         'hacos.tasks.manage',
+        'hacos.projects.view',
+        'hacos.projects.manage',
+        'hacos.tasks.assign',
+        'hacos.tasks.verify',
+        'hacos.workflows.view',
+        'hacos.workflows.manage',
+        'hacos.workflows.execute',
+        'hacos.integrations.view',
+        'hacos.integrations.manage',
+        'hacos.integrations.execute',
+        'hacos.cs.view',
+        'hacos.cs.triage',
+        'hacos.cs.approve_reply',
+        'hacos.finance.view',
+        'hacos.finance.reconcile',
+        'hacos.finance.propose_correction',
     ];
 
     public const CEO_LOCKED_PERMISSIONS = [
@@ -343,6 +359,17 @@ class HacosPermissionService
             'hacos.command_centre.manage',
             'hacos.briefs.generate',
             'hacos.tasks.manage',
+            'hacos.projects.manage',
+            'hacos.tasks.assign',
+            'hacos.tasks.verify',
+            'hacos.workflows.manage',
+            'hacos.workflows.execute',
+            'hacos.integrations.manage',
+            'hacos.integrations.execute',
+            'hacos.cs.triage',
+            'hacos.cs.approve_reply',
+            'hacos.finance.reconcile',
+            'hacos.finance.propose_correction',
         ], true)) {
             return false;
         }
@@ -452,8 +479,57 @@ class HacosPermissionService
 
         if ($permission === 'hacos.tasks.view' && (
             in_array('hacos.tasks.manage', $perms, true)
+            || in_array('hacos.tasks.assign', $perms, true)
+            || in_array('hacos.tasks.verify', $perms, true)
+            || in_array('hacos.projects.view', $perms, true)
+            || in_array('hacos.projects.manage', $perms, true)
             || in_array('hacos.command_centre.view', $perms, true)
             || in_array('hacos.command_centre.manage', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.projects.view' && (
+            in_array('hacos.projects.manage', $perms, true)
+            || in_array('hacos.tasks.view', $perms, true)
+            || in_array('hacos.tasks.manage', $perms, true)
+            || in_array('hacos.tasks.assign', $perms, true)
+            || in_array('hacos.tasks.verify', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.workflows.view' && (
+            in_array('hacos.workflows.manage', $perms, true)
+            || in_array('hacos.workflows.execute', $perms, true)
+            || in_array('hacos.organization.view', $perms, true)
+            || in_array('hacos.org.manage', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.integrations.view' && (
+            in_array('hacos.integrations.manage', $perms, true)
+            || in_array('hacos.integrations.execute', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.cs.view' && (
+            in_array('hacos.cs.triage', $perms, true)
+            || in_array('hacos.cs.approve_reply', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.finance.view' && (
+            in_array('hacos.finance.reconcile', $perms, true)
+            || in_array('hacos.finance.propose_correction', $perms, true)
             || in_array('hacos.audit.read', $perms, true)
         )) {
             return true;
