@@ -13,6 +13,7 @@ export type HacosSectionKey =
   | 'approvals'
   | 'budgets_usage'
   | 'knowledge'
+  | 'command_centre'
   | 'commercial_admin'
   | 'developer_workforce'
   | 'settings'
@@ -63,6 +64,11 @@ export type HacosPermissionKey =
   | 'hacos.knowledge.write'
   | 'hacos.knowledge.publish'
   | 'hacos.knowledge.manage'
+  | 'hacos.command_centre.view'
+  | 'hacos.command_centre.manage'
+  | 'hacos.briefs.generate'
+  | 'hacos.tasks.view'
+  | 'hacos.tasks.manage'
   | 'hacos.settings.view'
   | 'hacos.audit.read'
   | 'hacos.ceo.governance'
@@ -88,6 +94,7 @@ export interface HacosFeatureFlags {
     approvals: boolean;
     budgets_usage: boolean;
     knowledge?: boolean;
+    command_centre?: boolean;
     commercial_admin?: boolean;
     developer_workforce?: boolean;
     settings: boolean;
@@ -98,6 +105,7 @@ export interface HacosFeatureFlags {
     ai_provider_gateway: boolean;
     model_registry: boolean;
     knowledge_rag: boolean;
+    ceo_command_centre?: boolean;
     task_orchestration: boolean;
     approval_workflows: boolean;
     cron_worker: boolean;
@@ -167,6 +175,11 @@ export interface HacosCapabilities {
   can_write_knowledge?: boolean;
   can_publish_knowledge?: boolean;
   can_manage_knowledge?: boolean;
+  can_view_command_centre?: boolean;
+  can_manage_command_centre?: boolean;
+  can_generate_briefs?: boolean;
+  can_view_tasks?: boolean;
+  can_manage_tasks?: boolean;
   can_view_settings: boolean;
   can_read_audit: boolean;
   can_manage_ceo_governance: boolean;
@@ -285,6 +298,9 @@ export interface HacosOverviewResponse {
     provisioned_ai_employees_count: number;
     active_ai_tasks_count: number;
     pending_tier4_approvals_count: number;
+    open_department_tasks_count?: number;
+    critical_executive_alerts_count?: number;
+    published_knowledge_docs_count?: number;
   };
   feature_flags: HacosFeatureFlags;
   countries: HacosCountryConfig[];
@@ -1719,6 +1735,242 @@ export interface HacosPublicKnowledgeArticle {
   tags: string[];
   content_preview: string;
 }
+
+// ---- PHASE I — CHIEF OF STAFF & CEO COMMAND CENTRE ----
+
+export interface HacosCosThread {
+  id: string;
+  thread_code: string;
+  title: string;
+  department_scope: string;
+  country_code: string;
+  brief_mode: 'interactive' | 'daily_brief' | 'weekly_brief' | 'monthly_brief' | 'risk_review';
+  status: 'active' | 'archived';
+  created_by_user_id: string;
+  created_by_name?: string;
+  last_message_at?: string | null;
+  message_count?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HacosCosMessageCitation {
+  type: 'knowledge' | 'database' | 'governance';
+  ref: string;
+  title: string;
+  timestamp: string;
+}
+
+export interface HacosCosMessage {
+  id: string;
+  thread_id: string;
+  sender_role: 'executive' | 'chief_of_staff' | 'system';
+  sender_user_id?: string | null;
+  sender_name?: string | null;
+  message_text: string;
+  routing_mode: 'structured_db' | 'knowledge_rag' | 'hybrid' | 'policy_refusal' | 'brief';
+  model_used?: string | null;
+  model_invocation_status?: 'live_gateway' | 'grounded_synthesis' | 'unavailable_disclosed' | 'refused';
+  verified_facts: string[];
+  missing_data_gaps: string[];
+  recommended_actions: string[];
+  citations: HacosCosMessageCitation[];
+  tool_trace: Array<{ tool: string; scope: string; status: string; summary: string }>;
+  created_at: string;
+}
+
+export interface HacosExecutiveBrief {
+  id: string;
+  brief_code: string;
+  period_type: 'daily' | 'weekly' | 'monthly' | 'ad_hoc';
+  period_label: string;
+  country_code: string;
+  department_scope: string;
+  generated_by_user_id: string;
+  generated_by_name?: string | null;
+  executive_summary: string;
+  verified_facts: Array<{ domain: string; metric: string; value: string; observed_at: string }>;
+  missing_reports: Array<{ dept_code: string; department_name: string; status: string; reason: string }>;
+  active_alerts_snapshot: Array<{ alert_code: string; severity: string; title: string }>;
+  recommended_actions: Array<{ priority: string; department_code: string; action: string; requires_approval: boolean }>;
+  citations: HacosCosMessageCitation[];
+  model_used?: string | null;
+  status: 'draft' | 'published' | 'archived';
+  created_at: string;
+}
+
+export interface HacosDepartmentTask {
+  id: string;
+  task_code: string;
+  title: string;
+  description: string;
+  department_code: string;
+  department_name?: string | null;
+  country_code: string;
+  priority: 'low' | 'medium' | 'high' | 'critical';
+  status: 'open' | 'in_progress' | 'blocked' | 'awaiting_approval' | 'escalated' | 'completed' | 'cancelled';
+  assigned_to_user_id?: string | null;
+  assigned_to_name?: string | null;
+  assigned_ai_employee_id?: string | null;
+  assigned_ai_employee_name?: string | null;
+  due_at?: string | null;
+  is_overdue?: boolean;
+  approval_id?: string | null;
+  escalation_reason?: string | null;
+  resolution_notes?: string | null;
+  created_by_user_id: string;
+  created_by_name?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HacosDepartmentReport {
+  id: string;
+  report_code: string;
+  department_code: string;
+  department_name?: string | null;
+  country_code: string;
+  period_type: 'daily' | 'weekly' | 'monthly';
+  period_label: string;
+  summary: string;
+  kpi_highlights: string[];
+  blockers: string[];
+  risk_status: 'green' | 'amber' | 'red';
+  submitted_by_user_id: string;
+  submitted_by_name?: string | null;
+  submitted_at: string;
+}
+
+export interface HacosExecutiveDecision {
+  id: string;
+  decision_code: string;
+  title: string;
+  decision_summary: string;
+  department_code: string;
+  country_code: string;
+  risk_level: 'low' | 'medium' | 'high' | 'critical';
+  status: 'proposed' | 'awaiting_approval' | 'approved' | 'rejected' | 'executed';
+  approval_id?: string | null;
+  approval_status?: string | null;
+  payload_snapshot?: Record<string, unknown>;
+  decided_by_user_id?: string | null;
+  decided_by_name?: string | null;
+  decided_at?: string | null;
+  created_by_user_id: string;
+  created_by_name?: string | null;
+  created_at: string;
+}
+
+export interface HacosExecutiveAlert {
+  id: string;
+  alert_code: string;
+  source_module: string;
+  department_code: string;
+  country_code: string;
+  severity: 'info' | 'warning' | 'high' | 'critical';
+  title: string;
+  details: string;
+  status: 'open' | 'acknowledged' | 'resolved';
+  acknowledged_by_user_id?: string | null;
+  acknowledged_by_name?: string | null;
+  acknowledged_at?: string | null;
+  resolved_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosCommandCentreOverviewResponse {
+  success: boolean;
+  generated_at: string;
+  widgets: {
+    company_operational_status: {
+      total_users: number;
+      active_orders_or_tx: number;
+      pending_manual_funding: number;
+      wallet_liability_ngn: number;
+      printing_orders_count: number;
+      neco_batches_count: number;
+      data_scope_note: string;
+    };
+    department_health: {
+      total_departments: number;
+      active_departments: number;
+      reports_submitted_current_period: number;
+      missing_reports_count: number;
+      missing_departments: Array<{ dept_code: string; name: string }>;
+    };
+    tasks_summary: {
+      total: number;
+      open: number;
+      in_progress: number;
+      blocked: number;
+      escalated: number;
+      overdue: number;
+      completed: number;
+    };
+    pending_approvals: {
+      total_pending: number;
+      tier4_critical: number;
+      high_risk: number;
+    };
+    cos_activity: {
+      active_threads: number;
+      briefs_generated: number;
+      decisions_total: number;
+      decisions_awaiting_approval: number;
+    };
+    alerts_summary: {
+      open_total: number;
+      critical_unacknowledged: number;
+      high_unacknowledged: number;
+    };
+    ai_usage_spend: {
+      total_requests: number;
+      estimated_cost_usd: number;
+      actual_cost_usd: number;
+      active_budgets_count: number;
+      unread_budget_alerts: number;
+    };
+    provider_model_health: {
+      active_providers: number;
+      healthy_providers: number;
+      active_models: number;
+      unhealthy_models: number;
+    };
+    developer_workforce: {
+      open_tasks: number;
+      open_escalations: number;
+      critical_escalations: number;
+    };
+    commercial_api: {
+      customer_api_access_enabled: boolean;
+      live_wallet_billing_enabled: boolean;
+      runware_standalone_api_blocked: boolean;
+      api_accounts_count: number;
+      services_count: number;
+    };
+    knowledge_posture: {
+      published_docs: number;
+      stale_docs: number;
+      open_conflicts: number;
+      injection_flagged_docs: number;
+    };
+    audit_posture: {
+      total_events: number;
+      chain_verified: boolean;
+      broken_seq: number | null;
+    };
+  };
+  threads: HacosCosThread[];
+  briefs: HacosExecutiveBrief[];
+  tasks: HacosDepartmentTask[];
+  department_reports: HacosDepartmentReport[];
+  decisions: HacosExecutiveDecision[];
+  alerts: HacosExecutiveAlert[];
+  departments: Array<{ dept_code: string; name: string; status: string }>;
+  approvals_available: Array<{ id: string; approval_code: string; action_type: string; status: string; tier: number; department_code: string }>;
+}
+
 
 
 

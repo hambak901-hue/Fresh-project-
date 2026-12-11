@@ -38,6 +38,7 @@ class HacosFoundationService
         SchemaSync::syncHacosDeveloperWorkforceSchema($db);
         SchemaSync::syncHacosCentralModelCatalogPart24Schema($db);
         SchemaSync::syncHacosPhaseHKnowledgeSchema($db);
+        SchemaSync::syncHacosPhaseICommandCentreSchema($db);
     }
 
     /**
@@ -171,6 +172,9 @@ class HacosFoundationService
         $aiEmployeesCount = 0;
         $activeAiTasksCount = 0;
         $pendingApprovalsCount = 0;
+        $openCommandTasksCount = 0;
+        $criticalAlertsCount = 0;
+        $knowledgeDocsCount = 0;
         try {
             $aiRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE status != "archived"');
             $aiEmployeesCount = (int)($aiRow['cnt'] ?? 0);
@@ -178,15 +182,21 @@ class HacosFoundationService
             $activeAiTasksCount = (int)($taskRow['cnt'] ?? 0);
             $apprRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status = "pending"');
             $pendingApprovalsCount = (int)($apprRow['cnt'] ?? 0);
+            $cmdTaskRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status IN ("open", "in_progress", "blocked", "awaiting_approval", "escalated")');
+            $openCommandTasksCount = (int)($cmdTaskRow['cnt'] ?? 0);
+            $alertRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open" AND severity IN ("high", "critical")');
+            $criticalAlertsCount = (int)($alertRow['cnt'] ?? 0);
+            $kRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_knowledge_documents WHERE lifecycle_status = "published"');
+            $knowledgeDocsCount = (int)($kRow['cnt'] ?? 0);
         } catch (Throwable) {
         }
 
         return [
             'phase' => [
-                'current' => 'Phase E — Organisation, AI Workforce & Governance',
-                'status' => 'phase_e_active',
+                'current' => 'Phases C–I — HACOS Executive Operating System & CEO Command Centre',
+                'status' => 'phase_i_active',
                 'ai_runtime_available' => !empty($flags['future_phases']['ai_employee_runtime']),
-                'ai_runtime_message' => 'Phase E Organisation, AI Employees, Multi-Provider Gateway, Model Registry, Tool Registry, Human/CEO Approvals & AI Budgets are active. Phase F (Knowledge RAG & Cron Worker) remains deferred.',
+                'ai_runtime_message' => 'HACOS Foundation, Identity, Org, AI Workforce, Multi-Provider Gateway, Model Catalogue, Commercial Safeguards, Developer Workforce, Corporate Knowledge RAG, and CEO Command Centre are active. Unattended autonomous loops & background cron remain safety-locked.',
             ],
             'summary' => [
                 'visible_departments_count' => count($allDepts),
@@ -199,6 +209,9 @@ class HacosFoundationService
                 'provisioned_ai_employees_count' => $aiEmployeesCount,
                 'active_ai_tasks_count' => $activeAiTasksCount,
                 'pending_tier4_approvals_count' => $pendingApprovalsCount,
+                'open_department_tasks_count' => $openCommandTasksCount,
+                'critical_executive_alerts_count' => $criticalAlertsCount,
+                'published_knowledge_docs_count' => $knowledgeDocsCount,
             ],
             'feature_flags' => $flags,
             'countries' => $countries,
@@ -625,7 +638,7 @@ class HacosFoundationService
     /**
      * @return array<int, array<string, mixed>>
      */
-    private static function fetchDepartments(Database $db, array $ctx, ?string $deptFilter = null): array
+    public static function fetchDepartments(Database $db, array $ctx, ?string $deptFilter = null): array
     {
         $sql = 'SELECT d.id, d.tenant_id, d.country_code, d.dept_code, d.name, d.mission, d.reporting_line,
                        d.head_user_id, d.is_independent_oversight, d.kpi_summary_json, d.display_order, d.status,

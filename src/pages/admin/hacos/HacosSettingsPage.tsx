@@ -1,6 +1,6 @@
 /**
  * @file src/pages/admin/hacos/HacosSettingsPage.tsx
- * Phases C–H — CEO Master Kill Switch, Subsection Flags, Runtime Module Controls & Locked Phase I/J Capabilities.
+ * Phases C–I — CEO Master Kill Switch, Subsection Flags, Runtime Module Controls & Locked Autonomous Capabilities.
  */
 
 import React, { useEffect, useState, useCallback } from 'react';
@@ -31,6 +31,7 @@ const SUBSECTION_META: Array<{ key: keyof HacosFeatureFlags['subsections']; labe
   { key: 'commercial_admin', label: 'Commercial AI, Catalog & Billing', desc: 'Provider catalogue sync, immutable cost snapshots, staff assignments, customer tariffs, and CEO API safeguards.' },
   { key: 'developer_workforce', label: 'Developer Workforce & Code Intelligence', desc: 'Grounded architecture knowledge, secret-excluded source search, 16-step workflows, escalations, and quality audits.' },
   { key: 'knowledge', label: 'Corporate Knowledge Repository', desc: 'Dual-control SOP ingestion, injection sanitization, conflict detection, and hybrid RAG retrieval.' },
+  { key: 'command_centre', label: 'Chief of Staff & CEO Command Centre', desc: 'Executive overview widgets, grounded Chief of Staff advisor, briefs, department reports, tasks, decisions, and alerts.' },
   { key: 'settings', label: 'Governance Settings', desc: 'Feature flags and immutable security locks (CEO always retains recovery access).' },
   { key: 'audit_preview', label: 'Audit Ledger', desc: 'Hash-chained append-only governance audit stream.' },
 ];
@@ -41,6 +42,7 @@ const PHASE_RUNTIME_KEYS: ReadonlyArray<keyof HacosFeatureFlags['future_phases']
   'model_registry',
   'approval_workflows',
   'knowledge_rag',
+  'ceo_command_centre',
 ];
 
 const PHASE_IJ_LOCKED_KEYS: ReadonlyArray<keyof HacosFeatureFlags['future_phases']> = [
@@ -114,7 +116,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
         <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-2.5">
           <Lock className="w-4 h-4 shrink-0" />
           <span>
-            Read-only view: Only the verified CEO (Super Admin) can toggle the Master Kill Switch, subsection flags, or Phase E–H runtime modules.
+            Read-only view: Only the verified CEO (Super Admin) can toggle the Master Kill Switch, subsection flags, or Phase E–I runtime modules.
           </span>
         </div>
       )}
@@ -194,7 +196,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
 
       {/* Subsection Flags */}
       <HacosDataPanel
-        title="Workspace Subsection Controls (Phases C–H)"
+        title="Workspace Subsection Controls (Phases C–I)"
         description={`Granular server-enforced toggles for all ${SUBSECTION_META.length} HACOS workspace sections.`}
       >
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -246,10 +248,10 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
         </div>
       </HacosDataPanel>
 
-      {/* Runtime Modules (Phases E–H) */}
+      {/* Runtime Modules (Phases E–I) */}
       <HacosDataPanel
-        title="Runtime Module Controls (Phases E–H)"
-        description="CEO-controlled runtime flags governing AI Employee execution, Gateway failover, Model Registry, Approvals, and Knowledge RAG."
+        title="Runtime Module Controls (Phases E–I)"
+        description="CEO-controlled runtime flags governing AI Employee execution, Gateway failover, Model Registry, Approvals, Knowledge RAG, and CEO Command Centre."
       >
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {PHASE_RUNTIME_KEYS.map(fk => {

@@ -23,22 +23,30 @@ import type {
   HacosBudget,
   HacosBudgetAlert,
   HacosCeoAppointment,
+  HacosCommandCentreOverviewResponse,
   HacosCommercialAuthorizationGate,
   HacosCommercialCustomerOverride,
   HacosCommercialOverviewResponse,
   HacosCommercialService,
+  HacosCosMessage,
+  HacosCosThread,
   HacosCustomerApiAccount,
   HacosCustomerApiKey,
   HacosCustomerApiUsageLog,
   HacosDepartment,
   HacosDepartmentDetailResponse,
   HacosDepartmentModelPolicy,
+  HacosDepartmentReport,
+  HacosDepartmentTask,
   HacosDeveloperAuditSnapshot,
   HacosDeveloperEscalation,
   HacosDeveloperOverviewResponse,
   HacosDeveloperSourceSearchResponse,
   HacosDeveloperTask,
   HacosEmployeeTransfer,
+  HacosExecutiveAlert,
+  HacosExecutiveBrief,
+  HacosExecutiveDecision,
   HacosFeatureFlags,
   HacosGatewayAdapterCapability,
   HacosGatewayExecutePayload,
@@ -1343,6 +1351,135 @@ export const hacosApi = {
     if (department.trim()) p.set('department', department.trim());
     const qs = p.toString();
     return hacosRequest(`/api/v1/knowledge/public${qs ? `?${qs}` : ''}`);
+  },
+
+  // ---- PHASE I — CHIEF OF STAFF & CEO COMMAND CENTRE ----
+  getCommandCentreOverview(): Promise<HacosCommandCentreOverviewResponse> {
+    return hacosRequest<HacosCommandCentreOverviewResponse>('/api/v1/hacos/command-centre/overview');
+  },
+
+  createCosThread(payload: {
+    title: string;
+    department_scope?: string;
+    country_code?: string;
+    brief_mode?: string;
+  }): Promise<{ success: boolean; thread: HacosCosThread }> {
+    return hacosRequest('/api/v1/hacos/command-centre/threads', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getCosThreadMessages(threadId: string): Promise<{
+    success: boolean;
+    thread: HacosCosThread;
+    messages: HacosCosMessage[];
+  }> {
+    return hacosRequest(`/api/v1/hacos/command-centre/threads/${encodeURIComponent(threadId)}/messages`);
+  },
+
+  sendCosMessage(
+    threadId: string,
+    payload: { message: string }
+  ): Promise<{
+    success: boolean;
+    thread: HacosCosThread;
+    messages: HacosCosMessage[];
+  }> {
+    return hacosRequest(`/api/v1/hacos/command-centre/threads/${encodeURIComponent(threadId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  generateExecutiveBrief(payload: {
+    period_type: 'daily' | 'weekly' | 'monthly' | 'ad_hoc';
+    period_label?: string;
+    country_code?: string;
+    department_scope?: string;
+  }): Promise<{ success: boolean; brief: HacosExecutiveBrief }> {
+    return hacosRequest('/api/v1/hacos/command-centre/briefs/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  submitDepartmentReport(payload: {
+    department_code: string;
+    period_type: 'daily' | 'weekly' | 'monthly';
+    period_label?: string;
+    country_code?: string;
+    risk_status: 'green' | 'amber' | 'red';
+    summary: string;
+    kpi_highlights?: string[];
+    blockers?: string[];
+  }): Promise<{ success: boolean; report: HacosDepartmentReport }> {
+    return hacosRequest('/api/v1/hacos/command-centre/reports', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createDepartmentTask(payload: {
+    title: string;
+    description?: string;
+    department_code: string;
+    country_code?: string;
+    priority: 'low' | 'medium' | 'high' | 'critical';
+    due_at?: string;
+    approval_id?: string;
+  }): Promise<{ success: boolean; task: HacosDepartmentTask }> {
+    return hacosRequest('/api/v1/hacos/command-centre/tasks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateDepartmentTaskStatus(
+    taskId: string,
+    payload: { status: HacosDepartmentTask['status']; resolution_notes?: string }
+  ): Promise<{ success: boolean; task: HacosDepartmentTask }> {
+    return hacosRequest(`/api/v1/hacos/command-centre/tasks/${encodeURIComponent(taskId)}/status`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  escalateDepartmentTask(
+    taskId: string,
+    payload: { escalation_reason: string; severity?: 'warning' | 'high' | 'critical' }
+  ): Promise<{ success: boolean; task: HacosDepartmentTask; alert: HacosExecutiveAlert }> {
+    return hacosRequest(`/api/v1/hacos/command-centre/tasks/${encodeURIComponent(taskId)}/escalate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  recordExecutiveDecision(payload: {
+    title: string;
+    decision_summary: string;
+    department_code: string;
+    country_code?: string;
+    risk_level: 'low' | 'medium' | 'high' | 'critical';
+    status: 'proposed' | 'awaiting_approval' | 'approved' | 'rejected' | 'executed';
+    approval_id?: string;
+    expected_action_type?: string;
+    payload_snapshot?: Record<string, unknown>;
+  }): Promise<{ success: boolean; decision: HacosExecutiveDecision }> {
+    return hacosRequest('/api/v1/hacos/command-centre/decisions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  acknowledgeExecutiveAlert(
+    alertId: string,
+    payload: { status: 'acknowledged' | 'resolved' }
+  ): Promise<{ success: boolean; alert: HacosExecutiveAlert }> {
+    return hacosRequest(`/api/v1/hacos/command-centre/alerts/${encodeURIComponent(alertId)}/ack`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 };
 

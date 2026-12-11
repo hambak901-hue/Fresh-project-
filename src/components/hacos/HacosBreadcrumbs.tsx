@@ -8,6 +8,7 @@ import type { HacosSectionKey } from '../../types/hacos';
 
 const SECTION_TITLES: Record<HacosSectionKey, string> = {
   overview: 'Overview',
+  command_centre: 'CEO Command Centre',
   organization: 'Organization & Roles',
   identity: 'Identity & Access',
   ai_employees: 'AI Employees',

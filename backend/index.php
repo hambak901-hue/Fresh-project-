@@ -45,6 +45,8 @@ use HambakTech\Controllers\HacosAiController;
 use HambakTech\Controllers\HacosGovernanceController;
 use HambakTech\Controllers\HacosDeveloperController;
 use HambakTech\Controllers\HacosCommercialController;
+use HambakTech\Controllers\HacosKnowledgeController;
+use HambakTech\Controllers\HacosCommandCentreController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -1077,6 +1079,26 @@ $router->post('/api/v1/hacos/knowledge/scan-freshness', [HacosKnowledgeControlle
 $router->post('/api/v1/hacos/knowledge/conflicts/:id/resolve', [HacosKnowledgeController::class, 'resolveConflict']);
 $router->get('/api/v1/hacos/knowledge/customer-portal', [HacosKnowledgeController::class, 'publicPortal']);
 $router->get('/api/v1/knowledge/public', [HacosKnowledgeController::class, 'publicPortal']);
+
+// HACOS Phase I — Chief of Staff & CEO Command Centre
+$router->get('/api/v1/hacos/command-centre/overview', [HacosCommandCentreController::class, 'overview']);
+$router->get('/api/v1/hacos/command-centre/threads', [HacosCommandCentreController::class, 'listThreads']);
+$router->post('/api/v1/hacos/command-centre/threads', [HacosCommandCentreController::class, 'createThread']);
+$router->get('/api/v1/hacos/command-centre/threads/:id/messages', [HacosCommandCentreController::class, 'getThreadMessages']);
+$router->post('/api/v1/hacos/command-centre/threads/:id/messages', [HacosCommandCentreController::class, 'sendMessage']);
+$router->get('/api/v1/hacos/command-centre/briefs', [HacosCommandCentreController::class, 'listBriefs']);
+$router->post('/api/v1/hacos/command-centre/briefs/generate', [HacosCommandCentreController::class, 'generateBrief']);
+$router->get('/api/v1/hacos/command-centre/reports', [HacosCommandCentreController::class, 'listReports']);
+$router->post('/api/v1/hacos/command-centre/reports', [HacosCommandCentreController::class, 'submitReport']);
+$router->get('/api/v1/hacos/command-centre/tasks', [HacosCommandCentreController::class, 'listTasks']);
+$router->post('/api/v1/hacos/command-centre/tasks', [HacosCommandCentreController::class, 'createTask']);
+$router->patch('/api/v1/hacos/command-centre/tasks/:id/status', [HacosCommandCentreController::class, 'updateTaskStatus']);
+$router->post('/api/v1/hacos/command-centre/tasks/:id/status', [HacosCommandCentreController::class, 'updateTaskStatus']);
+$router->post('/api/v1/hacos/command-centre/tasks/:id/escalate', [HacosCommandCentreController::class, 'escalateTask']);
+$router->get('/api/v1/hacos/command-centre/decisions', [HacosCommandCentreController::class, 'listDecisions']);
+$router->post('/api/v1/hacos/command-centre/decisions', [HacosCommandCentreController::class, 'recordDecision']);
+$router->get('/api/v1/hacos/command-centre/alerts', [HacosCommandCentreController::class, 'listAlerts']);
+$router->post('/api/v1/hacos/command-centre/alerts/:id/ack', [HacosCommandCentreController::class, 'acknowledgeAlert']);
 
 // Dispatch Request
 $router->dispatch($request);

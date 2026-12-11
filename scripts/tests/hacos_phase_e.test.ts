@@ -218,6 +218,7 @@ test('No hardcoded compromised credentials or inline styles exist in Phase E UI/
     'src/pages/admin/hacos/HacosBudgetsUsagePage.tsx',
     'src/pages/admin/hacos/HacosCommercialPage.tsx',
     'src/pages/admin/hacos/HacosKnowledgeRepositoryPage.tsx',
+    'src/pages/admin/hacos/HacosCommandCentrePage.tsx',
     'src/pages/admin/hacos/HacosSettingsPage.tsx',
   ];
 

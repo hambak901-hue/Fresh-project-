@@ -70,6 +70,11 @@ class HacosPermissionService
         'hacos.knowledge.write',
         'hacos.knowledge.publish',
         'hacos.knowledge.manage',
+        'hacos.command_centre.view',
+        'hacos.command_centre.manage',
+        'hacos.briefs.generate',
+        'hacos.tasks.view',
+        'hacos.tasks.manage',
     ];
 
     public const CEO_LOCKED_PERMISSIONS = [
@@ -335,6 +340,9 @@ class HacosPermissionService
             'hacos.knowledge.write',
             'hacos.knowledge.publish',
             'hacos.knowledge.manage',
+            'hacos.command_centre.manage',
+            'hacos.briefs.generate',
+            'hacos.tasks.manage',
         ], true)) {
             return false;
         }
@@ -428,6 +436,26 @@ class HacosPermissionService
         if (in_array($permission, ['hacos.knowledge.write', 'hacos.knowledge.publish'], true)
             && in_array('hacos.knowledge.manage', $perms, true)
         ) {
+            return true;
+        }
+
+        if ($permission === 'hacos.command_centre.view' && (
+            in_array('hacos.command_centre.manage', $perms, true)
+            || in_array('hacos.briefs.generate', $perms, true)
+            || in_array('hacos.tasks.view', $perms, true)
+            || in_array('hacos.tasks.manage', $perms, true)
+            || in_array('hacos.role.chief_of_staff', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.tasks.view' && (
+            in_array('hacos.tasks.manage', $perms, true)
+            || in_array('hacos.command_centre.view', $perms, true)
+            || in_array('hacos.command_centre.manage', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
             return true;
         }
 

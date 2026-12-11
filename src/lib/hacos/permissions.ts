@@ -46,6 +46,11 @@ export const HACOS_PERMISSION_DEFINITIONS: ReadonlyArray<{
   { id: 'hacos.knowledge.write', label: 'HACOS: Upload & Draft Knowledge Versions', description: 'Upload documents, extract text/chunks, and submit new versions for dual-control review' },
   { id: 'hacos.knowledge.publish', label: 'HACOS: Approve & Publish Knowledge (Peer/CEO)', description: 'Approve, reject, or publish knowledge versions under anti-self-approval controls' },
   { id: 'hacos.knowledge.manage', label: 'HACOS: Manage Knowledge Governance & Conflicts', description: 'Archive documents, run freshness scans, and resolve overlapping policy conflicts' },
+  { id: 'hacos.command_centre.view', label: 'HACOS: View CEO & Chief of Staff Command Centre', description: 'Access executive dashboards, Chief of Staff workspace, alerts, and decisions' },
+  { id: 'hacos.command_centre.manage', label: 'HACOS: Operate Chief of Staff & Executive Decisions', description: 'Conduct Chief of Staff sessions, acknowledge alerts, and record executive decisions' },
+  { id: 'hacos.briefs.generate', label: 'HACOS: Generate Executive Briefs & Department Reports', description: 'Synthesize verified executive briefs and submit department status reports' },
+  { id: 'hacos.tasks.view', label: 'HACOS: View Department Tasks & Escalations', description: 'Inspect cross-department or scoped tasks, SLA deadlines, and escalations' },
+  { id: 'hacos.tasks.manage', label: 'HACOS: Manage Department Tasks & Escalations', description: 'Create, assign, update, and escalate departmental execution tasks' },
   { id: 'hacos.settings.view', label: 'HACOS: Feature Flags & Governance Settings', description: 'Inspect master kill switch, subsection flags, and Phase F lock posture' },
   { id: 'hacos.audit.read', label: 'HACOS: Immutable Audit Ledger', description: 'Inspect hash-chained HACOS governance audit events and integrity verification' },
   { id: 'hacos.role.chief_of_staff', label: 'HACOS Role Marker: Chief of Staff', description: 'Cross-department executive coordination visibility (cannot override CEO locks)' },
@@ -79,6 +84,7 @@ export const SECTION_REQUIRED_PERMISSION: Record<HacosSectionKey, string> = {
   approvals: 'hacos.approvals.view',
   budgets_usage: 'hacos.budgets.view',
   knowledge: 'hacos.knowledge.view',
+  command_centre: 'hacos.command_centre.view',
   commercial_admin: 'hacos.commercial.view',
   developer_workforce: 'hacos.developer.view',
   settings: 'hacos.settings.view',
@@ -105,6 +111,9 @@ const READ_ONLY_BLOCKED_PERMISSIONS = new Set([
   'hacos.knowledge.write',
   'hacos.knowledge.publish',
   'hacos.knowledge.manage',
+  'hacos.command_centre.manage',
+  'hacos.briefs.generate',
+  'hacos.tasks.manage',
 ]);
 
 export function hasAnyHacosAccess(user: { role?: string; permissions?: string[] } | null | undefined): boolean {
@@ -236,6 +245,28 @@ export function hasHacosPermission(
     return true;
   }
 
+  if (
+    permission === 'hacos.command_centre.view' &&
+    (perms.includes('hacos.command_centre.manage') ||
+      perms.includes('hacos.briefs.generate') ||
+      perms.includes('hacos.tasks.view') ||
+      perms.includes('hacos.tasks.manage') ||
+      perms.includes('hacos.role.chief_of_staff') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.tasks.view' &&
+    (perms.includes('hacos.tasks.manage') ||
+      perms.includes('hacos.command_centre.view') ||
+      perms.includes('hacos.command_centre.manage') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
   return false;
 }
 
@@ -284,15 +315,20 @@ export function formatFuturePhaseLabel(key: string): { label: string; phase: str
       phase: 'Phase H Active',
       summary: 'Corporate knowledge repository, dual-control publish governance, injection sanitization, and hybrid RAG retrieval are active in Phase H.',
     },
+    ceo_command_centre: {
+      label: 'Chief of Staff & CEO Command Centre',
+      phase: 'Phase I Active',
+      summary: 'Grounded Chief of Staff intelligence, executive briefs, missing report checks, tasks, escalations, and decision workflows are active in Phase I.',
+    },
     task_orchestration: {
       label: 'Autonomous Multi-Agent Orchestration',
       phase: 'Phase I/J Locked',
-      summary: 'Autonomous inter-department directive handoffs remain locked for Phase I/J.',
+      summary: 'Unattended multi-agent directive loops remain safety-locked pending explicit future authorization.',
     },
     cron_worker: {
       label: 'Scheduled Cron Workers',
       phase: 'Phase I/J Locked',
-      summary: 'Unattended background cPanel cron execution remains locked for Phase I/J.',
+      summary: 'Unattended background cPanel cron execution remains safety-locked pending explicit future authorization.',
     },
   };
   return (

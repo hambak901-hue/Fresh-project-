@@ -34,6 +34,7 @@ import { HacosAuditPreviewPanel } from './HacosAuditPreviewPanel';
 import { HacosCommercialPage } from './HacosCommercialPage';
 import { HacosDeveloperWorkforcePage } from './HacosDeveloperWorkforcePage';
 import { HacosKnowledgeRepositoryPage } from './HacosKnowledgeRepositoryPage';
+import { HacosCommandCentrePage } from './HacosCommandCentrePage';
 
 interface HacosWorkspaceProps {
   section?: HacosSectionKey;
@@ -42,6 +43,7 @@ interface HacosWorkspaceProps {
 
 const SECTION_LABELS: Record<HacosSectionKey, string> = {
   overview: 'Overview',
+  command_centre: 'Chief of Staff & CEO Command Centre',
   organization: 'Organization & Roles',
   identity: 'Identity & Access',
   ai_employees: 'AI Employees',
@@ -165,6 +167,14 @@ export function HacosWorkspace({
           {activeSection === 'overview' && (
             <HacosOverviewPage
               actor={actor}
+              refreshSignal={refreshSignal}
+              onNavigateSection={handleNavigateSection}
+            />
+          )}
+          {activeSection === 'command_centre' && (
+            <HacosCommandCentrePage
+              actor={actor}
+              capabilities={capabilities}
               refreshSignal={refreshSignal}
               onNavigateSection={handleNavigateSection}
             />

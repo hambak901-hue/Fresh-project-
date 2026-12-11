@@ -46,6 +46,25 @@ import {
   submitKnowledgeDocument,
   type ExpressKnowledgeCtx,
 } from '../services/hacosKnowledgeService.js';
+import {
+  acknowledgeExecutiveAlert,
+  createCosThread,
+  createDepartmentTask,
+  escalateDepartmentTask,
+  generateExecutiveBrief,
+  getCommandCentreOverview,
+  getCosThreadMessages,
+  listCosThreads,
+  listDepartmentReports,
+  listDepartmentTasks,
+  listExecutiveAlerts,
+  listExecutiveBriefs,
+  listExecutiveDecisions,
+  recordExecutiveDecision,
+  sendCosMessage,
+  submitDepartmentReport,
+  updateDepartmentTaskStatus,
+} from '../services/hacosCommandCentreService.js';
 
 export const hacosRouter = Router();
 
@@ -83,13 +102,18 @@ function toSafeProvider(p: AiProviderRecord) {
 }
 
 const DEFAULT_DEPARTMENTS = [
-  { id: 'dept_exec', dept_code: 'EXEC', name: 'Executive & Strategy', reporting_line: 'CEO', status: 'active', is_independent_oversight: false },
-  { id: 'dept_fin', dept_code: 'FIN', name: 'Finance & Reconciliation', reporting_line: 'Chief of Staff', status: 'active', is_independent_oversight: false },
-  { id: 'dept_ops', dept_code: 'OPS', name: 'Service Operations', reporting_line: 'Chief of Staff', status: 'active', is_independent_oversight: false },
-  { id: 'dept_cs', dept_code: 'CS', name: 'Customer Support', reporting_line: 'Chief of Staff', status: 'active', is_independent_oversight: false },
-  { id: 'dept_tech', dept_code: 'TECH', name: 'Technology & Infrastructure', reporting_line: 'Chief of Staff', status: 'active', is_independent_oversight: false },
-  { id: 'dept_mkt', dept_code: 'MKT', name: 'Marketing & Growth', reporting_line: 'Chief of Staff', status: 'active', is_independent_oversight: false },
-  { id: 'dept_comp', dept_code: 'COMP', name: 'Compliance & Risk', reporting_line: 'CEO', status: 'active', is_independent_oversight: true },
+  { id: 'dept_exec', dept_code: 'EXEC', name: 'Executive Office', reporting_line: 'Direct to CEO (Chief of Staff Hub)', status: 'active', is_independent_oversight: false },
+  { id: 'dept_fin', dept_code: 'FIN', name: 'Finance', reporting_line: 'Chief of Staff -> CEO (Financial Sign-Off)', status: 'active', is_independent_oversight: false },
+  { id: 'dept_ops', dept_code: 'OPS', name: 'Operations', reporting_line: 'Chief of Staff -> CEO', status: 'active', is_independent_oversight: false },
+  { id: 'dept_cs', dept_code: 'CS', name: 'Customer Service', reporting_line: 'Chief of Staff -> CEO', status: 'active', is_independent_oversight: false },
+  { id: 'dept_tech', dept_code: 'TECH', name: 'Technology & Infrastructure', reporting_line: 'Chief of Staff -> CEO (P1 Direct)', status: 'active', is_independent_oversight: false },
+  { id: 'dept_dev', dept_code: 'DEV', name: 'Software Development', reporting_line: 'Chief of Staff -> CEO', status: 'active', is_independent_oversight: false },
+  { id: 'dept_mkt', dept_code: 'MKT', name: 'Marketing', reporting_line: 'Chief of Staff -> CEO', status: 'active', is_independent_oversight: false },
+  { id: 'dept_sales', dept_code: 'SALES', name: 'Sales & Business Development', reporting_line: 'Chief of Staff -> CEO', status: 'active', is_independent_oversight: false },
+  { id: 'dept_hr', dept_code: 'HR', name: 'Human Resources', reporting_line: 'Chief of Staff -> CEO', status: 'active', is_independent_oversight: false },
+  { id: 'dept_comp', dept_code: 'COMP', name: 'Compliance & Risk', reporting_line: 'Independent Escalation Directly to CEO', status: 'active', is_independent_oversight: true },
+  { id: 'dept_acad', dept_code: 'ACAD', name: 'Academy (HTDA LMS)', reporting_line: 'Chief of Staff -> CEO', status: 'active', is_independent_oversight: false },
+  { id: 'dept_api', dept_code: 'API', name: 'API & Integration', reporting_line: 'Chief of Staff -> CEO', status: 'active', is_independent_oversight: false },
 ];
 
 const TEN_STEP_WORKFLOW_STAGES = [
@@ -110,8 +134,8 @@ function getExpressFeatureFlags() {
   const savedSub = saved.subsections || {};
   const savedFuture = saved.future_phases || {};
   return {
-    hacos_master_enabled: true,
-    phase: 'Phase H - Corporate Knowledge & Central Model Registry',
+    hacos_master_enabled: saved.hacos_master_enabled !== undefined ? Boolean(saved.hacos_master_enabled) : true,
+    phase: 'Phases C–I — Complete HACOS Executive Operating System & Command Centre',
     subsections: {
       overview: true,
       organization: true,
@@ -122,6 +146,7 @@ function getExpressFeatureFlags() {
       approvals: true,
       budgets_usage: true,
       knowledge: savedSub.knowledge !== undefined ? Boolean(savedSub.knowledge) : true,
+      command_centre: savedSub.command_centre !== undefined ? Boolean(savedSub.command_centre) : true,
       commercial_admin: true,
       developer_workforce: true,
       settings: true,
@@ -133,6 +158,7 @@ function getExpressFeatureFlags() {
       model_registry: true,
       approval_workflows: true,
       knowledge_rag: savedFuture.knowledge_rag !== undefined ? Boolean(savedFuture.knowledge_rag) : true,
+      ceo_command_centre: savedFuture.ceo_command_centre !== undefined ? Boolean(savedFuture.ceo_command_centre) : true,
       task_orchestration: false,
       cron_worker: false,
     },
@@ -183,6 +209,11 @@ function buildKnowledgeCtx(user: any): ExpressKnowledgeCtx {
             'hacos.knowledge.view',
             'hacos.knowledge.read',
             'hacos.knowledge.write',
+            'hacos.command_centre.view',
+            'hacos.command_centre.manage',
+            'hacos.briefs.generate',
+            'hacos.tasks.view',
+            'hacos.tasks.manage',
             'hacos.audit.read',
           ]
         : [
@@ -197,6 +228,8 @@ function buildKnowledgeCtx(user: any): ExpressKnowledgeCtx {
             'hacos.usage.view',
             'hacos.knowledge.view',
             'hacos.knowledge.read',
+            'hacos.command_centre.view',
+            'hacos.tasks.view',
             'hacos.audit.read',
           ],
   };
@@ -266,6 +299,11 @@ hacosRouter.get('/access-context', (req, res) => {
       can_write_knowledge: !isReadOnly && (isAdmin || canManage),
       can_publish_knowledge: !isReadOnly && isAdmin,
       can_manage_knowledge: !isReadOnly && isAdmin,
+      can_view_command_centre: true,
+      can_manage_command_centre: !isReadOnly && (isAdmin || canManage),
+      can_generate_briefs: !isReadOnly && (isAdmin || canManage),
+      can_view_tasks: true,
+      can_manage_tasks: !isReadOnly && (isAdmin || canManage),
       can_view_settings: isAdmin,
       can_read_audit: true,
       can_manage_ceo_governance: isCeo,
@@ -346,10 +384,10 @@ hacosRouter.get('/overview', (req, res) => {
   return res.json({
     success: true,
     phase: {
-      current: 'Phase G — Commercial AI, Provider Gateway & Developer Workforce',
-      status: 'active',
+      current: 'Phases C–I — HACOS Executive Operating System & CEO Command Centre',
+      status: 'phase_i_active',
       ai_runtime_available: true,
-      ai_runtime_message: 'HACOS preview runtime active with SSRF guards, CEO commercialization locks, and RBAC boundaries.',
+      ai_runtime_message: 'HACOS preview runtime active across Org, AI Workforce, Provider Gateway, Knowledge RAG, Commercial Safeguards, Developer Workforce & CEO Command Centre.',
     },
     summary: {
       visible_departments_count: depts.length,
@@ -365,6 +403,9 @@ hacosRouter.get('/overview', (req, res) => {
       providers_count: (db.data.hacos_providers || []).length,
       models_count: (db.data.hacos_models || []).length,
       gateway_jobs_count: (db.data.hacos_gateway_jobs || []).length,
+      open_department_tasks_count: ((db.data as any).hacos_department_tasks || []).filter((t: any) => !['completed', 'cancelled'].includes(t.status)).length,
+      critical_executive_alerts_count: ((db.data as any).hacos_executive_alerts || []).filter((a: any) => a.status === 'open' && ['high', 'critical'].includes(a.severity)).length,
+      published_knowledge_docs_count: ((db.data as any).hacos_knowledge_documents || []).filter((d: any) => d.lifecycle_status === 'published').length,
     },
     feature_flags: getExpressFeatureFlags(),
     countries: DEFAULT_COUNTRIES,
@@ -392,7 +433,7 @@ hacosRouter.get('/settings', (req, res) => {
     success: true,
     feature_flags: getExpressFeatureFlags(),
     immutable_locks: ['ceo_override_protection', 'chief_of_staff_ceo_bypass_blocked', 'ai_actor_login_forbidden', 'strict_server_rbac_enforcement'],
-    future_phase_keys: ['task_orchestration', 'cron_worker'],
+    future_phase_keys: ['ai_employee_runtime', 'ai_provider_gateway', 'model_registry', 'approval_workflows', 'knowledge_rag', 'ceo_command_centre', 'task_orchestration', 'cron_worker'],
     ceo_recovery_mode: false,
     can_mutate_flags: isCeo,
   });
@@ -410,6 +451,9 @@ hacosRouter.put('/settings/flags', (req, res) => {
   }
   const body = req.body || {};
   const flags = getExpressFeatureFlags();
+  if ('hacos_master_enabled' in body) {
+    flags.hacos_master_enabled = Boolean(body.hacos_master_enabled);
+  }
   if (body.future_phases && typeof body.future_phases === 'object') {
     for (const lockedKey of ['task_orchestration', 'cron_worker']) {
       if (lockedKey in body.future_phases && Boolean(body.future_phases[lockedKey])) {
@@ -417,16 +461,20 @@ hacosRouter.put('/settings/flags', (req, res) => {
           success: false,
           code: 'FUTURE_PHASE_UNAVAILABLE',
           field: `future_phases.${lockedKey}`,
-          error: `Feature flag 'future_phases.${lockedKey}' belongs to locked Phase I/J and cannot be enabled until CEO phase promotion.`,
+          error: `Feature flag 'future_phases.${lockedKey}' belongs to locked unattended runtime and cannot be enabled without explicit future phase promotion.`,
         });
       }
     }
     if ('knowledge_rag' in body.future_phases) {
       flags.future_phases.knowledge_rag = Boolean(body.future_phases.knowledge_rag);
     }
+    if ('ceo_command_centre' in body.future_phases) {
+      flags.future_phases.ceo_command_centre = Boolean(body.future_phases.ceo_command_centre);
+    }
   }
-  if (body.subsections && typeof body.subsections === 'object' && 'knowledge' in body.subsections) {
-    flags.subsections.knowledge = Boolean(body.subsections.knowledge);
+  if (body.subsections && typeof body.subsections === 'object') {
+    if ('knowledge' in body.subsections) flags.subsections.knowledge = Boolean(body.subsections.knowledge);
+    if ('command_centre' in body.subsections) flags.subsections.command_centre = Boolean(body.subsections.command_centre);
   }
   (db.data as any).hacos_feature_flags = flags;
   db.saveDatabase();
@@ -2767,6 +2815,179 @@ hacosRouter.post('/knowledge/conflicts/:id/resolve', (req, res) => {
 hacosRouter.get('/knowledge/customer-portal', (req, res) => {
   const data = listCustomerApprovedKnowledge(String(req.query.q || ''), String(req.query.department || ''));
   return res.json({ success: true, ...data });
+});
+
+// ---- PHASE I: CHIEF OF STAFF & CEO COMMAND CENTRE PARITY ----
+
+function requireCommandCentrePermission(req: any, res: any, perm: 'view' | 'manage' | 'briefs' | 'tasks_view' | 'tasks_manage') {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return null;
+  const flags = getExpressFeatureFlags();
+  if (!flags.hacos_master_enabled) {
+    res.status(403).json({ success: false, code: 'HACOS_MODULE_DISABLED', error: 'HACOS module disabled by CEO kill switch.' });
+    return null;
+  }
+  if (!flags.subsections.command_centre) {
+    res.status(403).json({ success: false, code: 'HACOS_SUBSECTION_DISABLED', error: 'Command Centre subsection is disabled.' });
+    return null;
+  }
+  const roleLower = String(auth.user.role || '').toLowerCase();
+  const isAdmin = roleLower === 'superadmin' || roleLower === 'admin';
+  const isReadOnly = roleLower === 'support';
+  const canOperate = isAdmin || roleLower === 'manager';
+
+  if (isReadOnly && (perm === 'manage' || perm === 'briefs' || perm === 'tasks_manage')) {
+    res.status(403).json({ success: false, code: 'READ_ONLY_BLOCKED', error: `Read-only actor cannot execute ${perm}.` });
+    return null;
+  }
+  if ((perm === 'manage' || perm === 'briefs' || perm === 'tasks_manage') && !canOperate) {
+    res.status(403).json({ success: false, code: 'HACOS_PERMISSION_DENIED', error: `Missing permission for ${perm}.` });
+    return null;
+  }
+  return { ...auth, flags, ctx: buildKnowledgeCtx(auth.user) };
+}
+
+hacosRouter.get('/command-centre/overview', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'view');
+  if (!auth) return;
+  const out = getCommandCentreOverview(auth.ctx, DEFAULT_DEPARTMENTS, getExpressCommercialGate());
+  return res.json({ success: true, ...out });
+});
+
+hacosRouter.get('/command-centre/threads', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'view');
+  if (!auth) return;
+  return res.json({ success: true, threads: listCosThreads(auth.ctx) });
+});
+
+hacosRouter.post('/command-centre/threads', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'manage');
+  if (!auth) return;
+  const out = createCosThread(auth.ctx, req.body || {});
+  if (out.status !== 201) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.status(201).json({ success: true, ...(out as any).data });
+});
+
+hacosRouter.get('/command-centre/threads/:id/messages', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'view');
+  if (!auth) return;
+  const out = getCosThreadMessages(auth.ctx, req.params.id);
+  if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.json({ success: true, ...(out as any).data });
+});
+
+hacosRouter.post('/command-centre/threads/:id/messages', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'briefs');
+  if (!auth) return;
+  if (!auth.flags.future_phases.ceo_command_centre) {
+    return res.status(422).json({ success: false, code: 'FUTURE_PHASE_UNAVAILABLE', field: 'future_phases.ceo_command_centre', error: 'CEO Command Centre advisor runtime is paused.' });
+  }
+  const out = sendCosMessage(auth.ctx, req.params.id, req.body || {}, Boolean(auth.flags.future_phases.knowledge_rag));
+  if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.json({ success: true, ...(out as any).data });
+});
+
+hacosRouter.get('/command-centre/briefs', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'view');
+  if (!auth) return;
+  return res.json({ success: true, briefs: listExecutiveBriefs() });
+});
+
+hacosRouter.post('/command-centre/briefs/generate', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'briefs');
+  if (!auth) return;
+  if (!auth.flags.future_phases.ceo_command_centre) {
+    return res.status(422).json({ success: false, code: 'FUTURE_PHASE_UNAVAILABLE', field: 'future_phases.ceo_command_centre', error: 'CEO Command Centre runtime flag is disabled.' });
+  }
+  const out = generateExecutiveBrief(auth.ctx, req.body || {}, DEFAULT_DEPARTMENTS);
+  if (out.status !== 201) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.status(201).json({ success: true, ...(out as any).data });
+});
+
+hacosRouter.get('/command-centre/reports', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'view');
+  if (!auth) return;
+  return res.json({ success: true, department_reports: listDepartmentReports(auth.ctx) });
+});
+
+hacosRouter.post('/command-centre/reports', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'tasks_manage');
+  if (!auth) return;
+  const out = submitDepartmentReport(auth.ctx, req.body || {});
+  if (out.status !== 201) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.status(201).json({ success: true, ...(out as any).data });
+});
+
+hacosRouter.get('/command-centre/tasks', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'tasks_view');
+  if (!auth) return;
+  return res.json({
+    success: true,
+    tasks: listDepartmentTasks(auth.ctx, {
+      department: String(req.query.department || ''),
+      status: String(req.query.status || ''),
+    }),
+  });
+});
+
+hacosRouter.post('/command-centre/tasks', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'tasks_manage');
+  if (!auth) return;
+  const out = createDepartmentTask(auth.ctx, req.body || {});
+  if (out.status !== 201) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.status(201).json({ success: true, ...(out as any).data });
+});
+
+hacosRouter.patch('/command-centre/tasks/:id/status', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'tasks_manage');
+  if (!auth) return;
+  const out = updateDepartmentTaskStatus(auth.ctx, req.params.id, req.body || {});
+  if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.json({ success: true, ...(out as any).data });
+});
+
+hacosRouter.post('/command-centre/tasks/:id/status', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'tasks_manage');
+  if (!auth) return;
+  const out = updateDepartmentTaskStatus(auth.ctx, req.params.id, req.body || {});
+  if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.json({ success: true, ...(out as any).data });
+});
+
+hacosRouter.post('/command-centre/tasks/:id/escalate', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'tasks_manage');
+  if (!auth) return;
+  const out = escalateDepartmentTask(auth.ctx, req.params.id, req.body || {});
+  if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.json({ success: true, ...(out as any).data });
+});
+
+hacosRouter.get('/command-centre/decisions', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'view');
+  if (!auth) return;
+  return res.json({ success: true, decisions: listExecutiveDecisions(auth.ctx) });
+});
+
+hacosRouter.post('/command-centre/decisions', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'manage');
+  if (!auth) return;
+  const out = recordExecutiveDecision(auth.ctx, req.body || {});
+  if (out.status !== 201) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.status(201).json({ success: true, ...(out as any).data });
+});
+
+hacosRouter.get('/command-centre/alerts', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'view');
+  if (!auth) return;
+  return res.json({ success: true, alerts: listExecutiveAlerts(auth.ctx) });
+});
+
+hacosRouter.post('/command-centre/alerts/:id/ack', (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'manage');
+  if (!auth) return;
+  const out = acknowledgeExecutiveAlert(auth.ctx, req.params.id, req.body || {});
+  if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.json({ success: true, ...(out as any).data });
 });
 
 

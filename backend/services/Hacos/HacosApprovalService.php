@@ -504,7 +504,8 @@ class HacosApprovalService
         Database $db,
         string $approvalId,
         string $expectedDept,
-        ?string $aiEmployeeId = null
+        ?string $aiEmployeeId = null,
+        ?string $expectedActionType = null
     ): array {
         $row = $db->fetchOne('SELECT * FROM hacos_approvals WHERE id = :id LIMIT 1', ['id' => $approvalId]);
         if (!$row) {
@@ -521,6 +522,17 @@ class HacosApprovalService
         }
         if ($aiEmployeeId !== null && !empty($row['requested_by_ai_id']) && (string)$row['requested_by_ai_id'] !== $aiEmployeeId) {
             return ['ok' => false, 'code' => 'APPROVAL_ACTOR_MISMATCH', 'message' => 'Approval is bound to a different AI employee.'];
+        }
+        if ($expectedActionType !== null && strtolower((string)$row['action_type']) !== strtolower(trim($expectedActionType))) {
+            return ['ok' => false, 'code' => 'APPROVAL_ACTION_MISMATCH', 'message' => "Approval action_type '{$row['action_type']}' does not match expected '{$expectedActionType}'."];
+        }
+        $decoded = json_decode((string)($row['payload_snapshot_json'] ?? '{}'), true);
+        $recomputed = hash('sha256', self::canonicalJson(is_array($decoded) ? $decoded : []));
+        if (
+            !hash_equals((string)$row['payload_sha256'], $recomputed)
+            && !hash_equals((string)$row['payload_sha256'], hash('sha256', (string)($row['payload_snapshot_json'] ?? '')))
+        ) {
+            return ['ok' => false, 'code' => 'APPROVAL_PAYLOAD_TAMPERED', 'message' => 'Approval payload SHA-256 verification failed.'];
         }
         return ['ok' => true, 'approval' => $row];
     }

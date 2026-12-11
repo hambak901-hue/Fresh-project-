@@ -1,6 +1,6 @@
 # Area P — API & Integration Contract Architecture (`docs/hacos/api-architecture.md`)
 
-**Status:** Phase C–G + **Central Model Management (Parts 2–4)** + **Phase H Corporate Knowledge Repository** Implemented Locally (`/api/v1/hacos/*` & `/api/v1/knowledge/public`) — Phase I/J (`task_orchestration`, `cron_worker`) Locked (`false`)
+**Status:** Phases C–I Deployed & Verified on Staging (`/api/v1/hacos/*` & `/api/v1/knowledge/public`) — `task_orchestration` & `cron_worker` Locked (`false`)
 
 ---
 
@@ -176,3 +176,20 @@ Extends `Response::error()` cleanly:
   "latency_ms": 842
 }
 ```
+
+### 3.3 Phase I Chief of Staff & CEO Command Centre Endpoints (`/api/v1/hacos/command-centre/*`)
+| Method & Route | Purpose | Required Permission |
+|---|---|---|
+| `GET /api/v1/hacos/command-centre/overview` | Aggregates all 12 Appendix A Executive Overview widgets from live MySQL tables | `hacos.command_centre.view` |
+| `GET/POST /api/v1/hacos/command-centre/threads` | List or create executive Chief of Staff advisory threads | `hacos.command_centre.view` / `hacos.cos.chat` |
+| `GET/POST /api/v1/hacos/command-centre/threads/:id/messages` | Inspect or submit grounded CoS queries (returns `verified_facts`, `missing_data_gaps`, `citations`, `tool_trace`, or `policy_refusal`) | `hacos.command_centre.view` / `hacos.cos.chat` |
+| `GET /api/v1/hacos/command-centre/briefs` | List generated daily/weekly/monthly/ad-hoc executive briefs | `hacos.command_centre.view` |
+| `POST /api/v1/hacos/command-centre/briefs/generate` | Generate brief with missing-department-report coverage across 12 canonical departments | `hacos.briefs.generate` |
+| `GET/POST /api/v1/hacos/command-centre/reports` | List or submit department reports (`red` risk auto-creates `hacos_executive_alerts`) | `hacos.command_centre.view` / `hacos.reports.submit` |
+| `GET/POST /api/v1/hacos/command-centre/tasks` | List or create cross-department executive tasks | `hacos.tasks.view` / `hacos.tasks.manage` |
+| `PATCH/POST /api/v1/hacos/command-centre/tasks/:id/status` | Transition department task lifecycle state | `hacos.tasks.manage` |
+| `POST /api/v1/hacos/command-centre/tasks/:id/escalate` | Escalate task and auto-raise executive alert | `hacos.tasks.manage` |
+| `GET/POST /api/v1/hacos/command-centre/decisions` | Record executive decisions (validates optional `approval_id` SHA-256 digest & enforces CEO authority for `critical` risk) | `hacos.command_centre.view` / `hacos.decisions.record` |
+| `GET /api/v1/hacos/command-centre/alerts` | List open/acknowledged/resolved executive alerts | `hacos.command_centre.view` |
+| `POST /api/v1/hacos/command-centre/alerts/:id/ack` | Acknowledge or resolve executive alert (`action`: `acknowledge` or `resolve`) | `hacos.tasks.manage` / `hacos.decisions.record` |
+

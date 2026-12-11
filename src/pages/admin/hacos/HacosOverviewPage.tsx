@@ -17,6 +17,7 @@ import {
   ArrowRight,
   Activity,
   BookOpen,
+  Crown,
 } from 'lucide-react';
 import { hacosApi } from '../../../lib/hacos/api';
 import type { HacosActorContext, HacosOverviewResponse, HacosSectionKey } from '../../../types/hacos';
@@ -144,6 +145,13 @@ export function HacosOverviewPage({
     icon: React.FC<{ className?: string }>;
     stat: string;
   }> = [
+    {
+      key: 'command_centre',
+      title: 'CEO Command Centre',
+      desc: 'Grounded Chief of Staff advisor, daily executive briefs, dept tasks, alerts, and decisions.',
+      icon: Crown,
+      stat: `${summary.open_department_tasks_count ?? 0} tasks / ${summary.critical_executive_alerts_count ?? 0} alerts`,
+    },
     {
       key: 'ai_employees',
       title: 'AI Workforce Console',

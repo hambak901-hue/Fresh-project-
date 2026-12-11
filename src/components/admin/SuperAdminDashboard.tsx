@@ -85,6 +85,7 @@ import {
   Bot,
   Wrench,
   Terminal,
+  Crown,
 } from 'lucide-react';
 import {
   canAccessManualSection,
@@ -196,6 +197,7 @@ export type AdminTabKey =
   | 'acc_daily_report'
   | 'acc_config'
   | 'hacos_overview'
+  | 'hacos_command_centre'
   | 'hacos_organization'
   | 'hacos_identity'
   | 'hacos_ai_employees'
@@ -348,6 +350,8 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     footprints: 'footprints',
     hacos: 'hacos_overview',
     hacos_overview: 'hacos_overview',
+    hacos_command_centre: 'hacos_command_centre',
+    command_centre: 'hacos_command_centre',
     hacos_organization: 'hacos_organization',
     hacos_identity: 'hacos_identity',
     hacos_ai_employees: 'hacos_ai_employees',
@@ -395,6 +399,7 @@ const CONSOLE_TAB_MODULE_MAP: Record<string, string> = {
   audit: 'security_audit',
   footprints: 'security_audit',
   hacos_overview: 'hacos',
+  hacos_command_centre: 'hacos',
   hacos_organization: 'hacos',
   hacos_identity: 'hacos',
   hacos_ai_employees: 'hacos',
@@ -453,6 +458,7 @@ const CONSOLE_TAB_REQUIRED_PERMS: Record<string, string[]> = {
   staff: ['staff'],
   audit: ['audit'],
   hacos_overview: ['hacos', 'hacos.overview.view'],
+  hacos_command_centre: ['hacos.command_centre.view', 'hacos.command_centre.manage', 'hacos.briefs.generate', 'hacos.tasks.view', 'hacos.tasks.manage', 'hacos.audit.read'],
   hacos_organization: ['hacos', 'hacos.organization.view'],
   hacos_identity: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'],
   hacos_ai_employees: ['hacos.ai_employees.view', 'hacos.ai_employees.manage', 'hacos.tools.execute', 'hacos.audit.read'],
@@ -1259,6 +1265,7 @@ export function SuperAdminDashboard({
       title: 'Executive Operating System (HACOS)',
       items: [
         { id: 'hacos_overview', label: 'HACOS Overview', icon: LayoutDashboard, badge: 'Phase E', permissionsAny: ['hacos', 'hacos.overview.view'] },
+        { id: 'hacos_command_centre', label: 'CEO Command Centre', icon: Crown, badge: 'Phase I', permissionsAny: ['hacos.command_centre.view', 'hacos.command_centre.manage', 'hacos.briefs.generate', 'hacos.tasks.view', 'hacos.tasks.manage', 'hacos.audit.read'] },
         { id: 'hacos_organization', label: 'Organization & Staff', icon: Layers, badge: 'Phase E', permissionsAny: ['hacos', 'hacos.organization.view'] },
         { id: 'hacos_identity', label: 'Identity & Access', icon: KeyRound, permissionsAny: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'] },
         { id: 'hacos_ai_employees', label: 'AI Employees', icon: Bot, badge: 'Phase E', permissionsAny: ['hacos.ai_employees.view', 'hacos.ai_employees.manage', 'hacos.tools.execute', 'hacos.audit.read'] },
@@ -1624,7 +1631,9 @@ export function SuperAdminDashboard({
               {safeActiveTab.startsWith('hacos_') && (
                 <HacosWorkspace
                   section={
-                    safeActiveTab === 'hacos_organization'
+                    safeActiveTab === 'hacos_command_centre'
+                      ? 'command_centre'
+                      : safeActiveTab === 'hacos_organization'
                       ? 'organization'
                       : safeActiveTab === 'hacos_identity'
                       ? 'identity'

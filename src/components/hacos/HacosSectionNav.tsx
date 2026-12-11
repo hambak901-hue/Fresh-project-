@@ -18,6 +18,7 @@ import {
   Terminal,
   Store,
   BookOpen,
+  Crown,
 } from 'lucide-react';
 import type { HacosActorContext, HacosCapabilities, HacosFeatureFlags, HacosSectionKey } from '../../types/hacos';
 
@@ -36,6 +37,7 @@ const NAV_ITEMS: Array<{
   capKey: keyof HacosCapabilities;
 }> = [
   { key: 'overview', label: 'Overview', icon: LayoutDashboard, capKey: 'can_view_overview' },
+  { key: 'command_centre', label: 'CEO Command Centre', icon: Crown, capKey: 'can_view_command_centre' },
   { key: 'organization', label: 'Organization & Roles', icon: Building2, capKey: 'can_view_organization' },
   { key: 'identity', label: 'Identity & Access', icon: KeyRound, capKey: 'can_view_identity' },
   { key: 'ai_employees', label: 'AI Employees', icon: Bot, capKey: 'can_view_ai_employees' },
