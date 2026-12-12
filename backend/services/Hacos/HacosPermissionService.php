@@ -93,6 +93,24 @@ class HacosPermissionService
         'hacos.finance.view',
         'hacos.finance.reconcile',
         'hacos.finance.propose_correction',
+        'hacos.reports.view',
+        'hacos.reports.build',
+        'hacos.reports.export',
+        'hacos.schedules.view',
+        'hacos.schedules.manage',
+        'hacos.automation.manage',
+        'hacos.automation.execute',
+        'hacos.dead_letters.manage',
+        'hacos.security.view',
+        'hacos.security.manage',
+        'hacos.compliance.manage',
+        'hacos.privacy.manage',
+        'hacos.resilience.view',
+        'hacos.resilience.manage',
+        'hacos.ops.view',
+        'hacos.ops.manage',
+        'hacos.incidents.manage',
+        'hacos.changes.manage',
     ];
 
     public const CEO_LOCKED_PERMISSIONS = [
@@ -374,6 +392,18 @@ class HacosPermissionService
             'hacos.cs.approve_reply',
             'hacos.finance.reconcile',
             'hacos.finance.propose_correction',
+            'hacos.reports.build',
+            'hacos.schedules.manage',
+            'hacos.automation.manage',
+            'hacos.automation.execute',
+            'hacos.dead_letters.manage',
+            'hacos.security.manage',
+            'hacos.compliance.manage',
+            'hacos.privacy.manage',
+            'hacos.resilience.manage',
+            'hacos.ops.manage',
+            'hacos.incidents.manage',
+            'hacos.changes.manage',
         ], true)) {
             return false;
         }
@@ -536,6 +566,53 @@ class HacosPermissionService
         if ($permission === 'hacos.finance.view' && (
             in_array('hacos.finance.reconcile', $perms, true)
             || in_array('hacos.finance.propose_correction', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.reports.view' && (
+            in_array('hacos.reports.build', $perms, true)
+            || in_array('hacos.reports.export', $perms, true)
+            || in_array('hacos.schedules.view', $perms, true)
+            || in_array('hacos.schedules.manage', $perms, true)
+            || in_array('hacos.automation.manage', $perms, true)
+            || in_array('hacos.automation.execute', $perms, true)
+            || in_array('hacos.dead_letters.manage', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.schedules.view' && (
+            in_array('hacos.schedules.manage', $perms, true)
+            || in_array('hacos.automation.manage', $perms, true)
+            || in_array('hacos.automation.execute', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.security.view' && (
+            in_array('hacos.security.manage', $perms, true)
+            || in_array('hacos.compliance.manage', $perms, true)
+            || in_array('hacos.privacy.manage', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.resilience.view' && (
+            in_array('hacos.resilience.manage', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.ops.view' && (
+            in_array('hacos.ops.manage', $perms, true)
+            || in_array('hacos.incidents.manage', $perms, true)
+            || in_array('hacos.changes.manage', $perms, true)
             || in_array('hacos.audit.read', $perms, true)
         )) {
             return true;

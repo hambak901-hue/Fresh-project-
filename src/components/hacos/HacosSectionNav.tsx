@@ -24,6 +24,10 @@ import {
   Plug,
   Headset,
   Scale,
+  BarChart3,
+  ShieldCheck,
+  Activity,
+  ClipboardCheck,
 } from 'lucide-react';
 import type { HacosActorContext, HacosCapabilities, HacosFeatureFlags, HacosSectionKey } from '../../types/hacos';
 
@@ -48,6 +52,10 @@ const NAV_ITEMS: Array<{
   { key: 'business_integrations', label: 'Business Integrations', icon: Plug, capKey: 'can_view_integrations' },
   { key: 'customer_service', label: 'Customer Service AI', icon: Headset, capKey: 'can_view_cs' },
   { key: 'finance_recon', label: 'Finance & Recon', icon: Scale, capKey: 'can_view_finance' },
+  { key: 'reports_automation', label: 'Reporting & Automation', icon: BarChart3, capKey: 'can_view_reports' },
+  { key: 'security_compliance', label: 'Security & Compliance', icon: ShieldCheck, capKey: 'can_view_security' },
+  { key: 'performance_resilience', label: 'Perf & Resilience', icon: Activity, capKey: 'can_view_resilience' },
+  { key: 'operations_ops', label: 'Production Operations', icon: ClipboardCheck, capKey: 'can_view_ops' },
   { key: 'organization', label: 'Organization & Roles', icon: Building2, capKey: 'can_view_organization' },
   { key: 'identity', label: 'Identity & Access', icon: KeyRound, capKey: 'can_view_identity' },
   { key: 'ai_employees', label: 'AI Employees', icon: Bot, capKey: 'can_view_ai_employees' },

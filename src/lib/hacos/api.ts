@@ -2209,6 +2209,470 @@ export const hacosApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  // ---- PHASE T — REPORTING, SCHEDULES & AUTOMATION ----
+  getReportingOverview(): Promise<import('../../types/hacos').HacosReportingOverviewResponse> {
+    return hacosRequest('/api/v1/hacos/reporting/overview');
+  },
+
+  saveReportDefinition(
+    payload: {
+      definition_code?: string;
+      title: string;
+      audience?: string;
+      cadence?: string;
+      department_code?: string;
+      country_code?: string;
+      selected_metrics?: string[];
+      recipients?: string[];
+      status?: 'active' | 'paused' | 'archived';
+    },
+    defId?: string
+  ): Promise<{ success: boolean; definition: import('../../types/hacos').HacosReportDefinition }> {
+    const url = defId
+      ? `/api/v1/hacos/reporting/definitions/${encodeURIComponent(defId)}`
+      : '/api/v1/hacos/reporting/definitions';
+    return hacosRequest(url, {
+      method: defId ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  generateReport(payload: {
+    definition_id?: string;
+    title?: string;
+    report_type?: string;
+    audience?: string;
+    department_code?: string;
+    country_code?: string;
+    period_key?: string;
+    timezone?: string;
+    selected_metrics?: string[];
+  }): Promise<{ success: boolean; report: import('../../types/hacos').HacosReportSnapshot }> {
+    return hacosRequest('/api/v1/hacos/reporting/reports/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  exportReport(
+    reportId: string,
+    format: 'csv' | 'pdf' | 'json' = 'csv'
+  ): Promise<{
+    success: boolean;
+    report: import('../../types/hacos').HacosReportSnapshot;
+    format: string;
+    csv_content: string;
+    filename: string;
+  }> {
+    return hacosRequest(`/api/v1/hacos/reporting/reports/${encodeURIComponent(reportId)}/export?format=${encodeURIComponent(format)}`);
+  },
+
+  saveAutomationSchedule(
+    payload: {
+      schedule_code?: string;
+      name: string;
+      schedule_kind?: 'report_generation' | 'workflow_execution';
+      target_id: string;
+      department_code?: string;
+      country_code?: string;
+      cadence?: 'daily' | 'weekly' | 'monthly' | 'interval_minutes';
+      timezone?: string;
+      run_hour?: number;
+      run_minute?: number;
+      day_of_week?: number | null;
+      day_of_month?: number | null;
+      interval_minutes?: number | null;
+      missed_job_policy?: 'run_once_catchup' | 'skip_to_next';
+      status?: 'active' | 'paused' | 'archived';
+    },
+    scheduleId?: string
+  ): Promise<{ success: boolean; schedule: import('../../types/hacos').HacosAutomationSchedule }> {
+    const url = scheduleId
+      ? `/api/v1/hacos/reporting/schedules/${encodeURIComponent(scheduleId)}`
+      : '/api/v1/hacos/reporting/schedules';
+    return hacosRequest(url, {
+      method: scheduleId ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  runAutomationSchedule(
+    scheduleId: string,
+    payload: { window_key?: string; simulated_utc_now?: string } = {}
+  ): Promise<{
+    success: boolean;
+    duplicate_blocked?: boolean;
+    skipped_missed_window?: boolean;
+    catchup_recovered?: boolean;
+    window_key: string;
+    next_run_at_utc?: string;
+    run?: import('../../types/hacos').HacosAutomationRun;
+    report?: import('../../types/hacos').HacosReportSnapshot | null;
+    message?: string;
+  }> {
+    return hacosRequest(`/api/v1/hacos/reporting/schedules/${encodeURIComponent(scheduleId)}/run`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  saveAutomationWorkflow(
+    payload: {
+      workflow_code?: string;
+      name: string;
+      department_code?: string;
+      trigger_type?: string;
+      action_type: string;
+      requires_approval?: boolean;
+      approval_tier?: number;
+      ai_governed?: boolean;
+      ai_guardrail_mode?: string;
+      retry_max_attempts?: number;
+      timeout_seconds?: number;
+      budget_cap_usd?: number;
+      input_schema?: Record<string, unknown>;
+      status?: 'active' | 'paused' | 'archived';
+    },
+    workflowId?: string
+  ): Promise<{ success: boolean; workflow: import('../../types/hacos').HacosAutomationWorkflow }> {
+    const url = workflowId
+      ? `/api/v1/hacos/reporting/workflows/${encodeURIComponent(workflowId)}`
+      : '/api/v1/hacos/reporting/workflows';
+    return hacosRequest(url, {
+      method: workflowId ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  executeAutomationWorkflow(
+    workflowId: string,
+    payload: {
+      input?: Record<string, unknown>;
+      approval_id?: string;
+      idempotency_key?: string;
+      estimated_cost_usd?: number;
+      simulate_failure?: boolean;
+    } = {}
+  ): Promise<{
+    success: boolean;
+    approval_required?: boolean;
+    dead_lettered?: boolean;
+    approval?: Record<string, unknown>;
+    run?: import('../../types/hacos').HacosAutomationRun;
+    dead_letter?: import('../../types/hacos').HacosJobDeadLetter;
+  }> {
+    return hacosRequest(`/api/v1/hacos/reporting/workflows/${encodeURIComponent(workflowId)}/execute`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  replayDeadLetter(
+    dlqId: string,
+    payload: { action?: 'replay' | 'discard' | 'resolve'; notes?: string } = {}
+  ): Promise<{
+    success: boolean;
+    dead_letter: import('../../types/hacos').HacosJobDeadLetter;
+    replayed_run?: import('../../types/hacos').HacosAutomationRun;
+  }> {
+    return hacosRequest(`/api/v1/hacos/reporting/dead-letters/${encodeURIComponent(dlqId)}/replay`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // ---- PHASE U — SECURITY, PRIVACY & COMPLIANCE HARDENING ----
+  getSecurityOverview(): Promise<import('../../types/hacos').HacosSecurityOverviewResponse> {
+    return hacosRequest('/api/v1/hacos/security/overview');
+  },
+
+  runSecuritySanitizeScan(payload: {
+    payload_text: string;
+    destination_type?: string;
+    department_code?: string;
+  }): Promise<{
+    success: boolean;
+    scan: {
+      destination_type: string;
+      blocked: boolean;
+      block_reason_code?: string | null;
+      secret_matches_count: number;
+      pii_matches_count: number;
+      injection_matches: string[];
+      redacted_text: string;
+    };
+    security_event: import('../../types/hacos').HacosSecurityEvent;
+  }> {
+    return hacosRequest('/api/v1/hacos/security/scan-sanitize', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  savePrivacyFlow(
+    payload: {
+      flow_code?: string;
+      name: string;
+      source_table: string;
+      destination_type: string;
+      redaction_mode: string;
+      ai_vendor_pii_blocked?: boolean;
+      retention_days?: number;
+      lawful_basis?: string;
+      department_code?: string;
+    },
+    id?: string
+  ): Promise<{ success: boolean; privacy_flow: import('../../types/hacos').HacosPrivacyDataFlow }> {
+    const url = id
+      ? `/api/v1/hacos/security/privacy-flows/${encodeURIComponent(id)}`
+      : '/api/v1/hacos/security/privacy-flows';
+    return hacosRequest(url, {
+      method: id ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  saveComplianceEvidence(
+    payload: {
+      framework: string;
+      control_ref: string;
+      title: string;
+      evidence_summary: string;
+      verification_status?: 'verified' | 'in_review' | 'gap_flagged' | 'expired';
+      artifact_ref?: string;
+      department_code?: string;
+    },
+    id?: string
+  ): Promise<{ success: boolean; compliance_evidence: import('../../types/hacos').HacosComplianceEvidence }> {
+    const url = id
+      ? `/api/v1/hacos/security/compliance-evidence/${encodeURIComponent(id)}`
+      : '/api/v1/hacos/security/compliance-evidence';
+    return hacosRequest(url, {
+      method: id ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createAccessReview(payload: {
+    target_type: 'human_user' | 'ai_employee' | 'api_account' | 'service_role';
+    target_id: string;
+    target_label: string;
+    decision: 'pending' | 'certified' | 'revoke_recommended' | 'remediate';
+    findings_summary: string;
+    department_code?: string;
+  }): Promise<{ success: boolean; access_review: import('../../types/hacos').HacosAccessReview }> {
+    return hacosRequest('/api/v1/hacos/security/access-reviews', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  exportDsarSubject(payload: {
+    subject_user_id?: string;
+    subject_email?: string;
+    lawful_basis?: string;
+    department_code?: string;
+  }): Promise<{
+    success: boolean;
+    retention_request: import('../../types/hacos').HacosRetentionRequest;
+    dsar_bundle: Record<string, unknown>;
+  }> {
+    return hacosRequest('/api/v1/hacos/security/dsar-export', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createRetentionRequest(payload: {
+    request_type: 'anonymize' | 'retention_archive' | 'legal_hold';
+    subject_user_id: string;
+    lawful_basis: string;
+    notes?: string;
+    department_code?: string;
+  }): Promise<{
+    success: boolean;
+    retention_request: import('../../types/hacos').HacosRetentionRequest;
+    approval_id: string;
+  }> {
+    return hacosRequest('/api/v1/hacos/security/retention-requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  resolveSecurityEvent(
+    id: string,
+    payload: { status?: 'mitigated' | 'resolved'; notes?: string } = {}
+  ): Promise<{ success: boolean; security_event: import('../../types/hacos').HacosSecurityEvent }> {
+    return hacosRequest(`/api/v1/hacos/security/events/${encodeURIComponent(id)}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // ---- PHASE V — PERFORMANCE, RELIABILITY & RESILIENCE ----
+  getResilienceOverview(): Promise<import('../../types/hacos').HacosResilienceOverviewResponse> {
+    return hacosRequest('/api/v1/hacos/resilience/overview');
+  },
+
+  updateResiliencePolicies(payload: {
+    max_concurrent_jobs?: number;
+    failure_threshold?: number;
+    cooldown_seconds?: number;
+    backpressure_queue_limit?: number;
+    graceful_degradation_mode?: 'normal' | 'read_only_fallback' | 'shed_non_critical';
+  }): Promise<{ success: boolean; policies: import('../../types/hacos').HacosResiliencePolicy }> {
+    return hacosRequest('/api/v1/hacos/resilience/policies', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  transitionCircuitBreaker(
+    providerId: string,
+    payload: { target_state: 'closed' | 'open' | 'half_open'; reason?: string }
+  ): Promise<{ success: boolean; circuit_breaker: import('../../types/hacos').HacosCircuitBreakerRow }> {
+    return hacosRequest(`/api/v1/hacos/resilience/circuit-breakers/${encodeURIComponent(providerId)}/transition`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  runResilienceDrill(payload: {
+    drill_type: 'circuit_breaker' | 'backpressure_shed' | 'graceful_degradation' | 'queue_recovery';
+    target_component: string;
+    requests_total?: number;
+    injected_fault_rate?: number;
+    notes?: string;
+  }): Promise<{ success: boolean; drill: import('../../types/hacos').HacosResilienceDrill }> {
+    return hacosRequest('/api/v1/hacos/resilience/drills', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  recordPerformanceBenchmark(payload: {
+    workload_name: string;
+    concurrency: number;
+    total_requests: number;
+    success_count: number;
+    shed_count?: number;
+    p50_ms: number;
+    p95_ms: number;
+    p99_ms: number;
+    throughput_rps: number;
+    environment?: 'local' | 'ci' | 'staging';
+  }): Promise<{ success: boolean; benchmark: import('../../types/hacos').HacosPerformanceBenchmark }> {
+    return hacosRequest('/api/v1/hacos/resilience/benchmarks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // ---- PHASE X — PRODUCTION OPERATIONS & CONTINUOUS IMPROVEMENT ----
+  getOperationsOverview(): Promise<import('../../types/hacos').HacosOperationsOverviewResponse> {
+    return hacosRequest('/api/v1/hacos/operations/overview');
+  },
+
+  saveOpsIncident(
+    payload: {
+      title: string;
+      severity: 'sev1' | 'sev2' | 'sev3' | 'sev4';
+      status?: 'open' | 'investigating' | 'mitigated' | 'resolved' | 'closed';
+      affected_component: string;
+      summary: string;
+      department_code?: string;
+      postmortem_id?: string | null;
+    },
+    id?: string
+  ): Promise<{ success: boolean; incident: import('../../types/hacos').HacosOpsIncident }> {
+    return hacosRequest(
+      id ? `/api/v1/hacos/operations/incidents/${encodeURIComponent(id)}` : '/api/v1/hacos/operations/incidents',
+      {
+        method: id ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  createOpsPostmortem(payload: {
+    incident_id: string;
+    title?: string;
+    root_cause_summary: string;
+    impact_summary: string;
+    action_items?: Array<{ owner?: string; action: string; due_date?: string }>;
+  }): Promise<{ success: boolean; postmortem: import('../../types/hacos').HacosOpsPostmortem }> {
+    return hacosRequest('/api/v1/hacos/operations/postmortems', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createOpsChange(payload: {
+    title: string;
+    change_type: 'config' | 'migration' | 'deployment' | 'security_patch' | 'ai_policy';
+    target_environment: 'local' | 'staging' | 'production';
+    risk_level: 'low' | 'medium' | 'high' | 'critical';
+    department_code?: string;
+    rollback_plan: string;
+    verification_evidence?: string;
+  }): Promise<{ success: boolean; change: import('../../types/hacos').HacosOpsChangeRecord }> {
+    return hacosRequest('/api/v1/hacos/operations/changes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  transitionOpsChange(
+    id: string,
+    payload: { action: 'approve' | 'execute' | 'rollback' }
+  ): Promise<{ success: boolean; change: import('../../types/hacos').HacosOpsChangeRecord }> {
+    return hacosRequest(`/api/v1/hacos/operations/changes/${encodeURIComponent(id)}/transition`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  saveOpsRelease(payload: {
+    version_tag: string;
+    target_environment: 'staging' | 'production';
+    change_record_id?: string | null;
+    department_code?: string;
+    test_suite_summary: string;
+    tests_passed_count: number;
+    tests_failed_count: number;
+    rollback_snapshot_ref?: string;
+    status?: string;
+  }): Promise<{ success: boolean; release: import('../../types/hacos').HacosOpsReleaseRecord }> {
+    return hacosRequest('/api/v1/hacos/operations/releases', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  saveOpsReview(payload: {
+    review_type: string;
+    title: string;
+    department_code?: string;
+    cadence_days?: number;
+    findings_notes?: string;
+  }): Promise<{ success: boolean; periodic_review: import('../../types/hacos').HacosOpsPeriodicReview }> {
+    return hacosRequest('/api/v1/hacos/operations/reviews', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  completeOpsReview(
+    id: string,
+    payload: { findings_notes?: string } = {}
+  ): Promise<{ success: boolean; periodic_review: import('../../types/hacos').HacosOpsPeriodicReview }> {
+    return hacosRequest(`/api/v1/hacos/operations/reviews/${encodeURIComponent(id)}/complete`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 };
 
 

@@ -207,6 +207,10 @@ export type AdminTabKey =
   | 'hacos_business_integrations'
   | 'hacos_customer_service'
   | 'hacos_finance_recon'
+  | 'hacos_reports_automation'
+  | 'hacos_security_compliance'
+  | 'hacos_performance_resilience'
+  | 'hacos_operations_ops'
   | 'hacos_organization'
   | 'hacos_identity'
   | 'hacos_ai_employees'
@@ -371,6 +375,14 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     customer_service: 'hacos_customer_service',
     hacos_finance_recon: 'hacos_finance_recon',
     finance_recon: 'hacos_finance_recon',
+    hacos_reports_automation: 'hacos_reports_automation',
+    reports_automation: 'hacos_reports_automation',
+    hacos_security_compliance: 'hacos_security_compliance',
+    security_compliance: 'hacos_security_compliance',
+    hacos_performance_resilience: 'hacos_performance_resilience',
+    performance_resilience: 'hacos_performance_resilience',
+    hacos_operations_ops: 'hacos_operations_ops',
+    operations_ops: 'hacos_operations_ops',
     hacos_organization: 'hacos_organization',
     hacos_identity: 'hacos_identity',
     hacos_ai_employees: 'hacos_ai_employees',
@@ -424,6 +436,10 @@ const CONSOLE_TAB_MODULE_MAP: Record<string, string> = {
   hacos_business_integrations: 'hacos',
   hacos_customer_service: 'hacos',
   hacos_finance_recon: 'hacos',
+  hacos_reports_automation: 'hacos',
+  hacos_security_compliance: 'hacos',
+  hacos_performance_resilience: 'hacos',
+  hacos_operations_ops: 'hacos',
   hacos_organization: 'hacos',
   hacos_identity: 'hacos',
   hacos_ai_employees: 'hacos',
@@ -488,6 +504,10 @@ const CONSOLE_TAB_REQUIRED_PERMS: Record<string, string[]> = {
   hacos_business_integrations: ['hacos.integrations.view', 'hacos.integrations.manage', 'hacos.integrations.execute', 'hacos.audit.read'],
   hacos_customer_service: ['hacos.cs.view', 'hacos.cs.triage', 'hacos.cs.approve_reply', 'hacos.audit.read'],
   hacos_finance_recon: ['hacos.finance.view', 'hacos.finance.reconcile', 'hacos.finance.propose_correction', 'hacos.audit.read'],
+  hacos_reports_automation: ['hacos.reports.view', 'hacos.reports.build', 'hacos.reports.export', 'hacos.schedules.view', 'hacos.schedules.manage', 'hacos.automation.manage', 'hacos.automation.execute', 'hacos.dead_letters.manage', 'hacos.audit.read'],
+  hacos_security_compliance: ['hacos.security.view', 'hacos.security.manage', 'hacos.compliance.manage', 'hacos.privacy.manage', 'hacos.audit.read'],
+  hacos_performance_resilience: ['hacos.resilience.view', 'hacos.resilience.manage', 'hacos.audit.read'],
+  hacos_operations_ops: ['hacos.ops.view', 'hacos.ops.manage', 'hacos.incidents.manage', 'hacos.changes.manage', 'hacos.audit.read'],
   hacos_organization: ['hacos', 'hacos.organization.view'],
   hacos_identity: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'],
   hacos_ai_employees: ['hacos.ai_employees.view', 'hacos.ai_employees.manage', 'hacos.tools.execute', 'hacos.audit.read'],
@@ -1300,6 +1320,10 @@ export function SuperAdminDashboard({
         { id: 'hacos_business_integrations', label: 'Business Integrations', icon: Plug, badge: 'Phase L', permissionsAny: ['hacos.integrations.view', 'hacos.integrations.manage', 'hacos.integrations.execute', 'hacos.audit.read'] },
         { id: 'hacos_customer_service', label: 'Customer Service AI', icon: Headset, badge: 'Phase M', permissionsAny: ['hacos.cs.view', 'hacos.cs.triage', 'hacos.cs.approve_reply', 'hacos.audit.read'] },
         { id: 'hacos_finance_recon', label: 'Finance & Reconciliation', icon: Scale, badge: 'Phase N', permissionsAny: ['hacos.finance.view', 'hacos.finance.reconcile', 'hacos.finance.propose_correction', 'hacos.audit.read'] },
+        { id: 'hacos_reports_automation', label: 'Reporting & Automation', icon: BarChart3, badge: 'Phase T', permissionsAny: ['hacos.reports.view', 'hacos.reports.build', 'hacos.reports.export', 'hacos.schedules.view', 'hacos.schedules.manage', 'hacos.automation.manage', 'hacos.automation.execute', 'hacos.dead_letters.manage', 'hacos.audit.read'] },
+        { id: 'hacos_security_compliance', label: 'Security & Compliance', icon: ShieldAlert, badge: 'Phase U', permissionsAny: ['hacos.security.view', 'hacos.security.manage', 'hacos.compliance.manage', 'hacos.privacy.manage', 'hacos.audit.read'] },
+        { id: 'hacos_performance_resilience', label: 'Perf & Resilience', icon: Activity, badge: 'Phase V', permissionsAny: ['hacos.resilience.view', 'hacos.resilience.manage', 'hacos.audit.read'] },
+        { id: 'hacos_operations_ops', label: 'Production Operations', icon: ClipboardCheck, badge: 'Phase X', permissionsAny: ['hacos.ops.view', 'hacos.ops.manage', 'hacos.incidents.manage', 'hacos.changes.manage', 'hacos.audit.read'] },
         { id: 'hacos_organization', label: 'Organization & Staff', icon: Layers, badge: 'Phase E', permissionsAny: ['hacos', 'hacos.organization.view'] },
         { id: 'hacos_identity', label: 'Identity & Access', icon: KeyRound, permissionsAny: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'] },
         { id: 'hacos_ai_employees', label: 'AI Employees', icon: Bot, badge: 'Phase E', permissionsAny: ['hacos.ai_employees.view', 'hacos.ai_employees.manage', 'hacos.tools.execute', 'hacos.audit.read'] },
@@ -1677,6 +1701,14 @@ export function SuperAdminDashboard({
                       ? 'customer_service'
                       : safeActiveTab === 'hacos_finance_recon'
                       ? 'finance_recon'
+                      : safeActiveTab === 'hacos_reports_automation'
+                      ? 'reports_automation'
+                      : safeActiveTab === 'hacos_security_compliance'
+                      ? 'security_compliance'
+                      : safeActiveTab === 'hacos_performance_resilience'
+                      ? 'performance_resilience'
+                      : safeActiveTab === 'hacos_operations_ops'
+                      ? 'operations_ops'
                       : safeActiveTab === 'hacos_organization'
                       ? 'organization'
                       : safeActiveTab === 'hacos_identity'

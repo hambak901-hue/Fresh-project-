@@ -55,6 +55,10 @@ use HambakTech\Controllers\HacosFinanceController;
 use HambakTech\Controllers\PublicApiGatewayController;
 use HambakTech\Controllers\HacosDevPortalController;
 use HambakTech\Controllers\HacosBillingCommercialController;
+use HambakTech\Controllers\HacosReportingAutomationController;
+use HambakTech\Controllers\HacosSecurityComplianceController;
+use HambakTech\Controllers\HacosResilienceController;
+use HambakTech\Controllers\HacosOperationsController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -1211,6 +1215,50 @@ $router->post('/api/v1/hacos/commercial-billing/subscriptions', [HacosBillingCom
 $router->post('/api/v1/hacos/commercial-billing/usage', [HacosBillingCommercialController::class, 'recordUsage']);
 $router->post('/api/v1/hacos/commercial-billing/invoices', [HacosBillingCommercialController::class, 'generateInvoice']);
 $router->get('/api/developer-portal/billing', [HacosBillingCommercialController::class, 'customerBillingSummary']);
+
+// HACOS Phase T — Reporting, Schedules & Automation
+$router->get('/api/v1/hacos/reporting/overview', [HacosReportingAutomationController::class, 'overview']);
+$router->post('/api/v1/hacos/reporting/definitions', [HacosReportingAutomationController::class, 'saveDefinition']);
+$router->put('/api/v1/hacos/reporting/definitions/:id', [HacosReportingAutomationController::class, 'saveDefinition']);
+$router->post('/api/v1/hacos/reporting/reports/generate', [HacosReportingAutomationController::class, 'generateReport']);
+$router->get('/api/v1/hacos/reporting/reports/:id/export', [HacosReportingAutomationController::class, 'exportReport']);
+$router->post('/api/v1/hacos/reporting/schedules', [HacosReportingAutomationController::class, 'saveSchedule']);
+$router->put('/api/v1/hacos/reporting/schedules/:id', [HacosReportingAutomationController::class, 'saveSchedule']);
+$router->post('/api/v1/hacos/reporting/schedules/:id/run', [HacosReportingAutomationController::class, 'runSchedule']);
+$router->post('/api/v1/hacos/reporting/workflows', [HacosReportingAutomationController::class, 'saveWorkflow']);
+$router->put('/api/v1/hacos/reporting/workflows/:id', [HacosReportingAutomationController::class, 'saveWorkflow']);
+$router->post('/api/v1/hacos/reporting/workflows/:id/execute', [HacosReportingAutomationController::class, 'executeWorkflow']);
+$router->post('/api/v1/hacos/reporting/dead-letters/:id/replay', [HacosReportingAutomationController::class, 'replayDeadLetter']);
+
+// HACOS Phase U — Security, Privacy & Compliance Hardening
+$router->get('/api/v1/hacos/security/overview', [HacosSecurityComplianceController::class, 'overview']);
+$router->post('/api/v1/hacos/security/scan-sanitize', [HacosSecurityComplianceController::class, 'sanitizeScan']);
+$router->post('/api/v1/hacos/security/privacy-flows', [HacosSecurityComplianceController::class, 'savePrivacyFlow']);
+$router->put('/api/v1/hacos/security/privacy-flows/:id', [HacosSecurityComplianceController::class, 'savePrivacyFlow']);
+$router->post('/api/v1/hacos/security/compliance-evidence', [HacosSecurityComplianceController::class, 'saveComplianceEvidence']);
+$router->put('/api/v1/hacos/security/compliance-evidence/:id', [HacosSecurityComplianceController::class, 'saveComplianceEvidence']);
+$router->post('/api/v1/hacos/security/access-reviews', [HacosSecurityComplianceController::class, 'createAccessReview']);
+$router->post('/api/v1/hacos/security/dsar-export', [HacosSecurityComplianceController::class, 'dsarExport']);
+$router->post('/api/v1/hacos/security/retention-requests', [HacosSecurityComplianceController::class, 'createRetentionRequest']);
+$router->post('/api/v1/hacos/security/events/:id/resolve', [HacosSecurityComplianceController::class, 'resolveSecurityEvent']);
+
+// HACOS Phase V — Performance, Reliability & Resilience
+$router->get('/api/v1/hacos/resilience/overview', [HacosResilienceController::class, 'overview']);
+$router->put('/api/v1/hacos/resilience/policies', [HacosResilienceController::class, 'updatePolicies']);
+$router->post('/api/v1/hacos/resilience/circuit-breakers/:providerId/transition', [HacosResilienceController::class, 'transitionCircuitBreaker']);
+$router->post('/api/v1/hacos/resilience/drills', [HacosResilienceController::class, 'runDrill']);
+$router->post('/api/v1/hacos/resilience/benchmarks', [HacosResilienceController::class, 'recordBenchmark']);
+
+// HACOS Phase X — Production Operations & Continuous Improvement
+$router->get('/api/v1/hacos/operations/overview', [HacosOperationsController::class, 'overview']);
+$router->post('/api/v1/hacos/operations/incidents', [HacosOperationsController::class, 'saveIncident']);
+$router->put('/api/v1/hacos/operations/incidents/:id', [HacosOperationsController::class, 'saveIncident']);
+$router->post('/api/v1/hacos/operations/postmortems', [HacosOperationsController::class, 'createPostmortem']);
+$router->post('/api/v1/hacos/operations/changes', [HacosOperationsController::class, 'createChange']);
+$router->post('/api/v1/hacos/operations/changes/:id/transition', [HacosOperationsController::class, 'transitionChange']);
+$router->post('/api/v1/hacos/operations/releases', [HacosOperationsController::class, 'saveRelease']);
+$router->post('/api/v1/hacos/operations/reviews', [HacosOperationsController::class, 'saveReview']);
+$router->post('/api/v1/hacos/operations/reviews/:id/complete', [HacosOperationsController::class, 'completeReview']);
 
 // Dispatch Request
 $router->dispatch($request);

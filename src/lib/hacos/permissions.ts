@@ -69,6 +69,24 @@ export const HACOS_PERMISSION_DEFINITIONS: ReadonlyArray<{
   { id: 'hacos.finance.view', label: 'HACOS: View Finance & Reconciliation Governance', description: 'Inspect authoritative wallet/ledger reconciliation posture, discrepancies, and audit briefs' },
   { id: 'hacos.finance.reconcile', label: 'HACOS: Run Authoritative Finance Reconciliation', description: 'Trigger non-destructive reconciliation scans and link discrepancies to Finance tasks' },
   { id: 'hacos.finance.propose_correction', label: 'HACOS: Propose Governance Finance Corrections', description: 'Submit Tier 3/4 approval-linked correction proposals (never mutates wallets directly)' },
+  { id: 'hacos.reports.view', label: 'HACOS: View Reports & Analytics Snapshots', description: 'Inspect executive/departmental report definitions, saved snapshots, and source metrics' },
+  { id: 'hacos.reports.build', label: 'HACOS: Build & Generate Governance Reports', description: 'Configure custom report definitions and generate immutable snapshots' },
+  { id: 'hacos.reports.export', label: 'HACOS: Export Governance Reports (CSV/PDF)', description: 'Download audited CSV/PDF exports with formula neutralization' },
+  { id: 'hacos.schedules.view', label: 'HACOS: View Automation Schedules', description: 'Inspect IANA timezone schedules, next-run windows, and missed-job policies' },
+  { id: 'hacos.schedules.manage', label: 'HACOS: Manage Automation Schedules', description: 'Create/edit report and workflow schedules with DST-safe timezone windows' },
+  { id: 'hacos.automation.manage', label: 'HACOS: Manage Automation Workflows', description: 'Configure governed automation workflows, retry bounds, and AI budget guardrails' },
+  { id: 'hacos.automation.execute', label: 'HACOS: Execute Schedules & Workflows', description: 'Dispatch governed schedules and trigger workflow executions' },
+  { id: 'hacos.dead_letters.manage', label: 'HACOS: Replay Dead-Letter Jobs', description: 'Inspect, replay, or discard dead-lettered automation runs safely' },
+  { id: 'hacos.security.view', label: 'HACOS: View Security, Privacy & Compliance', description: 'Inspect security posture, PII data flows, compliance controls, access reviews, and retention requests' },
+  { id: 'hacos.security.manage', label: 'HACOS: Run DLP Scans & Access Reviews', description: 'Execute payload sanitization scans, resolve security events, and certify periodic access reviews' },
+  { id: 'hacos.compliance.manage', label: 'HACOS: Manage Compliance Evidence & Controls', description: 'Register and verify NDPA, CBN, ISO-27001, and OWASP compliance control evidence' },
+  { id: 'hacos.privacy.manage', label: 'HACOS: Manage Privacy Flows & DSAR Retention', description: 'Configure AI-vendor PII redaction gates, generate DSAR exports, and queue retention requests' },
+  { id: 'hacos.resilience.view', label: 'HACOS: View Performance & Resilience Posture', description: 'Inspect provider circuit breakers, backpressure thresholds, resilience drills, and benchmarks' },
+  { id: 'hacos.resilience.manage', label: 'HACOS: Manage Circuit Breakers, Drills & Backpressure', description: 'Configure load-shedding limits, transition circuit breakers, and execute resilience drills' },
+  { id: 'hacos.ops.view', label: 'HACOS: View Operations, Incidents & Releases', description: 'Inspect production incident log, postmortems, change approvals, releases, and periodic reviews' },
+  { id: 'hacos.ops.manage', label: 'HACOS: Manage Releases & Periodic Reviews', description: 'Record verified releases and execute continuous-improvement operational reviews' },
+  { id: 'hacos.incidents.manage', label: 'HACOS: Manage Incidents & Postmortems', description: 'Create/update incidents and publish required blameless postmortems' },
+  { id: 'hacos.changes.manage', label: 'HACOS: Manage Operational Change Requests', description: 'Submit rollback-backed changes and execute approved change records' },
   { id: 'hacos.settings.view', label: 'HACOS: Feature Flags & Governance Settings', description: 'Inspect master kill switch, subsection flags, and Phase F lock posture' },
   { id: 'hacos.audit.read', label: 'HACOS: Immutable Audit Ledger', description: 'Inspect hash-chained HACOS governance audit events and integrity verification' },
   { id: 'hacos.role.chief_of_staff', label: 'HACOS Role Marker: Chief of Staff', description: 'Cross-department executive coordination visibility (cannot override CEO locks)' },
@@ -108,6 +126,10 @@ export const SECTION_REQUIRED_PERMISSION: Record<HacosSectionKey, string> = {
   business_integrations: 'hacos.integrations.view',
   customer_service: 'hacos.cs.view',
   finance_recon: 'hacos.finance.view',
+  reports_automation: 'hacos.reports.view',
+  security_compliance: 'hacos.security.view',
+  performance_resilience: 'hacos.resilience.view',
+  operations_ops: 'hacos.ops.view',
   commercial_admin: 'hacos.commercial.view',
   developer_workforce: 'hacos.developer.view',
   settings: 'hacos.settings.view',
@@ -150,6 +172,18 @@ const READ_ONLY_BLOCKED_PERMISSIONS = new Set([
   'hacos.cs.approve_reply',
   'hacos.finance.reconcile',
   'hacos.finance.propose_correction',
+  'hacos.reports.build',
+  'hacos.schedules.manage',
+  'hacos.automation.manage',
+  'hacos.automation.execute',
+  'hacos.dead_letters.manage',
+  'hacos.security.manage',
+  'hacos.compliance.manage',
+  'hacos.privacy.manage',
+  'hacos.resilience.manage',
+  'hacos.ops.manage',
+  'hacos.incidents.manage',
+  'hacos.changes.manage',
 ]);
 
 export function hasAnyHacosAccess(user: { role?: string; permissions?: string[] } | null | undefined): boolean {
@@ -354,6 +388,58 @@ export function hasHacosPermission(
     permission === 'hacos.finance.view' &&
     (perms.includes('hacos.finance.reconcile') ||
       perms.includes('hacos.finance.propose_correction') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.reports.view' &&
+    (perms.includes('hacos.reports.build') ||
+      perms.includes('hacos.reports.export') ||
+      perms.includes('hacos.schedules.view') ||
+      perms.includes('hacos.schedules.manage') ||
+      perms.includes('hacos.automation.manage') ||
+      perms.includes('hacos.automation.execute') ||
+      perms.includes('hacos.dead_letters.manage') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.schedules.view' &&
+    (perms.includes('hacos.schedules.manage') ||
+      perms.includes('hacos.automation.manage') ||
+      perms.includes('hacos.automation.execute') ||
+      perms.includes('hacos.dead_letters.manage') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.security.view' &&
+    (perms.includes('hacos.security.manage') ||
+      perms.includes('hacos.compliance.manage') ||
+      perms.includes('hacos.privacy.manage') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.resilience.view' &&
+    (perms.includes('hacos.resilience.manage') || perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.ops.view' &&
+    (perms.includes('hacos.ops.manage') ||
+      perms.includes('hacos.incidents.manage') ||
+      perms.includes('hacos.changes.manage') ||
       perms.includes('hacos.audit.read'))
   ) {
     return true;

@@ -147,6 +147,43 @@ import {
   recordAndRateUsage,
   saveCommercialPlan,
 } from '../services/commercialBillingService.js';
+import {
+  exportReport,
+  generateReport,
+  getReportingOverview,
+  replayDeadLetter,
+  saveReportDefinition,
+  saveSchedule,
+  saveWorkflow,
+  triggerSchedule,
+  executeWorkflow,
+} from '../services/hacosReportingAutomationService.js';
+import {
+  createAccessReview,
+  createRetentionRequest,
+  exportDsarSubject,
+  getSecurityOverview,
+  resolveSecurityEvent,
+  runSanitizeScan,
+  saveComplianceEvidence,
+  savePrivacyFlow,
+} from '../services/hacosSecurityComplianceService.js';
+import {
+  getResilienceOverview,
+  recordBenchmark,
+  runResilienceDrill,
+  transitionCircuitBreaker,
+  updateResiliencePolicies,
+} from '../services/hacosResilienceService.js';
+import {
+  createChangeRecord,
+  createPostmortem,
+  getOperationsOverview,
+  saveIncident,
+  saveOrCompletePeriodicReview,
+  saveReleaseRecord,
+  transitionChangeRecord,
+} from '../services/hacosOperationsService.js';
 
 export const hacosRouter = Router();
 
@@ -234,6 +271,10 @@ function getExpressFeatureFlags() {
       business_integrations: savedSub.business_integrations !== undefined ? Boolean(savedSub.business_integrations) : true,
       customer_service: savedSub.customer_service !== undefined ? Boolean(savedSub.customer_service) : true,
       finance_recon: savedSub.finance_recon !== undefined ? Boolean(savedSub.finance_recon) : true,
+      reports_automation: savedSub.reports_automation !== undefined ? Boolean(savedSub.reports_automation) : true,
+      security_compliance: savedSub.security_compliance !== undefined ? Boolean(savedSub.security_compliance) : true,
+      performance_resilience: savedSub.performance_resilience !== undefined ? Boolean(savedSub.performance_resilience) : true,
+      operations_ops: savedSub.operations_ops !== undefined ? Boolean(savedSub.operations_ops) : true,
       commercial_admin: true,
       developer_workforce: true,
       settings: true,
@@ -296,6 +337,18 @@ const EXPRESS_READ_ONLY_BLOCKED = new Set([
   'hacos.cs.approve_reply',
   'hacos.finance.reconcile',
   'hacos.finance.propose_correction',
+  'hacos.reports.build',
+  'hacos.schedules.manage',
+  'hacos.automation.manage',
+  'hacos.automation.execute',
+  'hacos.dead_letters.manage',
+  'hacos.security.manage',
+  'hacos.compliance.manage',
+  'hacos.privacy.manage',
+  'hacos.resilience.manage',
+  'hacos.ops.manage',
+  'hacos.incidents.manage',
+  'hacos.changes.manage',
 ]);
 
 export interface ExpressHacosCtx extends ExpressKnowledgeCtx {
@@ -362,6 +415,23 @@ export function buildExpressCtx(user: any): ExpressHacosCtx {
       'hacos.cs.approve_reply',
       'hacos.finance.view',
       'hacos.finance.reconcile',
+      'hacos.reports.view',
+      'hacos.reports.build',
+      'hacos.reports.export',
+      'hacos.schedules.view',
+      'hacos.schedules.manage',
+      'hacos.automation.manage',
+      'hacos.automation.execute',
+      'hacos.security.view',
+      'hacos.security.manage',
+      'hacos.compliance.manage',
+      'hacos.privacy.manage',
+      'hacos.resilience.view',
+      'hacos.resilience.manage',
+      'hacos.ops.view',
+      'hacos.ops.manage',
+      'hacos.incidents.manage',
+      'hacos.changes.manage',
       'hacos.audit.read',
     ];
   } else {
@@ -384,6 +454,11 @@ export function buildExpressCtx(user: any): ExpressHacosCtx {
       'hacos.integrations.view',
       'hacos.cs.view',
       'hacos.finance.view',
+      'hacos.reports.view',
+      'hacos.schedules.view',
+      'hacos.security.view',
+      'hacos.resilience.view',
+      'hacos.ops.view',
       'hacos.audit.read',
     ];
   }
@@ -443,6 +518,11 @@ export function hasExpressPermission(ctx: ExpressHacosCtx, permission: string): 
     'hacos.integrations.view': ['hacos.integrations.manage', 'hacos.integrations.execute', 'hacos.audit.read'],
     'hacos.cs.view': ['hacos.cs.triage', 'hacos.cs.approve_reply', 'hacos.audit.read'],
     'hacos.finance.view': ['hacos.finance.reconcile', 'hacos.finance.propose_correction', 'hacos.audit.read'],
+    'hacos.reports.view': ['hacos.reports.build', 'hacos.reports.export', 'hacos.schedules.view', 'hacos.schedules.manage', 'hacos.automation.manage', 'hacos.automation.execute', 'hacos.dead_letters.manage', 'hacos.audit.read'],
+    'hacos.schedules.view': ['hacos.schedules.manage', 'hacos.automation.manage', 'hacos.automation.execute', 'hacos.dead_letters.manage', 'hacos.audit.read'],
+    'hacos.security.view': ['hacos.security.manage', 'hacos.compliance.manage', 'hacos.privacy.manage', 'hacos.audit.read'],
+    'hacos.resilience.view': ['hacos.resilience.manage', 'hacos.audit.read'],
+    'hacos.ops.view': ['hacos.ops.manage', 'hacos.incidents.manage', 'hacos.changes.manage', 'hacos.audit.read'],
     'hacos.settings.view': ['hacos.audit.read'],
     'hacos.audit.read': [],
   };
@@ -531,6 +611,24 @@ hacosRouter.get('/access-context', (req, res) => {
       can_view_finance: hasExpressPermission(ctxInfo, 'hacos.finance.view'),
       can_reconcile_finance: hasExpressPermission(ctxInfo, 'hacos.finance.reconcile'),
       can_propose_finance_correction: hasExpressPermission(ctxInfo, 'hacos.finance.propose_correction'),
+      can_view_reports: hasExpressPermission(ctxInfo, 'hacos.reports.view'),
+      can_build_reports: hasExpressPermission(ctxInfo, 'hacos.reports.build'),
+      can_export_reports: hasExpressPermission(ctxInfo, 'hacos.reports.export'),
+      can_view_schedules: hasExpressPermission(ctxInfo, 'hacos.schedules.view'),
+      can_manage_schedules: hasExpressPermission(ctxInfo, 'hacos.schedules.manage'),
+      can_manage_automation: hasExpressPermission(ctxInfo, 'hacos.automation.manage'),
+      can_execute_automation: hasExpressPermission(ctxInfo, 'hacos.automation.execute'),
+      can_manage_dead_letters: hasExpressPermission(ctxInfo, 'hacos.dead_letters.manage'),
+      can_view_security: hasExpressPermission(ctxInfo, 'hacos.security.view'),
+      can_manage_security: hasExpressPermission(ctxInfo, 'hacos.security.manage'),
+      can_manage_compliance: hasExpressPermission(ctxInfo, 'hacos.compliance.manage'),
+      can_manage_privacy: hasExpressPermission(ctxInfo, 'hacos.privacy.manage'),
+      can_view_resilience: hasExpressPermission(ctxInfo, 'hacos.resilience.view'),
+      can_manage_resilience: hasExpressPermission(ctxInfo, 'hacos.resilience.manage'),
+      can_view_ops: hasExpressPermission(ctxInfo, 'hacos.ops.view'),
+      can_manage_ops: hasExpressPermission(ctxInfo, 'hacos.ops.manage'),
+      can_manage_incidents: hasExpressPermission(ctxInfo, 'hacos.incidents.manage'),
+      can_manage_changes: hasExpressPermission(ctxInfo, 'hacos.changes.manage'),
       can_view_settings: hasExpressPermission(ctxInfo, 'hacos.settings.view'),
       can_read_audit: hasExpressPermission(ctxInfo, 'hacos.audit.read'),
       can_manage_ceo_governance: ctxInfo.is_ceo,
@@ -3539,7 +3637,7 @@ hacosRouter.post('/command-centre/alerts/:id/ack', (req, res) => {
 function requireHacosSubsectionPermission(
   req: any,
   res: any,
-  subsection: 'tasks_projects' | 'department_workflows' | 'business_integrations' | 'customer_service' | 'finance_recon',
+  subsection: keyof ReturnType<typeof getExpressFeatureFlags>['subsections'],
   permission: string
 ) {
   const auth = requireHacosConsole(req, res);
@@ -3909,6 +4007,257 @@ hacosRouter.post('/commercial-billing/invoices', (req, res) => {
   if (!auth) return;
   return sendServiceResult(res, generateCommercialInvoice(String(auth.user.id), req.body || {}), 201);
 });
+
+function sendOkResult(res: any, out: Record<string, any>, successStatus = 200) {
+  if (out && out.ok === false) {
+    return res.status(out.status || 400).json({ success: false, code: out.code, error: out.error });
+  }
+  const { ok: _ok, ...rest } = out || {};
+  return res.status(successStatus).json({ success: true, ...rest });
+}
+
+// Phase T — Reporting, Schedules & Automation
+hacosRouter.get('/reporting/overview', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'reports_automation', 'hacos.reports.view');
+  if (!auth) return;
+  return sendOkResult(res, getReportingOverview(auth.ctx));
+});
+
+hacosRouter.post('/reporting/definitions', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'reports_automation', 'hacos.reports.build');
+  if (!auth) return;
+  return sendOkResult(res, saveReportDefinition(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.put('/reporting/definitions/:id', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'reports_automation', 'hacos.reports.build');
+  if (!auth) return;
+  return sendOkResult(res, saveReportDefinition(auth.ctx, req.body || {}, req.params.id));
+});
+
+hacosRouter.post('/reporting/reports/generate', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'reports_automation', 'hacos.reports.build');
+  if (!auth) return;
+  return sendOkResult(res, generateReport(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.get('/reporting/reports/:id/export', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'reports_automation', 'hacos.reports.export');
+  if (!auth) return;
+  const format = String(req.query?.format || 'csv').toLowerCase();
+  const out = exportReport(auth.ctx, req.params.id, format);
+  if (!out.ok) {
+    return sendOkResult(res, out);
+  }
+  if (format === 'csv_download' && 'csv_content' in out) {
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).send(out.csv_content);
+  }
+  return sendOkResult(res, out);
+});
+
+hacosRouter.post('/reporting/schedules', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'reports_automation', 'hacos.schedules.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveSchedule(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.put('/reporting/schedules/:id', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'reports_automation', 'hacos.schedules.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveSchedule(auth.ctx, req.body || {}, req.params.id));
+});
+
+hacosRouter.post('/reporting/schedules/:id/run', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'reports_automation', 'hacos.automation.execute');
+  if (!auth) return;
+  return sendOkResult(res, triggerSchedule(auth.ctx, req.params.id, req.body || {}));
+});
+
+hacosRouter.post('/reporting/workflows', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'reports_automation', 'hacos.automation.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveWorkflow(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.put('/reporting/workflows/:id', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'reports_automation', 'hacos.automation.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveWorkflow(auth.ctx, req.body || {}, req.params.id));
+});
+
+hacosRouter.post('/reporting/workflows/:id/execute', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'reports_automation', 'hacos.automation.execute');
+  if (!auth) return;
+  return sendOkResult(res, executeWorkflow(auth.ctx, req.params.id, req.body || {}));
+});
+
+hacosRouter.post('/reporting/dead-letters/:id/replay', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'reports_automation', 'hacos.dead_letters.manage');
+  if (!auth) return;
+  return sendOkResult(res, replayDeadLetter(auth.ctx, req.params.id, req.body || {}));
+});
+
+// Phase U — Security, Privacy & Compliance Hardening
+hacosRouter.get('/security/overview', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'security_compliance', 'hacos.security.view');
+  if (!auth) return;
+  return sendOkResult(res, getSecurityOverview(auth.ctx));
+});
+
+hacosRouter.post('/security/scan-sanitize', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'security_compliance', 'hacos.security.manage');
+  if (!auth) return;
+  const out = runSanitizeScan(auth.ctx, req.body || {});
+  if (!out.ok) {
+    return res.status(out.status || 422).json({
+      success: false,
+      code: out.code,
+      error: out.error,
+      scan: 'scan' in out ? out.scan : undefined,
+      security_event: 'security_event' in out ? out.security_event : undefined,
+    });
+  }
+  return sendOkResult(res, out);
+});
+
+hacosRouter.post('/security/privacy-flows', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'security_compliance', 'hacos.privacy.manage');
+  if (!auth) return;
+  return sendOkResult(res, savePrivacyFlow(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.put('/security/privacy-flows/:id', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'security_compliance', 'hacos.privacy.manage');
+  if (!auth) return;
+  return sendOkResult(res, savePrivacyFlow(auth.ctx, req.body || {}, req.params.id));
+});
+
+hacosRouter.post('/security/compliance-evidence', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'security_compliance', 'hacos.compliance.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveComplianceEvidence(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.put('/security/compliance-evidence/:id', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'security_compliance', 'hacos.compliance.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveComplianceEvidence(auth.ctx, req.body || {}, req.params.id));
+});
+
+hacosRouter.post('/security/access-reviews', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'security_compliance', 'hacos.security.manage');
+  if (!auth) return;
+  return sendOkResult(res, createAccessReview(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/security/dsar-export', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'security_compliance', 'hacos.privacy.manage');
+  if (!auth) return;
+  return sendOkResult(res, exportDsarSubject(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/security/retention-requests', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'security_compliance', 'hacos.privacy.manage');
+  if (!auth) return;
+  return sendOkResult(res, createRetentionRequest(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/security/events/:id/resolve', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'security_compliance', 'hacos.security.manage');
+  if (!auth) return;
+  return sendOkResult(res, resolveSecurityEvent(auth.ctx, req.params.id, req.body || {}));
+});
+
+// Phase V — Performance, Reliability & Resilience
+hacosRouter.get('/resilience/overview', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'performance_resilience', 'hacos.resilience.view');
+  if (!auth) return;
+  return sendOkResult(res, getResilienceOverview(auth.ctx));
+});
+
+hacosRouter.put('/resilience/policies', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'performance_resilience', 'hacos.resilience.manage');
+  if (!auth) return;
+  return sendOkResult(res, updateResiliencePolicies(auth.ctx, req.body || {}));
+});
+
+hacosRouter.post('/resilience/circuit-breakers/:providerId/transition', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'performance_resilience', 'hacos.resilience.manage');
+  if (!auth) return;
+  return sendOkResult(res, transitionCircuitBreaker(auth.ctx, req.params.providerId, req.body || {}));
+});
+
+hacosRouter.post('/resilience/drills', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'performance_resilience', 'hacos.resilience.manage');
+  if (!auth) return;
+  return sendOkResult(res, runResilienceDrill(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/resilience/benchmarks', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'performance_resilience', 'hacos.resilience.manage');
+  if (!auth) return;
+  return sendOkResult(res, recordBenchmark(auth.ctx, req.body || {}), 201);
+});
+
+// Phase X — Production Operations & Continuous Improvement
+hacosRouter.get('/operations/overview', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'operations_ops', 'hacos.ops.view');
+  if (!auth) return;
+  return sendOkResult(res, getOperationsOverview(auth.ctx));
+});
+
+hacosRouter.post('/operations/incidents', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'operations_ops', 'hacos.incidents.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveIncident(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.put('/operations/incidents/:id', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'operations_ops', 'hacos.incidents.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveIncident(auth.ctx, req.body || {}, req.params.id));
+});
+
+hacosRouter.post('/operations/postmortems', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'operations_ops', 'hacos.incidents.manage');
+  if (!auth) return;
+  return sendOkResult(res, createPostmortem(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/operations/changes', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'operations_ops', 'hacos.changes.manage');
+  if (!auth) return;
+  return sendOkResult(res, createChangeRecord(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/operations/changes/:id/transition', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'operations_ops', 'hacos.changes.manage');
+  if (!auth) return;
+  return sendOkResult(res, transitionChangeRecord(auth.ctx, req.params.id, req.body || {}));
+});
+
+hacosRouter.post('/operations/releases', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'operations_ops', 'hacos.ops.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveReleaseRecord(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/operations/reviews', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'operations_ops', 'hacos.ops.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveOrCompletePeriodicReview(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/operations/reviews/:id/complete', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'operations_ops', 'hacos.ops.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveOrCompletePeriodicReview(auth.ctx, req.body || {}, req.params.id));
+});
+
 
 
 

@@ -40,6 +40,10 @@ import { HacosDepartmentWorkflowsPage } from './HacosDepartmentWorkflowsPage';
 import { HacosIntegrationsPage } from './HacosIntegrationsPage';
 import { HacosCustomerServicePage } from './HacosCustomerServicePage';
 import { HacosFinancePage } from './HacosFinancePage';
+import { HacosReportsAutomationPage } from './HacosReportsAutomationPage';
+import { HacosSecurityCompliancePage } from './HacosSecurityCompliancePage';
+import { HacosPerformanceResiliencePage } from './HacosPerformanceResiliencePage';
+import { HacosOperationsPage } from './HacosOperationsPage';
 
 interface HacosWorkspaceProps {
   section?: HacosSectionKey;
@@ -54,6 +58,10 @@ const SECTION_LABELS: Record<HacosSectionKey, string> = {
   business_integrations: 'Business Integration Adapters',
   customer_service: 'Customer Service Intelligence',
   finance_recon: 'Finance & Reconciliation Governance',
+  reports_automation: 'Reporting, Schedules & Automation',
+  security_compliance: 'Security, Privacy & Compliance',
+  performance_resilience: 'Performance, Reliability & Resilience',
+  operations_ops: 'Production Operations & Runbooks',
   organization: 'Organization & Roles',
   identity: 'Identity & Access',
   ai_employees: 'AI Employees',
@@ -219,6 +227,34 @@ export function HacosWorkspace({
           )}
           {activeSection === 'finance_recon' && (
             <HacosFinancePage
+              actor={actor}
+              capabilities={capabilities}
+              refreshSignal={refreshSignal}
+            />
+          )}
+          {activeSection === 'reports_automation' && (
+            <HacosReportsAutomationPage
+              actor={actor}
+              capabilities={capabilities}
+              refreshSignal={refreshSignal}
+            />
+          )}
+          {activeSection === 'security_compliance' && (
+            <HacosSecurityCompliancePage
+              actor={actor}
+              capabilities={capabilities}
+              refreshSignal={refreshSignal}
+            />
+          )}
+          {activeSection === 'performance_resilience' && (
+            <HacosPerformanceResiliencePage
+              actor={actor}
+              capabilities={capabilities}
+              refreshSignal={refreshSignal}
+            />
+          )}
+          {activeSection === 'operations_ops' && (
+            <HacosOperationsPage
               actor={actor}
               capabilities={capabilities}
               refreshSignal={refreshSignal}

@@ -19,6 +19,10 @@ export type HacosSectionKey =
   | 'business_integrations'
   | 'customer_service'
   | 'finance_recon'
+  | 'reports_automation'
+  | 'security_compliance'
+  | 'performance_resilience'
+  | 'operations_ops'
   | 'commercial_admin'
   | 'developer_workforce'
   | 'settings'
@@ -90,6 +94,24 @@ export type HacosPermissionKey =
   | 'hacos.finance.view'
   | 'hacos.finance.reconcile'
   | 'hacos.finance.propose_correction'
+  | 'hacos.reports.view'
+  | 'hacos.reports.build'
+  | 'hacos.reports.export'
+  | 'hacos.schedules.view'
+  | 'hacos.schedules.manage'
+  | 'hacos.automation.manage'
+  | 'hacos.automation.execute'
+  | 'hacos.dead_letters.manage'
+  | 'hacos.security.view'
+  | 'hacos.security.manage'
+  | 'hacos.compliance.manage'
+  | 'hacos.privacy.manage'
+  | 'hacos.resilience.view'
+  | 'hacos.resilience.manage'
+  | 'hacos.ops.view'
+  | 'hacos.ops.manage'
+  | 'hacos.incidents.manage'
+  | 'hacos.changes.manage'
   | 'hacos.settings.view'
   | 'hacos.audit.read'
   | 'hacos.ceo.governance'
@@ -121,6 +143,10 @@ export interface HacosFeatureFlags {
     business_integrations?: boolean;
     customer_service?: boolean;
     finance_recon?: boolean;
+    reports_automation?: boolean;
+    security_compliance?: boolean;
+    performance_resilience?: boolean;
+    operations_ops?: boolean;
     commercial_admin?: boolean;
     developer_workforce?: boolean;
     settings: boolean;
@@ -224,6 +250,24 @@ export interface HacosCapabilities {
   can_view_finance?: boolean;
   can_reconcile_finance?: boolean;
   can_propose_finance_correction?: boolean;
+  can_view_reports?: boolean;
+  can_build_reports?: boolean;
+  can_export_reports?: boolean;
+  can_view_schedules?: boolean;
+  can_manage_schedules?: boolean;
+  can_manage_automation?: boolean;
+  can_execute_automation?: boolean;
+  can_manage_dead_letters?: boolean;
+  can_view_security?: boolean;
+  can_manage_security?: boolean;
+  can_manage_compliance?: boolean;
+  can_manage_privacy?: boolean;
+  can_view_resilience?: boolean;
+  can_manage_resilience?: boolean;
+  can_view_ops?: boolean;
+  can_manage_ops?: boolean;
+  can_manage_incidents?: boolean;
+  can_manage_changes?: boolean;
   can_view_settings: boolean;
   can_read_audit: boolean;
   can_manage_ceo_governance: boolean;
@@ -2949,6 +2993,453 @@ export interface HacosCommercialBillingOverviewResponse {
   subscriptions: HacosCommercialSubscription[];
   usage_records: HacosBillingUsageRecord[];
   invoices: HacosCommercialInvoice[];
+}
+
+// ---- PHASE T — REPORTING, SCHEDULES & AUTOMATION ----
+
+export interface HacosCollectedMetricCell {
+  value: string | number;
+  status: 'collected' | 'unavailable';
+  source: string;
+}
+
+export interface HacosReportDefinition {
+  id: string;
+  definition_code: string;
+  title: string;
+  audience: string;
+  cadence: string;
+  department_code: string;
+  country_code: string;
+  selected_metrics?: string[];
+  selected_metrics_json?: string;
+  recipients?: string[];
+  recipients_json?: string;
+  export_formats?: string[];
+  status: 'active' | 'paused' | 'archived';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HacosReportSnapshot {
+  id: string;
+  report_code: string;
+  definition_id?: string | null;
+  title: string;
+  report_type: string;
+  audience: string;
+  department_code: string;
+  country_code: string;
+  period_key: string;
+  timezone: string;
+  summary_markdown: string;
+  metrics_snapshot?: Record<string, HacosCollectedMetricCell>;
+  metrics_snapshot_json?: string;
+  citations?: string[];
+  citations_json?: string;
+  missing_data_flags?: string[];
+  missing_data_flags_json?: string;
+  schedule_id?: string | null;
+  generated_by_user_id?: string | null;
+  generated_by_name?: string | null;
+  export_count: number;
+  last_exported_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosAutomationSchedule {
+  id: string;
+  schedule_code: string;
+  name: string;
+  schedule_kind: 'report_generation' | 'workflow_execution';
+  target_id: string;
+  department_code: string;
+  country_code: string;
+  cadence: 'daily' | 'weekly' | 'monthly' | 'interval_minutes' | 'custom';
+  cron_expression?: string | null;
+  timezone: string;
+  run_hour: number;
+  run_minute: number;
+  day_of_week?: number | null;
+  day_of_month?: number | null;
+  interval_minutes?: number | null;
+  missed_job_policy: 'run_once_catchup' | 'skip_to_next';
+  missed_runs_recovered: number;
+  last_period_window_key?: string | null;
+  last_run_at_utc?: string | null;
+  next_run_at_utc?: string | null;
+  status: 'active' | 'paused' | 'archived';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HacosAutomationWorkflow {
+  id: string;
+  workflow_code: string;
+  name: string;
+  version: number;
+  owner_user_id?: string | null;
+  owner_role?: string | null;
+  department_code: string;
+  country_code: string;
+  trigger_type: string;
+  action_type: string;
+  input_schema?: Record<string, unknown>;
+  input_schema_json?: string;
+  required_permission: string;
+  requires_approval: boolean | number;
+  approval_tier: number;
+  ai_governed: boolean | number;
+  ai_guardrail_mode: string;
+  retry_max_attempts: number;
+  timeout_seconds: number;
+  budget_cap_usd: number;
+  failure_route: string;
+  status: 'active' | 'paused' | 'archived';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HacosAutomationRun {
+  id: string;
+  run_code: string;
+  workflow_id?: string | null;
+  schedule_id?: string | null;
+  idempotency_key: string;
+  trigger_source: string;
+  department_code: string;
+  country_code: string;
+  status: 'pending_approval' | 'running' | 'completed' | 'failed' | 'dead_lettered';
+  attempt_count: number;
+  max_attempts: number;
+  approval_id?: string | null;
+  approval_status: string;
+  estimated_cost_usd: number;
+  input_payload?: Record<string, unknown>;
+  output_summary?: Record<string, unknown> | null;
+  error_message?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosJobDeadLetter {
+  id: string;
+  dlq_code: string;
+  source_type: string;
+  source_run_id?: string | null;
+  workflow_id?: string | null;
+  schedule_id?: string | null;
+  department_code: string;
+  country_code: string;
+  error_code: string;
+  error_message: string;
+  payload_snapshot?: Record<string, unknown>;
+  attempt_count: number;
+  status: 'open' | 'replayed' | 'discarded' | 'resolved';
+  replayed_run_id?: string | null;
+  resolved_by_user_id?: string | null;
+  resolved_notes?: string | null;
+  created_at: string;
+}
+
+export interface HacosReportingOverviewResponse {
+  success: boolean;
+  summary: {
+    definitions: number;
+    reports: number;
+    active_schedules: number;
+    workflows: number;
+    runs: number;
+    open_dead_letters: number;
+  };
+  definitions: HacosReportDefinition[];
+  reports: HacosReportSnapshot[];
+  schedules: HacosAutomationSchedule[];
+  workflows: HacosAutomationWorkflow[];
+  runs: HacosAutomationRun[];
+  dead_letters: HacosJobDeadLetter[];
+  live_snapshot: {
+    department_code: string;
+    country_code: string;
+    collected_at_utc: string;
+    metrics: Record<string, HacosCollectedMetricCell>;
+    citations: string[];
+    missing_data_flags: string[];
+  };
+}
+
+export interface HacosSecurityEvent {
+  id: string;
+  event_code: string;
+  category: string;
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  action_taken: string;
+  department_code: string;
+  country_code: string;
+  summary: string;
+  redacted_payload?: Record<string, unknown>;
+  redacted_payload_json?: string;
+  status: 'open' | 'mitigated' | 'resolved';
+  created_at: string;
+}
+
+export interface HacosPrivacyDataFlow {
+  id: string;
+  flow_code: string;
+  name: string;
+  source_table: string;
+  destination_type: string;
+  pii_fields?: string[];
+  pii_fields_json?: string;
+  redaction_mode: string;
+  ai_vendor_pii_blocked: boolean | number;
+  retention_days: number;
+  lawful_basis: string;
+  department_code: string;
+  country_code: string;
+  status: string;
+  updated_at?: string;
+}
+
+export interface HacosComplianceEvidence {
+  id: string;
+  evidence_code: string;
+  framework: string;
+  control_ref: string;
+  title: string;
+  owner_role: string;
+  department_code: string;
+  country_code: string;
+  verification_status: 'verified' | 'in_review' | 'gap_flagged' | 'expired';
+  evidence_summary: string;
+  artifact_ref?: string | null;
+  verified_at?: string | null;
+  updated_at?: string;
+}
+
+export interface HacosAccessReview {
+  id: string;
+  review_code: string;
+  target_type: string;
+  target_id: string;
+  target_label: string;
+  department_code: string;
+  reviewer_name?: string | null;
+  decision: 'pending' | 'certified' | 'revoke_recommended' | 'remediate';
+  findings_summary: string;
+  reviewed_at?: string | null;
+  next_due_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosRetentionRequest {
+  id: string;
+  request_code: string;
+  request_type: string;
+  subject_user_id?: string | null;
+  subject_email_masked: string;
+  department_code: string;
+  lawful_basis: string;
+  status: string;
+  approval_id?: string | null;
+  approval_status?: string | null;
+  redacted_export?: Record<string, unknown>;
+  redacted_export_json?: string;
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface HacosSecurityOverviewResponse {
+  success: boolean;
+  summary: {
+    security_events_count: number;
+    open_high_critical_events: number;
+    ai_vendor_exfiltration_blocks: number;
+    active_privacy_flows: number;
+    verified_controls_count: number;
+    total_controls_count: number;
+    pending_access_reviews: number;
+    retention_requests_count: number;
+    audit_ledger_events_count: number;
+    pending_governance_approvals: number;
+    encryption_posture: string;
+    hash_chain_posture: string;
+  };
+  security_events: HacosSecurityEvent[];
+  privacy_data_flows: HacosPrivacyDataFlow[];
+  compliance_evidence: HacosComplianceEvidence[];
+  access_reviews: HacosAccessReview[];
+  retention_requests: HacosRetentionRequest[];
+}
+
+export interface HacosResiliencePolicy {
+  max_concurrent_jobs: number;
+  failure_threshold: number;
+  cooldown_seconds: number;
+  backpressure_queue_limit: number;
+  graceful_degradation_mode: 'normal' | 'read_only_fallback' | 'shed_non_critical';
+  cpanel_shared_hosting_note?: string;
+  updated_at?: string | null;
+}
+
+export interface HacosCircuitBreakerRow {
+  id: string;
+  provider_code: string;
+  name: string;
+  circuit_state: 'closed' | 'open' | 'half_open';
+  consecutive_failures: number;
+  last_latency_ms: number;
+  status: string;
+}
+
+export interface HacosResilienceDrill {
+  id: string;
+  drill_code: string;
+  drill_type: string;
+  target_component: string;
+  department_code: string;
+  injected_fault_rate: number;
+  requests_total: number;
+  requests_shed: number;
+  recovered_cleanly: boolean | number;
+  degraded_mode_active: boolean | number;
+  notes: string;
+  created_at: string;
+}
+
+export interface HacosPerformanceBenchmark {
+  id: string;
+  benchmark_code: string;
+  workload_name: string;
+  department_code: string;
+  concurrency: number;
+  total_requests: number;
+  success_count: number;
+  shed_count: number;
+  p50_ms: number;
+  p95_ms: number;
+  p99_ms: number;
+  throughput_rps: number;
+  memory_mb: number;
+  environment: string;
+  created_at: string;
+}
+
+export interface HacosResilienceOverviewResponse {
+  success: boolean;
+  summary: {
+    open_circuit_breakers: number;
+    total_providers_monitored: number;
+    open_dead_letters: number;
+    drills_executed: number;
+    benchmarks_recorded: number;
+    graceful_degradation_mode: string;
+    max_concurrent_jobs: number;
+    backpressure_queue_limit: number;
+    memory_usage_mb: number;
+  };
+  policies: HacosResiliencePolicy;
+  circuit_breakers: HacosCircuitBreakerRow[];
+  drills: HacosResilienceDrill[];
+  benchmarks: HacosPerformanceBenchmark[];
+}
+
+export interface HacosOpsIncident {
+  id: string;
+  incident_code: string;
+  title: string;
+  severity: 'sev1' | 'sev2' | 'sev3' | 'sev4';
+  status: 'open' | 'investigating' | 'mitigated' | 'resolved' | 'closed';
+  department_code: string;
+  country_code: string;
+  affected_component: string;
+  summary: string;
+  postmortem_id?: string | null;
+  postmortem_required: boolean | number;
+  resolved_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosOpsPostmortem {
+  id: string;
+  postmortem_code: string;
+  incident_id: string;
+  title: string;
+  department_code: string;
+  root_cause_summary: string;
+  impact_summary: string;
+  blameless_verified: boolean | number;
+  status: string;
+  published_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosOpsChangeRecord {
+  id: string;
+  change_code: string;
+  title: string;
+  change_type: 'config' | 'migration' | 'deployment' | 'security_patch' | 'ai_policy';
+  target_environment: 'local' | 'staging' | 'production';
+  risk_level: 'low' | 'medium' | 'high' | 'critical';
+  department_code: string;
+  rollback_plan: string;
+  verification_evidence?: string | null;
+  approval_id?: string | null;
+  approval_tier: number;
+  approval_status: 'not_required' | 'pending' | 'approved' | 'rejected';
+  status: 'draft' | 'pending_approval' | 'approved' | 'executed' | 'rolled_back' | 'rejected';
+  executed_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosOpsReleaseRecord {
+  id: string;
+  release_code: string;
+  version_tag: string;
+  target_environment: 'staging' | 'production';
+  change_record_id?: string | null;
+  department_code: string;
+  test_suite_summary: string;
+  tests_passed_count: number;
+  tests_failed_count: number;
+  rollback_snapshot_ref?: string | null;
+  status: string;
+  released_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosOpsPeriodicReview {
+  id: string;
+  review_code: string;
+  review_type: string;
+  title: string;
+  department_code: string;
+  owner_role: string;
+  cadence_days: number;
+  last_completed_at?: string | null;
+  next_due_at: string;
+  status: string;
+  findings_notes?: string | null;
+  created_at: string;
+}
+
+export interface HacosOperationsOverviewResponse {
+  success: boolean;
+  summary: {
+    open_incidents: number;
+    high_sev_open_incidents: number;
+    postmortems_published: number;
+    pending_change_approvals: number;
+    total_releases: number;
+    periodic_reviews_total: number;
+    due_or_overdue_reviews: number;
+  };
+  incidents: HacosOpsIncident[];
+  postmortems: HacosOpsPostmortem[];
+  changes: HacosOpsChangeRecord[];
+  releases: HacosOpsReleaseRecord[];
+  periodic_reviews: HacosOpsPeriodicReview[];
 }
 
 
