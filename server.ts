@@ -22,6 +22,8 @@ import { kycRouter } from './server/routes/kyc.js';
 import { printingRouter, adminPrintingRouter } from './server/routes/printing.js';
 import { academyRouter, customerAcademyRouter, adminAcademyRouter } from './server/routes/academy.js';
 import { hacosRouter } from './server/routes/hacos.js';
+import { publicApiRouter } from './server/routes/publicApi.js';
+import { devPortalRouter } from './server/routes/devPortal.js';
 import { listCustomerApprovedKnowledge } from './server/services/hacosKnowledgeService.js';
 import { parseToken } from './server/routes/auth.js';
 import { getDashboardConfig, normalizeDashboardKey } from './server/services/dashboardConfig.js';
@@ -107,6 +109,8 @@ async function startServer() {
   app.use('/api/printing', printingRouter);
   app.use('/api/admin/printing', adminPrintingRouter);
   app.use('/api/v1/hacos', hacosRouter);
+  app.use('/api/v1/public', publicApiRouter);
+  app.use('/api/developer-portal', devPortalRouter);
   app.get('/api/v1/knowledge/public', (req, res) => {
     const data = listCustomerApprovedKnowledge(String(req.query.q || ''), String(req.query.department || ''));
     return res.json({ success: true, ...data });

@@ -38,11 +38,17 @@ import type {
   HacosDepartmentModelPolicy,
   HacosDepartmentReport,
   HacosDepartmentTask,
+  HacosDevChangeRequest,
+  HacosDevCodebaseIntelligence,
   HacosDeveloperAuditSnapshot,
   HacosDeveloperEscalation,
   HacosDeveloperOverviewResponse,
   HacosDeveloperSourceSearchResponse,
   HacosDeveloperTask,
+  HacosDevIntelligenceQueryResponse,
+  HacosDevRepository,
+  HacosDevRole,
+  HacosDevTestRun,
   HacosEmployeeTransfer,
   HacosExecutiveAlert,
   HacosExecutiveBrief,
@@ -96,6 +102,10 @@ import type {
   HacosFinanceCorrectionProposal,
   HacosFinanceAuditBrief,
   HacosFinanceOverviewResponse,
+  HacosOutboundProvider,
+  HacosServiceProviderRoute,
+  HacosOutboundProviderProposal,
+  HacosOutboundOverviewResponse,
 } from '../../types/hacos';
 
 async function hacosRequest<T>(
@@ -894,6 +904,16 @@ export const hacosApi = {
     target_environment: 'local' | 'staging' | 'production_plan_only';
     risk_level: 'low' | 'medium' | 'high' | 'critical';
     affected_files?: string[];
+    task_category?: string;
+    department_code?: string;
+    priority?: 'low' | 'medium' | 'high' | 'critical';
+    project_id?: string;
+    owner_type?: 'human' | 'ai_employee';
+    owner_ai_employee_id?: string;
+    acceptance_criteria?: string[];
+    defect_severity?: 'none' | 'low' | 'medium' | 'high' | 'critical';
+    reproduction_steps?: string;
+    release_tag?: string;
   }): Promise<{ success: boolean; task: HacosDeveloperTask }> {
     return hacosRequest('/api/v1/hacos/developer/tasks', {
       method: 'POST',
@@ -937,6 +957,146 @@ export const hacosApi = {
 
   runDeveloperAudit(): Promise<{ success: boolean; snapshot: HacosDeveloperAuditSnapshot }> {
     return hacosRequest('/api/v1/hacos/developer/audit/run', { method: 'POST' });
+  },
+
+  // ---- PHASE O — SOFTWARE DEVELOPMENT DEPARTMENT ----
+  getDeveloperIntelligence(): Promise<{ success: boolean; intelligence: HacosDevCodebaseIntelligence }> {
+    return hacosRequest('/api/v1/hacos/developer/intelligence');
+  },
+
+  queryDeveloperIntelligence(question: string): Promise<HacosDevIntelligenceQueryResponse> {
+    return hacosRequest('/api/v1/hacos/developer/intelligence/query', {
+      method: 'POST',
+      body: JSON.stringify({ question }),
+    });
+  },
+
+  getDeveloperRoles(): Promise<{ success: boolean; roles: HacosDevRole[] }> {
+    return hacosRequest('/api/v1/hacos/developer/roles');
+  },
+
+  updateDeveloperRole(
+    roleCode: string,
+    payload: {
+      assigned_user_id?: string | null;
+      assigned_ai_employee_id?: string | null;
+      title?: string;
+      is_active?: boolean;
+    }
+  ): Promise<{ success: boolean; role: HacosDevRole }> {
+    return hacosRequest(`/api/v1/hacos/developer/roles/${encodeURIComponent(roleCode)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getDeveloperRepositories(): Promise<{ success: boolean; repositories: HacosDevRepository[] }> {
+    return hacosRequest('/api/v1/hacos/developer/repositories');
+  },
+
+  saveDeveloperRepository(payload: {
+    repo_slug: string;
+    provider?: string;
+    remote_url?: string;
+    default_branch?: string;
+    staging_branch?: string;
+    production_branch?: string;
+    protected_branches?: string[];
+    last_commit_sha?: string;
+  }): Promise<{ success: boolean; repository: HacosDevRepository }> {
+    return hacosRequest('/api/v1/hacos/developer/repositories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getDeveloperChangeRequests(): Promise<{ success: boolean; change_requests: HacosDevChangeRequest[] }> {
+    return hacosRequest('/api/v1/hacos/developer/change-requests');
+  },
+
+  createDeveloperChangeRequest(payload: {
+    title: string;
+    summary: string;
+    branch_name: string;
+    base_branch?: string;
+    target_environment?: 'local' | 'staging' | 'production_plan_only';
+    developer_task_id?: string;
+    repository_id?: string;
+    affected_files?: string[];
+    diff_patch?: string;
+    rollback_plan: string;
+    proposed_by_type?: 'human' | 'ai_employee';
+    direct_production_apply?: boolean;
+  }): Promise<{ success: boolean; change_request: HacosDevChangeRequest }> {
+    return hacosRequest('/api/v1/hacos/developer/change-requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  transitionDeveloperChangeRequest(
+    crId: string,
+    payload: { target_stage: string; notes?: string; release_approval_id?: string }
+  ): Promise<{ success: boolean; change_request: HacosDevChangeRequest }> {
+    return hacosRequest(`/api/v1/hacos/developer/change-requests/${encodeURIComponent(crId)}/transition`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  submitDeveloperChangeReview(
+    crId: string,
+    payload: {
+      review_type: 'code_review' | 'security_review';
+      decision: 'approved' | 'changes_requested' | 'rejected';
+      reviewer_role_code?: string;
+      reviewer_type?: 'human' | 'ai_employee';
+      comments: string;
+      checklist?: string[];
+    }
+  ): Promise<{ success: boolean; change_request: HacosDevChangeRequest }> {
+    return hacosRequest(`/api/v1/hacos/developer/change-requests/${encodeURIComponent(crId)}/review`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  requestDeveloperReleaseApproval(crId: string): Promise<{
+    success: boolean;
+    approval: Record<string, unknown>;
+    change_request_id: string;
+  }> {
+    return hacosRequest(`/api/v1/hacos/developer/change-requests/${encodeURIComponent(crId)}/request-release`, {
+      method: 'POST',
+    });
+  },
+
+  getDeveloperTestRuns(changeRequestId?: string): Promise<{ success: boolean; test_runs: HacosDevTestRun[] }> {
+    const qs = changeRequestId ? `?change_request_id=${encodeURIComponent(changeRequestId)}` : '';
+    return hacosRequest(`/api/v1/hacos/developer/test-runs${qs}`);
+  },
+
+  recordDeveloperTestRun(payload: {
+    change_request_id?: string;
+    developer_task_id?: string;
+    commit_sha?: string;
+    test_category: string;
+    test_suite_name: string;
+    command_or_scope: string;
+    environment?: 'local' | 'ci' | 'staging';
+    is_mandatory?: boolean;
+    status: 'passed' | 'failed' | 'blocked' | 'skipped';
+    passed_count?: number;
+    failed_count?: number;
+    skipped_count?: number;
+    duration_ms?: number;
+    evidence_summary: string;
+    artifacts?: string[];
+  }): Promise<{ success: boolean; test_run: HacosDevTestRun }> {
+    return hacosRequest('/api/v1/hacos/developer/test-runs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 
   // Phase F/G — Commercial AI & Billing Administration
@@ -1804,7 +1964,254 @@ export const hacosApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  // ---- PHASE P — OUTBOUND PROVIDER INTEGRATIONS ----
+  getOutboundIntegrationsOverview(): Promise<HacosOutboundOverviewResponse> {
+    return hacosRequest<HacosOutboundOverviewResponse>('/api/v1/hacos/integrations/outbound/overview');
+  },
+
+  saveOutboundProvider(
+    payload: Partial<HacosOutboundProvider> & {
+      provider_key?: string;
+      display_name?: string;
+      base_url?: string;
+      credentials?: Record<string, string>;
+      approval_id?: string;
+      rationale?: string;
+    },
+    providerKey?: string
+  ): Promise<{
+    success: boolean;
+    approval_required?: boolean;
+    provider?: HacosOutboundProvider;
+    proposal?: HacosOutboundProviderProposal;
+    approval?: Record<string, unknown>;
+  }> {
+    const url = providerKey
+      ? `/api/v1/hacos/integrations/outbound/providers/${encodeURIComponent(providerKey)}`
+      : '/api/v1/hacos/integrations/outbound/providers';
+    return hacosRequest(url, {
+      method: providerKey ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  rotateOutboundCredentials(
+    providerKey: string,
+    payload: { credentials?: Record<string, string>; api_key?: string; secret_key?: string; public_key?: string }
+  ): Promise<{ success: boolean; provider: HacosOutboundProvider }> {
+    return hacosRequest(`/api/v1/hacos/integrations/outbound/providers/${encodeURIComponent(providerKey)}/credentials/rotate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  revokeOutboundCredentials(
+    providerKey: string,
+    payload: { reason?: string } = {}
+  ): Promise<{ success: boolean; provider: HacosOutboundProvider }> {
+    return hacosRequest(`/api/v1/hacos/integrations/outbound/providers/${encodeURIComponent(providerKey)}/credentials/revoke`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  testOutboundProviderHealth(providerKey: string): Promise<{
+    success: boolean;
+    provider: HacosOutboundProvider;
+    health_result: {
+      ok: boolean;
+      health_status: string;
+      execution_mode: string;
+      latency_ms: number;
+      http_status: number | null;
+      message: string;
+      normalized_error_code: string | null;
+    };
+  }> {
+    return hacosRequest(`/api/v1/hacos/integrations/outbound/providers/${encodeURIComponent(providerKey)}/health-test`, {
+      method: 'POST',
+    });
+  },
+
+  resetOutboundCircuit(providerKey: string): Promise<{ success: boolean; provider: HacosOutboundProvider }> {
+    return hacosRequest(`/api/v1/hacos/integrations/outbound/providers/${encodeURIComponent(providerKey)}/circuit-reset`, {
+      method: 'POST',
+    });
+  },
+
+  saveOutboundRoute(payload: {
+    business_service_key: string;
+    provider_key: string;
+    linked_adapter_key?: string;
+    country_code?: string;
+    priority_order?: number;
+    is_primary?: boolean;
+    is_enabled?: boolean;
+    failover_enabled?: boolean;
+  }): Promise<{ success: boolean; route: HacosServiceProviderRoute }> {
+    return hacosRequest('/api/v1/hacos/integrations/outbound/routes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  executeOutbound(payload: {
+    business_service_key: string;
+    operation: string;
+    country_code?: string;
+    mode?: 'sandbox_test' | 'dry_run' | 'live';
+    idempotency_key?: string;
+    simulate_error?: string;
+    simulate_provider_failures?: Record<string, string>;
+    payload?: Record<string, unknown>;
+  }): Promise<Record<string, unknown>> {
+    return hacosRequest('/api/v1/hacos/integrations/outbound/execute', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // ---- PHASE Q — PUBLIC API GATEWAY ADMIN ----
+  getPublicGatewayOverview(): Promise<import('../../types/hacos').HacosPublicGatewayOverviewResponse> {
+    return hacosRequest('/api/v1/hacos/public-gateway/overview');
+  },
+
+  savePublicApiApp(
+    payload: {
+      api_account_id?: string;
+      app_name?: string;
+      description?: string;
+      environment?: 'sandbox' | 'production';
+      allowed_scopes?: string[];
+      ip_allowlist?: string[];
+      webhook_url?: string;
+      max_payload_bytes?: number;
+      status?: 'pending_approval' | 'active' | 'suspended' | 'revoked';
+      approval_id?: string;
+    },
+    appId?: string
+  ): Promise<{ success: boolean; app: import('../../types/hacos').HacosPublicApiApp }> {
+    const url = appId
+      ? `/api/v1/hacos/public-gateway/apps/${encodeURIComponent(appId)}`
+      : '/api/v1/hacos/public-gateway/apps';
+    return hacosRequest(url, {
+      method: appId ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updatePublicApiEndpoint(
+    endpointKey: string,
+    payload: {
+      is_enabled?: boolean;
+      production_supported?: boolean;
+      rate_limit_rpm?: number;
+      max_payload_bytes?: number;
+    }
+  ): Promise<{ success: boolean; endpoint: import('../../types/hacos').HacosPublicApiEndpoint }> {
+    return hacosRequest(`/api/v1/hacos/public-gateway/endpoints/${encodeURIComponent(endpointKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  issueOrRotatePublicApiKey(
+    accountId: string,
+    payload: {
+      app_id?: string;
+      environment?: 'sandbox' | 'production';
+      key_label?: string;
+      scopes?: string[];
+      ip_allowlist?: string[];
+      allowed_service_codes?: string[];
+      rpm_limit_override?: number;
+      expires_at?: string;
+      rotate_from_key_id?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    api_key: HacosCustomerApiKey & { app_id?: string | null; environment?: string; scopes?: string[] | null; ip_allowlist?: string[] | null; rotated_from_key_id?: string | null };
+    plaintext_key_once: string;
+    one_time_secret_warning: string;
+  }> {
+    return hacosRequest(`/api/v1/hacos/public-gateway/api-accounts/${encodeURIComponent(accountId)}/keys`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // ---- PHASE S — BILLING, USAGE & COMMERCIAL MANAGEMENT ----
+  getCommercialBillingOverview(): Promise<import('../../types/hacos').HacosCommercialBillingOverviewResponse> {
+    return hacosRequest('/api/v1/hacos/commercial-billing/overview');
+  },
+
+  saveCommercialPlan(
+    payload: Partial<import('../../types/hacos').HacosCommercialPlan> & {
+      plan_code: string;
+      plan_name: string;
+    },
+    planId?: string
+  ): Promise<{ success: boolean; plan: import('../../types/hacos').HacosCommercialPlan }> {
+    const url = planId
+      ? `/api/v1/hacos/commercial-billing/plans/${encodeURIComponent(planId)}`
+      : '/api/v1/hacos/commercial-billing/plans';
+    return hacosRequest(url, {
+      method: planId ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  assignCommercialSubscription(payload: {
+    api_account_id: string;
+    plan_id: string;
+    period_key?: string;
+    custom_discount_pct?: number;
+  }): Promise<{ success: boolean; subscription: import('../../types/hacos').HacosCommercialSubscription }> {
+    return hacosRequest('/api/v1/hacos/commercial-billing/subscriptions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  recordCommercialBillingUsage(payload: {
+    api_account_id: string;
+    source_request_id: string;
+    service_code?: string;
+    period_key?: string;
+    units_consumed?: number;
+    billing_mode: 'sandbox_dry_run' | 'statement_only' | 'live_wallet';
+    external_provider_cost_ngn?: number;
+    internal_operational_cost_ngn?: number;
+    unit_list_price_ngn?: number;
+    discount_pct?: number;
+  }): Promise<{
+    success: boolean;
+    usage_record: import('../../types/hacos').HacosBillingUsageRecord;
+    idempotent_replay: boolean;
+  }> {
+    return hacosRequest('/api/v1/hacos/commercial-billing/usage', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  generateCommercialInvoice(payload: {
+    api_account_id: string;
+    period_key?: string;
+  }): Promise<{
+    success: boolean;
+    invoice: import('../../types/hacos').HacosCommercialInvoice;
+    usage_records_linked: number;
+  }> {
+    return hacosRequest('/api/v1/hacos/commercial-billing/invoices', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 };
+
+
 
 
 

@@ -194,6 +194,8 @@ export interface HacosCapabilities {
   can_audit_developer?: boolean;
   can_execute_developer?: boolean;
   can_escalate_developer?: boolean;
+  can_review_developer?: boolean;
+  can_release_developer?: boolean;
   can_view_commercial?: boolean;
   can_manage_commercial?: boolean;
   can_view_knowledge?: boolean;
@@ -1227,6 +1229,30 @@ export interface HacosDeveloperTask {
   task_code: string;
   title: string;
   objective: string;
+  task_category?:
+    | 'development_request'
+    | 'bug_report'
+    | 'feature_request'
+    | 'technical_investigation'
+    | 'architecture_change'
+    | 'refactoring'
+    | 'security_remediation'
+    | 'testing_assignment'
+    | 'release_preparation'
+    | 'documentation_task'
+    | string;
+  department_code?: string;
+  priority?: 'low' | 'medium' | 'high' | 'critical';
+  project_id?: string | null;
+  project_task_id?: string | null;
+  project_task_code?: string | null;
+  owner_type?: 'human' | 'ai_employee' | string;
+  owner_ai_employee_id?: string | null;
+  owner_ai_name?: string | null;
+  acceptance_criteria?: string[];
+  defect_severity?: 'none' | 'low' | 'medium' | 'high' | 'critical' | string;
+  reproduction_steps?: string | null;
+  release_tag?: string | null;
   target_area: string;
   target_environment: 'local' | 'staging' | 'production_plan_only';
   risk_level: 'low' | 'medium' | 'high' | 'critical';
@@ -1238,6 +1264,177 @@ export interface HacosDeveloperTask {
   assigned_name?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface HacosDevRole {
+  id: string;
+  role_code: string;
+  title: string;
+  department_code: string;
+  position_template_code: string;
+  actor_class: 'human' | 'ai_assisted' | string;
+  reporting_to_role_code?: string | null;
+  hierarchy_order: number;
+  responsibilities: string[];
+  permissions: string[];
+  can_approve_code_review: boolean;
+  can_approve_security_review: boolean;
+  can_approve_release: boolean;
+  assigned_user_id?: string | null;
+  assigned_user_name?: string | null;
+  assigned_user_email?: string | null;
+  assigned_ai_employee_id?: string | null;
+  assigned_ai_name?: string | null;
+  is_active: boolean;
+  is_system_locked: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HacosDevRepository {
+  id: string;
+  repo_slug: string;
+  provider: string;
+  remote_url?: string | null;
+  default_branch: string;
+  staging_branch: string;
+  production_branch: string;
+  protected_branches: string[];
+  require_mandatory_tests: boolean;
+  require_code_review: boolean;
+  require_security_review: boolean;
+  require_ceo_release_approval: boolean;
+  ai_direct_production_blocked: boolean;
+  last_commit_sha?: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HacosDevChangeReview {
+  id: string;
+  change_request_id: string;
+  review_type: 'code_review' | 'security_review';
+  decision: 'approved' | 'changes_requested' | 'rejected';
+  reviewer_user_id: string;
+  reviewer_name?: string | null;
+  reviewer_email?: string | null;
+  reviewer_role_code: string;
+  comments: string;
+  checklist: string[];
+  created_at: string;
+}
+
+export interface HacosDevTestRun {
+  id: string;
+  run_code: string;
+  change_request_id?: string | null;
+  cr_code?: string | null;
+  cr_title?: string | null;
+  developer_task_id?: string | null;
+  commit_sha?: string | null;
+  test_category: string;
+  test_suite_name: string;
+  command_or_scope: string;
+  environment: 'local' | 'ci' | 'staging' | string;
+  is_mandatory: boolean;
+  status: 'passed' | 'failed' | 'blocked' | 'skipped' | string;
+  passed_count: number;
+  failed_count: number;
+  skipped_count: number;
+  duration_ms: number;
+  evidence_summary: string;
+  artifacts: string[];
+  executed_by_user_id: string;
+  executor_name?: string | null;
+  created_at: string;
+}
+
+export interface HacosDevChangeRequest {
+  id: string;
+  cr_code: string;
+  title: string;
+  summary: string;
+  developer_task_id?: string | null;
+  task_code?: string | null;
+  developer_task_title?: string | null;
+  project_task_id?: string | null;
+  repository_id?: string | null;
+  repo_slug?: string | null;
+  branch_name: string;
+  base_branch: string;
+  base_commit_sha?: string | null;
+  head_commit_sha?: string | null;
+  target_environment: 'local' | 'staging' | 'production_plan_only';
+  current_stage: string;
+  stage_history: Array<{ stage: string; at: string; by_user_id?: string; notes?: string }>;
+  affected_files: string[];
+  diff_patch?: string | null;
+  rollback_plan: string;
+  proposed_by_type: 'human' | 'ai_employee' | string;
+  proposed_by_user_id?: string | null;
+  proposer_name?: string | null;
+  proposed_by_ai_id?: string | null;
+  plan_approval_id?: string | null;
+  release_approval_id?: string | null;
+  mandatory_tests_passed: boolean;
+  code_review_status: 'pending' | 'approved' | 'changes_requested' | 'rejected' | string;
+  security_review_status: 'pending' | 'approved' | 'changes_requested' | 'rejected' | string;
+  staging_validated: boolean;
+  release_status: string;
+  reviews?: HacosDevChangeReview[];
+  test_runs?: HacosDevTestRun[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HacosDevCodebaseIntelligence {
+  indexed_at: string;
+  counts: {
+    php_routes: number;
+    express_routes: number;
+    controllers: number;
+    services: number;
+    adapters: number;
+    test_suites: number;
+    schema_tables: number;
+    env_variable_names: number;
+    docs_count: number;
+    runtime_dependencies: number;
+  };
+  php_routes: Array<{ method: string; path: string; handler: string; source: string }>;
+  express_routes: Array<{ method: string; path: string; source: string }>;
+  controllers: string[];
+  services: string[];
+  adapters: string[];
+  test_suites: string[];
+  env_variable_names: string[];
+  dependencies: {
+    runtime: Array<{ name: string; version: string }>;
+    dev: Array<{ name: string; version: string }>;
+  };
+  docs: string[];
+  rbac_summary: {
+    canonical_roles: string[];
+    permissions_count: number;
+    ceo_locked_permissions: string[];
+  };
+  schema_tables: Record<string, string[]>;
+  secret_exclusion_guarantee: string;
+}
+
+export interface HacosDevIntelligenceQueryResponse {
+  success: boolean;
+  question: string;
+  tokens: string[];
+  answer_summary: string;
+  citations: Array<{ kind: string; ref: string; detail: string }>;
+  matched_routes: Array<{ method: string; path: string; handler: string; source: string }>;
+  matched_tables: Array<{ table: string; columns_count: number; sample_columns: string[] }>;
+  matched_files: string[];
+  source_hits: Array<{ path: string; line: number; preview: string }>;
+  missing_context_flags: string[];
+  truthfulness_guarantee: string;
 }
 
 export interface HacosDeveloperEscalation {
@@ -1325,6 +1522,26 @@ export interface HacosDeveloperOverviewResponse {
   tasks: HacosDeveloperTask[];
   escalations: HacosDeveloperEscalation[];
   audit_snapshots: HacosDeveloperAuditSnapshot[];
+  roles?: HacosDevRole[];
+  repositories?: HacosDevRepository[];
+  change_requests?: HacosDevChangeRequest[];
+  test_runs?: HacosDevTestRun[];
+  codebase_intelligence?: HacosDevCodebaseIntelligence;
+  task_categories?: string[];
+  test_categories?: string[];
+  change_stages?: string[];
+  dashboard_metrics?: {
+    open_tasks: number;
+    open_defects: number;
+    pending_code_reviews: number;
+    pending_security_reviews: number;
+    failing_mandatory_tests: number;
+    total_test_runs: number;
+    open_escalations: number;
+    release_ready_count: number;
+    roles_count: number;
+    repositories_count: number;
+  };
 }
 
 export interface HacosDeveloperSourceSearchResponse {
@@ -1978,9 +2195,16 @@ export interface HacosCommandCentreOverviewResponse {
       healthy_providers: number;
       active_models: number;
       unhealthy_models: number;
+      outbound_providers_active?: number;
+      outbound_providers_healthy?: number;
+      outbound_open_circuits?: number;
     };
     developer_workforce: {
       open_tasks: number;
+      open_defects?: number;
+      pending_code_reviews?: number;
+      failing_mandatory_tests?: number;
+      release_ready_count?: number;
       open_escalations: number;
       critical_escalations: number;
     };
@@ -1990,6 +2214,9 @@ export interface HacosCommandCentreOverviewResponse {
       runware_standalone_api_blocked: boolean;
       api_accounts_count: number;
       services_count: number;
+      public_api_apps_active?: number;
+      public_api_endpoints_enabled?: number;
+      public_api_requests_count?: number;
     };
     knowledge_posture: {
       published_docs: number;
@@ -2380,6 +2607,351 @@ export interface HacosFinanceOverviewResponse {
   correction_proposals: HacosFinanceCorrectionProposal[];
   audit_briefs: HacosFinanceAuditBrief[];
 }
+
+// ---- PHASE P — OUTBOUND PROVIDER INTEGRATIONS ----
+
+export interface HacosOutboundProvider {
+  id: string;
+  provider_key: string;
+  display_name: string;
+  category:
+    | 'telecom'
+    | 'payment'
+    | 'identity'
+    | 'messaging_sms'
+    | 'messaging_email'
+    | 'ai'
+    | 'education'
+    | 'storage_media'
+    | 'custom_http';
+  service_description?: string | null;
+  adapter_class: string;
+  base_url: string;
+  auth_method: 'bearer' | 'header_key' | 'basic' | 'hmac' | 'query_key' | 'smtp_auth' | 'none';
+  auth_header_name: string;
+  api_version: string;
+  supported_operations: string[];
+  supported_countries: string[];
+  capabilities: Record<string, unknown>;
+  timeout_ms: number;
+  retry_max: number;
+  retry_backoff_ms?: number;
+  rate_limit_rpm: number;
+  health_status: 'unknown' | 'healthy' | 'degraded' | 'unhealthy';
+  availability_status: 'active' | 'paused' | 'degraded' | 'disabled' | 'maintenance';
+  environment_assignment: 'sandbox' | 'staging' | 'production';
+  pricing_metadata: Record<string, unknown>;
+  docs_ref?: string | null;
+  operational_limits: Record<string, unknown>;
+  linked_core_provider_id?: string | null;
+  linked_ai_provider_id?: string | null;
+  has_credentials: boolean;
+  key_version: number;
+  key_fingerprint?: string | null;
+  secret_masked?: string | null;
+  last_rotated_at?: string | null;
+  revoked_at?: string | null;
+  circuit_state: 'closed' | 'open' | 'half_open';
+  consecutive_failures: number;
+  circuit_opened_at?: string | null;
+  last_health_check_at?: string | null;
+  last_health_message?: string | null;
+  last_latency_ms: number;
+  department_code: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface HacosServiceProviderRoute {
+  id: string;
+  route_code: string;
+  business_service_key: string;
+  linked_adapter_key: string;
+  country_code: string;
+  provider_key: string;
+  priority_order: number;
+  is_primary: boolean;
+  is_enabled: boolean;
+  failover_enabled: boolean;
+  operational_limits?: Record<string, unknown>;
+  approval_id?: string | null;
+}
+
+export interface HacosOutboundProviderLog {
+  id: string;
+  request_id: string;
+  idempotency_key?: string | null;
+  business_service_key: string;
+  operation: string;
+  provider_key: string;
+  fallback_from_provider_key?: string | null;
+  attempt_number: number;
+  execution_mode: 'simulated_sandbox' | 'live_provider' | 'dry_run' | 'health_probe' | 'unconfigured';
+  environment_assignment: 'sandbox' | 'staging' | 'production';
+  status: 'success' | 'failed' | 'replayed' | 'circuit_open' | 'rate_limited' | 'blocked' | 'unconfigured';
+  normalized_error_code?: string | null;
+  http_status?: number | null;
+  latency_ms: number;
+  usage_units: number;
+  estimated_cost_ngn: number;
+  estimated_cost_usd: number;
+  request_summary?: Record<string, unknown>;
+  response_summary?: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface HacosOutboundProviderProposal {
+  id: string;
+  proposal_code: string;
+  provider_key: string;
+  change_type: string;
+  department_code: string;
+  country_code: string;
+  rationale: string;
+  requested_changes?: Record<string, unknown>;
+  approval_tier: number;
+  approval_id?: string | null;
+  status: 'awaiting_approval' | 'approved' | 'rejected' | 'executed';
+  created_at: string;
+}
+
+export interface HacosOutboundOverviewResponse {
+  success: boolean;
+  summary: {
+    providers_count: number;
+    active_providers_count: number;
+    healthy_providers_count: number;
+    open_circuits_count: number;
+    credentials_configured_count: number;
+    routes_count: number;
+    logs_count: number;
+    awaiting_approval_proposals: number;
+    outbound_boundary_isolated: boolean;
+  };
+  providers: HacosOutboundProvider[];
+  routes: HacosServiceProviderRoute[];
+  logs: HacosOutboundProviderLog[];
+  proposals: HacosOutboundProviderProposal[];
+  categories: string[];
+  auth_methods: string[];
+}
+
+// ---- PHASE Q — PUBLIC API GATEWAY ----
+
+export interface HacosPublicApiApp {
+  id: string;
+  api_account_id: string;
+  user_id: string;
+  account_code?: string | null;
+  customer_name?: string | null;
+  customer_email?: string | null;
+  app_code: string;
+  app_name: string;
+  description?: string | null;
+  environment: 'sandbox' | 'production';
+  allowed_scopes: string[];
+  ip_allowlist: string[];
+  webhook_url?: string | null;
+  max_payload_bytes: number;
+  status: 'pending_approval' | 'active' | 'suspended' | 'revoked';
+  approval_id?: string | null;
+  terms_accepted_at?: string | null;
+  approved_by_user_id?: string | null;
+  approved_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HacosPublicApiEndpoint {
+  id: string;
+  endpoint_key: string;
+  http_method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  path_pattern: string;
+  service_category: string;
+  summary: string;
+  linked_commercial_service_code?: string | null;
+  outbound_service_code?: string | null;
+  required_scope: string;
+  requires_wallet_billing: boolean;
+  sandbox_supported: boolean;
+  production_supported: boolean;
+  is_enabled: boolean;
+  is_runware_derived: boolean;
+  rate_limit_rpm: number;
+  max_payload_bytes: number;
+  updated_at?: string;
+}
+
+export interface HacosPublicApiRequestLog {
+  id: string;
+  request_id: string;
+  idempotency_key?: string | null;
+  api_account_id?: string | null;
+  api_key_id?: string | null;
+  app_id?: string | null;
+  user_id?: string | null;
+  account_code?: string | null;
+  customer_email?: string | null;
+  endpoint_key?: string | null;
+  http_method: string;
+  request_path: string;
+  environment: string;
+  billing_mode: string;
+  sandbox_simulated: boolean;
+  status: string;
+  http_status: number;
+  latency_ms: number;
+  request_bytes: number;
+  error_code?: string | null;
+  client_ip_hash?: string;
+  units_consumed: number;
+  charged_amount_ngn: number;
+  wallet_transaction_id?: string | null;
+  created_at: string;
+}
+
+export interface HacosPublicApiAbuseCounter {
+  id: string;
+  subject_key: string;
+  failure_count: number;
+  window_started_at: string;
+  blocked_until?: string | null;
+  last_error_code?: string | null;
+  updated_at: string;
+}
+
+export interface HacosPublicGatewayOverviewResponse {
+  success: boolean;
+  summary: {
+    customer_api_access_enabled: boolean;
+    live_wallet_billing_enabled: boolean;
+    runware_standalone_api_blocked: boolean;
+    apps_total: number;
+    apps_active: number;
+    endpoints_total: number;
+    endpoints_enabled: number;
+    requests_logged: number;
+    blocked_abuse_subjects: number;
+  };
+  apps: HacosPublicApiApp[];
+  endpoints: HacosPublicApiEndpoint[];
+  requests: HacosPublicApiRequestLog[];
+  abuse_counters: HacosPublicApiAbuseCounter[];
+  valid_scopes: string[];
+}
+
+// ---- PHASE S — BILLING, USAGE & COMMERCIAL MANAGEMENT ----
+
+export interface HacosCommercialPlan {
+  id: string;
+  plan_code: string;
+  plan_name: string;
+  description?: string | null;
+  billing_cycle: 'monthly' | 'quarterly' | 'annual' | 'payg';
+  base_fee_ngn: number;
+  included_requests: number;
+  overage_unit_ngn: number;
+  default_discount_pct: number;
+  rpm_limit: number;
+  status: 'draft' | 'active' | 'paused' | 'archived';
+  effective_date: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface HacosCommercialSubscription {
+  id: string;
+  api_account_id: string;
+  user_id: string;
+  plan_id: string;
+  plan_code: string;
+  period_key: string;
+  included_requests_snapshot: number;
+  requests_consumed: number;
+  overage_requests: number;
+  custom_discount_pct: number;
+  status: 'active' | 'paused' | 'cancelled' | 'expired';
+  started_at?: string;
+  expires_at?: string | null;
+}
+
+export interface HacosBillingUsageRecord {
+  id: string;
+  api_account_id: string;
+  user_id: string;
+  source_request_id: string;
+  service_code: string;
+  period_key: string;
+  units_consumed: number;
+  covered_by_allowance: boolean | number;
+  billing_mode: 'sandbox_dry_run' | 'live_wallet' | 'statement_only';
+  external_provider_cost_ngn: number;
+  internal_operational_cost_ngn: number;
+  gross_list_price_ngn: number;
+  discount_amount_ngn: number;
+  net_billable_ngn: number;
+  gross_margin_ngn: number;
+  wallet_transaction_id?: string | null;
+  invoice_id?: string | null;
+  reconciliation_status: 'unbilled' | 'sandbox_exempt' | 'invoiced' | 'reconciled' | 'variance_flagged';
+  created_at: string;
+}
+
+export interface HacosCommercialInvoice {
+  id: string;
+  invoice_number: string;
+  api_account_id: string;
+  user_id: string;
+  period_key: string;
+  currency_code: string;
+  base_fee_ngn: number;
+  usage_subtotal_ngn: number;
+  discount_total_ngn: number;
+  net_total_ngn: number;
+  provider_cost_total_ngn: number;
+  internal_cost_total_ngn: number;
+  gross_margin_ngn: number;
+  wallet_settled_ngn: number;
+  authoritative_wallet_tx_id?: string | null;
+  status: 'draft' | 'issued' | 'paid' | 'void';
+  created_at: string;
+}
+
+export interface HacosCommercialBillingReconciliation {
+  authoritative_source: string;
+  live_rated_usage_ngn: number;
+  authoritative_wallet_debits_ngn: number;
+  variance_ngn: number;
+  balanced: boolean;
+  zero_duplicate_ledgers: boolean;
+}
+
+export interface HacosCommercialBillingOverviewResponse {
+  success: boolean;
+  gate_status: {
+    live_wallet_billing_enabled: boolean;
+    customer_api_access_enabled: boolean;
+  };
+  summary: {
+    plans_count: number;
+    active_subscriptions_count: number;
+    usage_records_count: number;
+    invoices_count: number;
+    net_billable_revenue_ngn: number;
+    external_provider_cost_ngn: number;
+    internal_operational_cost_ngn: number;
+    discounts_total_ngn: number;
+    gross_margin_ngn: number;
+    zero_duplicate_ledgers: boolean;
+  };
+  reconciliation: HacosCommercialBillingReconciliation;
+  plans: HacosCommercialPlan[];
+  subscriptions: HacosCommercialSubscription[];
+  usage_records: HacosBillingUsageRecord[];
+  invoices: HacosCommercialInvoice[];
+}
+
+
 
 
 

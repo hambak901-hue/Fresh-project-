@@ -778,6 +778,10 @@ interface DatabaseSchema {
   hacos_finance_discrepancies?: any[];
   hacos_finance_correction_proposals?: any[];
   hacos_finance_audit_briefs?: any[];
+  hacos_outbound_providers?: any[];
+  hacos_service_provider_routes?: any[];
+  hacos_outbound_provider_logs?: any[];
+  hacos_outbound_provider_proposals?: any[];
 }
 
 const DB_DIR = path.resolve(process.cwd(), 'server', 'db');
@@ -2516,6 +2520,15 @@ export function initDatabase(): void {
         'hacos_finance_discrepancies',
         'hacos_finance_correction_proposals',
         'hacos_finance_audit_briefs',
+        'hacos_dev_roles',
+        'hacos_dev_repositories',
+        'hacos_dev_change_requests',
+        'hacos_dev_change_reviews',
+        'hacos_dev_test_runs',
+        'hacos_outbound_providers',
+        'hacos_service_provider_routes',
+        'hacos_outbound_provider_logs',
+        'hacos_outbound_provider_proposals',
       ] as const) {
         if (!Array.isArray((dbData as any)[jnKey])) (dbData as any)[jnKey] = [];
       }

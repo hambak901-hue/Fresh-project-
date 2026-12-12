@@ -207,8 +207,13 @@ export function csrfProtection(req: any, res: any, next: any) {
     return next();
   }
 
+  // External Public API Gateway authenticates via API key or fails closed with 401/403 inside gateway
+  if (req.path.startsWith('/api/v1/public')) {
+    return next();
+  }
+
   const requestedWith = req.headers['x-requested-with'];
-  const hasAuthToken = req.headers['authorization'];
+  const hasAuthToken = req.headers['authorization'] || req.headers['x-api-key'];
   const isJson = req.headers['content-type']?.includes('application/json');
 
   if (requestedWith === 'XMLHttpRequest' || hasAuthToken || isJson) {

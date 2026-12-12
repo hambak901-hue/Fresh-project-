@@ -109,16 +109,26 @@ class HacosCommandCentreService
         $healthyProviders = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_ai_providers WHERE status = "active" AND health_status = "healthy"');
         $activeModels = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_ai_models WHERE status = "active"');
         $unhealthyModels = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_ai_models WHERE availability_status IN ("degraded", "unavailable")');
+        $outboundActive = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_outbound_providers WHERE availability_status = "active"');
+        $outboundHealthy = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_outbound_providers WHERE health_status = "healthy"');
+        $outboundOpenCircuits = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_outbound_providers WHERE circuit_state = "open"');
 
-        // 9. Developer Workforce
+        // 9. Developer Workforce & Phase O Engineering
         $devOpenTasks = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_developer_tasks WHERE status IN ("open", "in_progress", "blocked")');
+        $devOpenDefects = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_developer_tasks WHERE task_category = "bug_report" AND status NOT IN ("verified", "closed")');
         $devOpenEsc = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_developer_escalations WHERE status IN ("open", "acknowledged")');
         $devCritEsc = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_developer_escalations WHERE status IN ("open", "acknowledged") AND severity = "critical"');
+        $devPendingReviews = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_dev_change_requests WHERE (code_review_status = "pending" OR security_review_status = "pending") AND current_stage NOT IN ("released", "rejected", "rolled_back")');
+        $devFailingTests = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_dev_test_runs WHERE is_mandatory = 1 AND status IN ("failed", "blocked")');
+        $devReleaseReady = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_dev_change_requests WHERE mandatory_tests_passed = 1 AND code_review_status = "approved" AND security_review_status = "approved" AND current_stage != "released"');
 
-        // 10. Commercial API Gate
+        // 10. Commercial API Gate & Phase Q Public Gateway
         $gate = self::safeFetchOne($db, 'SELECT * FROM hacos_commercial_authorizations ORDER BY created_at ASC LIMIT 1');
         $apiAccountsCount = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_customer_api_accounts');
         $commercialServicesCount = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_commercial_services');
+        $publicAppsActive = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_public_api_apps WHERE status = "active"');
+        $publicEndpointsEnabled = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_public_api_endpoints WHERE is_enabled = 1');
+        $publicRequestsCount = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_public_api_requests');
 
         // 11. Knowledge Posture
         $kPub = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_knowledge_documents WHERE lifecycle_status = "published"');
@@ -202,11 +212,18 @@ class HacosCommandCentreService
                     'healthy_providers' => $healthyProviders,
                     'active_models' => $activeModels,
                     'unhealthy_models' => $unhealthyModels,
+                    'outbound_providers_active' => $outboundActive,
+                    'outbound_providers_healthy' => $outboundHealthy,
+                    'outbound_open_circuits' => $outboundOpenCircuits,
                 ],
                 'developer_workforce' => [
                     'open_tasks' => $devOpenTasks,
+                    'open_defects' => $devOpenDefects,
                     'open_escalations' => $devOpenEsc,
                     'critical_escalations' => $devCritEsc,
+                    'pending_code_reviews' => $devPendingReviews,
+                    'failing_mandatory_tests' => $devFailingTests,
+                    'release_ready_count' => $devReleaseReady,
                 ],
                 'commercial_api' => [
                     'customer_api_access_enabled' => !empty($gate['customer_api_access_enabled']),
@@ -214,6 +231,9 @@ class HacosCommandCentreService
                     'runware_standalone_api_blocked' => $gate ? !empty($gate['runware_standalone_api_blocked']) : true,
                     'api_accounts_count' => $apiAccountsCount,
                     'services_count' => $commercialServicesCount,
+                    'public_api_apps_active' => $publicAppsActive,
+                    'public_api_endpoints_enabled' => $publicEndpointsEnabled,
+                    'public_api_requests_count' => $publicRequestsCount,
                 ],
                 'knowledge_posture' => [
                     'published_docs' => $kPub,

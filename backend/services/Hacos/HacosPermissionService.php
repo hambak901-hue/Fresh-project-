@@ -63,6 +63,8 @@ class HacosPermissionService
         'hacos.developer.audit',
         'hacos.developer.execute',
         'hacos.developer.escalate',
+        'hacos.developer.review',
+        'hacos.developer.release',
         'hacos.commercial.view',
         'hacos.commercial.manage',
         'hacos.knowledge.view',
@@ -352,6 +354,8 @@ class HacosPermissionService
             'hacos.budgets.manage',
             'hacos.developer.execute',
             'hacos.developer.escalate',
+            'hacos.developer.review',
+            'hacos.developer.release',
             'hacos.commercial.manage',
             'hacos.knowledge.write',
             'hacos.knowledge.publish',
@@ -437,6 +441,8 @@ class HacosPermissionService
             in_array('hacos.developer.audit', $perms, true)
             || in_array('hacos.developer.execute', $perms, true)
             || in_array('hacos.developer.escalate', $perms, true)
+            || in_array('hacos.developer.review', $perms, true)
+            || in_array('hacos.developer.release', $perms, true)
             || in_array('hacos.role.developer', $perms, true)
             || in_array('hacos.audit.read', $perms, true)
         )) {

@@ -82,6 +82,8 @@ class HacosController
                 'can_audit_developer' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.developer.audit'),
                 'can_execute_developer' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.developer.execute'),
                 'can_escalate_developer' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.developer.escalate'),
+                'can_review_developer' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.developer.review'),
+                'can_release_developer' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.developer.release'),
                 'can_view_commercial' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.commercial.view'),
                 'can_manage_commercial' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.commercial.manage'),
                 'can_view_knowledge' => HacosPermissionService::hasPermissionInContext($ctx, 'hacos.knowledge.view'),

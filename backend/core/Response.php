@@ -90,7 +90,7 @@ class Response
             header('Vary: Origin');
         }
         header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS, PATCH');
-        header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-Idempotency-Key, X-Request-Id, X-Country-Scope');
+        header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-Idempotency-Key, Idempotency-Key, X-Api-Key, X-Api-Environment, X-Request-Id, X-Country-Scope');
         header('Content-Type: application/json; charset=utf-8');
         header('X-Content-Type-Options: nosniff');
         header('X-Frame-Options: SAMEORIGIN');

@@ -44,6 +44,11 @@ class HacosFoundationService
         SchemaSync::syncHacosPhaseLIntegrationsSchema($db);
         SchemaSync::syncHacosPhaseMCustomerServiceSchema($db);
         SchemaSync::syncHacosPhaseNFinanceReconSchema($db);
+        SchemaSync::syncHacosPhaseODevDeptSchema($db);
+        SchemaSync::syncHacosPhasePOutboundProvidersSchema($db);
+        SchemaSync::syncHacosPhaseQPublicApiSchema($db);
+        SchemaSync::syncHacosPhaseRDevPortalSchema($db);
+        SchemaSync::syncHacosPhaseSBillingSchema($db);
     }
 
     /**

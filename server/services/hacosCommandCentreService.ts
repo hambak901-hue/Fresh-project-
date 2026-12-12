@@ -143,10 +143,13 @@ export function getCommandCentreOverview(
   const budgets: any[] = s.hacos_budgets || [];
   const budgetAlerts: any[] = s.hacos_budget_alerts || [];
   const providers: any[] = s.hacos_providers || [];
+  const outboundProviders: any[] = s.hacos_outbound_providers || [];
   const circuits: Record<string, any> = s.hacos_provider_circuits || {};
   const models: any[] = s.hacos_models || [];
   const devTasks: any[] = s.hacos_developer_tasks || [];
   const devEsc: any[] = s.hacos_developer_escalations || [];
+  const devCrs: any[] = s.hacos_dev_change_requests || [];
+  const devTests: any[] = s.hacos_dev_test_runs || [];
   const kDocs: any[] = s.hacos_knowledge_documents || [];
   const kConf: any[] = s.hacos_knowledge_conflicts || [];
   const auditEvents: any[] = s.hacos_audit_events || [];
@@ -212,11 +215,18 @@ export function getCommandCentreOverview(
         healthy_providers: providers.filter((p) => p.status === 'active' && (p.health_status === 'healthy' || circuits[p.id]?.circuit_state === 'closed')).length,
         active_models: models.filter((m) => m.status === 'active').length,
         unhealthy_models: models.filter((m) => ['degraded', 'unavailable'].includes(String(m.availability_status || ''))).length,
+        outbound_providers_active: outboundProviders.filter((p) => p.availability_status === 'active').length,
+        outbound_providers_healthy: outboundProviders.filter((p) => p.health_status === 'healthy').length,
+        outbound_open_circuits: outboundProviders.filter((p) => p.circuit_state === 'open').length,
       },
       developer_workforce: {
         open_tasks: devTasks.filter((t) => ['open', 'in_progress', 'blocked'].includes(t.status)).length,
+        open_defects: devTasks.filter((t) => t.task_category === 'bug_report' && !['verified', 'closed'].includes(t.status)).length,
         open_escalations: devEsc.filter((e) => ['open', 'acknowledged'].includes(e.status)).length,
         critical_escalations: devEsc.filter((e) => ['open', 'acknowledged'].includes(e.status) && e.severity === 'critical').length,
+        pending_code_reviews: devCrs.filter((c) => (c.code_review_status === 'pending' || c.security_review_status === 'pending') && !['released', 'rejected', 'rolled_back'].includes(c.current_stage)).length,
+        failing_mandatory_tests: devTests.filter((r) => r.is_mandatory && ['failed', 'blocked'].includes(r.status)).length,
+        release_ready_count: devCrs.filter((c) => c.mandatory_tests_passed && c.code_review_status === 'approved' && c.security_review_status === 'approved' && c.current_stage !== 'released').length,
       },
       commercial_api: {
         customer_api_access_enabled: commercialGate.customer_api_access_enabled,
@@ -224,6 +234,9 @@ export function getCommandCentreOverview(
         runware_standalone_api_blocked: commercialGate.runware_standalone_api_blocked,
         api_accounts_count: (s.hacos_customer_api_accounts || []).length,
         services_count: (s.hacos_commercial_services || []).length,
+        public_api_apps_active: (s.hacos_public_api_apps || []).filter((a: any) => a.status === 'active').length,
+        public_api_endpoints_enabled: (s.hacos_public_api_endpoints || []).filter((e: any) => e.is_enabled).length,
+        public_api_requests_count: (s.hacos_public_api_requests || []).length,
       },
       knowledge_posture: {
         published_docs: kDocs.filter((d) => d.lifecycle_status === 'published').length,

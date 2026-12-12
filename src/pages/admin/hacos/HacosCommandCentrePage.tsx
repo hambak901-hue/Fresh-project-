@@ -537,27 +537,33 @@ export function HacosCommandCentrePage({
                 <Cpu className="w-4 h-4 text-indigo-500" />
               </div>
               <p className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">
-                {w.provider_model_health.healthy_providers} / {w.provider_model_health.active_providers} healthy
+                {w.provider_model_health.healthy_providers} / {w.provider_model_health.active_providers} AI healthy
               </p>
               <p className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
-                Active models: {w.provider_model_health.active_models} &bull; Degraded: {w.provider_model_health.unhealthy_models}
+                Models: {w.provider_model_health.active_models} &bull; Degraded: {w.provider_model_health.unhealthy_models}
+              </p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                Outbound Active: {w.provider_model_health.outbound_providers_active ?? 0} &bull; Healthy: {w.provider_model_health.outbound_providers_healthy ?? 0} &bull; Open Circuits: {w.provider_model_health.outbound_open_circuits ?? 0}
               </p>
             </button>
 
-            {/* 9. Developer Workforce */}
+            {/* 9. Software Development Department (Phase O) */}
             <button
               type="button"
               onClick={() => onNavigateSection('developer_workforce')}
               className="text-left p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/50 transition space-y-2"
             >
               <div className="flex items-center justify-between text-xs text-slate-500">
-                <span className="font-semibold">9. Developer Workforce</span>
+                <span className="font-semibold">9. Software Development Dept</span>
                 <Terminal className="w-4 h-4 text-indigo-500" />
               </div>
               <p className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">
-                {w.developer_workforce.open_tasks} open tasks
+                {w.developer_workforce.open_tasks} tasks &bull; {w.developer_workforce.open_defects ?? 0} defects
               </p>
               <p className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                Reviews: {w.developer_workforce.pending_code_reviews ?? 0} &bull; Fail Tests: {w.developer_workforce.failing_mandatory_tests ?? 0} &bull; Ready: {w.developer_workforce.release_ready_count ?? 0}
+              </p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
                 Escalations: {w.developer_workforce.open_escalations} ({w.developer_workforce.critical_escalations} critical)
               </p>
             </button>

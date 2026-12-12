@@ -23,6 +23,7 @@ import {
   Plug,
   Headset,
   Scale,
+  Terminal,
 } from 'lucide-react';
 import { hacosApi } from '../../../lib/hacos/api';
 import type { HacosActorContext, HacosOverviewResponse, HacosSectionKey } from '../../../types/hacos';
@@ -227,6 +228,13 @@ export function HacosOverviewPage({
       icon: Scale,
       stat: 'Phase N active',
     },
+    {
+      key: 'developer_workforce',
+      title: 'Software Development Dept',
+      desc: '12 roles, codebase intelligence, CR diffs, human reviews, 10-category QA & release gates.',
+      icon: Terminal,
+      stat: 'Phase O active',
+    },
   ];
 
   return (
@@ -239,8 +247,8 @@ export function HacosOverviewPage({
       <HacosSummaryCards items={cards} />
 
       <HacosDataPanel
-        title="HACOS Operations Quick Launch (Phases E–N)"
-        description="Direct navigation across organisation, AI workforce, provider gateway, projects, workflows, integrations, CS, finance, and spend controls."
+        title="HACOS Operations Quick Launch (Phases E–O)"
+        description="Direct navigation across organisation, AI workforce, provider gateway, projects, workflows, integrations, CS, finance, software engineering, and spend controls."
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {quickActions.map(qa => {

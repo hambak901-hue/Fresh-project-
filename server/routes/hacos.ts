@@ -99,12 +99,54 @@ import {
   triageCustomerTicket,
 } from '../services/hacosCustomerService.js';
 import {
+  executeOutboundPreview,
+  getOutboundOverview,
+  resetOutboundCircuit,
+  revokeOutboundCredentials,
+  rotateOutboundCredentials,
+  saveOutboundProvider,
+  saveOutboundRoute,
+  testOutboundProviderHealth,
+} from '../services/hacosOutboundProviderService.js';
+import {
   createCorrectionProposal,
   generateFinanceAuditBrief,
   getFinanceOverview,
   linkDiscrepancyToTask,
   runExpressReconciliation,
 } from '../services/hacosFinanceService.js';
+import {
+  createChangeRequest,
+  ensurePhaseOSeeded,
+  getCodebaseIntelligence,
+  listChangeRequests,
+  listEngineeringRoles,
+  listRepositories,
+  listTestRuns,
+  PHASE_O_CHANGE_STAGES,
+  PHASE_O_TASK_CATEGORIES,
+  PHASE_O_TEST_CATEGORIES,
+  queryCodebaseIntelligence,
+  recordTestRun,
+  requestReleaseApproval,
+  saveRepository,
+  submitChangeReview,
+  transitionChangeRequest,
+  updateEngineeringRole,
+} from '../services/hacosDeveloperEngineeringService.js';
+import {
+  getPublicGatewayAdminOverview,
+  issueOrRotatePublicApiKey,
+  savePublicAppAdmin,
+  updatePublicEndpointAdmin,
+} from '../services/publicApiGatewayService.js';
+import {
+  assignCommercialSubscription,
+  generateCommercialInvoice,
+  getCommercialBillingAdminOverview,
+  recordAndRateUsage,
+  saveCommercialPlan,
+} from '../services/commercialBillingService.js';
 
 export const hacosRouter = Router();
 
@@ -234,6 +276,8 @@ const EXPRESS_READ_ONLY_BLOCKED = new Set([
   'hacos.budgets.manage',
   'hacos.developer.execute',
   'hacos.developer.escalate',
+  'hacos.developer.review',
+  'hacos.developer.release',
   'hacos.commercial.manage',
   'hacos.knowledge.write',
   'hacos.knowledge.publish',
@@ -386,7 +430,7 @@ export function hasExpressPermission(ctx: ExpressHacosCtx, permission: string): 
     'hacos.approvals.view': ['hacos.approvals.decide', 'hacos.audit.read'],
     'hacos.budgets.view': ['hacos.budgets.manage', 'hacos.audit.read'],
     'hacos.usage.view': ['hacos.budgets.view', 'hacos.budgets.manage', 'hacos.audit.read'],
-    'hacos.developer.view': ['hacos.developer.audit', 'hacos.developer.execute', 'hacos.developer.escalate', 'hacos.role.developer', 'hacos.audit.read'],
+    'hacos.developer.view': ['hacos.developer.audit', 'hacos.developer.execute', 'hacos.developer.escalate', 'hacos.developer.review', 'hacos.developer.release', 'hacos.role.developer', 'hacos.audit.read'],
     'hacos.commercial.view': ['hacos.commercial.manage', 'hacos.audit.read'],
     'hacos.knowledge.view': ['hacos.knowledge.read', 'hacos.knowledge.write', 'hacos.knowledge.publish', 'hacos.knowledge.manage', 'hacos.audit.read'],
     'hacos.knowledge.read': ['hacos.knowledge.view', 'hacos.knowledge.write', 'hacos.knowledge.publish', 'hacos.knowledge.manage', 'hacos.audit.read'],
@@ -457,6 +501,8 @@ hacosRouter.get('/access-context', (req, res) => {
       can_audit_developer: hasExpressPermission(ctxInfo, 'hacos.developer.audit'),
       can_execute_developer: hasExpressPermission(ctxInfo, 'hacos.developer.execute'),
       can_escalate_developer: hasExpressPermission(ctxInfo, 'hacos.developer.escalate'),
+      can_review_developer: hasExpressPermission(ctxInfo, 'hacos.developer.review'),
+      can_release_developer: hasExpressPermission(ctxInfo, 'hacos.developer.release'),
       can_view_commercial: hasExpressPermission(ctxInfo, 'hacos.commercial.view'),
       can_manage_commercial: hasExpressPermission(ctxInfo, 'hacos.commercial.manage'),
       can_view_knowledge: hasExpressPermission(ctxInfo, 'hacos.knowledge.view'),
@@ -2031,21 +2077,40 @@ function scanExpressWorkspace(maxFiles = 650) {
   return { files, excluded_count, roots: Object.keys(roots) };
 }
 
-function requireDevPermission(req: any, res: any, writeRequired = false) {
+function requireDevPerm(req: any, res: any, permission: string, checkDept?: string) {
   const auth = requireHacosConsole(req, res);
   if (!auth) return null;
+  const ctx = buildExpressCtx(auth.user);
   const role = String(auth.user.role || '').toLowerCase();
-  const isAllowedView = role === 'superadmin' || role === 'admin' || role === 'manager';
-  const isAllowedWrite = role === 'superadmin' || role === 'admin';
-  if (!isAllowedView || (writeRequired && !isAllowedWrite)) {
-    res.status(403).json({ success: false, error: 'Missing required HACOS developer permission.' });
+  const isManagerViewFallback =
+    permission === 'hacos.developer.view' &&
+    role === 'manager' &&
+    !ctx.denied_permissions.includes('hacos.developer.view');
+  if (!isManagerViewFallback && !hasExpressPermission(ctx, permission)) {
+    res.status(403).json({
+      success: false,
+      code: 'HACOS_PERMISSION_DENIED',
+      error: `Missing required HACOS developer permission '${permission}'.`,
+    });
     return null;
   }
-  return auth;
+  if (checkDept && ctx.is_department_scoped) {
+    const allowed = ctx.scoped_departments.map((d) => d.toUpperCase());
+    if (!allowed.includes(checkDept.toUpperCase())) {
+      res.status(403).json({
+        success: false,
+        code: 'HACOS_DEPARTMENT_SCOPE_DENIED',
+        error: `Access denied for department '${checkDept}'.`,
+      });
+      return null;
+    }
+  }
+  return { auth, ctx };
 }
 
 hacosRouter.get('/developer/overview', (req, res) => {
-  if (!requireDevPermission(req, res, false)) return;
+  if (!requireDevPerm(req, res, 'hacos.developer.view')) return;
+  ensurePhaseOSeeded();
   const scan = scanExpressWorkspace(700);
   const byRoot: Record<string, { files_count: number; bytes: number }> = {};
   for (const f of scan.files) {
@@ -2056,6 +2121,11 @@ hacosRouter.get('/developer/overview', (req, res) => {
   const tasks = Array.isArray((db.data as any).hacos_developer_tasks) ? (db.data as any).hacos_developer_tasks : [];
   const escalations = Array.isArray((db.data as any).hacos_developer_escalations) ? (db.data as any).hacos_developer_escalations : [];
   const audits = Array.isArray((db.data as any).hacos_developer_audits) ? (db.data as any).hacos_developer_audits : [];
+  const roles = listEngineeringRoles();
+  const repositories = listRepositories();
+  const changeRequests = listChangeRequests();
+  const testRuns = listTestRuns();
+  const codebaseIntelligence = getCodebaseIntelligence();
 
   return res.json({
     success: true,
@@ -2069,7 +2139,7 @@ hacosRouter.get('/developer/overview', (req, res) => {
         hosting: 'cPanel Native Deployment (Docroot SPA + /api PHP Front Controller)',
       },
       live_metrics: {
-        registered_api_routes: 220,
+        registered_api_routes: codebaseIntelligence.counts.php_routes + codebaseIntelligence.counts.express_routes,
         live_mysql_tables_count: Object.keys(db.data).length,
         controllers_count: scan.files.filter((f) => f.path.startsWith('backend/controllers/')).length,
         domain_services_count: scan.files.filter((f) => f.path.startsWith('backend/services/')).length,
@@ -2079,7 +2149,7 @@ hacosRouter.get('/developer/overview', (req, res) => {
       },
       domains: [
         { domain: 'Authentication, OTP, MFA & Sessions', stack: 'AuthController + MfaService + MailService + SmsService', key_tables: ['users', 'user_sessions', 'password_resets', 'password_reset_cooldowns'], security_controls: 'Bcrypt OTP hash, SHA-256 token rotation, 5x lockouts, fail-closed 503.' },
-        { domain: 'HACOS Executive OS & Commercial', stack: 'Hacos*Controller + Hacos*Service + AiProviderGateway', key_tables: ['hacos_departments', 'hacos_ai_employees', 'hacos_ai_providers', 'hacos_developer_tasks'], security_controls: 'CEO locks, SSRF guard, SHA-256 chained audit.' },
+        { domain: 'HACOS Executive OS & Phase O Engineering', stack: 'Hacos*Controller + HacosEngineeringService + Hacos*Service', key_tables: ['hacos_departments', 'hacos_dev_roles', 'hacos_dev_change_requests', 'hacos_dev_test_runs'], security_controls: 'CEO locks, anti-self-review, mandatory test gate, SHA-256 chained audit.' },
       ],
       database_tables: Object.keys(db.data).map((k) => ({ table: k, approx_rows: Array.isArray((db.data as any)[k]) ? (db.data as any)[k].length : 0, engine: 'JSON-Preview' })),
     },
@@ -2087,7 +2157,7 @@ hacosRouter.get('/developer/overview', (req, res) => {
       scannable_roots: byRoot,
       indexed_files_total: scan.files.length,
       excluded_sensitive_files_count: scan.excluded_count,
-      hacos_runtime_phase: 'Phase E/F/G + Developer Workforce',
+      hacos_runtime_phase: 'Phases C–O — Software Development Department & Corporate OS',
       migrations_inventory: scan.files.filter((f) => f.path.endsWith('_upgrade.sql')).map((f) => ({
         migration_key: path.basename(f.path, '_upgrade.sql'),
         upgrade_file: path.basename(f.path),
@@ -2124,11 +2194,31 @@ hacosRouter.get('/developer/overview', (req, res) => {
     tasks,
     escalations,
     audit_snapshots: audits,
+    roles,
+    repositories,
+    change_requests: changeRequests,
+    test_runs: testRuns,
+    codebase_intelligence: codebaseIntelligence,
+    task_categories: [...PHASE_O_TASK_CATEGORIES],
+    test_categories: [...PHASE_O_TEST_CATEGORIES],
+    change_stages: [...PHASE_O_CHANGE_STAGES],
+    dashboard_metrics: {
+      open_tasks: tasks.filter((t: any) => ['open', 'in_progress', 'blocked'].includes(t.status)).length,
+      open_defects: tasks.filter((t: any) => t.task_category === 'bug_report' && !['verified', 'closed'].includes(t.status)).length,
+      pending_code_reviews: changeRequests.filter((c: any) => c.code_review_status === 'pending' && !['released', 'rejected', 'rolled_back'].includes(c.current_stage)).length,
+      pending_security_reviews: changeRequests.filter((c: any) => c.security_review_status === 'pending' && !['released', 'rejected', 'rolled_back'].includes(c.current_stage)).length,
+      failing_mandatory_tests: testRuns.filter((r: any) => r.is_mandatory && ['failed', 'blocked'].includes(r.status)).length,
+      total_test_runs: testRuns.length,
+      open_escalations: escalations.filter((e: any) => ['open', 'acknowledged'].includes(e.status)).length,
+      release_ready_count: changeRequests.filter((c: any) => c.mandatory_tests_passed && c.code_review_status === 'approved' && c.security_review_status === 'approved' && c.current_stage !== 'released').length,
+      roles_count: roles.length,
+      repositories_count: repositories.length,
+    },
   });
 });
 
 hacosRouter.get('/developer/source-search', (req, res) => {
-  if (!requireDevPermission(req, res, false)) return;
+  if (!requireDevPerm(req, res, 'hacos.developer.view')) return;
   const q = String(req.query.q || '').trim();
   const rootFilter = String(req.query.root || '').trim().toLowerCase();
   const limit = Math.max(5, Math.min(100, Number(req.query.limit || 40)));
@@ -2165,25 +2255,133 @@ hacosRouter.get('/developer/source-search', (req, res) => {
   });
 });
 
+hacosRouter.get('/developer/intelligence', (req, res) => {
+  if (!requireDevPerm(req, res, 'hacos.developer.view')) return;
+  return res.json({ success: true, intelligence: getCodebaseIntelligence() });
+});
+
+hacosRouter.post('/developer/intelligence/query', (req, res) => {
+  const perm = requireDevPerm(req, res, 'hacos.developer.view');
+  if (!perm) return;
+  const r = queryCodebaseIntelligence(perm.ctx, req.body || {});
+  if (r.status >= 400) return res.status(r.status).json({ success: false, code: r.code, error: r.error });
+  return res.json({ success: true, ...r.data });
+});
+
+hacosRouter.get('/developer/roles', (req, res) => {
+  if (!requireDevPerm(req, res, 'hacos.developer.view')) return;
+  return res.json({ success: true, roles: listEngineeringRoles() });
+});
+
+hacosRouter.put('/developer/roles/:code', (req, res) => {
+  const perm = requireDevPerm(req, res, 'hacos.developer.execute', 'DEV');
+  if (!perm) return;
+  const r = updateEngineeringRole(perm.ctx, req.params.code, req.body || {});
+  if (r.status >= 400) return res.status(r.status).json({ success: false, code: r.code, error: r.error });
+  return res.json({ success: true, ...r.data });
+});
+hacosRouter.patch('/developer/roles/:code', (req, res) => {
+  const perm = requireDevPerm(req, res, 'hacos.developer.execute', 'DEV');
+  if (!perm) return;
+  const r = updateEngineeringRole(perm.ctx, req.params.code, req.body || {});
+  if (r.status >= 400) return res.status(r.status).json({ success: false, code: r.code, error: r.error });
+  return res.json({ success: true, ...r.data });
+});
+
+hacosRouter.get('/developer/repositories', (req, res) => {
+  if (!requireDevPerm(req, res, 'hacos.developer.view')) return;
+  return res.json({ success: true, repositories: listRepositories() });
+});
+
+hacosRouter.post('/developer/repositories', (req, res) => {
+  const perm = requireDevPerm(req, res, 'hacos.developer.release', 'DEV');
+  if (!perm) return;
+  const r = saveRepository(perm.ctx, req.body || {});
+  if (r.status >= 400) return res.status(r.status).json({ success: false, error: r.error });
+  return res.json({ success: true, ...r.data });
+});
+
 hacosRouter.post('/developer/tasks', (req, res) => {
-  const auth = requireDevPermission(req, res, true);
-  if (!auth) return;
-  const { title, objective, target_area = 'platform', target_environment = 'staging', risk_level = 'medium', affected_files = [] } = req.body || {};
+  const body = req.body || {};
+  const deptCode = String(body.department_code || 'DEV').trim().toUpperCase() || 'DEV';
+  const perm = requireDevPerm(req, res, 'hacos.developer.execute', deptCode);
+  if (!perm) return;
+  const { auth, ctx } = perm;
+  const {
+    title,
+    objective,
+    target_area = 'platform',
+    target_environment = 'staging',
+    risk_level = 'medium',
+    priority = 'medium',
+    task_category = 'development_request',
+    project_id = null,
+    owner_type = 'human',
+    owner_ai_employee_id = null,
+    affected_files = [],
+    acceptance_criteria = [],
+    defect_severity = null,
+    reproduction_steps = null,
+    release_tag = null,
+  } = body;
   if (!title || !objective) return res.status(422).json({ success: false, error: 'Title and objective are required.' });
+  const cat = PHASE_O_TASK_CATEGORIES.includes(String(task_category).toLowerCase() as any)
+    ? String(task_category).toLowerCase()
+    : 'development_request';
+  const oType = owner_type === 'ai_employee' ? 'ai_employee' : 'human';
+  if (oType === 'ai_employee' && owner_ai_employee_id) {
+    const aiEmp = ((db.data as any).hacos_ai_employees || []).find((a: any) => a.id === owner_ai_employee_id);
+    if (!aiEmp || aiEmp.status !== 'active') {
+      return res.status(422).json({ success: false, error: 'Assigned AI employee must exist and be active.' });
+    }
+  }
+
+  let project_task_id: string | null = body.project_task_id || null;
+  let project_task_code: string | null = null;
+  if (project_id && !project_task_id) {
+    const pRes = createProjectTask(ctx, {
+      project_id,
+      title: `[${cat}] ${String(title).slice(0, 150)}`,
+      description: String(objective),
+      department_code: deptCode,
+      priority,
+      assignee_type: oType,
+      assignee_user_id: oType === 'human' ? auth.user.id : null,
+      assignee_ai_employee_id: oType === 'ai_employee' ? owner_ai_employee_id : null,
+      requires_verification: true,
+    });
+    if (pRes.status < 400 && pRes.data?.task) {
+      project_task_id = pRes.data.task.id;
+      project_task_code = pRes.data.task.task_code;
+    }
+  }
+
   const list = ((db.data as any).hacos_developer_tasks ||= []);
   const task = {
     id: crypto.randomUUID(),
     task_code: 'DEV-' + crypto.randomBytes(3).toString('hex').toUpperCase(),
     title: String(title).slice(0, 191),
     objective: String(objective),
+    task_category: cat,
+    department_code: deptCode,
+    project_id: project_id || null,
+    project_task_id,
+    project_task_code,
     target_area: String(target_area),
     target_environment,
     risk_level,
+    priority,
     current_step: 1,
     step_states: DEV_WORKFLOW_STEPS.map((s) => ({ ...s, status: s.step === 1 ? 'in_progress' : 'pending', notes: '', updated_at: s.step === 1 ? new Date().toISOString() : null })),
     affected_files: Array.isArray(affected_files) ? affected_files : [],
+    acceptance_criteria: Array.isArray(acceptance_criteria) ? acceptance_criteria.map(String) : [],
+    defect_severity: defect_severity || (cat === 'bug_report' ? risk_level : null),
+    reproduction_steps: reproduction_steps || null,
+    release_tag: release_tag || null,
     status: 'in_progress',
     assigned_name: auth.user.full_name,
+    owner_type: oType,
+    owner_ai_employee_id: owner_ai_employee_id || null,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };
@@ -2193,8 +2391,8 @@ hacosRouter.post('/developer/tasks', (req, res) => {
 });
 
 hacosRouter.post('/developer/tasks/:id/step', (req, res) => {
-  const auth = requireDevPermission(req, res, true);
-  if (!auth) return;
+  const perm = requireDevPerm(req, res, 'hacos.developer.execute');
+  if (!perm) return;
   const list = ((db.data as any).hacos_developer_tasks ||= []);
   const task = list.find((t: any) => t.id === req.params.id);
   if (!task) return res.status(404).json({ success: false, error: 'Task not found.' });
@@ -2222,9 +2420,62 @@ hacosRouter.post('/developer/tasks/:id/step', (req, res) => {
   return res.json({ success: true, task });
 });
 
+hacosRouter.get('/developer/change-requests', (req, res) => {
+  if (!requireDevPerm(req, res, 'hacos.developer.view')) return;
+  return res.json({ success: true, change_requests: listChangeRequests() });
+});
+
+hacosRouter.post('/developer/change-requests', (req, res) => {
+  const perm = requireDevPerm(req, res, 'hacos.developer.execute', 'DEV');
+  if (!perm) return;
+  const r = createChangeRequest(perm.ctx, req.body || {});
+  if (r.status >= 400) return res.status(r.status).json({ success: false, code: r.code, error: r.error });
+  return res.status(201).json({ success: true, ...r.data });
+});
+
+hacosRouter.post('/developer/change-requests/:id/transition', (req, res) => {
+  const perm = requireDevPerm(req, res, 'hacos.developer.execute', 'DEV');
+  if (!perm) return;
+  const hasReleasePerm = hasExpressPermission(perm.ctx, 'hacos.developer.release');
+  const r = transitionChangeRequest(perm.ctx, req.params.id, req.body || {}, hasReleasePerm);
+  if (r.status >= 400) return res.status(r.status).json({ success: false, code: r.code, error: r.error, details: r.details });
+  return res.json({ success: true, ...r.data });
+});
+
+hacosRouter.post('/developer/change-requests/:id/review', (req, res) => {
+  const perm = requireDevPerm(req, res, 'hacos.developer.review', 'DEV');
+  if (!perm) return;
+  const r = submitChangeReview(perm.ctx, req.params.id, req.body || {});
+  if (r.status >= 400) return res.status(r.status).json({ success: false, code: r.code, error: r.error });
+  return res.json({ success: true, ...r.data });
+});
+
+hacosRouter.post('/developer/change-requests/:id/request-release', (req, res) => {
+  const perm = requireDevPerm(req, res, 'hacos.developer.release', 'DEV');
+  if (!perm) return;
+  const r = requestReleaseApproval(perm.ctx, req.params.id);
+  if (r.status >= 400) return res.status(r.status).json({ success: false, code: r.code, error: r.error });
+  return res.status(201).json({ success: true, ...r.data });
+});
+
+hacosRouter.get('/developer/test-runs', (req, res) => {
+  if (!requireDevPerm(req, res, 'hacos.developer.view')) return;
+  const crId = req.query.change_request_id ? String(req.query.change_request_id) : null;
+  return res.json({ success: true, test_runs: listTestRuns(crId) });
+});
+
+hacosRouter.post('/developer/test-runs', (req, res) => {
+  const perm = requireDevPerm(req, res, 'hacos.developer.execute', 'DEV');
+  if (!perm) return;
+  const r = recordTestRun(perm.ctx, req.body || {});
+  if (r.status >= 400) return res.status(r.status).json({ success: false, error: r.error });
+  return res.status(201).json({ success: true, ...r.data });
+});
+
 hacosRouter.post('/developer/escalations', (req, res) => {
-  const auth = requireDevPermission(req, res, true);
-  if (!auth) return;
+  const perm = requireDevPerm(req, res, 'hacos.developer.escalate');
+  if (!perm) return;
+  const { auth } = perm;
   const { title, summary, severity = 'high', category = 'security_risk', task_id = null, recommended_action = '' } = req.body || {};
   if (!title || !summary) return res.status(422).json({ success: false, error: 'Title and summary are required.' });
   const list = ((db.data as any).hacos_developer_escalations ||= []);
@@ -2247,12 +2498,17 @@ hacosRouter.post('/developer/escalations', (req, res) => {
 });
 
 hacosRouter.put('/developer/escalations/:id', (req, res) => {
-  const auth = requireDevPermission(req, res, true);
-  if (!auth) return;
+  const perm = requireDevPerm(req, res, 'hacos.developer.escalate');
+  if (!perm) return;
+  const { auth, ctx } = perm;
   const list = ((db.data as any).hacos_developer_escalations ||= []);
   const esc = list.find((e: any) => e.id === req.params.id);
   if (!esc) return res.status(404).json({ success: false, error: 'Escalation not found.' });
-  esc.status = String(req.body?.status || esc.status);
+  const nextStatus = String(req.body?.status || esc.status);
+  if (['resolved', 'rejected'].includes(nextStatus) && !ctx.is_ceo) {
+    return res.status(403).json({ success: false, code: 'CEO_AUTHORITY_REQUIRED', error: 'Only an active CEO can resolve or reject developer escalations.' });
+  }
+  esc.status = nextStatus;
   if (req.body?.resolution_notes) esc.resolution_notes = String(req.body.resolution_notes);
   if (['resolved', 'rejected'].includes(esc.status)) {
     esc.resolved_at = new Date().toISOString();
@@ -2263,7 +2519,7 @@ hacosRouter.put('/developer/escalations/:id', (req, res) => {
 });
 
 hacosRouter.post('/developer/audit/run', (req, res) => {
-  if (!requireDevPermission(req, res, false)) return;
+  if (!requireDevPerm(req, res, 'hacos.developer.audit')) return;
   const scan = scanExpressWorkspace(800);
   const codeCount = scan.files.filter((f) => f.root !== 'docs').length;
   const docsCount = scan.files.filter((f) => f.root === 'docs').length;
@@ -3516,5 +3772,144 @@ hacosRouter.post('/finance/briefs/generate', (req, res) => {
   if (!auth) return;
   return sendServiceResult(res, generateFinanceAuditBrief(auth.ctx, req.body || {}), 201);
 });
+
+// Phase P — Outbound Provider Integrations
+hacosRouter.get('/integrations/outbound/overview', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'business_integrations', 'hacos.integrations.view');
+  if (!auth) return;
+  return sendServiceResult(res, getOutboundOverview(auth.ctx));
+});
+
+hacosRouter.post('/integrations/outbound/providers', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'business_integrations', 'hacos.integrations.manage');
+  if (!auth) return;
+  return sendServiceResult(res, saveOutboundProvider(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.put('/integrations/outbound/providers/:key', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'business_integrations', 'hacos.integrations.manage');
+  if (!auth) return;
+  return sendServiceResult(res, saveOutboundProvider(auth.ctx, req.body || {}, req.params.key));
+});
+
+hacosRouter.post('/integrations/outbound/providers/:key/credentials/rotate', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'business_integrations', 'hacos.providers.manage');
+  if (!auth) return;
+  return sendServiceResult(res, rotateOutboundCredentials(auth.ctx, req.params.key, req.body || {}));
+});
+
+hacosRouter.post('/integrations/outbound/providers/:key/credentials/revoke', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'business_integrations', 'hacos.providers.manage');
+  if (!auth) return;
+  return sendServiceResult(res, revokeOutboundCredentials(auth.ctx, req.params.key, req.body || {}));
+});
+
+hacosRouter.post('/integrations/outbound/providers/:key/health-test', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'business_integrations', 'hacos.integrations.view');
+  if (!auth) return;
+  return sendServiceResult(res, testOutboundProviderHealth(auth.ctx, req.params.key));
+});
+
+hacosRouter.post('/integrations/outbound/providers/:key/circuit-reset', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'business_integrations', 'hacos.integrations.manage');
+  if (!auth) return;
+  return sendServiceResult(res, resetOutboundCircuit(auth.ctx, req.params.key));
+});
+
+hacosRouter.post('/integrations/outbound/routes', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'business_integrations', 'hacos.integrations.manage');
+  if (!auth) return;
+  return sendServiceResult(res, saveOutboundRoute(auth.ctx, req.body || {}));
+});
+
+hacosRouter.post('/integrations/outbound/execute', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'business_integrations', 'hacos.integrations.execute');
+  if (!auth) return;
+  return sendServiceResult(res, executeOutboundPreview(auth.ctx, req.body || {}));
+});
+
+// Phase Q — Public API Gateway Admin Control Plane
+hacosRouter.get('/public-gateway/overview', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  if (!hasExpressPermission(ctx, 'hacos.commercial.view') && !ctx.is_ceo) {
+    return res.status(403).json({ success: false, code: 'HACOS_PERMISSION_DENIED', error: 'Missing hacos.commercial.view permission.' });
+  }
+  return sendServiceResult(res, getPublicGatewayAdminOverview());
+});
+
+hacosRouter.post('/public-gateway/apps', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  const isPrimaryCeo = ctx.is_ceo && String(auth.user.role || '').toLowerCase() === 'superadmin';
+  return sendServiceResult(res, savePublicAppAdmin(ctx, req.body || {}, undefined, isPrimaryCeo), 201);
+});
+
+hacosRouter.put('/public-gateway/apps/:id', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  const isPrimaryCeo = ctx.is_ceo && String(auth.user.role || '').toLowerCase() === 'superadmin';
+  return sendServiceResult(res, savePublicAppAdmin(ctx, req.body || {}, req.params.id, isPrimaryCeo));
+});
+
+hacosRouter.put('/public-gateway/endpoints/:key', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  return sendServiceResult(res, updatePublicEndpointAdmin(ctx, req.params.key, req.body || {}));
+});
+
+hacosRouter.post('/public-gateway/api-accounts/:id/keys', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  return sendServiceResult(res, issueOrRotatePublicApiKey(ctx, req.params.id, req.body || {}), 201);
+});
+
+// Phase S — Billing, Usage & Commercial Management
+hacosRouter.get('/commercial-billing/overview', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  if (!hasExpressPermission(ctx, 'hacos.commercial.view') && !ctx.is_ceo) {
+    return res.status(403).json({ success: false, code: 'HACOS_PERMISSION_DENIED', error: 'Missing hacos.commercial.view permission.' });
+  }
+  return sendServiceResult(res, getCommercialBillingAdminOverview());
+});
+
+hacosRouter.post('/commercial-billing/plans', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  return sendServiceResult(res, saveCommercialPlan(req.body || {}), 201);
+});
+
+hacosRouter.put('/commercial-billing/plans/:id', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  return sendServiceResult(res, saveCommercialPlan(req.body || {}, req.params.id));
+});
+
+hacosRouter.post('/commercial-billing/subscriptions', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  return sendServiceResult(res, assignCommercialSubscription(req.body || {}), 201);
+});
+
+hacosRouter.post('/commercial-billing/usage', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  return sendServiceResult(res, recordAndRateUsage(req.body || {}), 201);
+});
+
+hacosRouter.post('/commercial-billing/invoices', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  return sendServiceResult(res, generateCommercialInvoice(String(auth.user.id), req.body || {}), 201);
+});
+
+
 
 

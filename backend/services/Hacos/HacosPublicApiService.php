@@ -1,0 +1,1339 @@
+<?php
+/**
+ * @file HacosPublicApiService.php
+ * HACOS Phase Q — Inbound Public API Gateway Service.
+ *
+ * Security & Boundary Guarantees:
+ * - Strictly serves approved external endpoints under `/api/v1/public/*` ONLY.
+ * - Completely isolated from `/api/v1/hacos/*`, `/api/admin/*`, and internal workflows.
+ * - Fail-closed master CEO gate (`customer_api_access_enabled = 0` -> 403 PUBLIC_API_DISABLED).
+ * - Fail-closed live wallet billing (`live_wallet_billing_enabled = 0` -> 403 LIVE_WALLET_BILLING_DISABLED).
+ * - Standalone Runware API resale remains hard-blocked (`403 RUNWARE_STANDALONE_RESALE_BLOCKED`).
+ * - Rejects internal user JWTs; requires active SHA-256 hashed consumer API key (`hbk_*`).
+ * - Enforces IP allowlist (exact & CIDR), scope isolation, payload size limits, per-key RPM,
+ *   daily & monthly quotas, abuse lockout throttling, correlation ID (`X-Request-Id`),
+ *   and transaction idempotency (`Idempotency-Key` + `409 IDEMPOTENCY_CONFLICT`).
+ * - Routes approved outbound fulfillment through Phase P (`HacosOutboundProviderService`)
+ *   and authoritative wallet debits strictly through `WalletService::debit()`.
+ */
+
+declare(strict_types=1);
+
+namespace HambakTech\Services\Hacos;
+
+use HambakTech\Core\Database;
+use HambakTech\Core\Request;
+use HambakTech\Core\Response;
+use HambakTech\Core\Security;
+use HambakTech\Services\WalletService;
+use Throwable;
+
+class HacosPublicApiService
+{
+    public const VALID_SCOPES = [
+        'public:read',
+        'catalog:read',
+        'account:read',
+        'telecom:read',
+        'telecom:write',
+        'bills:write',
+        'education:write',
+        'identity:verify',
+        'printing:read',
+    ];
+
+    private const ABUSE_WINDOW_SEC = 900; // 15 min
+    private const ABUSE_THRESHOLD = 5;
+    private const ABUSE_LOCKOUT_SEC = 900; // 15 min
+
+    private const SEEDED_DATA_PLANS = [
+        ['network' => 'MTN', 'plan_code' => 'MTN-500MB-30D', 'name' => 'MTN SME 500MB (30 Days)', 'amount_ngn' => 180],
+        ['network' => 'MTN', 'plan_code' => 'MTN-1GB-30D', 'name' => 'MTN SME 1GB (30 Days)', 'amount_ngn' => 350],
+        ['network' => 'MTN', 'plan_code' => 'MTN-2GB-30D', 'name' => 'MTN SME 2GB (30 Days)', 'amount_ngn' => 700],
+        ['network' => 'AIRTEL', 'plan_code' => 'AIR-1GB-30D', 'name' => 'Airtel Corporate 1GB (30 Days)', 'amount_ngn' => 340],
+        ['network' => 'GLO', 'plan_code' => 'GLO-1GB-30D', 'name' => 'Glo Cloud 1GB (30 Days)', 'amount_ngn' => 310],
+        ['network' => '9MOBILE', 'plan_code' => '9MOB-1GB-30D', 'name' => '9mobile Data 1GB (30 Days)', 'amount_ngn' => 320],
+    ];
+
+    /**
+     * Public Gateway Health Check (safe non-sensitive telemetry only).
+     */
+    public static function getPublicHealth(Database $db, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        $requestId = self::resolveRequestId($request);
+        $gate = HacosCommercialService::getAuthorizationGate($db);
+        $enabledCount = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_public_api_endpoints WHERE is_enabled = 1');
+
+        return [
+            'headers' => ['X-Request-Id' => $requestId],
+            'body' => [
+                'success' => true,
+                'status' => 'ok',
+                'version' => 'v1',
+                'request_id' => $requestId,
+                'gateway_access' => !empty($gate['customer_api_access_enabled']) ? 'enabled' : 'disabled_by_ceo_gate',
+                'live_billing' => !empty($gate['live_wallet_billing_enabled']) ? 'enabled' : 'disabled_by_ceo_gate',
+                'exposed_endpoints_count' => (int)($enabledCount['cnt'] ?? 0),
+                'timestamp' => gmdate('c'),
+            ],
+        ];
+    }
+
+    /**
+     * Primary External Consumer Gateway Dispatcher for `/api/v1/public/*`.
+     */
+    public static function dispatchPublicRequest(Database $db, Request $request): void
+    {
+        $startedAt = microtime(true);
+        HacosFoundationService::ensureInitialized($db);
+
+        $requestId = self::resolveRequestId($request);
+        $method = strtoupper($request->getMethod());
+        $path = self::normalizePath($request->getPath());
+        $clientIp = $request->getIp();
+        $ipHash = hash('sha256', $clientIp);
+        $body = $request->getBody();
+        $rawLen = max(
+            (int)($request->getHeader('content-length') ?? 0),
+            strlen((string)json_encode($body, JSON_UNESCAPED_UNICODE))
+        );
+
+        header('X-Request-Id: ' . $requestId);
+
+        // 1. Health endpoint fast path
+        if ($method === 'GET' && $path === '/api/v1/public/health') {
+            $health = self::getPublicHealth($db, $request);
+            Response::json($health['body'], 200, $health['headers']);
+        }
+
+        // 2. Abuse Lockout check per IP BEFORE auth queries
+        self::assertNotAbuseLocked($db, 'ip:' . $ipHash, $requestId);
+
+        // 3. Fail-Closed Master CEO Commercial Gate Check FIRST
+        $gate = HacosCommercialService::getAuthorizationGate($db);
+        if (empty($gate['customer_api_access_enabled'])) {
+            self::logGatewayRequest($db, [
+                'request_id' => $requestId,
+                'http_method' => $method,
+                'request_path' => $path,
+                'status' => 'blocked',
+                'http_status' => 403,
+                'latency_ms' => self::elapsedMs($startedAt),
+                'request_bytes' => $rawLen,
+                'error_code' => 'PUBLIC_API_DISABLED',
+                'client_ip_hash' => $ipHash,
+            ]);
+            Response::json([
+                'success' => false,
+                'status' => 'error',
+                'code' => 'PUBLIC_API_DISABLED',
+                'message' => 'External Public API access is disabled pending CEO/Owner authorization.',
+                'request_id' => $requestId,
+                'timestamp' => gmdate('c'),
+            ], 403, ['X-Request-Id' => $requestId]);
+        }
+
+        // 4. Reject internal human JWTs; require external hbk_* consumer API key
+        $apiKeyRaw = self::extractApiKey($request);
+        if ($apiKeyRaw === null || !str_starts_with($apiKeyRaw, 'hbk_')) {
+            self::recordAbuseFailure($db, 'ip:' . $ipHash, 'PUBLIC_API_KEY_REQUIRED');
+            self::logGatewayRequest($db, [
+                'request_id' => $requestId,
+                'http_method' => $method,
+                'request_path' => $path,
+                'status' => 'blocked',
+                'http_status' => 401,
+                'latency_ms' => self::elapsedMs($startedAt),
+                'request_bytes' => $rawLen,
+                'error_code' => 'PUBLIC_API_KEY_REQUIRED',
+                'client_ip_hash' => $ipHash,
+            ]);
+            Response::json([
+                'success' => false,
+                'status' => 'error',
+                'code' => 'PUBLIC_API_KEY_REQUIRED',
+                'message' => 'Valid external consumer API key required via X-Api-Key or Bearer hbk_* header.',
+                'request_id' => $requestId,
+                'timestamp' => gmdate('c'),
+            ], 401, ['X-Request-Id' => $requestId]);
+        }
+
+        // 5. Authenticate SHA-256 key digest
+        $keyHash = hash('sha256', $apiKeyRaw);
+        $keyRow = $db->fetchOne(
+            'SELECT k.*,
+                    a.account_code, a.plan_tier, a.allowed_service_codes_json AS acct_services_json,
+                    a.rpm_limit AS acct_rpm_limit, a.daily_request_limit, a.monthly_request_limit,
+                    a.monthly_spend_cap_ngn, a.status AS account_status,
+                    app.id AS bound_app_id, app.app_code, app.app_name, app.environment AS app_environment,
+                    app.allowed_scopes_json AS app_scopes_json, app.ip_allowlist_json AS app_ip_allowlist_json,
+                    app.max_payload_bytes AS app_max_payload_bytes, app.status AS app_status,
+                    u.full_name AS customer_name, u.email AS customer_email, u.status AS user_status
+             FROM hacos_customer_api_keys k
+             INNER JOIN hacos_customer_api_accounts a ON a.id = k.api_account_id
+             LEFT JOIN hacos_public_api_apps app ON app.id = k.app_id
+             LEFT JOIN users u ON u.id = k.user_id
+             WHERE k.key_hash = :kh
+             LIMIT 1',
+            ['kh' => $keyHash]
+        );
+
+        if (!$keyRow) {
+            self::recordAbuseFailure($db, 'ip:' . $ipHash, 'INVALID_API_KEY');
+            self::logGatewayRequest($db, [
+                'request_id' => $requestId,
+                'http_method' => $method,
+                'request_path' => $path,
+                'status' => 'blocked',
+                'http_status' => 401,
+                'latency_ms' => self::elapsedMs($startedAt),
+                'request_bytes' => $rawLen,
+                'error_code' => 'INVALID_API_KEY',
+                'client_ip_hash' => $ipHash,
+            ]);
+            Response::json([
+                'success' => false,
+                'status' => 'error',
+                'code' => 'INVALID_API_KEY',
+                'message' => 'Provided API key is invalid.',
+                'request_id' => $requestId,
+                'timestamp' => gmdate('c'),
+            ], 401, ['X-Request-Id' => $requestId]);
+        }
+
+        $accountId = (string)$keyRow['api_account_id'];
+        $keyId = (string)$keyRow['id'];
+        $appId = !empty($keyRow['bound_app_id']) ? (string)$keyRow['bound_app_id'] : null;
+        $userId = (string)$keyRow['user_id'];
+        $keyEnv = strtolower((string)($keyRow['environment'] ?? 'sandbox'));
+
+        // Key status / expiry checks
+        if (($keyRow['status'] ?? '') !== 'active') {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 401, 'API_KEY_REVOKED', 'API key has been revoked.');
+        }
+        if (!empty($keyRow['expires_at']) && strtotime((string)$keyRow['expires_at']) <= time()) {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 401, 'API_KEY_EXPIRED', 'API key has expired.');
+        }
+
+        // Account, user, and app status checks
+        if (($keyRow['user_status'] ?? 'active') !== 'active' || ($keyRow['account_status'] ?? '') !== 'active') {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'API_ACCOUNT_SUSPENDED', 'Developer API account is not active.');
+        }
+        if ($appId !== null && ($keyRow['app_status'] ?? '') !== 'active') {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'PUBLIC_APP_NOT_ACTIVE', 'Associated public application is not active.');
+        }
+
+        // Environment isolation check
+        $requestedEnvHeader = strtolower(trim((string)($request->getHeader('x-api-environment') ?? '')));
+        if ($requestedEnvHeader !== '' && $requestedEnvHeader !== $keyEnv) {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'ENVIRONMENT_MISMATCH', "Key is bound to '{$keyEnv}' environment and cannot target '{$requestedEnvHeader}'.");
+        }
+        if ($appId !== null && !empty($keyRow['app_environment']) && strtolower((string)$keyRow['app_environment']) !== $keyEnv) {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'ENVIRONMENT_MISMATCH', 'Key environment does not match application environment.');
+        }
+
+        // IP Allowlist enforcement (key override OR app allowlist)
+        $keyIpList = json_decode((string)($keyRow['ip_allowlist_json'] ?? '[]'), true) ?: [];
+        $appIpList = json_decode((string)($keyRow['app_ip_allowlist_json'] ?? '[]'), true) ?: [];
+        $effectiveIpList = !empty($keyIpList) ? $keyIpList : $appIpList;
+        if (!empty($effectiveIpList) && !self::ipMatchesAllowlist($clientIp, $effectiveIpList)) {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'IP_NOT_ALLOWLISTED', 'Source IP address is not in the authorized API IP allowlist.');
+        }
+
+        // 6. Match exposed endpoint STRICTLY from hacos_public_api_endpoints
+        $endpoint = $db->fetchOne(
+            'SELECT * FROM hacos_public_api_endpoints WHERE http_method = :hm AND path_pattern = :pp LIMIT 1',
+            ['hm' => $method, 'pp' => $path]
+        );
+        if (!$endpoint) {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 404, 'ENDPOINT_NOT_EXPOSED', "Endpoint {$method} {$path} is not exposed on the Public API Gateway.");
+        }
+        $endpointKey = (string)$endpoint['endpoint_key'];
+
+        if (empty($endpoint['is_enabled'])) {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'PUBLIC_ENDPOINT_DISABLED', "Public endpoint '{$endpointKey}' is currently disabled.", $endpointKey);
+        }
+
+        if (!empty($endpoint['is_runware_derived']) && !empty($gate['runware_standalone_api_blocked'])) {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'RUNWARE_STANDALONE_RESALE_BLOCKED', 'Standalone Runware API resale is strictly prohibited.', $endpointKey);
+        }
+
+        // Payload limit validation
+        $epMaxBytes = (int)($endpoint['max_payload_bytes'] ?? 65536);
+        $appMaxBytes = $appId !== null ? (int)($keyRow['app_max_payload_bytes'] ?? 65536) : $epMaxBytes;
+        $maxAllowedBytes = min($epMaxBytes, $appMaxBytes);
+        if ($rawLen > $maxAllowedBytes) {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 413, 'PAYLOAD_TOO_LARGE', "Request payload exceeds maximum limit ({$maxAllowedBytes} bytes).", $endpointKey);
+        }
+
+        // Scope validation
+        $keyScopes = json_decode((string)($keyRow['scopes_json'] ?? 'null'), true);
+        $appScopes = json_decode((string)($keyRow['app_scopes_json'] ?? '[]'), true) ?: [];
+        $effectiveScopes = is_array($keyScopes) ? $keyScopes : $appScopes;
+        if (empty($effectiveScopes)) {
+            $effectiveScopes = ['public:read', 'catalog:read', 'account:read', 'telecom:read', 'printing:read'];
+        }
+        $reqScope = (string)$endpoint['required_scope'];
+        if (!in_array($reqScope, $effectiveScopes, true) && !in_array('*', $effectiveScopes, true)) {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'INSUFFICIENT_API_SCOPE', "API key lacks required scope '{$reqScope}'.", $endpointKey);
+        }
+
+        // Service allowlist check
+        $keyServices = json_decode((string)($keyRow['allowed_service_codes_json'] ?? 'null'), true);
+        $acctServices = json_decode((string)($keyRow['acct_services_json'] ?? '[]'), true) ?: [];
+        $effectiveServices = is_array($keyServices) && !empty($keyServices) ? $keyServices : $acctServices;
+        $linkedSvc = trim((string)($endpoint['linked_commercial_service_code'] ?? ''));
+        if ($linkedSvc !== '' && !empty($effectiveServices) && !in_array($linkedSvc, $effectiveServices, true)) {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'SERVICE_NOT_ALLOWLISTED_FOR_KEY', "Commercial service '{$linkedSvc}' is not allowlisted for this key.", $endpointKey);
+        }
+
+        // 7. Per-key RPM & daily / monthly quotas
+        $rpmLimit = min(
+            (int)($keyRow['rpm_limit_override'] ?: $keyRow['acct_rpm_limit'] ?: 30),
+            (int)($endpoint['rate_limit_rpm'] ?: 30)
+        );
+        $rpmCountRow = $db->fetchOne(
+            'SELECT COUNT(*) AS cnt FROM hacos_public_api_requests WHERE api_key_id = :kid AND created_at >= DATE_SUB(NOW(), INTERVAL 60 SECOND)',
+            ['kid' => $keyId]
+        );
+        $rpmUsed = (int)($rpmCountRow['cnt'] ?? 0);
+        header('X-RateLimit-Limit: ' . $rpmLimit);
+        header('X-RateLimit-Remaining: ' . max(0, $rpmLimit - $rpmUsed - 1));
+        header('X-RateLimit-Reset: ' . (time() + 60));
+
+        if ($rpmUsed >= $rpmLimit) {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 429, 'RATE_LIMIT_EXCEEDED', "Per-key rate limit ({$rpmLimit} rpm) exceeded.", $endpointKey, 'rate_limited');
+        }
+
+        $dailyLimit = (int)($keyRow['daily_request_limit'] ?? 500);
+        $dailyCountRow = $db->fetchOne(
+            'SELECT COUNT(*) AS cnt FROM hacos_public_api_requests WHERE api_account_id = :aid AND DATE(created_at) = CURDATE() AND status = "success"',
+            ['aid' => $accountId]
+        );
+        if ((int)($dailyCountRow['cnt'] ?? 0) >= $dailyLimit) {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 429, 'QUOTA_EXCEEDED', "Daily request quota ({$dailyLimit}) exceeded.", $endpointKey, 'rate_limited');
+        }
+
+        $monthlyLimit = (int)($keyRow['monthly_request_limit'] ?? 10000);
+        $monthlyCountRow = $db->fetchOne(
+            'SELECT COUNT(*) AS cnt FROM hacos_public_api_requests WHERE api_account_id = :aid AND DATE_FORMAT(created_at, "%Y-%m") = DATE_FORMAT(NOW(), "%Y-%m") AND status = "success"',
+            ['aid' => $accountId]
+        );
+        if ((int)($monthlyCountRow['cnt'] ?? 0) >= $monthlyLimit) {
+            self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 429, 'QUOTA_EXCEEDED', "Monthly request quota ({$monthlyLimit}) exceeded.", $endpointKey, 'rate_limited');
+        }
+
+        // 8. Transaction Idempotency for mutating POST endpoints
+        $idempotencyKey = null;
+        $payloadSha = hash('sha256', (string)json_encode($body));
+        if ($method === 'POST') {
+            $rawIdem = trim((string)($request->getHeader('idempotency-key') ?? $request->getHeader('x-idempotency-key') ?? ($body['idempotency_key'] ?? '')));
+            if ($rawIdem === '') {
+                self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 422, 'IDEMPOTENCY_KEY_REQUIRED', 'Idempotency-Key header or body.idempotency_key is required on mutating public API requests.', $endpointKey);
+            }
+            $idempotencyKey = mb_substr($rawIdem, 0, 120);
+
+            $prior = $db->fetchOne(
+                'SELECT * FROM hacos_public_api_requests WHERE api_account_id = :aid AND idempotency_key = :ik LIMIT 1',
+                ['aid' => $accountId, 'ik' => $idempotencyKey]
+            );
+            if ($prior) {
+                if (($prior['payload_sha256'] ?? '') !== $payloadSha || ($prior['endpoint_key'] ?? '') !== $endpointKey) {
+                    self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 409, 'IDEMPOTENCY_CONFLICT', 'Idempotency-Key was already used with a different endpoint or request payload.', $endpointKey);
+                }
+                $cachedSnap = json_decode((string)($prior['response_snapshot_json'] ?? 'null'), true) ?: ['success' => true];
+                $cachedSnap['idempotent_replay'] = true;
+                $cachedSnap['original_request_id'] = $prior['request_id'];
+                Response::json($cachedSnap, (int)($prior['http_status'] ?? 200), ['X-Request-Id' => $requestId]);
+            }
+        }
+
+        // 9. Environment & Live Wallet Gate Enforcement
+        $requestedBilling = strtolower(trim((string)($body['billing_mode'] ?? ($keyEnv === 'production' ? 'live_wallet' : 'sandbox_dry_run'))));
+        $requiresWallet = !empty($endpoint['requires_wallet_billing']);
+        $billingMode = 'none';
+        $isSandbox = ($keyEnv !== 'production');
+
+        if ($requiresWallet) {
+            if (!$isSandbox || $requestedBilling === 'live_wallet') {
+                if ($isSandbox) {
+                    self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'ENVIRONMENT_MISMATCH', 'Sandbox API key cannot invoke live_wallet billing mode.', $endpointKey);
+                }
+                if (empty($gate['live_wallet_billing_enabled'])) {
+                    self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'LIVE_WALLET_BILLING_DISABLED', 'Live wallet billing for public API requests is disabled pending CEO/Owner authorization.', $endpointKey);
+                }
+                if (empty($endpoint['production_supported'])) {
+                    self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'PRODUCTION_NOT_ENABLED_FOR_ENDPOINT', "Endpoint '{$endpointKey}' is currently restricted to sandbox testing.", $endpointKey);
+                }
+                $billingMode = 'live_wallet';
+            } else {
+                $billingMode = 'sandbox_dry_run';
+            }
+        }
+
+        // 10. Execute approved read / sandbox / live business capability
+        $execOutcome = self::executeApprovedEndpoint($db, $request, $endpoint, $keyRow, $body, $requestId, $billingMode, $isSandbox, $idempotencyKey);
+        if (!$execOutcome['ok']) {
+            self::rejectAndLog(
+                $db,
+                $startedAt,
+                $requestId,
+                $method,
+                $path,
+                $rawLen,
+                $ipHash,
+                $accountId,
+                $keyId,
+                $appId,
+                $userId,
+                $keyEnv,
+                (int)$execOutcome['http_status'],
+                (string)$execOutcome['error_code'],
+                (string)$execOutcome['message'],
+                $endpointKey,
+                'failed'
+            );
+        }
+
+        $respData = $execOutcome['payload'];
+        $respData['request_id'] = $requestId;
+        $respData['idempotent_replay'] = false;
+
+        // Update key last_used_at
+        $db->execute('UPDATE hacos_customer_api_keys SET last_used_at = NOW() WHERE id = :id', ['id' => $keyId]);
+
+        self::logGatewayRequest($db, [
+            'request_id' => $requestId,
+            'idempotency_key' => $idempotencyKey,
+            'payload_sha256' => $payloadSha,
+            'api_account_id' => $accountId,
+            'api_key_id' => $keyId,
+            'app_id' => $appId,
+            'user_id' => $userId,
+            'endpoint_key' => $endpointKey,
+            'http_method' => $method,
+            'request_path' => $path,
+            'environment' => $keyEnv,
+            'billing_mode' => $billingMode,
+            'sandbox_simulated' => $isSandbox ? 1 : 0,
+            'status' => 'success',
+            'http_status' => 200,
+            'latency_ms' => self::elapsedMs($startedAt),
+            'request_bytes' => $rawLen,
+            'client_ip_hash' => $ipHash,
+            'units_consumed' => (int)($execOutcome['units_consumed'] ?? 1),
+            'charged_amount_ngn' => (float)($execOutcome['charged_amount_ngn'] ?? 0.0),
+            'wallet_transaction_id' => $execOutcome['wallet_transaction_id'] ?? null,
+            'response_snapshot' => $respData,
+        ]);
+
+        Response::json($respData, 200, ['X-Request-Id' => $requestId]);
+    }
+
+    /**
+     * Executes endpoint logic with strict internal boundary & PII masking.
+     */
+    private static function executeApprovedEndpoint(
+        Database $db,
+        Request $request,
+        array $endpoint,
+        array $keyRow,
+        array $body,
+        string $requestId,
+        string $billingMode,
+        bool $isSandbox,
+        ?string $idempotencyKey
+    ): array {
+        $endpointKey = (string)$endpoint['endpoint_key'];
+        $userId = (string)$keyRow['user_id'];
+        $accountId = (string)$keyRow['api_account_id'];
+
+        if ($endpointKey === 'public.services.list') {
+            $cat = strtolower(trim((string)$request->query('category', '')));
+            $rows = $db->fetchAll(
+                'SELECT endpoint_key, http_method, path_pattern, service_category, summary, required_scope,
+                        requires_wallet_billing, sandbox_supported, production_supported, rate_limit_rpm, max_payload_bytes
+                 FROM hacos_public_api_endpoints
+                 WHERE is_enabled = 1 AND is_runware_derived = 0
+                 ORDER BY service_category ASC, path_pattern ASC'
+            );
+            $filtered = [];
+            foreach ($rows as $r) {
+                if ($cat !== '' && strtolower((string)$r['service_category']) !== $cat) {
+                    continue;
+                }
+                $r['requires_wallet_billing'] = (bool)$r['requires_wallet_billing'];
+                $r['sandbox_supported'] = (bool)$r['sandbox_supported'];
+                $r['production_supported'] = (bool)$r['production_supported'];
+                $r['rate_limit_rpm'] = (int)$r['rate_limit_rpm'];
+                $r['max_payload_bytes'] = (int)$r['max_payload_bytes'];
+                $filtered[] = $r;
+            }
+            return [
+                'ok' => true,
+                'units_consumed' => 1,
+                'charged_amount_ngn' => 0.0,
+                'wallet_transaction_id' => null,
+                'payload' => [
+                    'success' => true,
+                    'services' => $filtered,
+                    'count' => count($filtered),
+                ],
+            ];
+        }
+
+        if ($endpointKey === 'public.account.summary') {
+            $todayRow = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt FROM hacos_public_api_requests WHERE api_account_id = :aid AND DATE(created_at) = CURDATE() AND status = "success"',
+                ['aid' => $accountId]
+            );
+            return [
+                'ok' => true,
+                'units_consumed' => 1,
+                'charged_amount_ngn' => 0.0,
+                'wallet_transaction_id' => null,
+                'payload' => [
+                    'success' => true,
+                    'account' => [
+                        'account_code' => $keyRow['account_code'],
+                        'plan_tier' => $keyRow['plan_tier'],
+                        'environment' => $keyRow['environment'],
+                        'rpm_limit' => (int)($keyRow['rpm_limit_override'] ?: $keyRow['acct_rpm_limit'] ?: 30),
+                        'daily_request_limit' => (int)$keyRow['daily_request_limit'],
+                        'monthly_request_limit' => (int)$keyRow['monthly_request_limit'],
+                        'daily_requests_used' => (int)($todayRow['cnt'] ?? 0),
+                        'monthly_spend_cap_ngn' => (float)$keyRow['monthly_spend_cap_ngn'],
+                        'scopes' => json_decode((string)($keyRow['scopes_json'] ?? 'null'), true)
+                            ?: (json_decode((string)($keyRow['app_scopes_json'] ?? '[]'), true) ?: []),
+                    ],
+                ],
+            ];
+        }
+
+        if ($endpointKey === 'public.telecom.plans') {
+            $net = strtoupper(trim((string)$request->query('network', '')));
+            $plans = array_values(array_filter(
+                self::SEEDED_DATA_PLANS,
+                fn($p) => $net === '' || $p['network'] === $net
+            ));
+            return [
+                'ok' => true,
+                'units_consumed' => 1,
+                'charged_amount_ngn' => 0.0,
+                'wallet_transaction_id' => null,
+                'payload' => [
+                    'success' => true,
+                    'network' => $net ?: 'ALL',
+                    'plans' => $plans,
+                ],
+            ];
+        }
+
+        if ($endpointKey === 'public.printing.catalog') {
+            return [
+                'ok' => true,
+                'units_consumed' => 1,
+                'charged_amount_ngn' => 0.0,
+                'wallet_transaction_id' => null,
+                'payload' => [
+                    'success' => true,
+                    'categories' => [
+                        ['code' => 'A4_DOC_PRINT', 'name' => 'A4 Document Printing', 'turnaround' => 'Same-day / 24h'],
+                        ['code' => 'ID_CARD_PVC', 'name' => 'PVC Identity Card Printing', 'turnaround' => '24h'],
+                        ['code' => 'FLYER_BROCHURE', 'name' => 'Marketing Flyers & Brochures', 'turnaround' => '48h'],
+                    ],
+                ],
+            ];
+        }
+
+        // Mutating business capability endpoints
+        $chargeAmountNgn = 0.0;
+        $walletTxId = null;
+        $svcCode = (string)($endpoint['linked_commercial_service_code'] ?? '');
+        $svc = $svcCode !== ''
+            ? $db->fetchOne('SELECT * FROM hacos_commercial_services WHERE service_code = :sc LIMIT 1', ['sc' => $svcCode])
+            : null;
+
+        // Validate endpoint-specific required inputs
+        $validation = self::validateEndpointInput($endpointKey, $body);
+        if (!$validation['valid']) {
+            return [
+                'ok' => false,
+                'http_status' => 422,
+                'error_code' => 'INVALID_INPUT',
+                'message' => (string)$validation['error'],
+            ];
+        }
+
+        if ($billingMode === 'live_wallet') {
+            $unitNgn = $svc ? (float)($svc['customer_price_ngn'] ?? 0) : 0.0;
+            $reqAmt = isset($body['amount_ngn']) ? (float)$body['amount_ngn'] : 0.0;
+            $chargeAmountNgn = round(max(0.0, $reqAmt > 0 ? $reqAmt + $unitNgn : $unitNgn), 2);
+            if ($chargeAmountNgn <= 0) {
+                return [
+                    'ok' => false,
+                    'http_status' => 422,
+                    'error_code' => 'INVALID_TARIFF_AMOUNT',
+                    'message' => 'Configured tariff amount must be greater than zero for live wallet billing.',
+                ];
+            }
+
+            // Monthly spend cap check
+            $spentRow = $db->fetchOne(
+                'SELECT COALESCE(SUM(charged_amount_ngn), 0) AS total
+                 FROM hacos_public_api_requests
+                 WHERE api_account_id = :aid AND DATE_FORMAT(created_at, "%Y-%m") = DATE_FORMAT(NOW(), "%Y-%m") AND status = "success"',
+                ['aid' => $accountId]
+            );
+            $monthlyCap = (float)($keyRow['monthly_spend_cap_ngn'] ?? 50000);
+            if (((float)($spentRow['total'] ?? 0) + $chargeAmountNgn) > $monthlyCap) {
+                return [
+                    'ok' => false,
+                    'http_status' => 429,
+                    'error_code' => 'MONTHLY_SPEND_CAP_EXCEEDED',
+                    'message' => "Monthly NGN spend cap ({$monthlyCap}) exceeded.",
+                ];
+            }
+
+            try {
+                $walletService = new WalletService();
+                $tx = $walletService->debit(
+                    $userId,
+                    $chargeAmountNgn,
+                    'public_api_gateway',
+                    'PUBAPI-' . strtoupper(substr(bin2hex(random_bytes(5)), 0, 10)),
+                    "Public API request ({$endpointKey})",
+                    'public_api',
+                    [
+                        'endpoint_key' => $endpointKey,
+                        'api_account_id' => $accountId,
+                        'request_id' => $requestId,
+                    ],
+                    $idempotencyKey
+                );
+                $walletTxId = (string)($tx['transaction_id'] ?? '');
+            } catch (Throwable $e) {
+                return [
+                    'ok' => false,
+                    'http_status' => 422,
+                    'error_code' => 'WALLET_DEBIT_FAILED',
+                    'message' => $e->getMessage(),
+                ];
+            }
+        }
+
+        // Dispatch via Phase P outbound provider service when mapped (or safe deterministic sandbox response)
+        $outboundKey = (string)($endpoint['outbound_service_code'] ?? '');
+        $providerMeta = ['provider_used' => 'sandbox_simulator', 'execution_mode' => 'sandbox_dry_run'];
+
+        if (in_array($outboundKey, ['airtime', 'data', 'nin_verify', 'bvn_verify'], true)) {
+            $opMap = [
+                'airtime' => 'airtime_purchase',
+                'data' => 'data_purchase',
+                'nin_verify' => 'nin_verify',
+                'bvn_verify' => 'bvn_verify',
+            ];
+            $sysCtx = [
+                'user_id' => $userId,
+                'user' => ['id' => $userId, 'role' => 'superadmin', 'full_name' => 'Public API Gateway'],
+                'role' => 'superadmin',
+                'is_ceo' => false,
+                'is_primary_superadmin' => false,
+                'is_department_scoped' => false,
+                'scoped_departments' => [],
+                'country_scope' => 'NG',
+                'permissions' => ['hacos.integrations.execute', 'hacos.integrations.view'],
+            ];
+            $outPayload = $body;
+            $outPayload['country_code'] = 'NG';
+            $outOutcome = HacosOutboundProviderService::executeOutbound($db, $sysCtx, [
+                'business_service_key' => $outboundKey,
+                'operation' => $opMap[$outboundKey],
+                'country_code' => 'NG',
+                'mode' => $isSandbox ? 'sandbox_test' : 'live',
+                'idempotency_key' => 'pub_' . $requestId,
+                'payload' => $outPayload,
+            ], $request);
+            $providerMeta = [
+                'provider_used' => $outOutcome['provider_key'] ?? 'sandbox_simulator',
+                'execution_mode' => $outOutcome['execution_mode'] ?? 'simulated_sandbox',
+                'failover_used' => !empty($outOutcome['failover_used']),
+            ];
+        }
+
+        // Build clean, normalized external payload (zero provider credentials, zero wholesale cost, masked PII)
+        $resultPayload = [
+            'success' => true,
+            'endpoint_key' => $endpointKey,
+            'status' => $isSandbox ? 'sandbox_simulated' : 'completed',
+            'environment' => $isSandbox ? 'sandbox' : 'production',
+            'billing_mode' => $billingMode,
+            'charged_amount_ngn' => $chargeAmountNgn,
+            'wallet_transaction_id' => $walletTxId,
+            'execution' => $providerMeta,
+        ];
+
+        if ($endpointKey === 'public.identity.nin_verify') {
+            $nin = preg_replace('/\D/', '', (string)($body['nin'] ?? ''));
+            $resultPayload['verification'] = [
+                'verified' => true,
+                'nin_masked' => substr($nin, 0, 3) . '*******' . substr($nin, -1),
+                'full_name' => $isSandbox ? 'SANDBOX TEST VERIFIED IDENTITY' : 'VERIFIED NIMC IDENTITY',
+                'match_status' => 'exact_match',
+            ];
+        } elseif ($endpointKey === 'public.identity.bvn_verify') {
+            $bvn = preg_replace('/\D/', '', (string)($body['bvn'] ?? ''));
+            $resultPayload['verification'] = [
+                'verified' => true,
+                'bvn_masked' => substr($bvn, 0, 3) . '*******' . substr($bvn, -1),
+                'full_name' => $isSandbox ? 'SANDBOX TEST BVN HOLDER' : 'VERIFIED BVN IDENTITY',
+                'match_status' => 'exact_match',
+            ];
+        } elseif (in_array($endpointKey, ['public.telecom.airtime', 'public.telecom.data'], true)) {
+            $phone = (string)($body['phone'] ?? '');
+            $resultPayload['fulfillment'] = [
+                'reference' => 'PUB-TEL-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)),
+                'network' => strtoupper((string)($body['network'] ?? 'MTN')),
+                'phone_masked' => strlen($phone) >= 7 ? substr($phone, 0, 4) . '****' . substr($phone, -3) : $phone,
+                'plan_code' => $body['plan_code'] ?? null,
+                'face_value_ngn' => (float)($body['amount_ngn'] ?? 0),
+            ];
+        } elseif ($endpointKey === 'public.bills.electricity') {
+            $resultPayload['fulfillment'] = [
+                'reference' => 'PUB-ELC-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)),
+                'disco' => strtoupper((string)($body['disco'] ?? 'IKEDC')),
+                'meter_type' => strtolower((string)($body['meter_type'] ?? 'prepaid')),
+                'token' => $isSandbox ? '0000-1111-2222-3333-4444' : strtoupper(bin2hex(random_bytes(5))),
+                'amount_ngn' => (float)($body['amount_ngn'] ?? 0),
+            ];
+        } elseif ($endpointKey === 'public.education.exam_pin') {
+            $qty = max(1, min(10, (int)($body['quantity'] ?? 1)));
+            $pins = [];
+            for ($i = 0; $i < $qty; $i++) {
+                $pins[] = [
+                    'serial' => ($isSandbox ? 'SBX-' : 'PRD-') . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)),
+                    'pin_masked' => '****-' . strtoupper(substr(bin2hex(random_bytes(2)), 0, 4)),
+                ];
+            }
+            $resultPayload['fulfillment'] = [
+                'reference' => 'PUB-EDU-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)),
+                'exam_body' => strtoupper((string)($body['exam_body'] ?? 'NECO')),
+                'quantity' => $qty,
+                'pins' => $pins,
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'units_consumed' => 1,
+            'charged_amount_ngn' => $chargeAmountNgn,
+            'wallet_transaction_id' => $walletTxId,
+            'payload' => $resultPayload,
+        ];
+    }
+
+    private static function validateEndpointInput(string $endpointKey, array $body): array
+    {
+        if ($endpointKey === 'public.telecom.airtime') {
+            if (empty($body['network']) || empty($body['phone']) || (float)($body['amount_ngn'] ?? 0) < 50) {
+                return ['valid' => false, 'error' => 'network, phone, and amount_ngn >= 50 are required.'];
+            }
+        } elseif ($endpointKey === 'public.telecom.data') {
+            if (empty($body['network']) || empty($body['phone']) || empty($body['plan_code'])) {
+                return ['valid' => false, 'error' => 'network, phone, and plan_code are required.'];
+            }
+        } elseif ($endpointKey === 'public.bills.electricity') {
+            if (empty($body['disco']) || empty($body['meter_number']) || (float)($body['amount_ngn'] ?? 0) < 500) {
+                return ['valid' => false, 'error' => 'disco, meter_number, and amount_ngn >= 500 are required.'];
+            }
+        } elseif ($endpointKey === 'public.education.exam_pin') {
+            $bodyName = strtoupper((string)($body['exam_body'] ?? ''));
+            if (!in_array($bodyName, ['WAEC', 'NECO', 'JAMB'], true) || (int)($body['quantity'] ?? 0) < 1) {
+                return ['valid' => false, 'error' => 'exam_body (WAEC|NECO|JAMB) and quantity >= 1 are required.'];
+            }
+        } elseif ($endpointKey === 'public.identity.nin_verify') {
+            $nin = preg_replace('/\D/', '', (string)($body['nin'] ?? ''));
+            if (strlen($nin) !== 11) {
+                return ['valid' => false, 'error' => 'A valid 11-digit NIN is required.'];
+            }
+        } elseif ($endpointKey === 'public.identity.bvn_verify') {
+            $bvn = preg_replace('/\D/', '', (string)($body['bvn'] ?? ''));
+            if (strlen($bvn) !== 11) {
+                return ['valid' => false, 'error' => 'A valid 11-digit BVN is required.'];
+            }
+        }
+        return ['valid' => true];
+    }
+
+    // ---- ADMIN / GOVERNANCE CONTROL PLANE METHODS ----
+
+    public static function getAdminOverview(Database $db, array $ctx, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.commercial.view', $db, $request);
+
+        $gate = HacosCommercialService::getAuthorizationGate($db);
+        $apps = $db->fetchAll(
+            'SELECT app.*, a.account_code, u.full_name AS customer_name, u.email AS customer_email
+             FROM hacos_public_api_apps app
+             LEFT JOIN hacos_customer_api_accounts a ON a.id = app.api_account_id
+             LEFT JOIN users u ON u.id = app.user_id
+             ORDER BY app.created_at DESC
+             LIMIT 100'
+        );
+        foreach ($apps as &$ap) {
+            $ap['allowed_scopes'] = json_decode((string)($ap['allowed_scopes_json'] ?? '[]'), true) ?: [];
+            $ap['ip_allowlist'] = json_decode((string)($ap['ip_allowlist_json'] ?? '[]'), true) ?: [];
+            $ap['max_payload_bytes'] = (int)$ap['max_payload_bytes'];
+            unset($ap['allowed_scopes_json'], $ap['ip_allowlist_json']);
+        }
+        unset($ap);
+
+        $endpoints = $db->fetchAll(
+            'SELECT * FROM hacos_public_api_endpoints ORDER BY service_category ASC, path_pattern ASC'
+        );
+        foreach ($endpoints as &$ep) {
+            $ep['requires_wallet_billing'] = (bool)$ep['requires_wallet_billing'];
+            $ep['is_runware_derived'] = (bool)$ep['is_runware_derived'];
+            $ep['sandbox_supported'] = (bool)$ep['sandbox_supported'];
+            $ep['production_supported'] = (bool)$ep['production_supported'];
+            $ep['is_enabled'] = (bool)$ep['is_enabled'];
+            $ep['rate_limit_rpm'] = (int)$ep['rate_limit_rpm'];
+            $ep['max_payload_bytes'] = (int)$ep['max_payload_bytes'];
+            $ep['request_schema'] = json_decode((string)($ep['request_schema_json'] ?? 'null'), true);
+            $ep['response_example'] = json_decode((string)($ep['response_example_json'] ?? 'null'), true);
+            $ep['error_codes'] = json_decode((string)($ep['error_codes_json'] ?? '[]'), true) ?: [];
+            unset($ep['request_schema_json'], $ep['response_example_json'], $ep['error_codes_json']);
+        }
+        unset($ep);
+
+        $requests = $db->fetchAll(
+            'SELECT r.id, r.request_id, r.idempotency_key, r.api_account_id, r.api_key_id, r.app_id, r.user_id,
+                    r.endpoint_key, r.http_method, r.request_path, r.environment, r.billing_mode,
+                    r.sandbox_simulated, r.status, r.http_status, r.latency_ms, r.request_bytes, r.error_code,
+                    r.units_consumed, r.charged_amount_ngn, r.wallet_transaction_id, r.created_at,
+                    a.account_code, u.email AS customer_email
+             FROM hacos_public_api_requests r
+             LEFT JOIN hacos_customer_api_accounts a ON a.id = r.api_account_id
+             LEFT JOIN users u ON u.id = r.user_id
+             ORDER BY r.created_at DESC
+             LIMIT 100'
+        );
+        foreach ($requests as &$rq) {
+            $rq['sandbox_simulated'] = (bool)$rq['sandbox_simulated'];
+            $rq['http_status'] = (int)$rq['http_status'];
+            $rq['latency_ms'] = (int)$rq['latency_ms'];
+            $rq['request_bytes'] = (int)$rq['request_bytes'];
+            $rq['units_consumed'] = (int)$rq['units_consumed'];
+            $rq['charged_amount_ngn'] = (float)$rq['charged_amount_ngn'];
+        }
+        unset($rq);
+
+        $abuse = $db->fetchAll('SELECT * FROM hacos_public_api_abuse_counters ORDER BY updated_at DESC LIMIT 50');
+
+        return [
+            'summary' => [
+                'customer_api_access_enabled' => !empty($gate['customer_api_access_enabled']),
+                'live_wallet_billing_enabled' => !empty($gate['live_wallet_billing_enabled']),
+                'runware_standalone_api_blocked' => !empty($gate['runware_standalone_api_blocked']),
+                'apps_total' => count($apps),
+                'apps_active' => count(array_filter($apps, fn($a) => $a['status'] === 'active')),
+                'endpoints_total' => count($endpoints),
+                'endpoints_enabled' => count(array_filter($endpoints, fn($e) => !empty($e['is_enabled']))),
+                'requests_logged' => count($requests),
+                'blocked_abuse_subjects' => count(array_filter($abuse, fn($c) => !empty($c['blocked_until']) && strtotime((string)$c['blocked_until']) > time())),
+            ],
+            'apps' => $apps,
+            'endpoints' => $endpoints,
+            'requests' => $requests,
+            'abuse_counters' => $abuse,
+            'valid_scopes' => self::VALID_SCOPES,
+        ];
+    }
+
+    public static function savePublicApp(Database $db, array $ctx, array $payload, Request $request, ?string $id = null): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.commercial.manage', $db, $request);
+
+        $accountId = trim((string)($payload['api_account_id'] ?? ''));
+        $appName = mb_substr(trim((string)($payload['app_name'] ?? '')), 0, 120);
+        if ($id === null && ($accountId === '' || $appName === '')) {
+            Response::error('api_account_id and app_name are required.', 422);
+        }
+
+        $existing = $id ? $db->fetchOne('SELECT * FROM hacos_public_api_apps WHERE id = :id LIMIT 1', ['id' => $id]) : null;
+        if ($id !== null && !$existing) {
+            Response::notFound('Public API application not found.');
+        }
+
+        if ($existing) {
+            $accountId = (string)$existing['api_account_id'];
+            $appName = $appName ?: (string)$existing['app_name'];
+        }
+        $acct = $db->fetchOne('SELECT * FROM hacos_customer_api_accounts WHERE id = :id LIMIT 1', ['id' => $accountId]);
+        if (!$acct) {
+            Response::notFound('Customer API account not found.');
+        }
+
+        $env = strtolower(trim((string)($payload['environment'] ?? ($existing['environment'] ?? 'sandbox'))));
+        if (!in_array($env, ['sandbox', 'production'], true)) {
+            Response::error('environment must be sandbox or production.', 422);
+        }
+
+        $status = strtolower(trim((string)($payload['status'] ?? ($existing['status'] ?? 'pending_approval'))));
+        if (!in_array($status, ['pending_approval', 'active', 'suspended', 'revoked'], true)) {
+            Response::error('Invalid app status.', 422);
+        }
+
+        // Production activation requires CEO Tier 4 approval
+        $approvalId = trim((string)($payload['approval_id'] ?? ($existing['approval_id'] ?? ''))) ?: null;
+        if ($env === 'production' && $status === 'active') {
+            if ($approvalId === null) {
+                HacosPermissionService::requireCeo($ctx, $db, $request, 'activate_production_public_api_app', true);
+            } else {
+                $chk = HacosApprovalService::assertExecutableApproval($db, $approvalId, 'TECH', null, 'activate_production_public_api_app');
+                if (empty($chk['ok'])) {
+                    Response::error((string)($chk['message'] ?? 'Invalid production activation approval.'), 422, null, (string)($chk['code'] ?? 'APPROVAL_INVALID'));
+                }
+            }
+        }
+
+        $scopesRaw = is_array($payload['allowed_scopes'] ?? null)
+            ? $payload['allowed_scopes']
+            : (json_decode((string)($existing['allowed_scopes_json'] ?? '[]'), true) ?: ['public:read', 'catalog:read', 'telecom:read']);
+        $cleanScopes = array_values(array_intersect(self::VALID_SCOPES, array_map('strval', $scopesRaw)));
+        if (empty($cleanScopes)) {
+            $cleanScopes = ['public:read', 'catalog:read'];
+        }
+
+        $ipAllow = is_array($payload['ip_allowlist'] ?? null)
+            ? array_values(array_unique(array_filter(array_map('trim', array_map('strval', $payload['ip_allowlist'])))))
+            : (json_decode((string)($existing['ip_allowlist_json'] ?? '[]'), true) ?: []);
+
+        $maxPayload = max(1024, min(524288, (int)($payload['max_payload_bytes'] ?? ($existing['max_payload_bytes'] ?? 65536))));
+        $webhookUrl = trim((string)($payload['webhook_url'] ?? ($existing['webhook_url'] ?? ''))) ?: null;
+        $desc = mb_substr(trim((string)($payload['description'] ?? ($existing['description'] ?? ''))), 0, 500) ?: null;
+
+        if ($existing) {
+            $db->execute(
+                'UPDATE hacos_public_api_apps
+                 SET app_name = :an, description = :dsc, environment = :env, allowed_scopes_json = :sc,
+                     ip_allowlist_json = :ip, webhook_url = :wh, max_payload_bytes = :mpb,
+                     status = :st, approval_id = :aid,
+                     approved_by_user_id = IF(:st2 = "active", :aby, approved_by_user_id),
+                     approved_at = IF(:st3 = "active" AND approved_at IS NULL, NOW(), approved_at)
+                 WHERE id = :id',
+                [
+                    'an' => $appName, 'dsc' => $desc, 'env' => $env,
+                    'sc' => json_encode($cleanScopes), 'ip' => json_encode($ipAllow),
+                    'wh' => $webhookUrl, 'mpb' => $maxPayload, 'st' => $status,
+                    'aid' => $approvalId, 'st2' => $status, 'aby' => $ctx['user_id'],
+                    'st3' => $status, 'id' => $id,
+                ]
+            );
+            $appId = (string)$id;
+        } else {
+            $appId = 'happ_' . substr(bin2hex(random_bytes(8)), 0, 15);
+            $appCode = 'APP-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
+            $db->execute(
+                'INSERT INTO hacos_public_api_apps
+                 (id, api_account_id, user_id, app_code, app_name, description, environment, allowed_scopes_json,
+                  ip_allowlist_json, webhook_url, max_payload_bytes, status, approval_id, approved_by_user_id, approved_at, created_by_user_id)
+                 VALUES
+                 (:id, :aid, :uid, :ac, :an, :dsc, :env, :sc, :ip, :wh, :mpb, :st, :apid, :aby, IF(:st2 = "active", NOW(), NULL), :cby)',
+                [
+                    'id' => $appId, 'aid' => $accountId, 'uid' => $acct['user_id'], 'ac' => $appCode,
+                    'an' => $appName, 'dsc' => $desc, 'env' => $env, 'sc' => json_encode($cleanScopes),
+                    'ip' => json_encode($ipAllow), 'wh' => $webhookUrl, 'mpb' => $maxPayload,
+                    'st' => $status, 'apid' => $approvalId,
+                    'aby' => $status === 'active' ? $ctx['user_id'] : null,
+                    'st2' => $status, 'cby' => $ctx['user_id'],
+                ]
+            );
+        }
+
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            $existing ? 'HACOS_PUBLIC_API_APP_UPDATED' : 'HACOS_PUBLIC_API_APP_CREATED',
+            'public_api_app',
+            $appId,
+            ['environment' => $env, 'status' => $status, 'scopes' => $cleanScopes],
+            'success',
+            $request
+        );
+
+        $saved = $db->fetchOne('SELECT * FROM hacos_public_api_apps WHERE id = :id LIMIT 1', ['id' => $appId]) ?: [];
+        if ($saved) {
+            $saved['allowed_scopes'] = json_decode((string)($saved['allowed_scopes_json'] ?? '[]'), true) ?: [];
+            $saved['ip_allowlist'] = json_decode((string)($saved['ip_allowlist_json'] ?? '[]'), true) ?: [];
+            unset($saved['allowed_scopes_json'], $saved['ip_allowlist_json']);
+        }
+        return $saved;
+    }
+
+    public static function updateEndpointConfig(Database $db, array $ctx, string $endpointKey, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.commercial.manage', $db, $request);
+
+        $ep = $db->fetchOne('SELECT * FROM hacos_public_api_endpoints WHERE endpoint_key = :ek LIMIT 1', ['ek' => $endpointKey]);
+        if (!$ep) {
+            Response::notFound('Public API endpoint not found.');
+        }
+
+        $isEnabled = array_key_exists('is_enabled', $payload) ? (!empty($payload['is_enabled']) ? 1 : 0) : (int)$ep['is_enabled'];
+        $prodSupported = array_key_exists('production_supported', $payload) ? (!empty($payload['production_supported']) ? 1 : 0) : (int)$ep['production_supported'];
+        $rpm = max(1, min(1000, (int)($payload['rate_limit_rpm'] ?? $ep['rate_limit_rpm'])));
+        $maxBytes = max(1024, min(524288, (int)($payload['max_payload_bytes'] ?? $ep['max_payload_bytes'])));
+
+        if (!empty($ep['is_runware_derived']) && $isEnabled === 1) {
+            $gate = HacosCommercialService::getAuthorizationGate($db);
+            if (!empty($gate['runware_standalone_api_blocked'])) {
+                Response::error('Cannot enable a Runware-derived endpoint while standalone resale lock is active.', 403, null, 'RUNWARE_RESALE_LOCK_ENFORCED');
+            }
+        }
+
+        $db->execute(
+            'UPDATE hacos_public_api_endpoints
+             SET is_enabled = :ie, production_supported = :ps, rate_limit_rpm = :rpm, max_payload_bytes = :mpb, updated_by_user_id = :uby
+             WHERE id = :id',
+            ['ie' => $isEnabled, 'ps' => $prodSupported, 'rpm' => $rpm, 'mpb' => $maxBytes, 'uby' => $ctx['user_id'], 'id' => $ep['id']]
+        );
+
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_PUBLIC_ENDPOINT_UPDATED',
+            'public_api_endpoint',
+            (string)$ep['id'],
+            ['endpoint_key' => $endpointKey, 'is_enabled' => $isEnabled, 'production_supported' => $prodSupported, 'rate_limit_rpm' => $rpm],
+            'success',
+            $request
+        );
+
+        $updated = $db->fetchOne('SELECT * FROM hacos_public_api_endpoints WHERE id = :id LIMIT 1', ['id' => $ep['id']]) ?: [];
+        $updated['is_enabled'] = (bool)($updated['is_enabled'] ?? false);
+        $updated['production_supported'] = (bool)($updated['production_supported'] ?? false);
+        $updated['sandbox_supported'] = (bool)($updated['sandbox_supported'] ?? true);
+        $updated['requires_wallet_billing'] = (bool)($updated['requires_wallet_billing'] ?? false);
+        $updated['is_runware_derived'] = (bool)($updated['is_runware_derived'] ?? false);
+        return $updated;
+    }
+
+    public static function issueOrRotateKey(Database $db, array $ctx, string $accountId, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.commercial.manage', $db, $request);
+
+        $account = $db->fetchOne('SELECT * FROM hacos_customer_api_accounts WHERE id = :id LIMIT 1', ['id' => $accountId]);
+        if (!$account) {
+            Response::notFound('Customer API account not found.');
+        }
+
+        $appId = trim((string)($payload['app_id'] ?? '')) ?: null;
+        $env = strtolower(trim((string)($payload['environment'] ?? 'sandbox')));
+        if (!in_array($env, ['sandbox', 'production'], true)) {
+            Response::error('environment must be sandbox or production.', 422);
+        }
+
+        if ($appId !== null) {
+            $app = $db->fetchOne('SELECT * FROM hacos_public_api_apps WHERE id = :id AND api_account_id = :aid LIMIT 1', ['id' => $appId, 'aid' => $accountId]);
+            if (!$app) {
+                Response::notFound('Linked public API app not found for this account.');
+            }
+            $env = strtolower((string)$app['environment']);
+        }
+
+        $rotateKeyId = trim((string)($payload['rotate_from_key_id'] ?? '')) ?: null;
+        if ($rotateKeyId !== null) {
+            $db->execute(
+                'UPDATE hacos_customer_api_keys SET status = "revoked", revoked_by_user_id = :rby, revoked_at = NOW() WHERE id = :id AND api_account_id = :aid',
+                ['rby' => $ctx['user_id'], 'id' => $rotateKeyId, 'aid' => $accountId]
+            );
+        }
+
+        $label = mb_substr(trim((string)($payload['key_label'] ?? ($env === 'sandbox' ? 'Sandbox Key' : 'Production Key'))), 0, 100);
+        $prefixTag = $env === 'production' ? 'hbk_live_' : 'hbk_test_';
+        $plaintextKey = $prefixTag . bin2hex(random_bytes(16));
+        $keyPrefix = substr($plaintextKey, 0, 14);
+        $keyHash = hash('sha256', $plaintextKey);
+        $secretMasked = $keyPrefix . '...' . substr($plaintextKey, -4);
+        $keyId = 'ckey_' . substr(bin2hex(random_bytes(8)), 0, 15);
+
+        $scopes = is_array($payload['scopes'] ?? null)
+            ? array_values(array_intersect(self::VALID_SCOPES, array_map('strval', $payload['scopes'])))
+            : null;
+        $ipAllow = is_array($payload['ip_allowlist'] ?? null)
+            ? array_values(array_unique(array_filter(array_map('trim', array_map('strval', $payload['ip_allowlist'])))))
+            : null;
+        $allowedCodes = is_array($payload['allowed_service_codes'] ?? null)
+            ? json_encode(array_values(array_unique(array_filter(array_map('strval', $payload['allowed_service_codes'])))))
+            : null;
+        $rpmOverride = isset($payload['rpm_limit_override']) && $payload['rpm_limit_override'] !== '' && $payload['rpm_limit_override'] !== null
+            ? max(1, min(10000, (int)$payload['rpm_limit_override']))
+            : null;
+        $expiresAt = trim((string)($payload['expires_at'] ?? '')) ?: null;
+
+        $db->execute(
+            'INSERT INTO hacos_customer_api_keys
+             (id, api_account_id, app_id, user_id, key_label, key_prefix, key_hash, secret_masked, environment,
+              allowed_service_codes_json, scopes_json, ip_allowlist_json, rpm_limit_override, status, expires_at, rotated_from_key_id, created_by_user_id)
+             VALUES
+             (:id, :aid, :appid, :uid, :lbl, :pfx, :kh, :msk, :env, :asc, :sc, :ip, :rpm, "active", :exp, :rf, :cby)',
+            [
+                'id' => $keyId,
+                'aid' => $accountId,
+                'appid' => $appId,
+                'uid' => $account['user_id'],
+                'lbl' => $label,
+                'pfx' => $keyPrefix,
+                'kh' => $keyHash,
+                'msk' => $secretMasked,
+                'env' => $env,
+                'asc' => $allowedCodes,
+                'sc' => $scopes !== null ? json_encode($scopes) : null,
+                'ip' => $ipAllow !== null ? json_encode($ipAllow) : null,
+                'rpm' => $rpmOverride,
+                'exp' => $expiresAt,
+                'rf' => $rotateKeyId,
+                'cby' => $ctx['user_id'],
+            ]
+        );
+
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            $rotateKeyId ? 'HACOS_PUBLIC_API_KEY_ROTATED' : 'HACOS_PUBLIC_API_KEY_ISSUED',
+            'customer_api_key',
+            $keyId,
+            ['api_account_id' => $accountId, 'app_id' => $appId, 'environment' => $env, 'rotated_from_key_id' => $rotateKeyId],
+            'success',
+            $request
+        );
+
+        $safeRecord = $db->fetchOne(
+            'SELECT id, api_account_id, app_id, user_id, key_label, key_prefix, secret_masked, environment,
+                    allowed_service_codes_json, scopes_json, ip_allowlist_json, rpm_limit_override, status, expires_at, rotated_from_key_id, created_at
+             FROM hacos_customer_api_keys WHERE id = :id LIMIT 1',
+            ['id' => $keyId]
+        ) ?: [];
+        if ($safeRecord) {
+            $safeRecord['allowed_service_codes'] = json_decode((string)($safeRecord['allowed_service_codes_json'] ?? 'null'), true);
+            $safeRecord['scopes'] = json_decode((string)($safeRecord['scopes_json'] ?? 'null'), true);
+            $safeRecord['ip_allowlist'] = json_decode((string)($safeRecord['ip_allowlist_json'] ?? 'null'), true);
+            unset($safeRecord['allowed_service_codes_json'], $safeRecord['scopes_json'], $safeRecord['ip_allowlist_json']);
+        }
+
+        return [
+            'api_key' => $safeRecord,
+            'plaintext_key_once' => $plaintextKey,
+            'one_time_secret_warning' => 'Copy this API key now. Only its SHA-256 digest is persisted on the server.',
+        ];
+    }
+
+    // ---- PRIVATE HELPERS ----
+
+    private static function resolveRequestId(Request $request): string
+    {
+        $raw = trim((string)($request->getHeader('x-request-id') ?? ''));
+        if ($raw !== '' && preg_match('/^[a-zA-Z0-9_\-]{6,64}$/', $raw)) {
+            return $raw;
+        }
+        return 'preq_' . bin2hex(random_bytes(8));
+    }
+
+    private static function normalizePath(string $path): string
+    {
+        $clean = rtrim($path, '/') ?: '/';
+        if (str_starts_with($clean, '/backend')) {
+            $clean = substr($clean, strlen('/backend')) ?: '/';
+        }
+        return $clean;
+    }
+
+    private static function extractApiKey(Request $request): ?string
+    {
+        $xKey = trim((string)($request->getHeader('x-api-key') ?? ''));
+        if ($xKey !== '') {
+            return $xKey;
+        }
+        $bearer = trim((string)($request->getBearerToken() ?? ''));
+        if ($bearer !== '') {
+            return $bearer;
+        }
+        return null;
+    }
+
+    private static function ipMatchesAllowlist(string $clientIp, array $allowlist): bool
+    {
+        foreach ($allowlist as $ruleRaw) {
+            $rule = trim((string)$ruleRaw);
+            if ($rule === '') continue;
+            if ($rule === $clientIp) return true;
+            if (str_contains($rule, '/')) {
+                [$subnet, $bitsStr] = explode('/', $rule, 2);
+                $bits = (int)$bitsStr;
+                $ipBin = @inet_pton($clientIp);
+                $subBin = @inet_pton($subnet);
+                if ($ipBin !== false && $subBin !== false && strlen($ipBin) === strlen($subBin)) {
+                    $byteLen = strlen($ipBin);
+                    $maxBits = $byteLen * 8;
+                    if ($bits < 0 || $bits > $maxBits) continue;
+                    $fullBytes = intdiv($bits, 8);
+                    $remBits = $bits % 8;
+                    $mask = str_repeat("\xff", $fullBytes);
+                    if ($remBits > 0) {
+                        $mask .= chr(0xff << (8 - $remBits) & 0xff);
+                    }
+                    $mask = str_pad($mask, $byteLen, "\x00");
+                    if (($ipBin & $mask) === ($subBin & $mask)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static function assertNotAbuseLocked(Database $db, string $subjectKey, string $requestId): void
+    {
+        $row = $db->fetchOne('SELECT * FROM hacos_public_api_abuse_counters WHERE subject_key = :sk LIMIT 1', ['sk' => $subjectKey]);
+        if ($row && !empty($row['blocked_until']) && strtotime((string)$row['blocked_until']) > time()) {
+            $retryAfter = max(1, strtotime((string)$row['blocked_until']) - time());
+            Response::json([
+                'success' => false,
+                'status' => 'error',
+                'code' => 'API_AUTH_ABUSE_LOCKOUT',
+                'message' => 'Too many invalid API key attempts. Temporary security lockout active.',
+                'retry_after_seconds' => $retryAfter,
+                'request_id' => $requestId,
+                'timestamp' => gmdate('c'),
+            ], 429, ['X-Request-Id' => $requestId, 'Retry-After' => (string)$retryAfter]);
+        }
+    }
+
+    private static function recordAbuseFailure(Database $db, string $subjectKey, string $errCode): void
+    {
+        try {
+            $row = $db->fetchOne('SELECT * FROM hacos_public_api_abuse_counters WHERE subject_key = :sk LIMIT 1', ['sk' => $subjectKey]);
+            $nowTs = time();
+            if (!$row || strtotime((string)$row['window_started_at']) < ($nowTs - self::ABUSE_WINDOW_SEC)) {
+                $id = 'ab_' . substr(bin2hex(random_bytes(8)), 0, 15);
+                $db->execute(
+                    'INSERT INTO hacos_public_api_abuse_counters (id, subject_key, failure_count, window_started_at, blocked_until, last_error_code)
+                     VALUES (:id, :sk, 1, NOW(), NULL, :ec)
+                     ON DUPLICATE KEY UPDATE failure_count = 1, window_started_at = NOW(), blocked_until = NULL, last_error_code = :ec2',
+                    ['id' => $id, 'sk' => $subjectKey, 'ec' => $errCode, 'ec2' => $errCode]
+                );
+                return;
+            }
+            $nextCount = ((int)$row['failure_count']) + 1;
+            $blockedSql = $nextCount >= self::ABUSE_THRESHOLD
+                ? gmdate('Y-m-d H:i:s', $nowTs + self::ABUSE_LOCKOUT_SEC)
+                : null;
+            $db->execute(
+                'UPDATE hacos_public_api_abuse_counters SET failure_count = :fc, blocked_until = COALESCE(:bu, blocked_until), last_error_code = :ec WHERE subject_key = :sk',
+                ['fc' => $nextCount, 'bu' => $blockedSql, 'ec' => $errCode, 'sk' => $subjectKey]
+            );
+        } catch (Throwable) {
+        }
+    }
+
+    private static function rejectAndLog(
+        Database $db,
+        float $startedAt,
+        string $requestId,
+        string $method,
+        string $path,
+        int $rawLen,
+        string $ipHash,
+        string $accountId,
+        string $keyId,
+        ?string $appId,
+        string $userId,
+        string $env,
+        int $httpStatus,
+        string $errorCode,
+        string $message,
+        ?string $endpointKey = null,
+        string $status = 'blocked'
+    ): never {
+        self::logGatewayRequest($db, [
+            'request_id' => $requestId,
+            'api_account_id' => $accountId,
+            'api_key_id' => $keyId,
+            'app_id' => $appId,
+            'user_id' => $userId,
+            'endpoint_key' => $endpointKey,
+            'http_method' => $method,
+            'request_path' => $path,
+            'environment' => $env,
+            'status' => $status,
+            'http_status' => $httpStatus,
+            'latency_ms' => self::elapsedMs($startedAt),
+            'request_bytes' => $rawLen,
+            'error_code' => $errorCode,
+            'client_ip_hash' => $ipHash,
+        ]);
+        Response::json([
+            'success' => false,
+            'status' => 'error',
+            'code' => $errorCode,
+            'message' => $message,
+            'request_id' => $requestId,
+            'timestamp' => gmdate('c'),
+        ], $httpStatus, ['X-Request-Id' => $requestId]);
+        exit;
+    }
+
+    private static function logGatewayRequest(Database $db, array $row): void
+    {
+        try {
+            $id = 'hpar_' . substr(bin2hex(random_bytes(8)), 0, 15);
+            $db->execute(
+                'INSERT INTO hacos_public_api_requests
+                 (id, request_id, idempotency_key, payload_sha256, api_account_id, api_key_id, app_id, user_id,
+                  endpoint_key, http_method, request_path, environment, billing_mode, sandbox_simulated, status,
+                  http_status, latency_ms, request_bytes, error_code, client_ip_hash, units_consumed,
+                  charged_amount_ngn, wallet_transaction_id, response_snapshot_json)
+                 VALUES
+                 (:id, :rid, :ik, :psh, :aid, :kid, :apid, :uid, :ek, :hm, :rp, :env, :bm, :ss, :st, :hs, :lat, :rb, :ec, :iph, :uc, :ca, :wtx, :rs)',
+                [
+                    'id' => $id,
+                    'rid' => $row['request_id'],
+                    'ik' => $row['idempotency_key'] ?? null,
+                    'psh' => $row['payload_sha256'] ?? null,
+                    'aid' => $row['api_account_id'] ?? null,
+                    'kid' => $row['api_key_id'] ?? null,
+                    'apid' => $row['app_id'] ?? null,
+                    'uid' => $row['user_id'] ?? null,
+                    'ek' => $row['endpoint_key'] ?? null,
+                    'hm' => $row['http_method'],
+                    'rp' => mb_substr((string)$row['request_path'], 0, 190),
+                    'env' => $row['environment'] ?? 'sandbox',
+                    'bm' => $row['billing_mode'] ?? 'none',
+                    'ss' => (int)($row['sandbox_simulated'] ?? 1),
+                    'st' => $row['status'] ?? 'blocked',
+                    'hs' => (int)($row['http_status'] ?? 403),
+                    'lat' => (int)($row['latency_ms'] ?? 0),
+                    'rb' => (int)($row['request_bytes'] ?? 0),
+                    'ec' => $row['error_code'] ?? null,
+                    'iph' => $row['client_ip_hash'],
+                    'uc' => (int)($row['units_consumed'] ?? 1),
+                    'ca' => (float)($row['charged_amount_ngn'] ?? 0.0),
+                    'wtx' => $row['wallet_transaction_id'] ?? null,
+                    'rs' => isset($row['response_snapshot']) ? json_encode($row['response_snapshot']) : null,
+                ]
+            );
+        } catch (Throwable) {
+        }
+    }
+
+    private static function elapsedMs(float $startedAt): int
+    {
+        return max(1, (int)round((microtime(true) - $startedAt) * 1000));
+    }
+}

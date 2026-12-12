@@ -59,6 +59,7 @@ import {
   FileText,
   Megaphone,
   BellRing,
+  Code2,
 } from 'lucide-react';
 import {
   dismissPushPrompt,
@@ -95,6 +96,7 @@ const CustomerKycPage = lazyRetry(() => import('./CustomerKycPage'), 'CustomerKy
 const ReferralCentrePage = lazyRetry(() => import('./ReferralCentrePage'), 'ReferralCentrePage');
 const PrintingServicesPage = lazyRetry(() => import('./PrintingServicesPage'), 'PrintingServicesPage');
 const NecoNceeHub = lazyRetry(() => import('./neco/NecoNceeHub'), 'NecoNceeHub');
+const DeveloperPortalPage = lazyRetry(() => import('../developer/DeveloperPortalPage'), 'DeveloperPortalPage');
 
 interface CustomerDashboardProps {
   onOpenFundModal: () => void;
@@ -127,6 +129,7 @@ export type CustomerPageKey =
   | 'referrals'
   | 'store'
   | 'digital'
+  | 'developer_portal'
   | 'academy'
   | 'reports'
   | 'transactions'
@@ -195,6 +198,7 @@ export function CustomerDashboard({
       referrals: 'referrals',
       store: 'store',
       digital: 'digital',
+      developer_portal: 'developer_portal',
       academy: 'academy',
       reports: 'reports',
       transactions: 'transactions',
@@ -253,6 +257,7 @@ export function CustomerDashboard({
             items: [
               { id: 'store', label: 'HambakTech Store', icon: ShoppingBag, isComingSoon: true },
               { id: 'digital', label: 'Digital Services', icon: Zap },
+              { id: 'developer_portal', label: 'Developer Portal & API Docs', icon: Code2, badge: 'API' },
               {
                 id: 'academy',
                 label: effectiveDashboardKey === 'student' ? 'My Academy & ID Card' : 'HambakTech Academy',
@@ -1335,6 +1340,8 @@ export function CustomerDashboard({
                   onRefreshBalance={refreshUser}
                 />
               )}
+
+              {safeCurrentPage === 'developer_portal' && <DeveloperPortalPage />}
 
               {safeCurrentPage === 'academy' && <AcademyComingSoonPage />}
 

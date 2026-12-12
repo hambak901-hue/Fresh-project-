@@ -52,6 +52,9 @@ use HambakTech\Controllers\HacosDepartmentWorkflowController;
 use HambakTech\Controllers\HacosIntegrationsController;
 use HambakTech\Controllers\HacosCustomerServiceController;
 use HambakTech\Controllers\HacosFinanceController;
+use HambakTech\Controllers\PublicApiGatewayController;
+use HambakTech\Controllers\HacosDevPortalController;
+use HambakTech\Controllers\HacosBillingCommercialController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -745,9 +748,6 @@ $router->get('/api/admin/announcements', [NotificationController::class, 'listAn
 $router->post('/api/admin/announcements', [NotificationController::class, 'saveAnnouncement']);
 $router->put('/api/admin/announcements/:id', [NotificationController::class, 'saveAnnouncement']);
 $router->post('/api/admin/announcements/:id/retry-emails', [NotificationController::class, 'retryAnnouncementEmails']);
-$router->get('/api/admin/notifications/push-stats', [NotificationController::class, 'pushStats']);
-$router->post('/api/admin/notifications/push-deliveries/:id/retry', [NotificationController::class, 'retryPushDelivery']);
-$router->post('/api/admin/announcements/:id/cancel', [NotificationController::class, 'cancelAnnouncement']);
 $router->delete('/api/admin/announcements/:id', [NotificationController::class, 'deleteAnnouncement']);
 
 // Referral, Rewards, Cash Withdrawal, PIN Policy, Security & Report #12 Administration
@@ -1043,11 +1043,25 @@ $router->get('/api/v1/hacos/usage-logs', [HacosGovernanceController::class, 'lis
 $router->post('/api/v1/hacos/usage-logs/:id/reconcile', [HacosGovernanceController::class, 'reconcileUsageCost']);
 $router->get('/api/v1/hacos/performance', [HacosGovernanceController::class, 'performanceMetrics']);
 
-// HACOS Developer Workforce — Grounded System Knowledge, Source Intelligence, 16-Step Workflow & Quality Audit
+// HACOS Phase O Developer Workforce — Software Development Department, Codebase Intelligence, PRs, Reviews, Test Runs & Release Gates
 $router->get('/api/v1/hacos/developer/overview', [HacosDeveloperController::class, 'overview']);
 $router->get('/api/v1/hacos/developer/source-search', [HacosDeveloperController::class, 'sourceSearch']);
+$router->get('/api/v1/hacos/developer/intelligence', [HacosDeveloperController::class, 'intelligence']);
+$router->post('/api/v1/hacos/developer/intelligence/query', [HacosDeveloperController::class, 'queryIntelligence']);
+$router->get('/api/v1/hacos/developer/roles', [HacosDeveloperController::class, 'listRoles']);
+$router->put('/api/v1/hacos/developer/roles/:code', [HacosDeveloperController::class, 'updateRole']);
+$router->patch('/api/v1/hacos/developer/roles/:code', [HacosDeveloperController::class, 'updateRole']);
+$router->get('/api/v1/hacos/developer/repositories', [HacosDeveloperController::class, 'listRepositories']);
+$router->post('/api/v1/hacos/developer/repositories', [HacosDeveloperController::class, 'saveRepository']);
 $router->post('/api/v1/hacos/developer/tasks', [HacosDeveloperController::class, 'createTask']);
 $router->post('/api/v1/hacos/developer/tasks/:id/step', [HacosDeveloperController::class, 'advanceTaskStep']);
+$router->get('/api/v1/hacos/developer/change-requests', [HacosDeveloperController::class, 'listChangeRequests']);
+$router->post('/api/v1/hacos/developer/change-requests', [HacosDeveloperController::class, 'createChangeRequest']);
+$router->post('/api/v1/hacos/developer/change-requests/:id/transition', [HacosDeveloperController::class, 'transitionChangeRequest']);
+$router->post('/api/v1/hacos/developer/change-requests/:id/review', [HacosDeveloperController::class, 'submitChangeReview']);
+$router->post('/api/v1/hacos/developer/change-requests/:id/request-release', [HacosDeveloperController::class, 'requestReleaseApproval']);
+$router->get('/api/v1/hacos/developer/test-runs', [HacosDeveloperController::class, 'listTestRuns']);
+$router->post('/api/v1/hacos/developer/test-runs', [HacosDeveloperController::class, 'recordTestRun']);
 $router->post('/api/v1/hacos/developer/escalations', [HacosDeveloperController::class, 'createEscalation']);
 $router->put('/api/v1/hacos/developer/escalations/:id', [HacosDeveloperController::class, 'updateEscalation']);
 $router->post('/api/v1/hacos/developer/audit/run', [HacosDeveloperController::class, 'runAudit']);
@@ -1145,6 +1159,57 @@ $router->post('/api/v1/hacos/finance/reconcile', [HacosFinanceController::class,
 $router->post('/api/v1/hacos/finance/discrepancies/:id/link-task', [HacosFinanceController::class, 'linkTask']);
 $router->post('/api/v1/hacos/finance/proposals', [HacosFinanceController::class, 'proposeCorrection']);
 $router->post('/api/v1/hacos/finance/briefs/generate', [HacosFinanceController::class, 'generateBrief']);
+
+// HACOS Phase P — Outbound Provider Integrations
+$router->get('/api/v1/hacos/integrations/outbound/overview', [HacosIntegrationsController::class, 'outboundOverview']);
+$router->post('/api/v1/hacos/integrations/outbound/providers', [HacosIntegrationsController::class, 'saveOutboundProvider']);
+$router->put('/api/v1/hacos/integrations/outbound/providers/:key', [HacosIntegrationsController::class, 'saveOutboundProvider']);
+$router->post('/api/v1/hacos/integrations/outbound/providers/:key/credentials/rotate', [HacosIntegrationsController::class, 'rotateOutboundCredentials']);
+$router->post('/api/v1/hacos/integrations/outbound/providers/:key/credentials/revoke', [HacosIntegrationsController::class, 'revokeOutboundCredentials']);
+$router->post('/api/v1/hacos/integrations/outbound/providers/:key/health-test', [HacosIntegrationsController::class, 'testOutboundProviderHealth']);
+$router->post('/api/v1/hacos/integrations/outbound/providers/:key/circuit-reset', [HacosIntegrationsController::class, 'resetOutboundCircuit']);
+$router->post('/api/v1/hacos/integrations/outbound/routes', [HacosIntegrationsController::class, 'saveOutboundRoute']);
+$router->post('/api/v1/hacos/integrations/outbound/execute', [HacosIntegrationsController::class, 'executeOutbound']);
+
+// HACOS Phase Q — Inbound Public API Gateway (Consumer /api/v1/public/* & Admin Governance)
+$router->get('/api/v1/public/health', [PublicApiGatewayController::class, 'publicHealth']);
+$router->get('/api/v1/public/openapi.json', [HacosDevPortalController::class, 'openApiSpec']);
+$router->get('/api/v1/public/services', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->get('/api/v1/public/account', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->get('/api/v1/public/telecom/plans', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->post('/api/v1/public/telecom/airtime', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->post('/api/v1/public/telecom/data', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->post('/api/v1/public/bills/electricity', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->post('/api/v1/public/education/exam-pin', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->post('/api/v1/public/identity/nin-verify', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->post('/api/v1/public/identity/bvn-verify', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->get('/api/v1/public/printing/catalog', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->addRoute('ANY', '/api/v1/public/:segment', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->addRoute('ANY', '/api/v1/public/:segment/:sub', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->addRoute('ANY', '/api/v1/public/:segment/:sub/:leaf', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+
+$router->get('/api/v1/hacos/public-gateway/overview', [PublicApiGatewayController::class, 'adminOverview']);
+$router->post('/api/v1/hacos/public-gateway/apps', [PublicApiGatewayController::class, 'savePublicApp']);
+$router->put('/api/v1/hacos/public-gateway/apps/:id', [PublicApiGatewayController::class, 'savePublicApp']);
+$router->put('/api/v1/hacos/public-gateway/endpoints/:key', [PublicApiGatewayController::class, 'updateEndpoint']);
+$router->post('/api/v1/hacos/public-gateway/api-accounts/:id/keys', [PublicApiGatewayController::class, 'issueOrRotateKey']);
+
+// HACOS Phase R — Customer Developer Portal
+$router->get('/api/developer-portal/overview', [HacosDevPortalController::class, 'overview']);
+$router->put('/api/developer-portal/profile', [HacosDevPortalController::class, 'saveProfile']);
+$router->post('/api/developer-portal/apps', [HacosDevPortalController::class, 'createApp']);
+$router->post('/api/developer-portal/keys', [HacosDevPortalController::class, 'issueOrRotateKey']);
+$router->delete('/api/developer-portal/keys/:id', [HacosDevPortalController::class, 'revokeKey']);
+$router->post('/api/developer-portal/feedback', [HacosDevPortalController::class, 'submitFeedback']);
+
+// HACOS Phase S — Billing, Usage & Commercial Management
+$router->get('/api/v1/hacos/commercial-billing/overview', [HacosBillingCommercialController::class, 'adminOverview']);
+$router->post('/api/v1/hacos/commercial-billing/plans', [HacosBillingCommercialController::class, 'savePlan']);
+$router->put('/api/v1/hacos/commercial-billing/plans/:id', [HacosBillingCommercialController::class, 'savePlan']);
+$router->post('/api/v1/hacos/commercial-billing/subscriptions', [HacosBillingCommercialController::class, 'assignSubscription']);
+$router->post('/api/v1/hacos/commercial-billing/usage', [HacosBillingCommercialController::class, 'recordUsage']);
+$router->post('/api/v1/hacos/commercial-billing/invoices', [HacosBillingCommercialController::class, 'generateInvoice']);
+$router->get('/api/developer-portal/billing', [HacosBillingCommercialController::class, 'customerBillingSummary']);
 
 // Dispatch Request
 $router->dispatch($request);

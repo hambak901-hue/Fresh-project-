@@ -1841,6 +1841,11 @@ class SchemaSync
             'syncHacosPhaseLIntegrationsSchema',
             'syncHacosPhaseMCustomerServiceSchema',
             'syncHacosPhaseNFinanceReconSchema',
+            'syncHacosPhaseODevDeptSchema',
+            'syncHacosPhasePOutboundProvidersSchema',
+            'syncHacosPhaseQPublicApiSchema',
+            'syncHacosPhaseRDevPortalSchema',
+            'syncHacosPhaseSBillingSchema',
         ] as $syncMethod) {
             try {
                 $res = self::$syncMethod($db, true);
@@ -10496,6 +10501,720 @@ class SchemaSync
                 KEY `idx_hfab_period` (`period_label`, `created_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ]);
+    }
+
+    /**
+     * HACOS Phase O — Software Development Department (12 Engineering Roles, Repositories,
+     * Controlled 10-Stage Change Requests, Code/Security Reviews & 10-Category Test Runs).
+     */
+    public static function syncHacosPhaseODevDeptSchema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        $res = self::applyHacosDdlMap($db, [
+            'hacos_dev_roles' => "CREATE TABLE IF NOT EXISTS `hacos_dev_roles` (
+                `id` VARCHAR(36) NOT NULL,
+                `role_code` VARCHAR(64) NOT NULL,
+                `title` VARCHAR(120) NOT NULL,
+                `department_code` VARCHAR(24) NOT NULL DEFAULT 'DEV',
+                `position_template_code` VARCHAR(64) NOT NULL DEFAULT 'DEV_BACKEND',
+                `actor_class` ENUM('human', 'ai_assisted') NOT NULL DEFAULT 'human',
+                `reporting_to_role_code` VARCHAR(64) NULL,
+                `hierarchy_order` TINYINT UNSIGNED NOT NULL DEFAULT 5,
+                `responsibilities_json` JSON NOT NULL,
+                `permissions_json` JSON NOT NULL,
+                `can_approve_code_review` TINYINT(1) NOT NULL DEFAULT 0,
+                `can_approve_security_review` TINYINT(1) NOT NULL DEFAULT 0,
+                `can_approve_release` TINYINT(1) NOT NULL DEFAULT 0,
+                `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+                `is_system_locked` TINYINT(1) NOT NULL DEFAULT 1,
+                `assigned_user_id` VARCHAR(36) NULL,
+                `assigned_ai_employee_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hdr_code` (`role_code`),
+                KEY `idx_hdr_dept` (`department_code`, `hierarchy_order`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_dev_repositories' => "CREATE TABLE IF NOT EXISTS `hacos_dev_repositories` (
+                `id` VARCHAR(36) NOT NULL,
+                `repo_slug` VARCHAR(120) NOT NULL,
+                `provider` VARCHAR(48) NOT NULL DEFAULT 'github',
+                `remote_url` VARCHAR(255) NULL,
+                `default_branch` VARCHAR(80) NOT NULL DEFAULT 'main',
+                `staging_branch` VARCHAR(80) NOT NULL DEFAULT 'staging',
+                `production_branch` VARCHAR(80) NOT NULL DEFAULT 'main',
+                `protected_branches_json` JSON NOT NULL,
+                `require_mandatory_tests` TINYINT(1) NOT NULL DEFAULT 1,
+                `require_code_review` TINYINT(1) NOT NULL DEFAULT 1,
+                `require_security_review` TINYINT(1) NOT NULL DEFAULT 1,
+                `require_ceo_release_approval` TINYINT(1) NOT NULL DEFAULT 1,
+                `ai_direct_production_blocked` TINYINT(1) NOT NULL DEFAULT 1,
+                `last_commit_sha` VARCHAR(64) NULL,
+                `status` ENUM('active', 'read_only', 'archived') NOT NULL DEFAULT 'active',
+                `created_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hdrepo_slug` (`repo_slug`),
+                KEY `idx_hdrepo_status` (`status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_dev_change_requests' => "CREATE TABLE IF NOT EXISTS `hacos_dev_change_requests` (
+                `id` VARCHAR(36) NOT NULL,
+                `cr_code` VARCHAR(48) NOT NULL,
+                `title` VARCHAR(191) NOT NULL,
+                `summary` TEXT NOT NULL,
+                `developer_task_id` VARCHAR(36) NULL,
+                `project_task_id` VARCHAR(36) NULL,
+                `repository_id` VARCHAR(36) NULL,
+                `branch_name` VARCHAR(120) NOT NULL,
+                `base_branch` VARCHAR(80) NOT NULL DEFAULT 'staging',
+                `base_commit_sha` VARCHAR(64) NULL,
+                `head_commit_sha` VARCHAR(64) NULL,
+                `target_environment` ENUM('local', 'staging', 'production_plan_only') NOT NULL DEFAULT 'staging',
+                `current_stage` ENUM(
+                    'request',
+                    'analysis',
+                    'plan',
+                    'approval',
+                    'implementation',
+                    'automated_tests',
+                    'code_review',
+                    'security_review',
+                    'staging_validation',
+                    'release_approval',
+                    'released',
+                    'rejected',
+                    'rolled_back'
+                ) NOT NULL DEFAULT 'request',
+                `stage_history_json` LONGTEXT NOT NULL,
+                `affected_files_json` LONGTEXT NOT NULL,
+                `diff_patch` LONGTEXT NULL,
+                `rollback_plan` TEXT NOT NULL,
+                `proposed_by_type` ENUM('human', 'ai_employee') NOT NULL DEFAULT 'human',
+                `proposed_by_user_id` VARCHAR(36) NULL,
+                `proposed_by_ai_id` VARCHAR(36) NULL,
+                `plan_approval_id` VARCHAR(36) NULL,
+                `release_approval_id` VARCHAR(36) NULL,
+                `mandatory_tests_passed` TINYINT(1) NOT NULL DEFAULT 0,
+                `code_review_status` ENUM('pending', 'approved', 'changes_requested', 'rejected') NOT NULL DEFAULT 'pending',
+                `security_review_status` ENUM('pending', 'approved', 'changes_requested', 'rejected') NOT NULL DEFAULT 'pending',
+                `staging_validated` TINYINT(1) NOT NULL DEFAULT 0,
+                `release_status` ENUM('not_ready', 'awaiting_release_approval', 'ready_for_release', 'released', 'rolled_back') NOT NULL DEFAULT 'not_ready',
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hdcr_code` (`cr_code`),
+                KEY `idx_hdcr_stage` (`current_stage`, `target_environment`),
+                KEY `idx_hdcr_task` (`developer_task_id`),
+                KEY `idx_hdcr_repo` (`repository_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_dev_change_reviews' => "CREATE TABLE IF NOT EXISTS `hacos_dev_change_reviews` (
+                `id` VARCHAR(36) NOT NULL,
+                `change_request_id` VARCHAR(36) NOT NULL,
+                `review_type` ENUM('code_review', 'security_review') NOT NULL,
+                `decision` ENUM('approved', 'changes_requested', 'rejected') NOT NULL,
+                `reviewer_user_id` VARCHAR(36) NOT NULL,
+                `reviewer_role_code` VARCHAR(64) NULL,
+                `comments` TEXT NOT NULL,
+                `checklist_json` JSON NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `idx_hdcrv_cr` (`change_request_id`, `review_type`),
+                KEY `idx_hdcrv_reviewer` (`reviewer_user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_dev_test_runs' => "CREATE TABLE IF NOT EXISTS `hacos_dev_test_runs` (
+                `id` VARCHAR(36) NOT NULL,
+                `run_code` VARCHAR(48) NOT NULL,
+                `change_request_id` VARCHAR(36) NULL,
+                `developer_task_id` VARCHAR(36) NULL,
+                `commit_sha` VARCHAR(64) NULL,
+                `test_category` ENUM(
+                    'unit',
+                    'integration',
+                    'api',
+                    'migration',
+                    'regression',
+                    'build_typecheck',
+                    'security',
+                    'dependency',
+                    'browser',
+                    'release_acceptance'
+                ) NOT NULL DEFAULT 'unit',
+                `test_suite_name` VARCHAR(160) NOT NULL,
+                `command_or_scope` VARCHAR(255) NOT NULL,
+                `environment` ENUM('local', 'ci', 'staging') NOT NULL DEFAULT 'local',
+                `is_mandatory` TINYINT(1) NOT NULL DEFAULT 1,
+                `status` ENUM('passed', 'failed', 'blocked', 'skipped') NOT NULL DEFAULT 'passed',
+                `passed_count` INT UNSIGNED NOT NULL DEFAULT 0,
+                `failed_count` INT UNSIGNED NOT NULL DEFAULT 0,
+                `skipped_count` INT UNSIGNED NOT NULL DEFAULT 0,
+                `duration_ms` INT UNSIGNED NOT NULL DEFAULT 0,
+                `evidence_summary` TEXT NOT NULL,
+                `artifacts_json` JSON NULL,
+                `executed_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hdtr_code` (`run_code`),
+                KEY `idx_hdtr_cr_cat` (`change_request_id`, `test_category`, `status`),
+                KEY `idx_hdtr_task` (`developer_task_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ]);
+
+        $applied = $res['applied'];
+        $errors = $res['errors'];
+        $taskCols = [
+            'task_category' => "ADD COLUMN `task_category` VARCHAR(64) NOT NULL DEFAULT 'development_request' AFTER `objective`",
+            'department_code' => "ADD COLUMN `department_code` VARCHAR(24) NOT NULL DEFAULT 'DEV' AFTER `task_category`",
+            'priority' => "ADD COLUMN `priority` ENUM('low', 'medium', 'high', 'critical') NOT NULL DEFAULT 'medium' AFTER `risk_level`",
+            'project_id' => "ADD COLUMN `project_id` VARCHAR(36) NULL AFTER `department_code`",
+            'project_task_id' => "ADD COLUMN `project_task_id` VARCHAR(36) NULL AFTER `project_id`",
+            'owner_type' => "ADD COLUMN `owner_type` ENUM('human', 'ai_employee') NOT NULL DEFAULT 'human' AFTER `assigned_user_id`",
+            'owner_ai_employee_id' => "ADD COLUMN `owner_ai_employee_id` VARCHAR(36) NULL AFTER `owner_type`",
+            'acceptance_criteria_json' => "ADD COLUMN `acceptance_criteria_json` LONGTEXT NULL AFTER `affected_files_json`",
+            'defect_severity' => "ADD COLUMN `defect_severity` VARCHAR(32) NULL AFTER `acceptance_criteria_json`",
+            'reproduction_steps' => "ADD COLUMN `reproduction_steps` TEXT NULL AFTER `defect_severity`",
+            'release_tag' => "ADD COLUMN `release_tag` VARCHAR(64) NULL AFTER `reproduction_steps`",
+        ];
+        foreach ($taskCols as $col => $clause) {
+            try {
+                $exists = $db->fetchOne(
+                    "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hacos_developer_tasks' AND COLUMN_NAME = ? LIMIT 1",
+                    [$col]
+                );
+                if (!$exists) {
+                    $db->execute("ALTER TABLE `hacos_developer_tasks` {$clause}");
+                    $applied[] = "col:hacos_developer_tasks.{$col}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "col:hacos_developer_tasks.{$col} => " . $e->getMessage();
+            }
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * HACOS Phase P — Outbound Provider Integrations Platform (Registry, Failover Routes,
+     * Idempotent Execution Logs & Approval-Gated Sensitive Provider Proposals).
+     */
+    public static function syncHacosPhasePOutboundProvidersSchema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        $res = self::applyHacosDdlMap($db, [
+            'hacos_outbound_providers' => "CREATE TABLE IF NOT EXISTS `hacos_outbound_providers` (
+                `id` VARCHAR(36) NOT NULL,
+                `provider_key` VARCHAR(64) NOT NULL,
+                `display_name` VARCHAR(120) NOT NULL,
+                `category` ENUM('telecom','payment','identity','messaging_sms','messaging_email','ai','education','storage_media','custom_http') NOT NULL DEFAULT 'custom_http',
+                `service_description` TEXT NULL,
+                `adapter_class` VARCHAR(160) NOT NULL DEFAULT 'GenericHttpOutboundAdapter',
+                `base_url` VARCHAR(255) NOT NULL,
+                `auth_method` ENUM('bearer','header_key','basic','hmac','query_key','smtp_auth','none') NOT NULL DEFAULT 'bearer',
+                `auth_header_name` VARCHAR(64) NOT NULL DEFAULT 'Authorization',
+                `api_version` VARCHAR(32) NOT NULL DEFAULT 'v1',
+                `supported_operations_json` JSON NOT NULL,
+                `supported_countries_json` JSON NOT NULL,
+                `capabilities_json` JSON NOT NULL,
+                `timeout_ms` INT UNSIGNED NOT NULL DEFAULT 30000,
+                `retry_max` TINYINT UNSIGNED NOT NULL DEFAULT 2,
+                `retry_backoff_ms` INT UNSIGNED NOT NULL DEFAULT 350,
+                `rate_limit_rpm` INT UNSIGNED NOT NULL DEFAULT 120,
+                `health_status` ENUM('unknown','healthy','degraded','unhealthy') NOT NULL DEFAULT 'unknown',
+                `availability_status` ENUM('active','paused','degraded','disabled','maintenance') NOT NULL DEFAULT 'paused',
+                `environment_assignment` ENUM('sandbox','staging','production') NOT NULL DEFAULT 'sandbox',
+                `pricing_metadata_json` JSON NOT NULL,
+                `docs_ref` VARCHAR(255) NULL,
+                `operational_limits_json` JSON NOT NULL,
+                `linked_core_provider_id` VARCHAR(50) NULL,
+                `linked_ai_provider_id` VARCHAR(36) NULL,
+                `credentials_encrypted` LONGTEXT NULL,
+                `key_version` INT UNSIGNED NOT NULL DEFAULT 1,
+                `key_fingerprint` VARCHAR(128) NULL,
+                `secret_masked` VARCHAR(64) NULL,
+                `last_rotated_at` DATETIME NULL,
+                `revoked_at` DATETIME NULL,
+                `circuit_state` ENUM('closed','open','half_open') NOT NULL DEFAULT 'closed',
+                `consecutive_failures` INT UNSIGNED NOT NULL DEFAULT 0,
+                `circuit_opened_at` DATETIME NULL,
+                `last_health_check_at` DATETIME NULL,
+                `last_health_message` VARCHAR(255) NULL,
+                `last_latency_ms` INT UNSIGNED NOT NULL DEFAULT 0,
+                `department_code` VARCHAR(24) NOT NULL DEFAULT 'TECH',
+                `created_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hop_provider_key` (`provider_key`),
+                KEY `idx_hop_cat_status` (`category`, `availability_status`, `environment_assignment`),
+                KEY `idx_hop_health` (`health_status`, `circuit_state`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_service_provider_routes' => "CREATE TABLE IF NOT EXISTS `hacos_service_provider_routes` (
+                `id` VARCHAR(36) NOT NULL,
+                `route_code` VARCHAR(64) NOT NULL,
+                `business_service_key` VARCHAR(80) NOT NULL,
+                `linked_adapter_key` VARCHAR(64) NOT NULL,
+                `country_code` VARCHAR(8) NOT NULL DEFAULT 'NG',
+                `provider_key` VARCHAR(64) NOT NULL,
+                `priority_order` INT UNSIGNED NOT NULL DEFAULT 1,
+                `is_primary` TINYINT(1) NOT NULL DEFAULT 0,
+                `is_enabled` TINYINT(1) NOT NULL DEFAULT 1,
+                `failover_enabled` TINYINT(1) NOT NULL DEFAULT 1,
+                `operational_limits_json` JSON NOT NULL,
+                `approval_id` VARCHAR(36) NULL,
+                `created_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hspr_code` (`route_code`),
+                UNIQUE KEY `uq_hspr_service_provider_country` (`business_service_key`, `provider_key`, `country_code`),
+                KEY `idx_hspr_lookup` (`business_service_key`, `country_code`, `is_enabled`, `priority_order`),
+                KEY `idx_hspr_adapter` (`linked_adapter_key`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_outbound_provider_logs' => "CREATE TABLE IF NOT EXISTS `hacos_outbound_provider_logs` (
+                `id` VARCHAR(36) NOT NULL,
+                `request_id` VARCHAR(64) NOT NULL,
+                `idempotency_key` VARCHAR(120) NULL,
+                `business_service_key` VARCHAR(80) NOT NULL,
+                `operation` VARCHAR(80) NOT NULL,
+                `provider_key` VARCHAR(64) NOT NULL,
+                `fallback_from_provider_key` VARCHAR(64) NULL,
+                `attempt_number` TINYINT UNSIGNED NOT NULL DEFAULT 1,
+                `execution_mode` ENUM('simulated_sandbox','live_provider','dry_run','health_probe') NOT NULL DEFAULT 'simulated_sandbox',
+                `environment_assignment` ENUM('sandbox','staging','production') NOT NULL DEFAULT 'sandbox',
+                `status` ENUM('success','failed','replayed','circuit_open','rate_limited','blocked','unconfigured') NOT NULL DEFAULT 'success',
+                `normalized_error_code` VARCHAR(64) NULL,
+                `http_status` INT NULL,
+                `latency_ms` INT UNSIGNED NOT NULL DEFAULT 0,
+                `usage_units` DECIMAL(12, 4) NOT NULL DEFAULT 1.0000,
+                `estimated_cost_ngn` DECIMAL(15, 4) NOT NULL DEFAULT 0.0000,
+                `estimated_cost_usd` DECIMAL(15, 6) NOT NULL DEFAULT 0.000000,
+                `request_summary_json` JSON NULL,
+                `response_summary_json` JSON NULL,
+                `actor_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hopl_idem` (`business_service_key`, `idempotency_key`),
+                KEY `idx_hopl_provider_time` (`provider_key`, `created_at`),
+                KEY `idx_hopl_req` (`request_id`),
+                KEY `idx_hopl_status` (`status`, `execution_mode`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_outbound_provider_proposals' => "CREATE TABLE IF NOT EXISTS `hacos_outbound_provider_proposals` (
+                `id` VARCHAR(36) NOT NULL,
+                `proposal_code` VARCHAR(64) NOT NULL,
+                `provider_key` VARCHAR(64) NOT NULL,
+                `change_type` VARCHAR(64) NOT NULL,
+                `department_code` VARCHAR(24) NOT NULL DEFAULT 'TECH',
+                `country_code` VARCHAR(8) NOT NULL DEFAULT 'NG',
+                `rationale` TEXT NOT NULL,
+                `requested_changes_json` JSON NOT NULL,
+                `approval_tier` TINYINT UNSIGNED NOT NULL DEFAULT 3,
+                `approval_id` VARCHAR(36) NULL,
+                `status` ENUM('awaiting_approval','approved','rejected','executed') NOT NULL DEFAULT 'awaiting_approval',
+                `proposed_by_user_id` VARCHAR(36) NOT NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hopp_code` (`proposal_code`),
+                KEY `idx_hopp_status` (`status`, `provider_key`),
+                KEY `idx_hopp_approval` (`approval_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ]);
+
+        try {
+            $sqlPath = __DIR__ . '/../database/migrations/2026_12_hacos_phase_p_outbound_providers_upgrade.sql';
+            if (is_file($sqlPath)) {
+                $cnt = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_outbound_providers');
+                if ((int)($cnt['cnt'] ?? 0) < 9) {
+                    $raw = (string)file_get_contents($sqlPath);
+                    $pos = stripos($raw, 'INSERT IGNORE INTO `hacos_outbound_providers`');
+                    if ($pos !== false) {
+                        $seedSql = substr($raw, $pos);
+                        foreach (array_filter(array_map('trim', explode(';', $seedSql))) as $stmt) {
+                            if ($stmt !== '' && !str_starts_with($stmt, '--')) {
+                                $db->execute($stmt);
+                            }
+                        }
+                        $res['applied'][] = 'seed:hacos_outbound_providers_and_routes';
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            $res['errors'][] = 'seed:hacos_outbound_providers => ' . $e->getMessage();
+        }
+
+        return $res;
+    }
+
+    /**
+     * HACOS Phase Q — Inbound Public API Gateway schema & idempotent seed.
+     *
+     * @return array{applied: array<int, string>, errors: array<int, string>}
+     */
+    public static function syncHacosPhaseQPublicApiSchema(Database $db, bool $returnReport = false): array
+    {
+        $ddls = [
+            'hacos_public_api_apps' => "CREATE TABLE IF NOT EXISTS `hacos_public_api_apps` (
+                `id` VARCHAR(36) NOT NULL,
+                `api_account_id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `app_code` VARCHAR(48) NOT NULL,
+                `app_name` VARCHAR(120) NOT NULL,
+                `description` VARCHAR(500) NULL,
+                `environment` ENUM('sandbox', 'production') NOT NULL DEFAULT 'sandbox',
+                `allowed_scopes_json` JSON NOT NULL,
+                `ip_allowlist_json` JSON NOT NULL,
+                `webhook_url` VARCHAR(255) NULL,
+                `max_payload_bytes` INT NOT NULL DEFAULT 65536,
+                `status` ENUM('pending_approval', 'active', 'suspended', 'revoked') NOT NULL DEFAULT 'pending_approval',
+                `approval_id` VARCHAR(36) NULL,
+                `terms_accepted_at` DATETIME NULL,
+                `approved_by_user_id` VARCHAR(36) NULL,
+                `approved_at` DATETIME NULL,
+                `created_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hpaa_code` (`app_code`),
+                KEY `idx_hpaa_acct_status` (`api_account_id`, `status`),
+                KEY `idx_hpaa_user_status` (`user_id`, `status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_public_api_endpoints' => "CREATE TABLE IF NOT EXISTS `hacos_public_api_endpoints` (
+                `id` VARCHAR(36) NOT NULL,
+                `endpoint_key` VARCHAR(64) NOT NULL,
+                `http_method` ENUM('GET', 'POST') NOT NULL DEFAULT 'GET',
+                `path_pattern` VARCHAR(120) NOT NULL,
+                `service_category` VARCHAR(32) NOT NULL DEFAULT 'system',
+                `summary` VARCHAR(150) NOT NULL,
+                `description` TEXT NULL,
+                `required_scope` VARCHAR(64) NOT NULL,
+                `outbound_service_code` VARCHAR(64) NULL,
+                `linked_commercial_service_code` VARCHAR(64) NULL,
+                `requires_wallet_billing` TINYINT(1) NOT NULL DEFAULT 0,
+                `is_runware_derived` TINYINT(1) NOT NULL DEFAULT 0,
+                `sandbox_supported` TINYINT(1) NOT NULL DEFAULT 1,
+                `production_supported` TINYINT(1) NOT NULL DEFAULT 0,
+                `is_enabled` TINYINT(1) NOT NULL DEFAULT 1,
+                `rate_limit_rpm` INT NOT NULL DEFAULT 30,
+                `max_payload_bytes` INT NOT NULL DEFAULT 65536,
+                `request_schema_json` JSON NULL,
+                `response_example_json` JSON NULL,
+                `error_codes_json` JSON NULL,
+                `updated_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hpae_key` (`endpoint_key`),
+                UNIQUE KEY `uq_hpae_method_path` (`http_method`, `path_pattern`),
+                KEY `idx_hpae_cat_enabled` (`service_category`, `is_enabled`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_public_api_requests' => "CREATE TABLE IF NOT EXISTS `hacos_public_api_requests` (
+                `id` VARCHAR(36) NOT NULL,
+                `request_id` VARCHAR(64) NOT NULL,
+                `idempotency_key` VARCHAR(120) NULL,
+                `payload_sha256` CHAR(64) NULL,
+                `api_account_id` VARCHAR(36) NULL,
+                `api_key_id` VARCHAR(36) NULL,
+                `app_id` VARCHAR(36) NULL,
+                `user_id` VARCHAR(36) NULL,
+                `endpoint_key` VARCHAR(64) NULL,
+                `http_method` VARCHAR(12) NOT NULL,
+                `request_path` VARCHAR(191) NOT NULL,
+                `environment` ENUM('sandbox', 'production') NOT NULL DEFAULT 'sandbox',
+                `billing_mode` ENUM('none', 'sandbox_dry_run', 'live_wallet') NOT NULL DEFAULT 'none',
+                `sandbox_simulated` TINYINT(1) NOT NULL DEFAULT 1,
+                `status` ENUM('success', 'blocked', 'failed', 'rate_limited') NOT NULL DEFAULT 'blocked',
+                `http_status` INT NOT NULL DEFAULT 403,
+                `latency_ms` INT NOT NULL DEFAULT 0,
+                `request_bytes` INT NOT NULL DEFAULT 0,
+                `error_code` VARCHAR(80) NULL,
+                `client_ip_hash` CHAR(64) NOT NULL,
+                `units_consumed` INT NOT NULL DEFAULT 1,
+                `charged_amount_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `wallet_transaction_id` VARCHAR(36) NULL,
+                `response_snapshot_json` JSON NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hpar_req` (`request_id`),
+                UNIQUE KEY `uq_hpar_acct_idem` (`api_account_id`, `idempotency_key`),
+                KEY `idx_hpar_acct_time` (`api_account_id`, `created_at`),
+                KEY `idx_hpar_key_time` (`api_key_id`, `created_at`),
+                KEY `idx_hpar_status_time` (`status`, `created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_public_api_abuse_counters' => "CREATE TABLE IF NOT EXISTS `hacos_public_api_abuse_counters` (
+                `id` VARCHAR(36) NOT NULL,
+                `subject_key` VARCHAR(128) NOT NULL,
+                `failure_count` INT NOT NULL DEFAULT 0,
+                `window_started_at` DATETIME NOT NULL,
+                `blocked_until` DATETIME NULL,
+                `last_error_code` VARCHAR(80) NULL,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hpaac_subject` (`subject_key`),
+                KEY `idx_hpaac_blocked` (`blocked_until`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+
+        $res = self::applyHacosDdlMap($db, $ddls);
+
+        $keyCols = [
+            'app_id' => 'ALTER TABLE `hacos_customer_api_keys` ADD COLUMN `app_id` VARCHAR(36) NULL AFTER `api_account_id`',
+            'environment' => "ALTER TABLE `hacos_customer_api_keys` ADD COLUMN `environment` ENUM('sandbox', 'production') NOT NULL DEFAULT 'sandbox' AFTER `secret_masked`",
+            'scopes_json' => 'ALTER TABLE `hacos_customer_api_keys` ADD COLUMN `scopes_json` JSON NULL AFTER `allowed_service_codes_json`',
+            'ip_allowlist_json' => 'ALTER TABLE `hacos_customer_api_keys` ADD COLUMN `ip_allowlist_json` JSON NULL AFTER `scopes_json`',
+            'rotated_from_key_id' => 'ALTER TABLE `hacos_customer_api_keys` ADD COLUMN `rotated_from_key_id` VARCHAR(36) NULL AFTER `revoked_at`',
+        ];
+        foreach ($keyCols as $col => $alterSql) {
+            try {
+                $colExists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "hacos_customer_api_keys" AND COLUMN_NAME = ?',
+                    [$col]
+                );
+                if ((int)($colExists['cnt'] ?? 0) === 0) {
+                    $db->execute($alterSql);
+                    $res['applied'][] = 'column:hacos_customer_api_keys.' . $col;
+                }
+            } catch (Throwable $e) {
+                $res['errors'][] = 'column:hacos_customer_api_keys.' . $col . ' => ' . $e->getMessage();
+            }
+        }
+
+        try {
+            $db->execute("ALTER TABLE `hacos_commercial_services` MODIFY COLUMN `category` ENUM('text', 'image', 'video', 'audio_tts', 'audio_stt', 'embedding', 'multimodal', 'telecom', 'bills', 'education', 'identity', 'printing') NOT NULL DEFAULT 'text'");
+        } catch (Throwable) {
+        }
+
+        try {
+            $cntRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM `hacos_public_api_endpoints`');
+            if ((int)($cntRow['cnt'] ?? 0) === 0) {
+                $sqlPath = __DIR__ . '/../database/migrations/2026_12_hacos_phase_q_public_api_upgrade.sql';
+                if (is_file($sqlPath)) {
+                    $raw = (string)file_get_contents($sqlPath);
+                    $pos = stripos($raw, 'INSERT IGNORE INTO `hacos_commercial_services`');
+                    if ($pos !== false) {
+                        $seedSql = substr($raw, $pos);
+                        foreach (array_filter(array_map('trim', explode(';', $seedSql))) as $stmt) {
+                            if ($stmt !== '' && !str_starts_with($stmt, '--')) {
+                                $db->execute($stmt);
+                            }
+                        }
+                        $res['applied'][] = 'seed:hacos_public_api_endpoints_and_tariffs';
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            $res['errors'][] = 'seed:hacos_public_api_endpoints => ' . $e->getMessage();
+        }
+
+        return $res;
+    }
+
+    /**
+     * Phase R — Customer Developer Portal profiles and doc feedback tables.
+     * @return array{applied: array<int, string>, errors: array<int, string>}
+     */
+    public static function syncHacosPhaseRDevPortalSchema(Database $db, bool $quiet = false): array
+    {
+        $ddls = [
+            'hacos_developer_portal_profiles' => "CREATE TABLE IF NOT EXISTS `hacos_developer_portal_profiles` (
+                `id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `api_account_id` VARCHAR(36) NULL,
+                `organization_name` VARCHAR(160) NULL,
+                `website_url` VARCHAR(255) NULL,
+                `primary_use_case` VARCHAR(255) NULL,
+                `technical_contact_email` VARCHAR(191) NULL,
+                `webhook_default_url` VARCHAR(255) NULL,
+                `terms_version` VARCHAR(32) NOT NULL DEFAULT '2026-12-v1',
+                `terms_accepted_at` DATETIME NULL,
+                `onboarding_step` ENUM('profile', 'terms', 'sandbox_app', 'ready') NOT NULL DEFAULT 'profile',
+                `portal_status` ENUM('pending', 'sandbox_active', 'production_requested', 'suspended') NOT NULL DEFAULT 'pending',
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hdpp_user` (`user_id`),
+                KEY `idx_hdpp_acct` (`api_account_id`),
+                KEY `idx_hdpp_status` (`portal_status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'hacos_developer_doc_feedback' => "CREATE TABLE IF NOT EXISTS `hacos_developer_doc_feedback` (
+                `id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `endpoint_key` VARCHAR(120) NULL,
+                `rating` TINYINT NOT NULL,
+                `category` ENUM('clarity', 'accuracy', 'bug_report', 'feature_request', 'support') NOT NULL DEFAULT 'clarity',
+                `comment` TEXT NULL,
+                `support_ticket_id` VARCHAR(36) NULL,
+                `status` ENUM('open', 'reviewed', 'resolved') NOT NULL DEFAULT 'open',
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `idx_hddf_user` (`user_id`),
+                KEY `idx_hddf_endpoint` (`endpoint_key`),
+                KEY `idx_hddf_status` (`status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+        return self::applyHacosDdlMap($db, $ddls);
+    }
+
+    /**
+     * Phase S — Commercial Billing, Plans, Subscriptions, Usage Rating & Invoices.
+     * ZERO competing wallet or ledger: live settlements reference authoritative `transactions` & `wallet_ledger`.
+     * @return array{applied: array<int, string>, errors: array<int, string>}
+     */
+    public static function syncHacosPhaseSBillingSchema(Database $db, bool $quiet = false): array
+    {
+        $ddls = [
+            'hacos_commercial_plans' => "CREATE TABLE IF NOT EXISTS `hacos_commercial_plans` (
+                `id` VARCHAR(36) NOT NULL,
+                `plan_code` VARCHAR(64) NOT NULL,
+                `plan_name` VARCHAR(120) NOT NULL,
+                `description` VARCHAR(255) NULL,
+                `billing_cycle` ENUM('monthly', 'quarterly', 'annual', 'payg') NOT NULL DEFAULT 'monthly',
+                `base_fee_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `included_requests` INT NOT NULL DEFAULT 0,
+                `overage_unit_ngn` DECIMAL(12,2) NOT NULL DEFAULT 25.00,
+                `default_discount_pct` DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+                `rpm_limit` INT NOT NULL DEFAULT 30,
+                `status` ENUM('draft', 'active', 'paused', 'archived') NOT NULL DEFAULT 'paused',
+                `effective_date` DATE NOT NULL,
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hcpl_code` (`plan_code`),
+                KEY `idx_hcpl_status` (`status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_commercial_subscriptions' => "CREATE TABLE IF NOT EXISTS `hacos_commercial_subscriptions` (
+                `id` VARCHAR(36) NOT NULL,
+                `api_account_id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `plan_id` VARCHAR(36) NOT NULL,
+                `plan_code` VARCHAR(64) NOT NULL,
+                `period_key` VARCHAR(16) NOT NULL,
+                `included_requests_snapshot` INT NOT NULL DEFAULT 0,
+                `requests_consumed` INT NOT NULL DEFAULT 0,
+                `overage_requests` INT NOT NULL DEFAULT 0,
+                `custom_discount_pct` DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+                `status` ENUM('active', 'paused', 'cancelled', 'expired') NOT NULL DEFAULT 'active',
+                `started_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `expires_at` DATETIME NULL,
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hcs_acct_period` (`api_account_id`, `period_key`),
+                KEY `idx_hcs_user` (`user_id`),
+                KEY `idx_hcs_plan` (`plan_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_billing_usage_records' => "CREATE TABLE IF NOT EXISTS `hacos_billing_usage_records` (
+                `id` VARCHAR(36) NOT NULL,
+                `api_account_id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `source_request_id` VARCHAR(64) NOT NULL,
+                `service_code` VARCHAR(80) NOT NULL,
+                `period_key` VARCHAR(16) NOT NULL,
+                `units_consumed` INT NOT NULL DEFAULT 1,
+                `covered_by_allowance` TINYINT(1) NOT NULL DEFAULT 0,
+                `billing_mode` ENUM('sandbox_dry_run', 'live_wallet', 'statement_only') NOT NULL DEFAULT 'sandbox_dry_run',
+                `external_provider_cost_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `internal_operational_cost_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `gross_list_price_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `discount_amount_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `net_billable_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `gross_margin_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `wallet_transaction_id` VARCHAR(64) NULL,
+                `invoice_id` VARCHAR(36) NULL,
+                `reconciliation_status` ENUM('unbilled', 'sandbox_exempt', 'invoiced', 'reconciled', 'variance_flagged') NOT NULL DEFAULT 'unbilled',
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hbur_acct_req` (`api_account_id`, `source_request_id`),
+                KEY `idx_hbur_user_period` (`user_id`, `period_key`),
+                KEY `idx_hbur_invoice` (`invoice_id`),
+                KEY `idx_hbur_tx` (`wallet_transaction_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_commercial_invoices' => "CREATE TABLE IF NOT EXISTS `hacos_commercial_invoices` (
+                `id` VARCHAR(36) NOT NULL,
+                `invoice_number` VARCHAR(64) NOT NULL,
+                `api_account_id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `period_key` VARCHAR(16) NOT NULL,
+                `currency_code` CHAR(3) NOT NULL DEFAULT 'NGN',
+                `base_fee_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `usage_subtotal_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `discount_total_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `net_total_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `provider_cost_total_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `internal_cost_total_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `gross_margin_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `wallet_settled_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `authoritative_wallet_tx_id` VARCHAR(64) NULL,
+                `status` ENUM('draft', 'issued', 'paid', 'void') NOT NULL DEFAULT 'draft',
+                `issued_at` DATETIME NULL,
+                `paid_at` DATETIME NULL,
+                `created_by_user_id` VARCHAR(36) NULL,
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hci_number` (`invoice_number`),
+                KEY `idx_hci_acct_period` (`api_account_id`, `period_key`),
+                KEY `idx_hci_user` (`user_id`),
+                KEY `idx_hci_status` (`status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_commercial_invoice_items' => "CREATE TABLE IF NOT EXISTS `hacos_commercial_invoice_items` (
+                `id` VARCHAR(36) NOT NULL,
+                `invoice_id` VARCHAR(36) NOT NULL,
+                `line_type` ENUM('base_fee', 'usage_overage', 'discount', 'adjustment') NOT NULL DEFAULT 'usage_overage',
+                `service_code` VARCHAR(80) NOT NULL,
+                `description` VARCHAR(255) NOT NULL,
+                `quantity` INT NOT NULL DEFAULT 1,
+                `unit_price_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `line_total_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `idx_hcii_invoice` (`invoice_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+
+        $res = self::applyHacosDdlMap($db, $ddls);
+
+        try {
+            $cntRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM `hacos_commercial_plans`');
+            if ((int)($cntRow['cnt'] ?? 0) === 0) {
+                $db->execute(
+                    "INSERT IGNORE INTO `hacos_commercial_plans`
+                     (`id`, `plan_code`, `plan_name`, `description`, `billing_cycle`, `base_fee_ngn`, `included_requests`, `overage_unit_ngn`, `default_discount_pct`, `rpm_limit`, `status`, `effective_date`)
+                     VALUES
+                     ('hcpl_payg', 'PAYG', 'Pay-As-You-Go API', 'Zero monthly fee; billed per request once live wallet billing is authorized.', 'payg', 0.00, 0, 25.00, 0.00, 30, 'paused', '2026-12-01'),
+                     ('hcpl_growth', 'GROWTH_NG', 'Growth Partner Plan', 'Includes 2,500 monthly API requests and 10% overage discount.', 'monthly', 15000.00, 2500, 20.00, 10.00, 60, 'paused', '2026-12-01'),
+                     ('hcpl_ent', 'ENTERPRISE_NG', 'Enterprise SLA Plan', 'Includes 20,000 monthly API requests, 20% discount, and elevated RPM.', 'monthly', 75000.00, 20000, 15.00, 20.00, 120, 'paused', '2026-12-01')"
+                );
+                $res['applied'][] = 'seed:hacos_commercial_plans';
+            }
+        } catch (Throwable $e) {
+            $res['errors'][] = 'seed:hacos_commercial_plans => ' . $e->getMessage();
+        }
+
+        return $res;
     }
 
     /**

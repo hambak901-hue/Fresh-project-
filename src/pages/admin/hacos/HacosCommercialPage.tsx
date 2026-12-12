@@ -12,9 +12,11 @@ import {
   ChevronRight,
   Code2,
   Copy,
+  Globe2,
   KeyRound,
   Layers,
   Lock,
+  Receipt,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -34,6 +36,8 @@ import type {
   HacosStaffModelAssignment,
 } from '../../../types/hacos';
 import { HacosDataPanel } from '../../../components/hacos/HacosDataPanel';
+import { HacosPublicGatewayTab } from '../../../components/hacos/HacosPublicGatewayTab';
+import { HacosCommercialBillingTab } from '../../../components/hacos/HacosCommercialBillingTab';
 import { HacosStatusBadge, type HacosBadgeTone } from '../../../components/hacos/HacosStatusBadge';
 import {
   HacosAccessDeniedView,
@@ -53,6 +57,8 @@ type CommercialTab =
   | 'staff_assignments'
   | 'customer_pricing'
   | 'api_billing'
+  | 'public_gateway'
+  | 'commercial_billing'
   | 'ceo_gate';
 
 const TAB_ITEMS: Array<{ key: CommercialTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -60,6 +66,8 @@ const TAB_ITEMS: Array<{ key: CommercialTab; label: string; icon: React.Componen
   { key: 'staff_assignments', label: 'Internal Staff Assignments', icon: Users },
   { key: 'customer_pricing', label: 'Customer Pricing & Tariffs', icon: Store },
   { key: 'api_billing', label: 'Customer API Keys & Usage', icon: KeyRound },
+  { key: 'public_gateway', label: 'Public API Gateway', icon: Globe2 },
+  { key: 'commercial_billing', label: 'Billing & Invoices', icon: Receipt },
   { key: 'ceo_gate', label: 'CEO Commercialization Gate', icon: ShieldCheck },
 ];
 
@@ -2739,6 +2747,32 @@ export function HacosCommercialPage({
             </form>
           </div>
         </HacosDataPanel>
+      )}
+
+      {/* TAB 6: PHASE Q — INBOUND PUBLIC API GATEWAY */}
+      {activeTab === 'public_gateway' && (
+        <HacosPublicGatewayTab
+          canManage={canManage}
+          isPrimaryCeo={isPrimaryCeo}
+          apiAccounts={data.api_accounts}
+          apiKeys={data.api_keys}
+          refreshSignal={refreshSignal}
+          onOneTimeSecret={secret => {
+            setCopiedSecret(false);
+            setOneTimeKeySecret(secret);
+          }}
+          onNotice={setNotice}
+        />
+      )}
+
+      {/* TAB 7: PHASE S — BILLING, USAGE & COMMERCIAL MANAGEMENT */}
+      {activeTab === 'commercial_billing' && (
+        <HacosCommercialBillingTab
+          canManage={canManage}
+          apiAccounts={data.api_accounts}
+          refreshSignal={refreshSignal}
+          onNotice={setNotice}
+        />
       )}
     </div>
   );

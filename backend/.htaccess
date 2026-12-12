@@ -23,6 +23,7 @@
     RewriteRule (^|/)(run_setup|migrate|sync_legacy_users|backup|install|seed)\.php$ - [F,L]
     RewriteCond %{REQUEST_URI} !^/api/services/availability$
     RewriteRule ^(adapters|config|controllers|cron|core|database|logs|middleware|services|storage|storage_staging|uploads|private_storage[^/]*|staging_private_storage[^/]*)(/.*)?$ - [F,L]
+    RewriteCond %{REQUEST_URI} !^/api/v1/public/openapi\.json$
     RewriteRule \.(zip|tar|tar\.gz|tgz|gz|sql|sql\.enc|enc|json|env|log|md|sh|bak|tmp|temp|old|orig)$ - [F,L,NC]
 
     # Handle Authorization Header for Bearer Tokens on cPanel FastCGI / LiteSpeed

@@ -99,9 +99,18 @@ class HacosDeveloperWorkforceService
     private const ALLOWED_INDEX_EXTENSIONS = ['php', 'ts', 'tsx', 'sql', 'md', 'json'];
 
     /**
+     * Resolve project workspace root cleanly.
+     */
+    public static function projectRoot(): string
+    {
+        $backendRoot = defined('HAMBAKTECH_ROOT') ? rtrim(HAMBAKTECH_ROOT, '/') : dirname(__DIR__, 2);
+        return dirname($backendRoot);
+    }
+
+    /**
      * Strictly determine whether a path is secret-bearing or non-indexable.
      */
-    private static function isExcludedPath(string $relPath): bool
+    public static function isExcludedPath(string $relPath): bool
     {
         $norm = str_replace('\\', '/', strtolower(ltrim($relPath, '/')));
         $base = basename($norm);
@@ -523,19 +532,27 @@ class HacosDeveloperWorkforceService
     public static function listTasks(Database $db): array
     {
         $rows = $db->fetchAll(
-            'SELECT t.*, u.full_name AS assigned_name, u.email AS assigned_email, c.full_name AS creator_name
+            'SELECT t.*, u.full_name AS assigned_name, u.email AS assigned_email, c.full_name AS creator_name,
+                    ai.display_name AS owner_ai_name, pt.task_code AS project_task_code, pt.status AS project_task_status
              FROM hacos_developer_tasks t
              LEFT JOIN users u ON u.id = t.assigned_user_id
              LEFT JOIN users c ON c.id = t.created_by
+             LEFT JOIN hacos_ai_employees ai ON ai.id = t.owner_ai_employee_id
+             LEFT JOIN hacos_project_tasks pt ON pt.id = t.project_task_id
              ORDER BY t.updated_at DESC, t.created_at DESC
-             LIMIT 100'
+             LIMIT 120'
         );
         return array_map(static function (array $r): array {
             $r['current_step'] = (int)$r['current_step'];
+            $r['task_category'] = (string)($r['task_category'] ?? 'development_request');
+            $r['department_code'] = (string)($r['department_code'] ?? 'DEV');
+            $r['priority'] = (string)($r['priority'] ?? 'medium');
+            $r['owner_type'] = (string)($r['owner_type'] ?? 'human');
             $r['step_states'] = json_decode((string)($r['step_states_json'] ?? '[]'), true) ?: [];
             $r['affected_files'] = json_decode((string)($r['affected_files_json'] ?? '[]'), true) ?: [];
+            $r['acceptance_criteria'] = json_decode((string)($r['acceptance_criteria_json'] ?? '[]'), true) ?: [];
             $r['verification_evidence'] = json_decode((string)($r['verification_evidence_json'] ?? '{}'), true) ?: [];
-            unset($r['step_states_json'], $r['affected_files_json'], $r['verification_evidence_json']);
+            unset($r['step_states_json'], $r['affected_files_json'], $r['acceptance_criteria_json'], $r['verification_evidence_json']);
             return $r;
         }, $rows);
     }
@@ -555,14 +572,62 @@ class HacosDeveloperWorkforceService
         if (!in_array($risk, ['low', 'medium', 'high', 'critical'], true)) {
             $risk = 'medium';
         }
+        $priority = strtolower(trim((string)($payload['priority'] ?? 'medium')));
+        if (!in_array($priority, ['low', 'medium', 'high', 'critical'], true)) {
+            $priority = 'medium';
+        }
+        $category = strtolower(trim((string)($payload['task_category'] ?? 'development_request')));
+        if (!in_array($category, HacosEngineeringService::TASK_CATEGORIES, true)) {
+            $category = 'development_request';
+        }
+        $deptCode = strtoupper(trim((string)($payload['department_code'] ?? 'DEV'))) ?: 'DEV';
+        HacosPermissionService::assertDepartmentScope($ctx, $deptCode, $db, $request);
 
         if ($title === '' || $objective === '') {
             Response::error('Task title and engineering objective are required.', 422);
         }
 
+        $ownerType = strtolower(trim((string)($payload['owner_type'] ?? 'human')));
+        if (!in_array($ownerType, ['human', 'ai_employee'], true)) {
+            $ownerType = 'human';
+        }
+        $ownerAiId = trim((string)($payload['owner_ai_employee_id'] ?? '')) ?: null;
+        if ($ownerType === 'ai_employee' && $ownerAiId !== null) {
+            $aiRow = $db->fetchOne('SELECT id, status FROM hacos_ai_employees WHERE id = :id LIMIT 1', ['id' => $ownerAiId]);
+            if (!$aiRow || ($aiRow['status'] ?? '') !== 'active') {
+                Response::error('Assigned AI employee must exist and be active.', 422);
+            }
+        }
+
         $affectedFiles = is_array($payload['affected_files'] ?? null)
             ? array_values(array_slice(array_map('strval', $payload['affected_files']), 0, 25))
             : [];
+        $acceptanceCriteria = is_array($payload['acceptance_criteria'] ?? null)
+            ? array_values(array_slice(array_filter(array_map('strval', $payload['acceptance_criteria'])), 0, 20))
+            : [];
+        $defectSeverity = trim((string)($payload['defect_severity'] ?? '')) ?: ($category === 'bug_report' ? $risk : null);
+        $reproSteps = trim((string)($payload['reproduction_steps'] ?? '')) ?: null;
+        $releaseTag = trim((string)($payload['release_tag'] ?? '')) ?: null;
+
+        $projectId = trim((string)($payload['project_id'] ?? '')) ?: null;
+        $projectTaskId = trim((string)($payload['project_task_id'] ?? '')) ?: null;
+        if ($projectId !== null && $projectTaskId === null && HacosPermissionService::hasPermissionInContext($ctx, 'hacos.projects.manage')) {
+            try {
+                $pTask = HacosTaskProjectService::createTask($db, $ctx, [
+                    'project_id' => $projectId,
+                    'title' => "[{$category}] " . substr($title, 0, 150),
+                    'description' => $objective,
+                    'department_code' => $deptCode,
+                    'priority' => $priority,
+                    'assignee_type' => $ownerType,
+                    'assignee_user_id' => $ownerType === 'human' ? (!empty($payload['assigned_user_id']) ? (string)$payload['assigned_user_id'] : (string)$ctx['user_id']) : null,
+                    'assignee_ai_employee_id' => $ownerType === 'ai_employee' ? $ownerAiId : null,
+                    'requires_approval' => 1,
+                ], $request);
+                $projectTaskId = (string)($pTask['id'] ?? '') ?: null;
+            } catch (Throwable) {
+            }
+        }
 
         $stepStates = [];
         foreach (self::WORKFLOW_16_STEPS as $st) {
@@ -584,21 +649,36 @@ class HacosDeveloperWorkforceService
 
         $db->execute(
             'INSERT INTO hacos_developer_tasks
-             (id, task_code, title, objective, target_area, target_environment, risk_level, current_step, step_states_json, affected_files_json, verification_evidence_json, status, assigned_user_id, created_by, created_at, updated_at)
+             (id, task_code, title, objective, task_category, department_code, project_id, project_task_id, target_area, target_environment, risk_level, priority,
+              current_step, step_states_json, affected_files_json, acceptance_criteria_json, defect_severity, reproduction_steps, release_tag,
+              verification_evidence_json, status, assigned_user_id, owner_type, owner_ai_employee_id, created_by, created_at, updated_at)
              VALUES
-             (:id, :code, :title, :obj, :area, :env, :risk, 1, :steps, :files, :ev, "in_progress", :auid, :cuid, NOW(), NOW())',
+             (:id, :code, :title, :obj, :cat, :dept, :pid, :ptid, :area, :env, :risk, :prio,
+              1, :steps, :files, :ac, :dsev, :repro, :rtag,
+              :ev, "in_progress", :auid, :otype, :oai, :cuid, NOW(), NOW())',
             [
                 'id' => $id,
                 'code' => $code,
                 'title' => substr($title, 0, 191),
                 'obj' => $objective,
+                'cat' => $category,
+                'dept' => $deptCode,
+                'pid' => $projectId,
+                'ptid' => $projectTaskId,
                 'area' => $targetArea,
                 'env' => $targetEnv,
                 'risk' => $risk,
+                'prio' => $priority,
                 'steps' => json_encode($stepStates),
                 'files' => json_encode($affectedFiles),
-                'ev' => json_encode(['created_note' => 'Initialized under 16-step HACOS developer lifecycle']),
+                'ac' => json_encode($acceptanceCriteria),
+                'dsev' => $defectSeverity,
+                'repro' => $reproSteps,
+                'rtag' => $releaseTag,
+                'ev' => json_encode(['created_note' => 'Initialized under Phase O Software Development Department lifecycle']),
                 'auid' => $assignedId,
+                'otype' => $ownerType,
+                'oai' => $ownerAiId,
                 'cuid' => $ctx['user_id'],
             ]
         );
@@ -609,7 +689,15 @@ class HacosDeveloperWorkforceService
             'HACOS_DEV_TASK_CREATED',
             'developer_task',
             $id,
-            ['task_code' => $code, 'target_area' => $targetArea, 'target_environment' => $targetEnv, 'risk_level' => $risk],
+            [
+                'task_code' => $code,
+                'task_category' => $category,
+                'department_code' => $deptCode,
+                'project_task_id' => $projectTaskId,
+                'target_area' => $targetArea,
+                'target_environment' => $targetEnv,
+                'risk_level' => $risk,
+            ],
             'success',
             $request
         );

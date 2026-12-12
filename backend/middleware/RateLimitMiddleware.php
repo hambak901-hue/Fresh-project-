@@ -235,6 +235,10 @@ class RateLimitMiddleware
             return ['admin_financial_mutation', 30, 60];
         }
 
+        if (str_starts_with($path, '/api/v1/public')) {
+            return ['public_api_gateway', 120, 60];
+        }
+
         if (str_starts_with($path, '/api/v1/hacos')) {
             return $isMutating ? ['hacos_governance_write', 30, 60] : ['hacos_read', 180, 60];
         }

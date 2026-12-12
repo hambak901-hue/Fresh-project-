@@ -37,8 +37,10 @@ export const HACOS_PERMISSION_DEFINITIONS: ReadonlyArray<{
   { id: 'hacos.usage.view', label: 'HACOS: AI Usage & Performance Analytics', description: 'Inspect token telemetry, estimated vs actual USD costs, and AI performance metrics' },
   { id: 'hacos.developer.view', label: 'HACOS: Developer Workforce & Architecture Knowledge', description: 'Inspect grounded system knowledge, source intelligence, and staging/production topology' },
   { id: 'hacos.developer.audit', label: 'HACOS: Run Automated Knowledge & Codebase Audits', description: 'Execute live repository coverage, secret-exclusion, and doc-drift audits' },
-  { id: 'hacos.developer.execute', label: 'HACOS: Manage 16-Step Developer Execution Tasks', description: 'Create and advance engineering tasks through the 16-step verification workflow' },
+  { id: 'hacos.developer.execute', label: 'HACOS: Manage Engineering Tasks, PRs & Test Runs', description: 'Create and advance engineering tasks, change proposals, and test runs' },
   { id: 'hacos.developer.escalate', label: 'HACOS: Raise & Triage Developer Escalations', description: 'Submit security, migration, or production-boundary escalations to Super Admin' },
+  { id: 'hacos.developer.review', label: 'HACOS: Code & Security Review Sign-Off', description: 'Perform human code reviews and security reviews on engineering change proposals (anti-self-review)' },
+  { id: 'hacos.developer.release', label: 'HACOS: Staging & Release Approval Gate', description: 'Promote verified change proposals through staging validation and Tier 4 release governance' },
   { id: 'hacos.commercial.view', label: 'HACOS: View Commercial AI & Pricing Engine', description: 'Inspect provider cost snapshots, internal staff assignments, customer tariffs, and API safeguards' },
   { id: 'hacos.commercial.manage', label: 'HACOS: Manage Commercial AI, Snapshots & Customer Keys', description: 'Record provider cost snapshots, assign internal models, configure customer tariffs, and issue API keys' },
   { id: 'hacos.knowledge.view', label: 'HACOS: View Corporate Knowledge Repository', description: 'Inspect knowledge repository overview, stats, and metadata' },
@@ -128,6 +130,8 @@ const READ_ONLY_BLOCKED_PERMISSIONS = new Set([
   'hacos.budgets.manage',
   'hacos.developer.execute',
   'hacos.developer.escalate',
+  'hacos.developer.review',
+  'hacos.developer.release',
   'hacos.commercial.manage',
   'hacos.knowledge.write',
   'hacos.knowledge.publish',
@@ -245,6 +249,8 @@ export function hasHacosPermission(
     (perms.includes('hacos.developer.audit') ||
       perms.includes('hacos.developer.execute') ||
       perms.includes('hacos.developer.escalate') ||
+      perms.includes('hacos.developer.review') ||
+      perms.includes('hacos.developer.release') ||
       perms.includes('hacos.role.developer') ||
       perms.includes('hacos.audit.read'))
   ) {

@@ -193,3 +193,29 @@ Extends `Response::error()` cleanly:
 | `GET /api/v1/hacos/command-centre/alerts` | List open/acknowledged/resolved executive alerts | `hacos.command_centre.view` |
 | `POST /api/v1/hacos/command-centre/alerts/:id/ack` | Acknowledge or resolve executive alert (`action`: `acknowledge` or `resolve`) | `hacos.tasks.manage` / `hacos.decisions.record` |
 
+### 3.4 Phase O Software Development Department Endpoints (`/api/v1/hacos/developer/*`)
+| Method & Route | Purpose | Required Permission |
+|---|---|---|
+| `GET /api/v1/hacos/developer/overview` | Full Phase O snapshot (roles, repos, CRs, test runs, intelligence, 10 task categories, metrics) | `hacos.developer.view` |
+| `GET /api/v1/hacos/developer/intelligence` | Codebase index across routes, services, adapters, `.env.example` names, schema, and tests | `hacos.developer.view` |
+| `POST /api/v1/hacos/developer/intelligence/query` | Citation-grounded repo query engine (blocks secret/credential exfiltration `403`) | `hacos.developer.view` |
+| `GET /api/v1/hacos/developer/roles` & `PUT\|PATCH /roles/:code` | List/assign 12 engineering roles (blocks AI on review/release roles `403`) | `hacos.developer.view` / `execute` |
+| `GET/POST /api/v1/hacos/developer/repositories` | Configure protected branches (`main`/`production`) & mandatory merge gates | `hacos.developer.view` / `execute` |
+| `GET/POST /api/v1/hacos/developer/change-requests` | List/propose feature-branch diffs with rollback plan (`422` on protected branch) | `hacos.developer.view` / `execute` |
+| `POST /api/v1/hacos/developer/change-requests/:id/transition` | Advance CR stage; blocks staging/release on failing mandatory tests or missing human reviews | `hacos.developer.execute` / `release` |
+| `POST /api/v1/hacos/developer/change-requests/:id/review` | Record human Code/Security review (blocks AI `403` and self-review `422`) | `hacos.developer.review` |
+| `POST /api/v1/hacos/developer/change-requests/:id/request-release` | Generate Tier 4 SHA-256 CEO release approval request | `hacos.developer.release` |
+| `GET/POST /api/v1/hacos/developer/test-runs` | Inspect/log 10-category test runs with `failed_count > 0` honesty guard | `hacos.developer.view` / `execute` |
+
+### 3.5 Phase P Outbound Provider Integrations (`/api/v1/hacos/integrations/outbound/*`)
+| Method & Route | Purpose | Required Permission |
+|---|---|---|
+| `GET /api/v1/hacos/integrations/outbound/overview` | Outbound provider registry summary, 9 providers, 12 routes, logs, and pending proposals | `hacos.integrations.view` |
+| `POST /api/v1/hacos/integrations/outbound/providers` & `PUT /providers/:key` | Register or update outbound provider metadata/SSRF-checked URL/AEAD secrets (Tier 3/4 gate on production/ceiling raise) | `hacos.integrations.manage` (+ `hacos.providers.manage`) |
+| `POST /api/v1/hacos/integrations/outbound/providers/:key/credentials/rotate` | Rotate outbound provider credentials and increment `key_version` | `hacos.providers.manage` |
+| `POST /api/v1/hacos/integrations/outbound/providers/:key/credentials/revoke` | Purge encrypted credentials and set provider availability to `paused` | `hacos.providers.manage` |
+| `POST /api/v1/hacos/integrations/outbound/providers/:key/health-test` | Execute outbound adapter readiness/health probe (`unconfigured` vs `simulated_sandbox`) | `hacos.integrations.view` |
+| `POST /api/v1/hacos/integrations/outbound/providers/:key/circuit-reset` | Manually close tripped provider circuit breaker | `hacos.integrations.manage` |
+| `POST /api/v1/hacos/integrations/outbound/routes` | Upsert service-to-provider routing priorities and failover bindings | `hacos.integrations.manage` |
+| `POST /api/v1/hacos/integrations/outbound/execute` | Idempotent outbound sandbox/dry-run/live dispatch with bounded retry, circuit trip, failover, and scrubbing | `hacos.integrations.execute` |
+
