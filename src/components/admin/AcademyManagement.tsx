@@ -740,6 +740,18 @@ export const AcademyManagement: React.FC = () => {
         </div>
       </div>
 
+      <div className="px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-slate-700 dark:text-slate-300">
+          <span className="font-bold text-slate-900 dark:text-white">HAMBAK Academy Operations:</span>
+          <span>
+            {courses.length} Courses &middot; {lmsData.instructors.length} Instructors &middot; {lmsData.cohorts.length} Cohorts
+          </span>
+        </div>
+        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          Accepted Tuition Channels: Wallet &middot; Paystack &middot; Flutterwave &middot; Manual Bank Transfer Review
+        </span>
+      </div>
+
       {/* LMS Management Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
         {[

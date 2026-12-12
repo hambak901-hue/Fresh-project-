@@ -326,6 +326,7 @@ const SETTINGS_CATEGORIES: CategoryConfig[] = [
         options: [
           { label: '2SureVerify Gateway (Primary)', value: '2sureverify' },
           { label: 'Veripine Identity API', value: 'veripine' },
+          { label: 'TheGreenDome Identity Gateway', value: 'thegreendome' },
         ],
         helper: 'Root upstream gateway for NIN and BVN services',
       },
@@ -336,6 +337,7 @@ const SETTINGS_CATEGORIES: CategoryConfig[] = [
         options: [
           { label: 'Veripine Secondary Engine', value: 'veripine' },
           { label: '2SureVerify Failover Engine', value: '2sureverify' },
+          { label: 'TheGreenDome Identity Gateway', value: 'thegreendome' },
           { label: 'None (Fail Fast)', value: 'none' },
         ],
         helper: 'Failover gateway used when auto-failover is enabled',

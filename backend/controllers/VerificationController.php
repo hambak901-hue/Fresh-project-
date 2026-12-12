@@ -430,9 +430,13 @@ class VerificationController
             $autoFallbackRaw = $settings['identity_auto_fallback'] ?? ($integ['auto_failover_enabled'] ?? '1');
             $autoFallback = filter_var($autoFallbackRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             $autoFallback = $autoFallback === null ? true : $autoFallback;
-            $fallback = $requirePdfProvider
-                ? 'none'
-                : strtolower(trim((string)($integ['fallback_identity_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
+            if ($requirePdfProvider) {
+                $fallback = ($primary === 'thegreendome')
+                    ? '2sureverify'
+                    : (($primary === '2sureverify') ? 'thegreendome' : 'none');
+            } else {
+                $fallback = strtolower(trim((string)($integ['fallback_identity_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
+            }
         }
 
         $chain = [];
@@ -443,9 +447,8 @@ class VerificationController
             $chain[] = $fallback;
         }
         // If configured primary is unconfigured/inactive, fall back to any active configured identity adapter
-        // (for PDF-required NIN slips, only fall back to non-PDF providers if no PDF-capable adapter is usable)
         if (empty($chain)) {
-            $candidates = $requirePdfProvider ? ['2sureverify'] : ['2sureverify', 'veripine', 'thegreendome'];
+            $candidates = $requirePdfProvider ? ['2sureverify', 'thegreendome'] : ['2sureverify', 'veripine', 'thegreendome'];
             foreach ($candidates as $cand) {
                 if (!empty($usable[$cand])) {
                     $chain[] = $cand;
@@ -1923,10 +1926,16 @@ class VerificationController
                 }
                 $candLower = strtolower($candidateMsg);
                 $isMerchantWalletErr = str_contains($candLower, 'insufficient') && (str_contains($candLower, 'balance') || str_contains($candLower, 'fund'));
-                if ($isMerchantWalletErr) {
-                    $candidateMsg = 'Identity gateway service is temporarily unavailable. Please try again shortly';
+                $isUpstreamOutage = !empty($attemptRes['upstream_unavailable'])
+                    || $candCode >= 500
+                    || str_contains($candLower, 'connection failed')
+                    || str_contains($candLower, 'upstream error')
+                    || str_contains($candLower, 'connection error')
+                    || str_contains($candLower, 'non-json');
+                if ($isMerchantWalletErr || $isUpstreamOutage) {
+                    $candidateMsg = 'Identity gateway service is temporarily unavailable. Please try again shortly.';
                 }
-                if ($idx > 0 && $primaryErrorMsg !== null && str_contains(strtolower($primaryErrorMsg), 'no record found') && ($isMerchantWalletErr || str_contains($candLower, 'unavailable'))) {
+                if ($idx > 0 && $primaryErrorMsg !== null && str_contains(strtolower($primaryErrorMsg), 'no record found') && ($isMerchantWalletErr || $isUpstreamOutage || str_contains($candLower, 'unavailable'))) {
                     $lastErrorMsg = $primaryErrorMsg;
                 } elseif ($candidateMsg !== '') {
                     $lastErrorMsg = $candidateMsg;

@@ -1824,7 +1824,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                           alt={`${selectedNinSlip.name} Specimen`}
                           className="w-full h-full object-cover"
                           onError={e => {
-                            (e.target as HTMLImageElement).src = '/assets/aistudio/IMG_0483_23e1a1e1.png';
+                            const img = e.currentTarget;
+                            img.onerror = null;
+                            img.src = '/logo.png';
                           }}
                         />
                         <div className="absolute inset-0 bg-slate-950/30 flex items-center justify-center pointer-events-none">

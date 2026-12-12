@@ -176,6 +176,16 @@ export function AdminWithdrawalCentre() {
         </button>
       </div>
 
+      <div className="px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-slate-700 dark:text-slate-300">
+          <span className="font-bold text-slate-900 dark:text-white">Payout Desk:</span>
+          <span>HAMBAK MANUAL NIP Bank Transfer Execution (mandatory verified bank reference audit)</span>
+        </div>
+        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          Treasury Channels: Paystack / Flutterwave Settlement Balance &middot; Instant Wallet Refunds on Rejection
+        </span>
+      </div>
+
       {feedback && (
         <div
           className={`p-4 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${

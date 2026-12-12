@@ -62,6 +62,7 @@ import {
 type AdminModTab = 'nin_requests' | 'bvn_requests' | 'all_requests' | 'services_config' | 'bvn_types';
 type EditableCatalogService = (ModificationServiceItem | AdditionalServiceCatalogItem) & {
   is_refundable?: boolean;
+  status_endpoint?: string;
 };
 
 interface ModificationManagementProps {
@@ -241,6 +242,9 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
         const res = await api.getAdminAdditionalServices({
           status: statusFilter,
           service_key: serviceKeyFilter !== 'all' ? serviceKeyFilter : undefined,
+          provider_id: providerIdFilter !== 'all' ? providerIdFilter : undefined,
+          date_from: dateFrom || undefined,
+          date_to: dateTo || undefined,
           search: searchQuery.trim() || undefined,
           page,
           limit: 25,
@@ -402,7 +406,7 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
         await loadRequests();
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to poll 2SureVerify for status update.');
+      setErrorMsg(err?.message || 'Unable to poll provider gateway for status update.');
     } finally {
       setPollingId(null);
     }
@@ -684,22 +688,28 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
         }));
       const derivedRequiredFields = cleanedSchema.filter(f => f.required).map(f => f.key);
 
-      const servicePayload = {
+      const isManualEdit =
+        editingService.fulfilment_mode === 'internal_manual' || editingService.provider_id === 'hambak_manual';
+      const servicePayload: Record<string, any> = {
         name: editingService.name,
         description: editingService.description,
         selling_price: Number(editingService.selling_price),
-        wholesale_cost: Number(editingService.wholesale_cost ?? 0),
         is_active: editingService.is_active,
         ...(isAdditionalMode ? { is_refundable: editingService.is_refundable !== false } : {}),
         manual_label: editingService.manual_label,
         estimated_turnaround: editingService.estimated_turnaround,
         supported_notes: editingService.supported_notes,
-        endpoint: editingService.endpoint,
-        provider_id: editingService.provider_id,
         required_fields: derivedRequiredFields,
         required_documents: cleanedDocs,
         form_schema: cleanedSchema,
       };
+      if (isManualEdit) {
+        servicePayload.internal_fulfilment_cost = Number(editingService.internal_fulfilment_cost ?? 0);
+      } else {
+        servicePayload.wholesale_cost = Number(editingService.wholesale_cost ?? 0);
+        servicePayload.endpoint = editingService.endpoint;
+        servicePayload.provider_id = editingService.provider_id || '2sureverify';
+      }
       const res = isAdditionalMode
         ? await api.updateAdminAdditionalServiceConfig(key, servicePayload)
         : await api.updateAdminModificationService(key, servicePayload);
@@ -815,7 +825,7 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">
             {isAdditionalMode
               ? 'Manage IPE Clearance, NIN Validation, Self-MOD Clearance, Personalisation, NPC Attestation, and NIN Delinking queues, staff assignment, document checklists, and unverified service guardrails.'
-              : 'Manage strictly separated NIN and BVN modification queues, inspect uploaded documents, poll live 2SureVerify statuses, audit margins, and configure service turnaround rules.'}
+              : 'Manage strictly separated NIN and BVN modification queues, inspect uploaded documents, poll live upstream statuses, audit margins, and configure service turnaround rules.'}
           </p>
         </div>
 
@@ -827,7 +837,7 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
             className="px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-2 whitespace-nowrap shrink-0 shadow-sm transition"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncingCatalog ? 'animate-spin' : ''}`} />
-            <span>{syncingCatalog ? 'Syncing Catalog...' : 'Sync Live 2SureVerify Catalog'}</span>
+            <span>{syncingCatalog ? 'Syncing Catalog...' : 'Sync Live Provider Catalog'}</span>
           </button>
         </div>
       </div>
@@ -1006,36 +1016,34 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                     </option>
                   ))}
                 </select>
-                {!isAdditionalMode && (
-                  <>
-                    <select
-                      value={providerIdFilter}
-                      onChange={e => {
-                        setProviderIdFilter(e.target.value);
-                        setPage(1);
-                      }}
-                      className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
-                    >
-                      <option value="all">All Providers</option>
-                      <option value="2sureverify">2SureVerify</option>
-                      <option value="veripine">Veripine</option>
-                    </select>
-                    <input
-                      type="date"
-                      value={dateFrom}
-                      onChange={e => setDateFrom(e.target.value)}
-                      title="From date"
-                      className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
-                    />
-                    <input
-                      type="date"
-                      value={dateTo}
-                      onChange={e => setDateTo(e.target.value)}
-                      title="To date"
-                      className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
-                    />
-                  </>
-                )}
+                <select
+                  value={providerIdFilter}
+                  onChange={e => {
+                    setProviderIdFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
+                >
+                  <option value="all">All Providers</option>
+                  <option value="2sureverify">2SureVerify</option>
+                  <option value="thegreendome">TheGreenDome</option>
+                  {!isAdditionalMode && <option value="veripine">Veripine</option>}
+                  <option value="hambak_manual">HAMBAK MANUAL</option>
+                </select>
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={e => setDateFrom(e.target.value)}
+                  title="From date"
+                  className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
+                />
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={e => setDateTo(e.target.value)}
+                  title="To date"
+                  className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
+                />
                 <button
                   type="button"
                   onClick={() => {
@@ -1286,9 +1294,9 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400">
                 <tr>
-                  <th className="py-3 px-4">Service &amp; 2SureVerify Endpoint</th>
+                  <th className="py-3 px-4">Service, Provider &amp; Endpoint</th>
                   <th className="py-3 px-3">Domain</th>
-                  <th className="py-3 px-3 text-right">Wholesale Cost</th>
+                  <th className="py-3 px-3 text-right">Fulfilment Cost</th>
                   <th className="py-3 px-3 text-right">Customer Price</th>
                   <th className="py-3 px-3 text-right">Net Margin</th>
                   <th className="py-3 px-3">Turnaround &amp; Label</th>
@@ -1305,12 +1313,37 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  displayedServices.map(srv => (
+                  displayedServices.map(srv => {
+                    const isManualSrv = srv.fulfilment_mode === 'internal_manual' || srv.provider_id === 'hambak_manual';
+                    const provLabel = isManualSrv
+                      ? 'HAMBAK MANUAL'
+                      : srv.provider_id === 'thegreendome'
+                      ? 'TheGreenDome'
+                      : srv.provider_id === 'veripine'
+                      ? 'Veripine'
+                      : '2SureVerify';
+                    const effectiveCost = isManualSrv
+                      ? Number(srv.internal_fulfilment_cost ?? 0)
+                      : Number(srv.wholesale_cost || 0);
+                    return (
                     <tr key={srv.key || srv.service_key} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="py-3.5 px-4">
-                        <div className="font-bold text-slate-900 dark:text-white">{srv.name}</div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900 dark:text-white">{srv.name}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              isManualSrv
+                                ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30'
+                                : srv.provider_id === 'thegreendome'
+                                ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30'
+                                : 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30'
+                            }`}
+                          >
+                            {provLabel}
+                          </span>
+                        </div>
                         <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
-                          {srv.service_key || srv.key} &middot; {srv.endpoint}
+                          {srv.service_key || srv.key} &middot; {isManualSrv ? 'internal://hambak-manual' : srv.endpoint}
                         </div>
                         <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
                           {(srv.form_schema || []).length} fields &middot; {(srv.required_documents || []).length} docs
@@ -1333,7 +1366,10 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                         </span>
                       </td>
                       <td className="py-3.5 px-3 text-right font-mono text-slate-600 dark:text-slate-400 tabular-nums">
-                        ₦{Number(srv.wholesale_cost || 0).toLocaleString('en-NG')}
+                        ₦{effectiveCost.toLocaleString('en-NG')}
+                        {isManualSrv && (
+                          <div className="text-[10px] text-amber-600 dark:text-amber-400">Internal Cost</div>
+                        )}
                       </td>
                       <td className="py-3.5 px-3 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums">
                         ₦{Number(srv.selling_price || 0).toLocaleString('en-NG')}
@@ -1393,7 +1429,8 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                         </button>
                       </td>
                     </tr>
-                  ))
+                  );
+                  })
                 )}
               </tbody>
             </table>
@@ -1607,15 +1644,28 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handlePollAdminRequest(selectedRequest.id)}
-                  disabled={pollingId === selectedRequest.id}
-                  className="px-3 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${pollingId === selectedRequest.id ? 'animate-spin' : ''}`} />
-                  <span>Poll 2SureVerify</span>
-                </button>
+                {selectedRequest.fulfilment_mode === 'internal_manual' ||
+                selectedRequest.provider_id === 'hambak_manual' ? (
+                  <span className="px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-bold">
+                    HAMBAK MANUAL Desk
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handlePollAdminRequest(selectedRequest.id)}
+                    disabled={pollingId === selectedRequest.id}
+                    className="px-3 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${pollingId === selectedRequest.id ? 'animate-spin' : ''}`} />
+                    <span>
+                      {selectedRequest.provider_id === 'thegreendome'
+                        ? 'Poll TheGreenDome'
+                        : selectedRequest.provider_id === 'veripine'
+                        ? 'Poll Veripine'
+                        : 'Poll 2SureVerify'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSelectedRequest(null)}
@@ -2346,20 +2396,37 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                           className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
                         />
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          Wholesale Cost (₦ Private)
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          value={editingService.wholesale_cost ?? 0}
-                          onChange={e =>
-                            setEditingService({ ...editingService, wholesale_cost: Number(e.target.value) })
-                          }
-                          className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
-                        />
-                      </div>
+                      {editingService.fulfilment_mode === 'internal_manual' || editingService.provider_id === 'hambak_manual' ? (
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            Internal Fulfilment Cost (₦)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={editingService.internal_fulfilment_cost ?? 0}
+                            onChange={e =>
+                              setEditingService({ ...editingService, internal_fulfilment_cost: Number(e.target.value) })
+                            }
+                            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            Wholesale Cost (₦ Private)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={editingService.wholesale_cost ?? 0}
+                            onChange={e =>
+                              setEditingService({ ...editingService, wholesale_cost: Number(e.target.value) })
+                            }
+                            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      )}
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                           Customer Selling Price (₦)
@@ -2389,15 +2456,51 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          2SureVerify Endpoint
+                          Assigned Fulfilment Provider
                         </label>
-                        <input
-                          type="text"
-                          value={editingService.endpoint || ''}
-                          onChange={e => setEditingService({ ...editingService, endpoint: e.target.value })}
-                          className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
-                        />
+                        {editingService.fulfilment_mode === 'internal_manual' || editingService.provider_id === 'hambak_manual' ? (
+                          <div className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-semibold">
+                            HAMBAK MANUAL (Internal Desk — change via Service Routing)
+                          </div>
+                        ) : (
+                          <select
+                            value={editingService.provider_id || '2sureverify'}
+                            onChange={e => setEditingService({ ...editingService, provider_id: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
+                          >
+                            <option value="2sureverify">2SureVerify</option>
+                            <option
+                              value="thegreendome"
+                              disabled={![
+                                'ipe_clearance',
+                                'nin_validation',
+                                'nin_personalization',
+                                'nin_personalization_2',
+                              ].includes(String(editingService.service_key || editingService.key || '').toLowerCase())}
+                            >
+                              TheGreenDome
+                            </option>
+                          </select>
+                        )}
+                        {editingService.fulfilment_mode !== 'internal_manual' && editingService.provider_id !== 'hambak_manual' && (
+                          <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                            Active TheGreenDome &harr; 2SureVerify clearance services automatically fail over pre-acceptance when failover is enabled in Gateways.
+                          </p>
+                        )}
                       </div>
+                      {editingService.fulfilment_mode !== 'internal_manual' && editingService.provider_id !== 'hambak_manual' && (
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            Provider API Endpoint
+                          </label>
+                          <input
+                            type="text"
+                            value={editingService.endpoint || ''}
+                            onChange={e => setEditingService({ ...editingService, endpoint: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div>
@@ -2458,7 +2561,7 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                   <div className="space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                        Customize customer input fields, validation rules, help text, conditional visibility, and the mapped 2SureVerify parameter name for each field.
+                        Customize customer input fields, validation rules, help text, conditional visibility, and the mapped provider API parameter name for each field.
                       </p>
                       <button
                         type="button"
@@ -2742,7 +2845,7 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                   <div className="space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                        Configure required and optional supporting documents, accepted file formats, max upload size, and 2SureVerify multipart file parameter names.
+                        Configure required and optional supporting documents, accepted file formats, max upload size, and upstream multipart file parameter names.
                       </p>
                       <button
                         type="button"
@@ -2899,20 +3002,26 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                     <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-200 flex items-start gap-2.5 text-[11px] leading-relaxed">
                       <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                       <div>
-                        <strong>2SureVerify Upstream Parameter Verification Notice:</strong>{' '}
-                        {editingService.provider_schema_verified
-                          ? 'Provider payload parameter mapping verified against live OpenAPI specification.'
-                          : 'Public 2SureVerify API documentation (api_docs.php) verifies the endpoint URL, HTTP POST method, X-Api-Key/Bearer auth, and manual status polling, while exact per-endpoint parameter & multipart file keys require vendor OpenAPI confirmation. You can adjust any Provider API Param in the Form Fields & Supporting Docs tabs without code deployments.'}
+                        <strong>Provider Parameter &amp; Routing Notice ({editingService.fulfilment_mode === 'internal_manual' || editingService.provider_id === 'hambak_manual' ? 'HAMBAK MANUAL' : editingService.provider_id || '2sureverify'}):</strong>{' '}
+                        {editingService.fulfilment_mode === 'internal_manual' || editingService.provider_id === 'hambak_manual'
+                          ? 'This service is routed to the HAMBAK Internal Fulfilment Desk (internal_manual). Orders stay strictly in-house without dispatching external provider API payloads.'
+                          : editingService.provider_schema_verified
+                          ? 'Provider payload parameter mapping verified against upstream OpenAPI specification.'
+                          : 'Upstream parameter & multipart file keys can be adjusted in the Form Fields & Supporting Docs tabs without code deployments.'}
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                         <span className="text-[10px] uppercase font-bold text-slate-500 block mb-1">
-                          Active Provider Endpoint
+                          Active Fulfilment Target
                         </span>
                         <span className="font-mono font-bold text-slate-900 dark:text-white break-all">
-                          POST https://2sureverify.com{editingService.endpoint}
+                          {editingService.fulfilment_mode === 'internal_manual' || editingService.provider_id === 'hambak_manual'
+                            ? 'INTERNAL internal://hambak-manual'
+                            : editingService.provider_id === 'thegreendome'
+                            ? `POST TheGreenDome ${editingService.endpoint}`
+                            : `POST ${editingService.provider_id || '2sureverify'} ${editingService.endpoint}`}
                         </span>
                       </div>
                       <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
@@ -2920,7 +3029,11 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                           Auth &amp; Status Polling
                         </span>
                         <span className="font-mono text-slate-700 dark:text-slate-300">
-                          X-Api-Key &middot; Poll GET /api/v1/status.php?reference=...
+                          {editingService.fulfilment_mode === 'internal_manual' || editingService.provider_id === 'hambak_manual'
+                            ? 'Internal Staff Queue (No external polling)'
+                            : editingService.status_endpoint
+                            ? `Poll ${editingService.status_endpoint}`
+                            : 'Provider API Key · Upstream Status Polling'}
                         </span>
                       </div>
                     </div>

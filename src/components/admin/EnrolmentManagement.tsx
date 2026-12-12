@@ -475,13 +475,17 @@ export const EnrolmentManagement: React.FC = () => {
       const reqFields = (editingService.form_schema || [])
         .filter(f => f.required && f.key.trim() !== '')
         .map(f => f.key.trim());
+      const isManualEdit =
+        editingService.fulfilment_mode === 'internal_manual' || editingService.provider_id === 'hambak_manual';
       const res = await api.updateAdminEnrolmentService(
         editingService.service_key || editingService.key,
         {
           name: editingService.name,
           description: editingService.description,
           selling_price: Number(editingService.selling_price || 0),
-          wholesale_cost: Number(editingService.wholesale_cost || 0),
+          ...(isManualEdit
+            ? { internal_fulfilment_cost: Number(editingService.internal_fulfilment_cost || 0) }
+            : { wholesale_cost: Number(editingService.wholesale_cost || 0) }),
           is_active: editingService.is_active !== false,
           manual_label: editingService.manual_label,
           estimated_turnaround: editingService.estimated_turnaround,
@@ -692,7 +696,7 @@ export const EnrolmentManagement: React.FC = () => {
             className="min-h-[40px] px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncingCatalog ? 'animate-spin' : ''}`} />
-            <span>{syncingCatalog ? 'Syncing Costs...' : 'Sync 2SureVerify Costs'}</span>
+            <span>{syncingCatalog ? 'Syncing Costs...' : 'Sync Provider Costs'}</span>
           </button>
           <button
             type="button"
@@ -868,7 +872,7 @@ export const EnrolmentManagement: React.FC = () => {
               >
                 <option value="all">All Providers</option>
                 <option value="2sureverify">2SureVerify</option>
-                <option value="veripine">Veripine</option>
+                <option value="hambak_manual">HAMBAK MANUAL</option>
               </select>
 
               <input
@@ -1060,7 +1064,7 @@ export const EnrolmentManagement: React.FC = () => {
           {/* Verified Services */}
           <div className="space-y-3">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Verified NIN Enrolment Services (2SureVerify Confirmed Endpoints)
+              Verified NIN Enrolment Services &amp; Fulfilment Routing
             </h3>
             {loadingServices ? (
               <div className="p-10 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500">
@@ -1071,7 +1075,9 @@ export const EnrolmentManagement: React.FC = () => {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {services.map(srv => {
                   const isEnabled = srv.is_active !== false;
-                  const margin = Number(srv.profit ?? Number(srv.selling_price) - Number(srv.wholesale_cost || 0));
+                  const isManualSrv = srv.fulfilment_mode === 'internal_manual' || srv.provider_id === 'hambak_manual';
+                  const costVal = isManualSrv ? Number(srv.internal_fulfilment_cost || 0) : Number(srv.wholesale_cost || 0);
+                  const margin = Number(srv.profit ?? Number(srv.selling_price) - costVal);
                   return (
                     <div
                       key={srv.service_key}
@@ -1079,11 +1085,22 @@ export const EnrolmentManagement: React.FC = () => {
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div>
-                          <h4 className="text-base font-bold text-slate-900 dark:text-white">
-                            {srv.name}
-                          </h4>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h4 className="text-base font-bold text-slate-900 dark:text-white">
+                              {srv.name}
+                            </h4>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                isManualSrv
+                                  ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30'
+                                  : 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30'
+                              }`}
+                            >
+                              {isManualSrv ? 'HAMBAK MANUAL' : srv.provider_id || '2SureVerify'}
+                            </span>
+                          </div>
                           <p className="text-[11px] font-mono text-slate-500 mt-0.5">
-                            {srv.service_key} &middot; {srv.endpoint}
+                            {srv.service_key} &middot; {isManualSrv ? 'internal://hambak-manual' : srv.endpoint}
                           </p>
                         </div>
                         <button
@@ -1107,9 +1124,11 @@ export const EnrolmentManagement: React.FC = () => {
                           </span>
                         </div>
                         <div>
-                          <span className="text-[10px] font-sans text-slate-500 block">Wholesale Cost</span>
+                          <span className="text-[10px] font-sans text-slate-500 block">
+                            {isManualSrv ? 'Internal Cost' : 'Wholesale Cost'}
+                          </span>
                           <span className="font-bold text-slate-900 dark:text-white">
-                            ₦{Number(srv.wholesale_cost || 0).toLocaleString('en-NG')}
+                            ₦{costVal.toLocaleString('en-NG')}
                           </span>
                         </div>
                         <div>
@@ -1797,7 +1816,12 @@ export const EnrolmentManagement: React.FC = () => {
                   <h5 className="font-bold text-slate-900 dark:text-white">
                     Manual Processing &amp; Status Controls
                   </h5>
-                  {selectedOrder.provider_reference && (
+                  {selectedOrder.fulfilment_mode === 'internal_manual' ||
+                  selectedOrder.provider_id === 'hambak_manual' ? (
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-[11px] font-semibold">
+                      HAMBAK MANUAL Desk
+                    </span>
+                  ) : selectedOrder.provider_reference ? (
                     <button
                       type="button"
                       onClick={() => handlePollOrder(selectedOrder.id)}
@@ -1805,9 +1829,15 @@ export const EnrolmentManagement: React.FC = () => {
                       className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold inline-flex items-center gap-1.5 transition"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${pollingId === selectedOrder.id ? 'animate-spin' : ''}`} />
-                      <span>{pollingId === selectedOrder.id ? 'Polling Provider...' : 'Poll 2SureVerify Status'}</span>
+                      <span>
+                        {pollingId === selectedOrder.id
+                          ? 'Polling Provider...'
+                          : selectedOrder.provider_id === 'thegreendome'
+                          ? 'Poll TheGreenDome Status'
+                          : 'Poll 2SureVerify Status'}
+                      </span>
                     </button>
-                  )}
+                  ) : null}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2132,21 +2162,39 @@ export const EnrolmentManagement: React.FC = () => {
                             className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-slate-900 dark:text-white"
                           />
                         </div>
-                        <div>
-                          <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                            Provider Wholesale Cost (₦, Private)
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            step="50"
-                            value={editingService.wholesale_cost || 0}
-                            onChange={e =>
-                              setEditingService({ ...editingService, wholesale_cost: Number(e.target.value) })
-                            }
-                            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-slate-900 dark:text-white"
-                          />
-                        </div>
+                        {editingService.fulfilment_mode === 'internal_manual' || editingService.provider_id === 'hambak_manual' ? (
+                          <div>
+                            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                              Internal Fulfilment Cost (₦)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              step="50"
+                              value={editingService.internal_fulfilment_cost || 0}
+                              onChange={e =>
+                                setEditingService({ ...editingService, internal_fulfilment_cost: Number(e.target.value) })
+                              }
+                              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        ) : (
+                          <div>
+                            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                              Provider Wholesale Cost (₦, Private)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              step="50"
+                              value={editingService.wholesale_cost || 0}
+                              onChange={e =>
+                                setEditingService({ ...editingService, wholesale_cost: Number(e.target.value) })
+                              }
+                              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        )}
                         <div>
                           <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                             Business-Day Turnaround Estimate

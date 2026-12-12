@@ -172,12 +172,25 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
         $endpoint = '/personalization/personalization_check.php';
         $reqBody = ['tracking_id' => 'PING_HEALTH_CHECK'];
-        $res = $this->executeJsonPost($endpoint, $reqBody, 'TGD_PING_' . time(), min($this->timeout, 15));
+        $res = $this->executeJsonPost($endpoint, $reqBody, 'TGD_PING_' . time(), min($this->timeout, 15), true);
 
-        if (!empty($res['transport_error']) || !empty($res['upstream_failed_text']) || !empty($res['invalid_json'])) {
+        if (!empty($res['upstream_failed_text'])) {
             return [
                 'provider' => 'thegreendome',
                 'status' => 'error',
+                'upstream_unavailable' => true,
+                'http_code' => $res['code'],
+                'latency_ms' => $res['latency_ms'],
+                'message' => $res['error_message'] . ' — upstream thegreendome.com.ng server/database is currently down; automatic failover to 2SureVerify protects customer traffic when configured.',
+                'timestamp' => date('c'),
+            ];
+        }
+
+        if (!empty($res['transport_error']) || !empty($res['invalid_json'])) {
+            return [
+                'provider' => 'thegreendome',
+                'status' => 'error',
+                'upstream_unavailable' => true,
                 'http_code' => $res['code'],
                 'latency_ms' => $res['latency_ms'],
                 'message' => $res['error_message'],
@@ -256,6 +269,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'success' => false,
                 'accepted' => false,
                 'pending' => false,
+                'upstream_unavailable' => true,
                 'code' => (int)($http['code'] ?: 503),
                 'message' => $http['error_message'] ?: 'TheGreenDome verification service unavailable.',
                 'reference' => $reference,
@@ -284,6 +298,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'success' => false,
                 'accepted' => false,
                 'pending' => false,
+                'upstream_unavailable' => $code >= 500,
                 'code' => $code >= 400 ? $code : 422,
                 'message' => $errMsg,
                 'reference' => $reportId !== '' ? $reportId : $reference,
@@ -506,6 +521,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'success' => false,
                 'accepted' => false,
                 'pending' => false,
+                'upstream_unavailable' => true,
                 'status' => 'failed',
                 'code' => (int)($http['code'] ?: 503),
                 'message' => $http['error_message'] ?: 'TheGreenDome service gateway is temporarily unavailable.',
@@ -656,13 +672,14 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             $reqBody = ['tracking_id' => $trackingId];
         }
 
-        $http = $this->executeJsonPost($statusEndpoint, $reqBody, $providerReference, $this->timeout);
+        $http = $this->executeJsonPost($statusEndpoint, $reqBody, $providerReference, $this->timeout, true);
         if (!empty($http['transport_error']) || !empty($http['upstream_failed_text']) || !empty($http['invalid_json'])) {
             return [
                 'success' => false,
                 'code' => (int)($http['code'] ?: 503),
                 'status' => 'pending',
                 'pending' => true,
+                'upstream_unavailable' => true,
                 'message' => $http['error_message'] ?: 'TheGreenDome status check temporarily unavailable.',
                 'raw' => $http['raw_body'],
             ];
@@ -885,105 +902,154 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             : null;
     }
 
-    private function executeJsonPost(string $endpoint, array $body, string $reference, int $timeout): array
+    private function executeJsonPost(string $endpoint, array $body, string $reference, int $timeout, bool $retryOnTransient = false): array
     {
         $ep = '/' . ltrim($endpoint, '/');
         $url = $this->baseUrl . $ep;
-        $start = microtime(true);
+        $maxAttempts = $retryOnTransient ? 2 : 1;
 
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
-            CURLOPT_HTTPHEADER => [
-                'Accept: application/json',
-                'Content-Type: application/json',
-                'Authorization: Bearer ' . $this->apiKey,
-            ],
-            CURLOPT_TIMEOUT => $timeout,
-            CURLOPT_SSL_VERIFYPEER => true,
-        ]);
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            $start = microtime(true);
 
-        $raw = curl_exec($ch);
-        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err = curl_error($ch);
-        curl_close($ch);
-        $latencyMs = (int)round((microtime(true) - $start) * 1000);
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                CURLOPT_HTTPHEADER => [
+                    'Accept: application/json',
+                    'Content-Type: application/json',
+                    'Authorization: Bearer ' . $this->apiKey,
+                    'User-Agent: HambakTech-Platform/1.0',
+                ],
+                CURLOPT_CONNECTTIMEOUT => min(10, max(3, (int)floor($timeout / 2))),
+                CURLOPT_TIMEOUT => $timeout,
+                CURLOPT_SSL_VERIFYPEER => true,
+            ]);
 
-        $this->logTransaction(
-            $ep,
-            'POST',
-            $body,
-            $raw === false ? $err : (string)$raw,
-            $code,
-            $latencyMs,
-            $reference
-        );
+            $raw = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $err = curl_error($ch);
+            curl_close($ch);
+            $latencyMs = (int)round((microtime(true) - $start) * 1000);
 
-        if ($raw === false) {
+            $this->logTransaction(
+                $ep,
+                'POST',
+                $body,
+                $raw === false ? $err : (string)$raw,
+                $code,
+                $latencyMs,
+                $reference
+            );
+
+            if ($raw === false) {
+                if ($attempt < $maxAttempts) {
+                    usleep(250000);
+                    continue;
+                }
+                return [
+                    'transport_error' => true,
+                    'upstream_failed_text' => false,
+                    'invalid_json' => false,
+                    'upstream_unavailable' => true,
+                    'code' => 502,
+                    'latency_ms' => $latencyMs,
+                    'error_message' => 'TheGreenDome connection error: ' . $err,
+                    'raw_body' => $err,
+                    'decoded' => null,
+                ];
+            }
+
+            $rawStr = trim((string)$raw);
+            $isPlainUpstreamOutage = !str_starts_with($rawStr, '{') && !str_starts_with($rawStr, '[')
+                && preg_match('/connection\s+failed|sqlstate|too\s+many\s+connections|server\s+has\s+gone\s+away|service\s+unavailable|bad\s+gateway|gateway\s+time-?out/i', $rawStr) === 1;
+
+            if ($isPlainUpstreamOutage) {
+                if ($attempt < $maxAttempts) {
+                    usleep(250000);
+                    continue;
+                }
+                return [
+                    'transport_error' => false,
+                    'upstream_failed_text' => true,
+                    'invalid_json' => false,
+                    'upstream_unavailable' => true,
+                    'code' => $code >= 400 ? $code : 503,
+                    'latency_ms' => $latencyMs,
+                    'error_message' => 'TheGreenDome gateway upstream error: ' . mb_substr($rawStr, 0, 180),
+                    'raw_body' => $rawStr,
+                    'decoded' => null,
+                ];
+            }
+
+            $decoded = json_decode($rawStr, true);
+            if (!is_array($decoded)) {
+                if ($attempt < $maxAttempts) {
+                    usleep(250000);
+                    continue;
+                }
+                return [
+                    'transport_error' => false,
+                    'upstream_failed_text' => false,
+                    'invalid_json' => true,
+                    'upstream_unavailable' => true,
+                    'code' => $code >= 400 ? $code : 502,
+                    'latency_ms' => $latencyMs,
+                    'error_message' => 'Invalid non-JSON response received from TheGreenDome gateway.',
+                    'raw_body' => $rawStr,
+                    'decoded' => null,
+                ];
+            }
+
+            $decodedErrText = (string)($decoded['message'] ?? $decoded['error'] ?? '');
+            if (preg_match('/connection\s+failed|sqlstate|too\s+many\s+connections|server\s+has\s+gone\s+away|temporarily\s+unavailable/i', $decodedErrText) === 1
+                && strtolower((string)($decoded['status'] ?? '')) !== 'success') {
+                if ($attempt < $maxAttempts) {
+                    usleep(250000);
+                    continue;
+                }
+                return [
+                    'transport_error' => false,
+                    'upstream_failed_text' => true,
+                    'invalid_json' => false,
+                    'upstream_unavailable' => true,
+                    'code' => $code >= 400 ? $code : 503,
+                    'latency_ms' => $latencyMs,
+                    'error_message' => $decodedErrText !== '' ? $decodedErrText : 'TheGreenDome upstream connection failure.',
+                    'raw_body' => $rawStr,
+                    'decoded' => $decoded,
+                ];
+            }
+
+            if ($code >= 500 && $attempt < $maxAttempts) {
+                usleep(250000);
+                continue;
+            }
+
             return [
-                'transport_error' => true,
+                'transport_error' => false,
                 'upstream_failed_text' => false,
                 'invalid_json' => false,
-                'code' => 502,
+                'upstream_unavailable' => $code >= 500,
+                'code' => $code,
                 'latency_ms' => $latencyMs,
-                'error_message' => 'TheGreenDome connection error: ' . $err,
-                'raw_body' => $err,
-                'decoded' => null,
-            ];
-        }
-
-        $rawStr = trim((string)$raw);
-        if (preg_match('/connection\s+failed/i', $rawStr) === 1 && !str_starts_with($rawStr, '{') && !str_starts_with($rawStr, '[')) {
-            return [
-                'transport_error' => false,
-                'upstream_failed_text' => true,
-                'invalid_json' => false,
-                'code' => $code >= 400 ? $code : 503,
-                'latency_ms' => $latencyMs,
-                'error_message' => 'TheGreenDome gateway upstream error: ' . mb_substr($rawStr, 0, 180),
-                'raw_body' => $rawStr,
-                'decoded' => null,
-            ];
-        }
-
-        $decoded = json_decode($rawStr, true);
-        if (!is_array($decoded)) {
-            return [
-                'transport_error' => false,
-                'upstream_failed_text' => false,
-                'invalid_json' => true,
-                'code' => $code >= 400 ? $code : 502,
-                'latency_ms' => $latencyMs,
-                'error_message' => 'Invalid non-JSON response received from TheGreenDome gateway.',
-                'raw_body' => $rawStr,
-                'decoded' => null,
-            ];
-        }
-
-        if (preg_match('/connection\s+failed/i', (string)($decoded['message'] ?? $decoded['error'] ?? '')) === 1 && strtolower((string)($decoded['status'] ?? '')) !== 'success') {
-            return [
-                'transport_error' => false,
-                'upstream_failed_text' => true,
-                'invalid_json' => false,
-                'code' => $code >= 400 ? $code : 503,
-                'latency_ms' => $latencyMs,
-                'error_message' => (string)($decoded['message'] ?? $decoded['error'] ?? 'TheGreenDome upstream connection failure.'),
+                'error_message' => '',
                 'raw_body' => $rawStr,
                 'decoded' => $decoded,
             ];
         }
 
         return [
-            'transport_error' => false,
+            'transport_error' => true,
             'upstream_failed_text' => false,
             'invalid_json' => false,
-            'code' => $code,
-            'latency_ms' => $latencyMs,
-            'error_message' => '',
-            'raw_body' => $rawStr,
-            'decoded' => $decoded,
+            'upstream_unavailable' => true,
+            'code' => 503,
+            'latency_ms' => 0,
+            'error_message' => 'TheGreenDome gateway request exhausted retries.',
+            'raw_body' => '',
+            'decoded' => null,
         ];
     }
 

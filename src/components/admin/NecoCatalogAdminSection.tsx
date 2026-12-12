@@ -379,6 +379,16 @@ export const NecoCatalogAdminSection: React.FC = () => {
         </button>
       </div>
 
+      <div className="px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-slate-700 dark:text-slate-300">
+          <span className="font-bold text-slate-900 dark:text-white">Fulfilment Route:</span>
+          <span>HAMBAK MANUAL Internal Desk (<span className="font-mono text-[11px]">internal_manual</span>) &middot; NECO Portal + Remita RRR Quota Processing</span>
+        </div>
+        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          Net Margin = Customer Fee &minus; Official NECO Portal Fee &minus; Internal Handling Cost
+        </span>
+      </div>
+
       {toast && (
         <div
           className={`flex items-center justify-between gap-2 rounded-lg border px-4 py-2.5 text-xs font-medium ${

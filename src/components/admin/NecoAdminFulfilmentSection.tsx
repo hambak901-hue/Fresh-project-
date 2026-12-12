@@ -1932,6 +1932,18 @@ export const NecoAdminFulfilmentSection: React.FC<NecoAdminFulfilmentSectionProp
         </div>
       </div>
 
+      <div className="px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-slate-700 dark:text-slate-300">
+          <span className="font-bold text-slate-900 dark:text-white">Desk Readiness:</span>
+          <span>
+            {staff.length} Active NECO Operators &middot; Remita RRR Quota Tracking &middot; Maker-Checker Photo Card Verification
+          </span>
+        </div>
+        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          All batches execute under HAMBAK MANUAL (internal_manual)
+        </span>
+      </div>
+
       {/* KPI Strip */}
       {kpis && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">

@@ -439,7 +439,7 @@ export function AdminOverview({ onNavigateToTab }: AdminOverviewProps) {
       )}
 
       {/* Provider Connectivity & System Status Board (Only for Services / Settings / SuperAdmin) */}
-      {(isSuper || canServices || canSettings) && data?.providerStatus && (
+      {(isSuper || canServices || canSettings) && (((data as any)?.providers && Array.isArray((data as any).providers) && (data as any).providers.length > 0) || data?.providerStatus) && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -447,84 +447,119 @@ export function AdminOverview({ onNavigateToTab }: AdminOverviewProps) {
               <span>Integrated Provider &amp; Carrier Gateways Status</span>
             </h2>
             <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-2 py-0.5 rounded">
-              All 7 Services Connected
+              {Array.isArray((data as any)?.providers) && (data as any).providers.length > 0
+                ? `${(data as any).providers.filter((p: any) => p.is_active).length} Active Gateways`
+                : 'Gateways Connected'}
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-900 dark:text-white">2SureVerify NIN</span>
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
-              </div>
-              <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">{data.providerStatus.sureverify.status}</p>
-              <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">{data.providerStatus.sureverify.keyMasked}</p>
+          {Array.isArray((data as any)?.providers) && (data as any).providers.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              {(data as any).providers.map((p: any) => {
+                const isManual = String(p.id || '').toLowerCase() === 'hambak_manual';
+                const pingOk = isManual || p.last_ping_status === 'operational' || p.last_ping_status === 'online';
+                return (
+                  <div key={p.id} className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-900 dark:text-white truncate">{p.name}</span>
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          !p.is_active ? 'bg-slate-400' : pingOk ? 'bg-emerald-400' : 'bg-amber-400'
+                        }`}
+                      />
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">
+                      {!p.is_active
+                        ? 'Disabled'
+                        : isManual
+                        ? 'Internal Desk Active'
+                        : p.last_ping_status && p.last_ping_status !== 'untested'
+                        ? `${String(p.last_ping_status)}${p.last_ping_latency ? ` (${p.last_ping_latency}ms)` : ''}`
+                        : 'Configured Active'}
+                    </p>
+                    <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono uppercase">
+                      {p.provider_type || 'gateway'}{p.is_default ? ' • Primary' : ''}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
+          ) : data?.providerStatus ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-900 dark:text-white">2SureVerify NIN</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                </div>
+                <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">{data.providerStatus.sureverify.status}</p>
+                <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">{data.providerStatus.sureverify.keyMasked}</p>
+              </div>
 
-            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-900 dark:text-white">Veripine BVN</span>
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-900 dark:text-white">Veripine BVN</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                </div>
+                <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">{data.providerStatus.veripine.status}</p>
+                <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">{data.providerStatus.veripine.keyMasked}</p>
               </div>
-              <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">{data.providerStatus.veripine.status}</p>
-              <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">{data.providerStatus.veripine.keyMasked}</p>
-            </div>
 
-            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-900 dark:text-white">UlamaData Telecom</span>
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-900 dark:text-white">UlamaData Telecom</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                </div>
+                <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">{data.providerStatus.ulamaData.status}</p>
+                <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">{data.providerStatus.ulamaData.keyMasked}</p>
               </div>
-              <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">{data.providerStatus.ulamaData.status}</p>
-              <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">{data.providerStatus.ulamaData.keyMasked}</p>
-            </div>
 
-            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-900 dark:text-white">VTpass Utilities</span>
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-900 dark:text-white">VTpass Utilities</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                </div>
+                <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">{data.providerStatus.vtpass.status}</p>
+                <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">{data.providerStatus.vtpass.apiKeyMasked}</p>
               </div>
-              <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">{data.providerStatus.vtpass.status}</p>
-              <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">{data.providerStatus.vtpass.apiKeyMasked}</p>
-            </div>
 
-            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-900 dark:text-white">Paystack Payment</span>
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    data.providerStatus.paystack?.configured !== false
-                      ? 'bg-emerald-400'
-                      : 'bg-amber-400'
-                  }`}
-                />
+              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-900 dark:text-white">Paystack Payment</span>
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      data.providerStatus.paystack?.configured !== false
+                        ? 'bg-emerald-400'
+                        : 'bg-amber-400'
+                    }`}
+                  />
+                </div>
+                <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">
+                  {data.providerStatus.paystack?.status || 'Operational'}
+                </p>
+                <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">
+                  {data.providerStatus.paystack?.keyMasked || (data.providerStatus.paystack as any)?.publicKeyMasked || 'Paystack Live Gateway'}
+                </p>
               </div>
-              <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">
-                {data.providerStatus.paystack?.status || 'Operational'}
-              </p>
-              <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">
-                {data.providerStatus.paystack?.keyMasked || (data.providerStatus.paystack as any)?.publicKeyMasked || 'Paystack Live Gateway'}
-              </p>
-            </div>
 
-            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-900 dark:text-white">TrueHost SMTP Mail</span>
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-900 dark:text-white">TrueHost SMTP Mail</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                </div>
+                <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">{data.providerStatus.smtpMail.status}</p>
+                <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">{data.providerStatus.smtpMail.host}:{data.providerStatus.smtpMail.port}</p>
               </div>
-              <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">{data.providerStatus.smtpMail.status}</p>
-              <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">{data.providerStatus.smtpMail.host}:{data.providerStatus.smtpMail.port}</p>
-            </div>
 
-            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1 sm:col-span-2">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-900 dark:text-white">Production Web Hosting</span>
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3.5 space-y-1 sm:col-span-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-900 dark:text-white">Production Web Hosting</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                </div>
+                <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">{data.providerStatus.cpanel.status}</p>
+                <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">Gateway: Active &bull; TLS Verified</p>
               </div>
-              <p className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">{data.providerStatus.cpanel.status}</p>
-              <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">Gateway: Active &bull; TLS Verified</p>
             </div>
-          </div>
+          ) : null}
         </div>
       )}
 

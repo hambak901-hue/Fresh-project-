@@ -71,7 +71,7 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
   // KYC state
   const [idType, setIdType] = useState('NIN Slip');
   const [idNumber, setIdNumber] = useState('');
-  const [docUrl, setDocUrl] = useState('/public/assets/aistudio/IMG_0484_0fb633df.png');
+  const [docUrl, setDocUrl] = useState('');
   const [kycNotes, setKycNotes] = useState('');
   const [kycLoading, setKycLoading] = useState(false);
   const [kycMsg, setKycMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);

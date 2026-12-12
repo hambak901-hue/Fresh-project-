@@ -611,6 +611,18 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
         </button>
       </div>
 
+      <div className="px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-slate-700 dark:text-slate-300">
+          <span className="font-bold text-slate-900 dark:text-white">HAMBAK MANUAL Print Desk:</span>
+          <span>
+            {staffList.length} Desk Operators &middot; Accepted Channels: Wallet, Paystack, Flutterwave, Cash, POS &amp; Bank Transfer
+          </span>
+        </div>
+        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          Net Margin = Customer Quote Total &minus; Internal Production Cost
+        </span>
+      </div>
+
       {/* Feedback Alerts */}
       {error && (
         <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-center justify-between">

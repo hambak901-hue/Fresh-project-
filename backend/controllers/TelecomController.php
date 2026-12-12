@@ -6566,7 +6566,7 @@ class TelecomController
         $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
         $recalc = filter_var($request->input('recalculate_unlocked', false), FILTER_VALIDATE_BOOLEAN);
-        if (!($this->adapter instanceof UlamaDataAdapter)) {
+        if (!($this->adapter instanceof UlamaDataAdapter) && !($this->adapter instanceof VtpassAdapter)) {
             Response::error('Active provider does not support live cable package sync.', 422);
             return;
         }
@@ -6576,12 +6576,12 @@ class TelecomController
             $admin,
             'ADMIN_CABLE_PACKAGES_SYNCED',
             'cable_packages',
-            'ulamadata',
-            ['recalculate_unlocked' => $recalc, 'synced_count' => (int)($res['synced_count'] ?? 0)],
+            $this->activeProviderId,
+            ['recalculate_unlocked' => $recalc, 'synced_count' => (int)($res['synced_count'] ?? 0), 'provider' => $this->activeProviderId],
             'success',
             $request
         );
-        Response::success($res, 'Cable TV packages synced from provider.');
+        Response::success($res, 'Cable TV packages synced from ' . strtoupper($this->activeProviderId) . '.');
     }
 
     public function adminUpdateCablePackage(Request $request): void
@@ -6666,7 +6666,7 @@ class TelecomController
     {
         $admin = Auth::requirePermission($request, 'services');
         $this->ensureDataSchema();
-        if (!($this->adapter instanceof UlamaDataAdapter)) {
+        if (!($this->adapter instanceof UlamaDataAdapter) && !($this->adapter instanceof VtpassAdapter)) {
             Response::error('Active provider does not support live electricity DISCO sync.', 422);
             return;
         }
@@ -6676,12 +6676,12 @@ class TelecomController
             $admin,
             'ADMIN_ELECTRICITY_DISCOS_SYNCED',
             'electricity_discos',
-            'ulamadata',
-            ['synced_count' => (int)($res['synced_count'] ?? 0)],
+            $this->activeProviderId,
+            ['synced_count' => (int)($res['synced_count'] ?? 0), 'provider' => $this->activeProviderId],
             'success',
             $request
         );
-        Response::success($res, 'Electricity DISCOs synced from provider.');
+        Response::success($res, 'Electricity DISCOs synced from ' . strtoupper($this->activeProviderId) . '.');
     }
 
     public function adminUpdateElectricityDisco(Request $request): void

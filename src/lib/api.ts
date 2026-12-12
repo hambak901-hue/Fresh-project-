@@ -2773,8 +2773,30 @@ export const api = {
   // -------------------------------------------------------------
   // PHASE 8: DIGITAL SERVICES (CABLE TV & ELECTRICITY)
   // -------------------------------------------------------------
-  async getAdminDigitalServices(): Promise<{ success: boolean; cable_packages: import('../types').CablePackageItem[]; electricity_discos: import('../types').ElectricityDiscoItem[] }> {
+  async getAdminDigitalServices(): Promise<{
+    success: boolean;
+    active_telecom_provider?: string;
+    telecom_providers?: Array<{ id: string; name: string; is_active: boolean; is_default: boolean; last_ping_status: string }>;
+    cable_packages: import('../types').CablePackageItem[];
+    electricity_discos: import('../types').ElectricityDiscoItem[];
+  }> {
     return request('/api/admin/digital-services');
+  },
+
+  async syncAdminDigitalServices(
+    target: 'all' | 'cable' | 'disco' = 'all',
+    recalculateUnlocked = false
+  ): Promise<{
+    success: boolean;
+    message: string;
+    provider_id?: string;
+    cable?: any;
+    disco?: any;
+  }> {
+    return request('/api/admin/digital-services/sync', {
+      method: 'POST',
+      body: JSON.stringify({ target, recalculate_unlocked: recalculateUnlocked }),
+    });
   },
 
   async updateAdminCablePackage(id: string, data: Partial<import('../types').CablePackageItem>): Promise<{ success: boolean; message: string; package: import('../types').CablePackageItem }> {
@@ -3231,6 +3253,9 @@ export const api = {
     return this.testAdminSmsDispatch({ phone: data.phone || data.recipient || '', message: data.message });
   },
   async getDigitalServicesAdmin() { return this.getAdminDigitalServices(); },
+  async syncDigitalServicesAdmin(target: 'all' | 'cable' | 'disco' = 'all', recalculateUnlocked = false) {
+    return this.syncAdminDigitalServices(target, recalculateUnlocked);
+  },
   async updateCablePackage(id: string, data: any) { return this.updateAdminCablePackage(id, data); },
   async createCablePackage(data: any) { return this.createAdminCablePackage(data); },
   async deleteCablePackage(id: string) { return this.deleteAdminCablePackage(id); },
@@ -4740,6 +4765,9 @@ export const api = {
   async getAdminAdditionalServices(params: {
     status?: string;
     service_key?: string;
+    provider_id?: string;
+    date_from?: string;
+    date_to?: string;
     search?: string;
     page?: number;
     limit?: number;
@@ -4752,6 +4780,9 @@ export const api = {
     const q = new URLSearchParams();
     if (params.status && params.status !== 'all') q.set('status', params.status);
     if (params.service_key && params.service_key !== 'all') q.set('service_key', params.service_key);
+    if (params.provider_id && params.provider_id !== 'all') q.set('provider_id', params.provider_id);
+    if (params.date_from) q.set('date_from', params.date_from);
+    if (params.date_to) q.set('date_to', params.date_to);
     if (params.search) q.set('search', params.search);
     if (params.page) q.set('page', String(params.page));
     if (params.limit) q.set('limit', String(params.limit));

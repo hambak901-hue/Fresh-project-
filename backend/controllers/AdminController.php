@@ -3100,25 +3100,19 @@ class AdminController
         $bvnPrimary = strtolower(trim((string)($b['bvn_primary_provider'] ?? '')));
         if (in_array($bvnPrimary, ['2sureverify', 'veripine', 'thegreendome'], true)) {
             $this->db->execute(
-                'UPDATE service_catalogue
-                 SET provider_id = :pid, updated_at = NOW()
-                 WHERE service_key IN ("bvn_v1", "bvn_v2", "bvn_v3")
-                   AND COALESCE(fulfilment_mode, "provider_instant") = "provider_instant"
-                   AND COALESCE(provider_id, "") <> "hambak_manual"
-                   AND routing_updated_at IS NULL',
-                ['pid' => $bvnPrimary]
+                'UPDATE service_catalogue s
+                 LEFT JOIN provider_service_mappings psm
+                   ON LOWER(psm.provider_id) = :pid_psm AND psm.service_key = s.service_key
+                 SET s.provider_id = :pid,
+                     s.endpoint = CASE WHEN psm.provider_endpoint IS NOT NULL AND psm.provider_endpoint <> "" THEN psm.provider_endpoint ELSE s.endpoint END,
+                     s.wholesale_cost = CASE WHEN psm.wholesale_cost IS NOT NULL AND psm.wholesale_cost >= 0 THEN psm.wholesale_cost ELSE s.wholesale_cost END,
+                     s.updated_at = NOW()
+                 WHERE s.service_key IN ("bvn_v1", "bvn_v2", "bvn_v3")
+                   AND COALESCE(s.fulfilment_mode, "provider_instant") = "provider_instant"
+                   AND COALESCE(s.provider_id, "") <> "hambak_manual"
+                   AND s.routing_updated_at IS NULL',
+                ['pid' => $bvnPrimary, 'pid_psm' => $bvnPrimary]
             );
-        }
-
-        try {
-            $this->db->execute(
-                'UPDATE provider_service_mappings psm
-                 INNER JOIN service_catalogue s ON s.service_key = psm.service_key AND s.provider_id = psm.provider_id
-                 SET psm.provider_endpoint = s.endpoint, psm.wholesale_cost = s.wholesale_cost, psm.is_active = s.is_active
-                 WHERE COALESCE(s.fulfilment_mode, "provider_instant") <> "internal_manual"
-                   AND COALESCE(s.provider_id, "") <> "hambak_manual"'
-            );
-        } catch (Throwable) {
         }
 
         $this->recordAdminAudit($admin, 'ADMIN_PROVIDER_ROUTING_UPDATED', AdminAuditService::buildDiff($prevMap, $b), $request, 'provider_routing', 'global');
@@ -3138,17 +3132,39 @@ class AdminController
             'UPDATE providers SET is_default = CASE WHEN id = :id1 THEN 1 ELSE 0 END, is_active = CASE WHEN id = :id2 THEN 1 ELSE is_active END WHERE provider_type IN ("identity", "verification")',
             ['id1' => $primaryId, 'id2' => $primaryId]
         );
-        $this->db->execute(
-            'UPDATE service_catalogue
-             SET provider_id = :pid, updated_at = NOW()
-             WHERE (processing_type = "instant" OR processing_type IS NULL)
-               AND COALESCE(fulfilment_mode, "provider_instant") = "provider_instant"
-               AND COALESCE(provider_id, "") <> "hambak_manual"
-               AND routing_updated_at IS NULL
-               AND (service_key LIKE "nin\_%" OR service_key LIKE "phone\_%" OR service_key LIKE "demo\_%" OR service_key LIKE "bvn\_%" OR service_key = "vnin_verification")
-               AND service_key NOT IN ("bvn_modification", "bvn_enroll_adult", "bvn_enroll_child", "bvn_retrieval")',
-            ['pid' => $primaryId]
-        );
+        if ($primaryId === 'thegreendome') {
+            $this->db->execute(
+                'UPDATE service_catalogue s
+                 LEFT JOIN provider_service_mappings psm
+                   ON LOWER(psm.provider_id) = "thegreendome" AND psm.service_key = s.service_key
+                 SET s.provider_id = "thegreendome",
+                     s.endpoint = CASE WHEN psm.provider_endpoint IS NOT NULL AND psm.provider_endpoint <> "" THEN psm.provider_endpoint ELSE s.endpoint END,
+                     s.wholesale_cost = CASE WHEN psm.wholesale_cost IS NOT NULL AND psm.wholesale_cost >= 0 THEN psm.wholesale_cost ELSE s.wholesale_cost END,
+                     s.updated_at = NOW()
+                 WHERE (s.processing_type = "instant" OR s.processing_type IS NULL)
+                   AND COALESCE(s.fulfilment_mode, "provider_instant") = "provider_instant"
+                   AND COALESCE(s.provider_id, "") <> "hambak_manual"
+                   AND s.routing_updated_at IS NULL
+                   AND s.service_key IN ("nin_v1", "nin_v2", "nin_v3", "vnin_verification", "phone_v1", "phone_v2", "phone_v3", "demo_v1", "demo_v2", "demo_v3", "bvn_v1", "bvn_v2", "bvn_v3")'
+            );
+        } else {
+            $this->db->execute(
+                'UPDATE service_catalogue s
+                 LEFT JOIN provider_service_mappings psm
+                   ON LOWER(psm.provider_id) = :pid_psm AND psm.service_key = s.service_key
+                 SET s.provider_id = :pid,
+                     s.endpoint = CASE WHEN psm.provider_endpoint IS NOT NULL AND psm.provider_endpoint <> "" THEN psm.provider_endpoint ELSE s.endpoint END,
+                     s.wholesale_cost = CASE WHEN psm.wholesale_cost IS NOT NULL AND psm.wholesale_cost >= 0 THEN psm.wholesale_cost ELSE s.wholesale_cost END,
+                     s.updated_at = NOW()
+                 WHERE (s.processing_type = "instant" OR s.processing_type IS NULL)
+                   AND COALESCE(s.fulfilment_mode, "provider_instant") = "provider_instant"
+                   AND COALESCE(s.provider_id, "") <> "hambak_manual"
+                   AND s.routing_updated_at IS NULL
+                   AND (s.service_key LIKE "nin\_%" OR s.service_key LIKE "phone\_%" OR s.service_key LIKE "demo\_%" OR s.service_key LIKE "bvn\_%" OR s.service_key = "vnin_verification")
+                   AND s.service_key NOT IN ("bvn_modification", "bvn_enroll_adult", "bvn_enroll_child", "bvn_retrieval")',
+                ['pid' => $primaryId, 'pid_psm' => $primaryId]
+            );
+        }
 
         try {
             $row = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "provider_integration_settings"');
@@ -3180,9 +3196,9 @@ class AdminController
         \HambakTech\Core\SchemaSync::syncEnrolmentCatalog($this->db);
 
         $rows = $this->db->fetchAll(
-            'SELECT s.id, s.category_id, s.service_key as `key`, s.name, s.description,
+            'SELECT s.id, s.category_id, s.service_key as `key`, s.service_key, s.name, s.description,
                     s.selling_price as price, s.wholesale_cost,
-                    s.provider_id as provider, s.endpoint as endpoint, s.is_active,
+                    s.provider_id as provider, s.provider_id, s.endpoint as endpoint, s.is_active,
                     s.required_fields, s.slip_type_supported,
                     s.processing_type, s.manual_label, s.estimated_turnaround,
                     s.fulfilment_mode, s.internal_fulfilment_cost, s.sla_hours,
@@ -3261,17 +3277,15 @@ class AdminController
             }
         }
 
-        if (isset($body['endpoint']) && trim((string)$body['endpoint']) !== '') {
-            $reqEp = trim((string)$body['endpoint']);
-            $existingEp = trim((string)($existingRow['endpoint'] ?? ''));
+        $existingEp = trim((string)($existingRow['endpoint'] ?? ''));
+        $submittedEp = isset($body['endpoint']) ? trim((string)$body['endpoint']) : '';
+        $epExplicitlyChanged = $submittedEp !== '' && $submittedEp !== $existingEp;
+        if ($epExplicitlyChanged) {
             if ($isManual) {
-                if ($reqEp !== $existingEp) {
-                    Response::error('External provider endpoint cannot be modified on an internal_manual service.', 422);
-                }
-            } else {
-                $updates[] = 'endpoint = :ep';
-                $paramsDb['ep'] = $reqEp;
+                Response::error('External provider endpoint cannot be modified on an internal_manual service.', 422);
             }
+            $updates[] = 'endpoint = :ep';
+            $paramsDb['ep'] = $submittedEp;
         }
         if (isset($body['processing_type']) && in_array($body['processing_type'], ['instant', 'manual'], true)) {
             $updates[] = 'processing_type = :pt';
@@ -3308,6 +3322,8 @@ class AdminController
             $updates[] = 'selling_price = :spr';
             $paramsDb['spr'] = (float)$body['selling_price'];
         }
+        $wholesaleExplicitlyChanged = isset($body['wholesale_cost'])
+            && abs((float)$body['wholesale_cost'] - (float)($existingRow['wholesale_cost'] ?? 0)) >= 0.01;
         if (isset($body['wholesale_cost'])) {
             $reqWholesale = max(0.0, (float)$body['wholesale_cost']);
             if ($isManual) {
@@ -3331,22 +3347,28 @@ class AdminController
                 if ($isManual || in_array($reqProv, ['hambak_manual', 'internal_manual'], true)) {
                     Response::error('Fulfilment mode and HAMBAK MANUAL routing must be configured through the Unified Service Routing panel.', 422);
                 }
-                if ($reqProv === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome($key, (string)($existingRow['category_code'] ?? ''))) {
+                $catCodeForChk = strtolower((string)($existingRow['category_code'] ?? ''));
+                if ($reqProv === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome($key, $catCodeForChk)) {
                     Response::error("TheGreenDome does not support service '{$key}'.", 422);
+                }
+                if ($reqProv === 'veripine' && in_array($catCodeForChk, ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'bvn_enrolment', 'additional_services', 'education_exams'], true)) {
+                    Response::error("Veripine does not support service '{$key}'.", 422);
                 }
                 $updates[] = 'provider_id = :prov';
                 $paramsDb['prov'] = $reqProvRaw;
                 try {
                     $mapRow = $this->db->fetchOne(
-                        'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE provider_id = :pid AND service_key = :sk LIMIT 1',
+                        'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
                         ['pid' => $reqProv, 'sk' => $key]
                     );
                     if ($mapRow) {
-                        if ((!isset($body['endpoint']) || trim((string)$body['endpoint']) === '') && !empty($mapRow['provider_endpoint'])) {
+                        if (!$epExplicitlyChanged && !empty($mapRow['provider_endpoint'])) {
+                            $updates = array_values(array_filter($updates, static fn($u) => !str_starts_with($u, 'endpoint =')));
                             $updates[] = 'endpoint = :ep';
                             $paramsDb['ep'] = (string)$mapRow['provider_endpoint'];
                         }
-                        if (!isset($body['wholesale_cost']) && isset($mapRow['wholesale_cost']) && (float)$mapRow['wholesale_cost'] >= 0) {
+                        if (!$wholesaleExplicitlyChanged && isset($mapRow['wholesale_cost']) && (float)$mapRow['wholesale_cost'] >= 0) {
+                            $updates = array_values(array_filter($updates, static fn($u) => !str_starts_with($u, 'wholesale_cost =')));
                             $updates[] = 'wholesale_cost = :wc';
                             $paramsDb['wc'] = (float)$mapRow['wholesale_cost'];
                         }
@@ -3747,54 +3769,18 @@ class AdminController
             }
         }
 
-        if (isset($b['provider_id']) || isset($b['provider'])) {
-            $reqProvRaw = trim((string)($b['provider_id'] ?? $b['provider']));
-            $reqProv = strtolower($reqProvRaw);
-            $existingProv = strtolower(trim((string)($existing['provider_id'] ?? '')));
-            if ($reqProv !== '' && $reqProv !== $existingProv) {
-                if ($isManual || in_array($reqProv, ['hambak_manual', 'internal_manual'], true)) {
-                    Response::error('Fulfilment mode and HAMBAK MANUAL routing must be configured through the Unified Service Routing panel.', 422);
-                }
-                $catCodeForChk = trim((string)($b['category_code'] ?? $b['category'] ?? ''));
-                if ($catCodeForChk === '' && !empty($existing['category_id'])) {
-                    $cRow = $this->db->fetchOne('SELECT code FROM service_categories WHERE id = :id LIMIT 1', ['id' => $existing['category_id']]);
-                    $catCodeForChk = (string)($cRow['code'] ?? '');
-                }
-                if ($reqProv === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome((string)$existing['service_key'], $catCodeForChk)) {
-                    Response::error("TheGreenDome does not support service '{$existing['service_key']}'.", 422);
-                }
-                $updates[] = 'provider_id = :pid';
-                $dbParams['pid'] = $reqProvRaw;
-                try {
-                    $mapRow = $this->db->fetchOne(
-                        'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE provider_id = :pid AND service_key = :sk LIMIT 1',
-                        ['pid' => $reqProv, 'sk' => (string)$existing['service_key']]
-                    );
-                    if ($mapRow) {
-                        if ((!isset($b['endpoint']) || trim((string)$b['endpoint']) === '') && !empty($mapRow['provider_endpoint'])) {
-                            $updates[] = 'endpoint = :ep';
-                            $dbParams['ep'] = (string)$mapRow['provider_endpoint'];
-                        }
-                        if (!isset($b['wholesale_cost']) && isset($mapRow['wholesale_cost']) && (float)$mapRow['wholesale_cost'] >= 0) {
-                            $updates[] = 'wholesale_cost = :wc';
-                            $dbParams['wc'] = (float)$mapRow['wholesale_cost'];
-                        }
-                    }
-                } catch (Throwable) {
-                }
-            }
-        }
-        if (isset($b['endpoint']) && trim((string)$b['endpoint']) !== '') {
-            $reqEp = trim((string)$b['endpoint']);
-            $existingEp = trim((string)($existing['endpoint'] ?? ''));
+        $existingEp = trim((string)($existing['endpoint'] ?? ''));
+        $submittedEp = isset($b['endpoint']) ? trim((string)$b['endpoint']) : '';
+        $epExplicitlyChanged = $submittedEp !== '' && $submittedEp !== $existingEp;
+        $wholesaleExplicitlyChanged = isset($b['wholesale_cost'])
+            && abs((float)$b['wholesale_cost'] - (float)($existing['wholesale_cost'] ?? 0)) >= 0.01;
+
+        if ($epExplicitlyChanged) {
             if ($isManual) {
-                if ($reqEp !== $existingEp) {
-                    Response::error('External provider endpoint cannot be modified on an internal_manual service.', 422);
-                }
-            } else {
-                $updates[] = 'endpoint = :ep';
-                $dbParams['ep'] = $reqEp;
+                Response::error('External provider endpoint cannot be modified on an internal_manual service.', 422);
             }
+            $updates[] = 'endpoint = :ep';
+            $dbParams['ep'] = $submittedEp;
         }
         if (isset($b['wholesale_cost'])) {
             $reqWholesale = max(0.0, (float)$b['wholesale_cost']);
@@ -3805,6 +3791,48 @@ class AdminController
             } else {
                 $updates[] = 'wholesale_cost = :wc';
                 $dbParams['wc'] = $reqWholesale;
+            }
+        }
+        if (isset($b['provider_id']) || isset($b['provider'])) {
+            $reqProvRaw = trim((string)($b['provider_id'] ?? $b['provider']));
+            $reqProv = strtolower($reqProvRaw);
+            $existingProv = strtolower(trim((string)($existing['provider_id'] ?? '')));
+            if ($reqProv !== '' && $reqProv !== $existingProv) {
+                if ($isManual || in_array($reqProv, ['hambak_manual', 'internal_manual'], true)) {
+                    Response::error('Fulfilment mode and HAMBAK MANUAL routing must be configured through the Unified Service Routing panel.', 422);
+                }
+                $catCodeForChk = strtolower(trim((string)($b['category_code'] ?? $b['category'] ?? '')));
+                if ($catCodeForChk === '' && !empty($existing['category_id'])) {
+                    $cRow = $this->db->fetchOne('SELECT code FROM service_categories WHERE id = :id LIMIT 1', ['id' => $existing['category_id']]);
+                    $catCodeForChk = strtolower((string)($cRow['code'] ?? ''));
+                }
+                if ($reqProv === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome((string)$existing['service_key'], $catCodeForChk)) {
+                    Response::error("TheGreenDome does not support service '{$existing['service_key']}'.", 422);
+                }
+                if ($reqProv === 'veripine' && in_array($catCodeForChk, ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'bvn_enrolment', 'additional_services', 'education_exams'], true)) {
+                    Response::error("Veripine does not support service '{$existing['service_key']}'.", 422);
+                }
+                $updates[] = 'provider_id = :pid';
+                $dbParams['pid'] = $reqProvRaw;
+                try {
+                    $mapRow = $this->db->fetchOne(
+                        'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
+                        ['pid' => $reqProv, 'sk' => (string)$existing['service_key']]
+                    );
+                    if ($mapRow) {
+                        if (!$epExplicitlyChanged && !empty($mapRow['provider_endpoint'])) {
+                            $updates = array_values(array_filter($updates, static fn($u) => !str_starts_with($u, 'endpoint =')));
+                            $updates[] = 'endpoint = :ep';
+                            $dbParams['ep'] = (string)$mapRow['provider_endpoint'];
+                        }
+                        if (!$wholesaleExplicitlyChanged && isset($mapRow['wholesale_cost']) && (float)$mapRow['wholesale_cost'] >= 0) {
+                            $updates = array_values(array_filter($updates, static fn($u) => !str_starts_with($u, 'wholesale_cost =')));
+                            $updates[] = 'wholesale_cost = :wc';
+                            $dbParams['wc'] = (float)$mapRow['wholesale_cost'];
+                        }
+                    }
+                } catch (Throwable) {
+                }
             }
         }
         if (isset($b['internal_fulfilment_cost'])) {
@@ -4003,7 +4031,9 @@ class AdminController
         $p['has_api_key'] = !empty($apiKey);
         $p['has_secret_key'] = !empty($secKey);
         $p['has_public_key'] = !empty($pubKey);
-        $p['is_configured'] = $p['has_api_key'] || $p['has_secret_key'];
+        $p['is_configured'] = ($id === 'hambak_manual')
+            ? $p['is_active']
+            : ($p['has_api_key'] || $p['has_secret_key']);
 
         $p['api_key_masked'] = $this->maskSecret($apiKey ?: $secKey);
         $p['secret_key_masked'] = $this->maskSecret($secKey);
@@ -4021,11 +4051,34 @@ class AdminController
         Auth::requirePermission($request, 'services');
         $providers = $this->db->fetchAll('SELECT * FROM providers ORDER BY provider_type ASC, is_default DESC, name ASC');
         $primaryId = '2sureverify';
+
+        $manualMeta = null;
+        try {
+            $staffCntRow = $this->db->fetchOne(
+                'SELECT COUNT(*) as c FROM users WHERE status = "active" AND (role = "staff" OR assigned_permissions LIKE "%manual_fulfilment%" OR assigned_permissions LIKE "%modifications%" OR assigned_permissions LIKE "%enrolments%" OR assigned_permissions LIKE "%printing%")'
+            );
+            $skuCntRow = $this->db->fetchOne(
+                'SELECT COUNT(*) as c FROM service_catalogue WHERE is_active = 1 AND (LOWER(COALESCE(provider_id, "")) = "hambak_manual" OR LOWER(COALESCE(fulfilment_mode, "")) = "internal_manual")'
+            );
+            $openManualModRow = $this->db->fetchOne(
+                'SELECT COUNT(*) as c FROM modification_requests WHERE status IN ("pending", "under_review", "assigned", "processing", "query_required") AND (LOWER(COALESCE(provider_id, "")) = "hambak_manual" OR LOWER(COALESCE(fulfilment_mode, "")) = "internal_manual")'
+            );
+            $manualMeta = [
+                'active_staff_count' => (int)($staffCntRow['c'] ?? 0),
+                'manual_services_count' => (int)($skuCntRow['c'] ?? 0),
+                'open_manual_orders' => (int)($openManualModRow['c'] ?? 0),
+            ];
+        } catch (Throwable) {
+        }
+
         foreach ($providers as &$p) {
             if (!empty($p['is_default']) && in_array($p['provider_type'] ?? '', ['identity', 'verification'], true)) {
                 $primaryId = $p['id'];
             }
             $p = $this->sanitizeProviderRow($p);
+            if (strtolower((string)($p['id'] ?? '')) === 'hambak_manual' && $manualMeta !== null) {
+                $p['desk_stats'] = $manualMeta;
+            }
         }
 
         $routing = [
@@ -4304,6 +4357,56 @@ class AdminController
                 $operational = true;
                 $balance = isset($testRes['balance']) ? (float)$testRes['balance'] : null;
                 $message = (string)($testRes['message'] ?? "Flutterwave API authenticated successfully ({$latency}ms).");
+            } elseif ($id === 'termii') {
+                $smsCfgRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "sms_config" LIMIT 1');
+                $smsCfg = ($smsCfgRow && !empty($smsCfgRow['setting_value'])) ? json_decode((string)$smsCfgRow['setting_value'], true) : [];
+                $termiiKey = trim((string)($prov['api_key'] ?: ($smsCfg['termii_api_key'] ?? (getenv('TERMII_API_KEY') ?: ''))));
+                if ($termiiKey === '') {
+                    throw new Exception('Termii API key is not configured in Providers or Messaging settings.');
+                }
+                $start = microtime(true);
+                $baseUrl = rtrim((string)(!empty($prov['base_url']) && $prov['base_url'] !== 'https://api.example.com' ? $prov['base_url'] : 'https://api.ng.termii.com'), '/');
+                $ch = curl_init($baseUrl . '/api/get-balance?api_key=' . urlencode($termiiKey));
+                curl_setopt_array($ch, [
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_HTTPHEADER => ['Accept: application/json'],
+                    CURLOPT_TIMEOUT => 12,
+                    CURLOPT_SSL_VERIFYPEER => true,
+                ]);
+                $raw = curl_exec($ch);
+                $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $err = curl_error($ch);
+                curl_close($ch);
+                $latency = (int)round((microtime(true) - $start) * 1000);
+                $decoded = is_string($raw) ? json_decode($raw, true) : null;
+                if ($raw === false || $code >= 400 || !is_array($decoded) || !isset($decoded['balance'])) {
+                    $errMsg = is_array($decoded) ? ($decoded['message'] ?? "HTTP {$code}") : ($err ?: "HTTP {$code}");
+                    throw new Exception("Termii error: {$errMsg}");
+                }
+                $operational = true;
+                $balance = (float)$decoded['balance'];
+                $currency = (string)($decoded['currency'] ?? 'NGN');
+                $message = "Termii SMS gateway connected (Balance: {$currency} " . number_format($balance, 2) . ", {$latency}ms).";
+            } elseif ($id === 'hambak_manual') {
+                $start = microtime(true);
+                $staffRow = $this->db->fetchOne(
+                    'SELECT COUNT(*) as c FROM users WHERE status = "active" AND (role = "staff" OR assigned_permissions LIKE "%manual_fulfilment%" OR assigned_permissions LIKE "%modifications%" OR assigned_permissions LIKE "%enrolments%" OR assigned_permissions LIKE "%printing%")'
+                );
+                $skuRow = $this->db->fetchOne(
+                    'SELECT COUNT(*) as c FROM service_catalogue WHERE is_active = 1 AND (LOWER(COALESCE(provider_id, "")) = "hambak_manual" OR LOWER(COALESCE(fulfilment_mode, "")) = "internal_manual")'
+                );
+                $queueRow = $this->db->fetchOne(
+                    'SELECT COUNT(*) as c FROM modification_requests WHERE status IN ("pending", "under_review", "assigned", "processing", "query_required") AND (LOWER(COALESCE(provider_id, "")) = "hambak_manual" OR LOWER(COALESCE(fulfilment_mode, "")) = "internal_manual")'
+                );
+                $staffCnt = (int)($staffRow['c'] ?? 0);
+                $skuCnt = (int)($skuRow['c'] ?? 0);
+                $openCnt = (int)($queueRow['c'] ?? 0);
+                $latency = (int)round((microtime(true) - $start) * 1000);
+                if (empty($prov['is_active'])) {
+                    throw new Exception('HAMBAK MANUAL Internal Fulfilment Desk is currently disabled.');
+                }
+                $operational = true;
+                $message = "HAMBAK MANUAL Desk operational ({$staffCnt} active operators, {$skuCnt} routed SKUs, {$openCnt} active desk orders).";
             } else {
                 $message = "Unknown provider '{$id}'";
             }
@@ -4673,22 +4776,104 @@ class AdminController
         $cable = $this->db->fetchAll('SELECT * FROM cable_packages ORDER BY provider ASC, price ASC');
         $discos = $this->db->fetchAll('SELECT * FROM electricity_discos ORDER BY name ASC');
 
+        $activeTelecomProvider = 'ulamadata';
+        try {
+            $tpRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "active_telecom_provider" LIMIT 1');
+            if ($tpRow && !empty($tpRow['setting_value'])) {
+                $activeTelecomProvider = strtolower(trim((string)$tpRow['setting_value']));
+            } else {
+                $defTp = $this->db->fetchOne('SELECT id FROM providers WHERE provider_type = "telecom" AND is_default = 1 AND is_active = 1 LIMIT 1');
+                if ($defTp && !empty($defTp['id'])) {
+                    $activeTelecomProvider = strtolower(trim((string)$defTp['id']));
+                }
+            }
+        } catch (Throwable) {
+        }
+
+        $telecomProviders = [];
+        try {
+            $tpRows = $this->db->fetchAll('SELECT id, name, is_active, is_default, last_ping_status FROM providers WHERE provider_type = "telecom" ORDER BY is_default DESC, name ASC');
+            foreach ($tpRows as $tr) {
+                $telecomProviders[] = [
+                    'id' => (string)$tr['id'],
+                    'name' => (string)$tr['name'],
+                    'is_active' => (bool)$tr['is_active'],
+                    'is_default' => (bool)$tr['is_default'],
+                    'last_ping_status' => (string)($tr['last_ping_status'] ?? 'untested'),
+                ];
+            }
+        } catch (Throwable) {
+        }
+
         foreach ($cable as &$c) {
             $c['price'] = (float)$c['price'];
-            $c['wholesale_cost'] = (float)$c['wholesale_cost'];
+            $c['wholesale_cost'] = (float)($c['wholesale_cost'] ?? 0);
+            $c['cost_price'] = $c['wholesale_cost'];
             $c['is_active'] = (bool)$c['is_active'];
             $c['enabled'] = (bool)$c['is_active'];
         }
         foreach ($discos as &$d) {
             $d['minimum_amount'] = (float)$d['minimum_amount'];
+            $d['api_discount'] = (float)($d['api_discount'] ?? 0);
+            $d['state'] = (string)($d['state'] ?? '');
             $d['is_active'] = (bool)$d['is_active'];
             $d['enabled'] = (bool)$d['is_active'];
         }
 
         Response::success([
+            'active_telecom_provider' => $activeTelecomProvider,
+            'telecom_providers' => $telecomProviders,
             'cable_packages' => $cable,
             'electricity_discos' => $discos,
         ]);
+    }
+
+    public function syncDigitalServices(Request $request): void
+    {
+        $tc = new TelecomController();
+        $target = strtolower(trim((string)$request->input('target', 'all')));
+        $recalc = filter_var($request->input('recalculate_unlocked', false), FILTER_VALIDATE_BOOLEAN);
+        if ($target === 'cable') {
+            $tc->adminSyncCablePackages($request);
+            return;
+        }
+        if ($target === 'disco' || $target === 'electricity') {
+            $tc->adminSyncElectricityDiscos($request);
+            return;
+        }
+
+        $admin = Auth::requirePermission($request, 'services');
+        $tc->ensureDataSchema();
+
+        $activeTp = 'ulamadata';
+        try {
+            $tpRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "active_telecom_provider" LIMIT 1');
+            if ($tpRow && !empty($tpRow['setting_value'])) {
+                $activeTp = strtolower(trim((string)$tpRow['setting_value']));
+            }
+        } catch (Throwable) {
+        }
+
+        $adapter = $activeTp === 'vtpass' ? new VtpassAdapter() : new UlamaDataAdapter();
+        $cableRes = $adapter->syncCablePackages($recalc);
+        $discoRes = $adapter->syncElectricityDiscos();
+
+        $this->recordAdminAudit($admin, 'ADMIN_DIGITAL_SERVICES_SYNCED', [
+            'provider' => $activeTp,
+            'cable_synced' => (int)($cableRes['synced_count'] ?? 0),
+            'disco_synced' => (int)($discoRes['synced_count'] ?? 0),
+        ], $request, 'digital_services', $activeTp);
+
+        Response::success([
+            'provider' => $activeTp,
+            'cable' => $cableRes,
+            'disco' => $discoRes,
+        ], sprintf(
+            'Synced %d cable packages and %d electricity DISCOs from %s.',
+            (int)($cableRes['synced_count'] ?? 0),
+            (int)($discoRes['synced_count'] ?? 0),
+            strtoupper($activeTp)
+        ));
     }
 
     public function saveCablePackage(Request $request, array $params = []): void
@@ -4763,6 +4948,25 @@ class AdminController
         }
         $prevRow = $this->db->fetchOne('SELECT * FROM electricity_discos WHERE id = :id LIMIT 1', ['id' => $id]);
 
+        $colNames = [];
+        try {
+            $cols = $this->db->fetchAll('SHOW COLUMNS FROM electricity_discos');
+            foreach ($cols as $col) {
+                if (!empty($col['Field'])) {
+                    $colNames[] = (string)$col['Field'];
+                }
+            }
+            if (!in_array('state', $colNames, true)) {
+                $this->db->execute('ALTER TABLE electricity_discos ADD COLUMN state VARCHAR(150) NULL AFTER code');
+                $colNames[] = 'state';
+            }
+            if (!in_array('api_discount', $colNames, true)) {
+                $this->db->execute('ALTER TABLE electricity_discos ADD COLUMN api_discount DECIMAL(8,2) NOT NULL DEFAULT 0.00 AFTER code');
+                $colNames[] = 'api_discount';
+            }
+        } catch (Throwable) {
+        }
+
         $this->db->execute(
             'INSERT INTO electricity_discos (id, name, code, minimum_amount, is_active)
              VALUES (:id, :name, :code, :min, :act)
@@ -4783,6 +4987,20 @@ class AdminController
                 'act2' => isset($body['is_active']) ? ($body['is_active'] ? 1 : 0) : (isset($body['enabled']) ? ($body['enabled'] ? 1 : 0) : null),
             ]
         );
+
+        if (isset($body['state']) && in_array('state', $colNames, true)) {
+            $this->db->execute('UPDATE electricity_discos SET state = :st WHERE id = :id', [
+                'st' => trim((string)$body['state']),
+                'id' => $id,
+            ]);
+        }
+        if (isset($body['api_discount']) && is_numeric($body['api_discount']) && in_array('api_discount', $colNames, true)) {
+            $disc = max(0.0, min(50.0, round((float)$body['api_discount'], 2)));
+            $this->db->execute('UPDATE electricity_discos SET api_discount = :disc WHERE id = :id', [
+                'disc' => $disc,
+                'id' => $id,
+            ]);
+        }
 
         $row = $this->db->fetchOne('SELECT * FROM electricity_discos WHERE id = :id', ['id' => $id]);
         $this->recordAdminAudit($admin, 'ADMIN_ELECTRICITY_DISCO_SAVED', [

@@ -238,8 +238,32 @@ class EnrolmentController
         ];
 
         if ($isAdmin) {
-            $mappingSpec = TwoSureVerifyAdapter::getEnrolmentMappingSpec($serviceKey, $rawSchema, $rawDocs);
-            $formatted['provider_id'] = (string)($row['provider_id'] ?? '2sureverify');
+            $provId = (string)($row['provider_id'] ?? '2sureverify');
+            $provLower = strtolower(trim($provId));
+            if ($fulfilmentMode === 'internal_manual' || $provLower === 'hambak_manual') {
+                $mappingSpec = [
+                    'service_key' => $serviceKey,
+                    'endpoint' => 'internal://hambak-manual',
+                    'method' => 'INTERNAL',
+                    'provider_schema_verified' => true,
+                    'verification_note' => 'Routed to HAMBAK Internal Fulfilment Desk (internal_manual). External provider payload mapping does not apply.',
+                    'fields' => [],
+                    'files' => [],
+                ];
+            } elseif (in_array($provLower, ['veripine', 'thegreendome'], true)) {
+                $mappingSpec = [
+                    'service_key' => $serviceKey,
+                    'endpoint' => $endpoint,
+                    'method' => 'UNSUPPORTED',
+                    'provider_schema_verified' => false,
+                    'verification_note' => 'Configured external provider does not support NIN enrolment submissions.',
+                    'fields' => [],
+                    'files' => [],
+                ];
+            } else {
+                $mappingSpec = TwoSureVerifyAdapter::getEnrolmentMappingSpec($serviceKey, $rawSchema, $rawDocs);
+            }
+            $formatted['provider_id'] = $provId;
             $formatted['provider'] = $formatted['provider_id'];
             $formatted['endpoint'] = $endpoint;
             $formatted['wholesale_cost'] = $wholesale;
@@ -3268,18 +3292,8 @@ class EnrolmentController
             $updates[] = 'supported_notes = :notes';
             $dbParams['notes'] = trim((string)$body['supported_notes']);
         }
-        if (array_key_exists('endpoint', $body) && trim((string)$body['endpoint']) !== '') {
-            $reqEp = trim((string)$body['endpoint']);
-            $existingEp = trim((string)($existing['endpoint'] ?? ''));
-            if ($isManual) {
-                if ($reqEp !== $existingEp) {
-                    Response::error('External provider endpoint cannot be modified on an internal_manual service.', 422);
-                }
-            } else {
-                $updates[] = 'endpoint = :ep';
-                $dbParams['ep'] = $reqEp;
-            }
-        }
+        $providerChanged = false;
+        $newProviderLower = strtolower(trim((string)($existing['provider_id'] ?? '')));
         if (array_key_exists('provider_id', $body) && trim((string)$body['provider_id']) !== '') {
             $reqProvRaw = trim((string)$body['provider_id']);
             $reqProv = strtolower($reqProvRaw);
@@ -3288,8 +3302,52 @@ class EnrolmentController
                 if ($isManual || in_array($reqProv, ['hambak_manual', 'internal_manual'], true)) {
                     Response::error('Fulfilment mode and HAMBAK MANUAL routing must be configured through the Unified Service Routing panel.', 422);
                 }
+                if ($reqProv === 'veripine') {
+                    Response::error('Veripine does not support NIN enrolment services.', 422);
+                }
+                if ($reqProv === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome($key, 'enrolment')) {
+                    Response::error("TheGreenDome does not support service '{$key}'.", 422);
+                }
+                $providerChanged = true;
+                $newProviderLower = $reqProv;
                 $updates[] = 'provider_id = :pid';
                 $dbParams['pid'] = $reqProvRaw;
+            }
+        }
+
+        $existingEp = trim((string)($existing['endpoint'] ?? ''));
+        $submittedEp = array_key_exists('endpoint', $body) ? trim((string)$body['endpoint']) : '';
+        $epExplicitlyChanged = $submittedEp !== '' && $submittedEp !== $existingEp;
+        $wholesaleExplicitlyChanged = array_key_exists('wholesale_cost', $body)
+            && abs((float)$body['wholesale_cost'] - (float)($existing['wholesale_cost'] ?? 0)) >= 0.01;
+
+        if ($epExplicitlyChanged) {
+            if ($isManual) {
+                Response::error('External provider endpoint cannot be modified on an internal_manual service.', 422);
+            }
+            $updates[] = 'endpoint = :ep';
+            $dbParams['ep'] = $submittedEp;
+        }
+
+        if ($providerChanged) {
+            try {
+                $mapRow = $this->db->fetchOne(
+                    'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
+                    ['pid' => $newProviderLower, 'sk' => $key]
+                );
+                if ($mapRow) {
+                    if (!$epExplicitlyChanged && !empty($mapRow['provider_endpoint'])) {
+                        $updates = array_values(array_filter($updates, static fn($u) => !str_starts_with($u, 'endpoint =')));
+                        $updates[] = 'endpoint = :ep';
+                        $dbParams['ep'] = (string)$mapRow['provider_endpoint'];
+                    }
+                    if (!$wholesaleExplicitlyChanged && isset($mapRow['wholesale_cost']) && (float)$mapRow['wholesale_cost'] >= 0) {
+                        $updates = array_values(array_filter($updates, static fn($u) => !str_starts_with($u, 'wholesale_cost =')));
+                        $updates[] = 'wholesale_cost = :wc';
+                        $dbParams['wc'] = (float)$mapRow['wholesale_cost'];
+                    }
+                }
+            } catch (Throwable) {
             }
         }
         if (isset($body['required_fields']) && is_array($body['required_fields'])) {

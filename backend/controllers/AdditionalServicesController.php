@@ -193,18 +193,39 @@ class AdditionalServicesController
         $wholesale = (float)($row['wholesale_cost'] ?? 0);
         $serviceKey = (string)($row['service_key'] ?? $row['key'] ?? '');
         $providerId = strtolower(trim((string)($row['provider_id'] ?? '2sureverify')));
-        $spec = $this->getMappingSpec($serviceKey, $providerId) ?? TwoSureVerifyAdapter::getAdditionalMappingSpec($serviceKey);
+        $fulfilmentMode = strtolower(trim((string)($row['fulfilment_mode'] ?? '')));
+        if (!in_array($fulfilmentMode, FulfilmentRouterService::VALID_MODES, true)) {
+            $fulfilmentMode = ($row['provider_id'] ?? '') === 'hambak_manual' ? 'internal_manual' : 'provider_async';
+        }
+        if ($fulfilmentMode === 'internal_manual' || $providerId === 'hambak_manual') {
+            $spec = [
+                'service_key' => $serviceKey,
+                'endpoint' => 'internal://hambak-manual',
+                'method' => 'INTERNAL',
+                'provider_schema_verified' => true,
+                'verification_note' => 'Routed to HAMBAK Internal Fulfilment Desk (internal_manual). External provider payload mapping does not apply.',
+                'fields' => [],
+                'files' => [],
+            ];
+        } elseif ($providerId === 'veripine') {
+            $spec = [
+                'service_key' => $serviceKey,
+                'endpoint' => (string)($row['endpoint'] ?? ''),
+                'method' => 'UNSUPPORTED',
+                'provider_schema_verified' => false,
+                'verification_note' => 'Veripine does not support verified additional/clearance request schemas.',
+                'fields' => [],
+                'files' => [],
+            ];
+        } else {
+            $spec = $this->getMappingSpec($serviceKey, $providerId) ?? TwoSureVerifyAdapter::getAdditionalMappingSpec($serviceKey);
+        }
         $isRefundable = array_key_exists('is_refundable', $row)
             ? (bool)(int)$row['is_refundable']
             : (bool)($spec['is_refundable'] ?? true);
 
         $rawDocs = $this->decodeJsonColumn($row['required_documents'] ?? null, []);
         $rawSchema = $this->decodeJsonColumn($row['form_schema'] ?? null, []);
-
-        $fulfilmentMode = strtolower(trim((string)($row['fulfilment_mode'] ?? '')));
-        if (!in_array($fulfilmentMode, FulfilmentRouterService::VALID_MODES, true)) {
-            $fulfilmentMode = ($row['provider_id'] ?? '') === 'hambak_manual' ? 'internal_manual' : 'provider_async';
-        }
         $slaHours = isset($row['sla_hours']) && $row['sla_hours'] !== null ? (int)$row['sla_hours'] : null;
         $internalCost = (float)($row['internal_fulfilment_cost'] ?? 0);
 
@@ -237,9 +258,11 @@ class AdditionalServicesController
             $formatted['provider_id'] = (string)($row['provider_id'] ?? '2sureverify');
             $formatted['provider'] = $formatted['provider_id'];
             $formatted['endpoint'] = (string)($row['endpoint'] ?? ($spec['endpoint'] ?? ''));
-            $defaultStatusEp = $providerId === 'thegreendome'
-                ? TheGreenDomeAdapter::getStatusEndpointForService($serviceKey)
-                : TwoSureVerifyAdapter::getStatusEndpointForService($serviceKey);
+            $defaultStatusEp = $fulfilmentMode === 'internal_manual' || $providerId === 'hambak_manual'
+                ? 'internal://hambak-manual'
+                : ($providerId === 'thegreendome'
+                    ? TheGreenDomeAdapter::getStatusEndpointForService($serviceKey)
+                    : TwoSureVerifyAdapter::getStatusEndpointForService($serviceKey));
             $formatted['status_endpoint'] = (string)($spec['status_endpoint'] ?? $defaultStatusEp);
             $formatted['wholesale_cost'] = $wholesale;
             $formatted['internal_fulfilment_cost'] = $internalCost;
@@ -247,7 +270,9 @@ class AdditionalServicesController
             $formatted['profit'] = round($selling - $effectiveCost, 2);
             $formatted['margin_percent'] = $selling > 0 ? round((($selling - $effectiveCost) / $selling) * 100, 1) : 0.0;
             $formatted['internal_manual_eligible'] = !empty($row['internal_manual_eligible']);
-            $formatted['provider_schema_verified'] = !empty($row['provider_schema_verified']);
+            $formatted['provider_schema_verified'] = array_key_exists('provider_schema_verified', $spec ?? [])
+                ? !empty($spec['provider_schema_verified'])
+                : !empty($row['provider_schema_verified']);
             $formatted['payload_mapping'] = $spec;
         }
 
@@ -1385,6 +1410,77 @@ class AdditionalServicesController
             $attachedFiles,
             $endpoint
         );
+
+        $failoverTrace = [];
+        $isPreAcceptanceFail = empty($providerRes['success'])
+            && empty($providerRes['pending'])
+            && empty($providerRes['accepted']);
+
+        if ($isPreAcceptanceFail && in_array($providerId, ['thegreendome', '2sureverify'], true)) {
+            $altPid = $providerId === 'thegreendome' ? '2sureverify' : 'thegreendome';
+            try {
+                $altProvRow = $this->db->fetchOne('SELECT * FROM providers WHERE id = :id LIMIT 1', ['id' => $altPid]);
+                $altActive = $altProvRow && !empty($altProvRow['is_active']);
+                $altHasCreds = $altProvRow && $routerService->hasProviderCredentials($altPid, $altProvRow);
+                $altSpec = $this->getMappingSpec($serviceKey, $altPid);
+                $altSupported = $altSpec !== null && ($altPid !== 'thegreendome' || FulfilmentRouterService::isSupportedByTheGreenDome($serviceKey, 'additional_services'));
+
+                if ($altActive && $altHasCreds && $altSupported) {
+                    $altCostRow = $this->db->fetchOne(
+                        'SELECT wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk AND is_active = 1 LIMIT 1',
+                        ['pid' => $altPid, 'sk' => $serviceKey]
+                    );
+                    $altWholesale = ($altCostRow && is_numeric($altCostRow['wholesale_cost']) && (float)$altCostRow['wholesale_cost'] > 0)
+                        ? (float)$altCostRow['wholesale_cost']
+                        : (float)($altSpec['wholesale_cost'] ?? ($altSpec['default_cost'] ?? $expectedWholesale));
+
+                    $altSg = $pricingSafeguard->evaluate([
+                        'service_domain' => 'service_catalogue',
+                        'service_key' => (string)$serviceKey,
+                        'service_name' => (string)($serviceRow['name'] ?? $serviceKey),
+                        'provider_id' => $altPid,
+                        'fulfilment_mode' => (string)($orderMeta['fulfilment_mode'] ?? 'provider_async'),
+                        'is_active' => true,
+                        'customer_price' => (float)$customerPrice,
+                        'provider_cost' => $altWholesale,
+                        'internal_fulfilment_cost' => 0.0,
+                        'user_id' => (string)$user['id'],
+                        'include_referral_commission' => true,
+                    ]);
+
+                    if (!empty($altSg['allowed'])) {
+                        $failoverTrace[] = [
+                            'from_provider' => $providerId,
+                            'reason' => (string)($providerRes['message'] ?? 'Pre-acceptance failure'),
+                            'to_provider' => $altPid,
+                        ];
+                        $altAdapter = $this->resolveAdapter($altPid);
+                        $altEndpoint = (string)($altSpec['endpoint'] ?? $endpoint);
+                        $altRes = $altAdapter->submitAdditionalService(
+                            $serviceKey,
+                            array_merge($submittedFields, ['reference' => $paymentRef . '_FB1']),
+                            $attachedFiles,
+                            $altEndpoint
+                        );
+                        if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted'])) {
+                            $adapter = $altAdapter;
+                            $providerId = $altPid;
+                            $endpoint = $altEndpoint;
+                            $expectedWholesale = $altWholesale;
+                            $providerRes = $altRes;
+                        } else {
+                            $failoverTrace[] = [
+                                'failed_fallback' => $altPid,
+                                'reason' => (string)($altRes['message'] ?? 'Fallback pre-acceptance failure'),
+                            ];
+                        }
+                    }
+                }
+            } catch (Throwable $fbEx) {
+                Security::logPrivateError('AdditionalServiceFailover', $fbEx, ['request_id' => $requestId, 'from' => $providerId]);
+            }
+        }
+
         $routerService->releaseDispatchLock(
             'modification_requests',
             $requestId,
@@ -1398,10 +1494,14 @@ class AdditionalServicesController
         $actualProfit = (float)$costInfo['hambak_margin'];
         $provMsg = (string)($providerRes['message'] ?? '');
         $provRefunded = $providerRes['provider_refunded'] ?? null;
+        $rawForHistory = $providerRes['raw'] ?? $providerRes;
+        if (!empty($failoverTrace) && is_array($rawForHistory)) {
+            $rawForHistory['_failover_trace'] = $failoverTrace;
+        }
         $sanitizedInitResp = ProviderResponseSanitizer::appendEventHistory(
             null,
             'initial_submit',
-            $providerRes['raw'] ?? $providerRes,
+            $rawForHistory,
             (string)($providerRes['provider_status'] ?? $providerRes['status'] ?? 'pending')
         );
 
@@ -1415,7 +1515,9 @@ class AdditionalServicesController
 
             $this->db->execute(
                 'UPDATE modification_requests
-                 SET provider_reference = :pr,
+                 SET provider_id = :pid,
+                     endpoint = :ep,
+                     provider_reference = :pr,
                      provider_transaction_id = COALESCE(:ptx, provider_transaction_id),
                      provider_status = :pst,
                      provider_remarks = :prem,
@@ -1427,6 +1529,8 @@ class AdditionalServicesController
                      updated_at = NOW()
                  WHERE id = :id',
                 [
+                    'pid' => $providerId,
+                    'ep' => $endpoint,
                     'pr' => $provRef,
                     'ptx' => $provTxId,
                     'pst' => $provStatus,
@@ -2531,6 +2635,9 @@ class AdditionalServicesController
 
         $status = strtolower(trim((string)$request->query('status', 'all')));
         $serviceKey = trim((string)$request->query('service_key', 'all'));
+        $providerId = strtolower(trim((string)$request->query('provider_id', 'all')));
+        $dateFrom = trim((string)$request->query('date_from', ''));
+        $dateTo = trim((string)$request->query('date_to', ''));
         $search = trim((string)$request->query('search', ''));
         $page = max(1, (int)$request->query('page', 1));
         $limit = min(100, max(10, (int)$request->query('limit', 25)));
@@ -2546,6 +2653,22 @@ class AdditionalServicesController
         if ($serviceKey !== '' && $serviceKey !== 'all') {
             $where .= 'AND mr.service_key = :sk ';
             $params['sk'] = $serviceKey;
+        }
+        if ($providerId !== '' && $providerId !== 'all') {
+            if ($providerId === 'hambak_manual' || $providerId === 'internal_manual') {
+                $where .= 'AND (LOWER(COALESCE(mr.provider_id, "")) = "hambak_manual" OR LOWER(COALESCE(mr.fulfilment_mode, "")) = "internal_manual") ';
+            } else {
+                $where .= 'AND LOWER(COALESCE(mr.provider_id, "2sureverify")) = :pid ';
+                $params['pid'] = $providerId;
+            }
+        }
+        if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom) === 1) {
+            $where .= 'AND DATE(mr.created_at) >= :df ';
+            $params['df'] = $dateFrom;
+        }
+        if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo) === 1) {
+            $where .= 'AND DATE(mr.created_at) <= :dt ';
+            $params['dt'] = $dateTo;
         }
         if ($search !== '') {
             $where .= 'AND (mr.request_number LIKE :q1 OR mr.service_name LIKE :q2 OR mr.masked_identifier LIKE :q3 OR mr.payment_reference LIKE :q4 OR mr.provider_reference LIKE :q5 OR mr.provider_transaction_id LIKE :q8 OR u.full_name LIKE :q6 OR u.email LIKE :q7) ';
@@ -3455,18 +3578,8 @@ class AdditionalServicesController
             $updates[] = 'supported_notes = :notes';
             $dbParams['notes'] = trim((string)$body['supported_notes']);
         }
-        if (array_key_exists('endpoint', $body) && trim((string)$body['endpoint']) !== '') {
-            $reqEp = trim((string)$body['endpoint']);
-            $existingEp = trim((string)($existing['endpoint'] ?? ''));
-            if ($isManual) {
-                if ($reqEp !== $existingEp) {
-                    Response::error('External provider endpoint cannot be modified on an internal_manual service.', 422);
-                }
-            } else {
-                $updates[] = 'endpoint = :ep';
-                $dbParams['ep'] = $reqEp;
-            }
-        }
+        $providerChanged = false;
+        $newProviderLower = strtolower(trim((string)($existing['provider_id'] ?? '')));
         if (array_key_exists('provider_id', $body) && trim((string)$body['provider_id']) !== '') {
             $reqProvRaw = trim((string)$body['provider_id']);
             $reqProv = strtolower($reqProvRaw);
@@ -3475,8 +3588,52 @@ class AdditionalServicesController
                 if ($isManual || in_array($reqProv, ['hambak_manual', 'internal_manual'], true)) {
                     Response::error('Fulfilment mode and HAMBAK MANUAL routing must be configured through the Unified Service Routing panel.', 422);
                 }
+                if ($reqProv === 'veripine') {
+                    Response::error('Veripine does not support additional clearance/validation services.', 422);
+                }
+                if ($reqProv === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome($key, 'additional_services')) {
+                    Response::error("TheGreenDome does not support service '{$key}'.", 422);
+                }
+                $providerChanged = true;
+                $newProviderLower = $reqProv;
                 $updates[] = 'provider_id = :pid';
                 $dbParams['pid'] = $reqProvRaw;
+            }
+        }
+
+        $existingEp = trim((string)($existing['endpoint'] ?? ''));
+        $submittedEp = array_key_exists('endpoint', $body) ? trim((string)$body['endpoint']) : '';
+        $epExplicitlyChanged = $submittedEp !== '' && $submittedEp !== $existingEp;
+        $wholesaleExplicitlyChanged = array_key_exists('wholesale_cost', $body)
+            && abs((float)$body['wholesale_cost'] - (float)($existing['wholesale_cost'] ?? 0)) >= 0.01;
+
+        if ($epExplicitlyChanged) {
+            if ($isManual) {
+                Response::error('External provider endpoint cannot be modified on an internal_manual service.', 422);
+            }
+            $updates[] = 'endpoint = :ep';
+            $dbParams['ep'] = $submittedEp;
+        }
+
+        if ($providerChanged) {
+            try {
+                $mapRow = $this->db->fetchOne(
+                    'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
+                    ['pid' => $newProviderLower, 'sk' => $key]
+                );
+                if ($mapRow) {
+                    if (!$epExplicitlyChanged && !empty($mapRow['provider_endpoint'])) {
+                        $updates = array_values(array_filter($updates, static fn($u) => !str_starts_with($u, 'endpoint =')));
+                        $updates[] = 'endpoint = :ep';
+                        $dbParams['ep'] = (string)$mapRow['provider_endpoint'];
+                    }
+                    if (!$wholesaleExplicitlyChanged && isset($mapRow['wholesale_cost']) && (float)$mapRow['wholesale_cost'] >= 0) {
+                        $updates = array_values(array_filter($updates, static fn($u) => !str_starts_with($u, 'wholesale_cost =')));
+                        $updates[] = 'wholesale_cost = :wc';
+                        $dbParams['wc'] = (float)$mapRow['wholesale_cost'];
+                    }
+                }
+            } catch (Throwable) {
             }
         }
 

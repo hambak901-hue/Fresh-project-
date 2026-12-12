@@ -11,6 +11,8 @@ export const DigitalServicesManagement: React.FC = () => {
   const [electricityDiscos, setElectricityDiscos] = useState<ElectricityDiscoItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [activeTelecomProvider, setActiveTelecomProvider] = useState<string>('ulamadata');
   const [searchCable, setSearchCable] = useState('');
   const [searchDisco, setSearchDisco] = useState('');
   const [selectedProvider, setSelectedProvider] = useState<string>('all');
@@ -38,6 +40,7 @@ export const DigitalServicesManagement: React.FC = () => {
     code: '',
     state: '',
     min_amount: 500,
+    api_discount: 0,
     enabled: true
   });
 
@@ -48,11 +51,31 @@ export const DigitalServicesManagement: React.FC = () => {
       if (res.success) {
         setCablePackages(res.cable_packages || []);
         setElectricityDiscos(res.electricity_discos || []);
+        if (res.active_telecom_provider) {
+          setActiveTelecomProvider(res.active_telecom_provider);
+        }
       }
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to load digital services' });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSyncAll = async () => {
+    setSyncing(true);
+    setFeedback(null);
+    try {
+      const res = await api.syncDigitalServicesAdmin('all', false);
+      setFeedback({
+        type: 'success',
+        message: res.message || `Synced Cable & Disco catalog via ${activeTelecomProvider === 'vtpass' ? 'VTpass' : 'UlamaData'}.`,
+      });
+      await loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Utility provider sync failed.' });
+    } finally {
+      setSyncing(false);
     }
   };
 
@@ -138,6 +161,7 @@ export const DigitalServicesManagement: React.FC = () => {
       code: '',
       state: 'Lagos',
       min_amount: 500,
+      api_discount: 0,
       enabled: true
     });
     setIsDiscoModalOpen(true);
@@ -150,6 +174,7 @@ export const DigitalServicesManagement: React.FC = () => {
       code: disco.code,
       state: disco.state || 'National',
       min_amount: disco.min_amount || disco.min || disco.minimum_amount || 500,
+      api_discount: Number(disco.api_discount ?? 0),
       enabled: disco.enabled
     });
     setIsDiscoModalOpen(true);
@@ -239,17 +264,27 @@ export const DigitalServicesManagement: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-semibold uppercase tracking-wider mb-2">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-semibold uppercase tracking-wider mb-2">
             <Layers className="w-3.5 h-3.5" />
-            Phase 8 • Digital Services Catalogue
+            Digital Utilities &bull; Active Gateway: {activeTelecomProvider === 'vtpass' ? 'VTpass' : 'UlamaData'}
           </div>
           <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Digital Services Management</h2>
           <p className="text-slate-600 dark:text-slate-400 text-sm mt-1">
-            Configure internal utility catalog, Cable TV bouquets (DSTV, GOTV, StarTimes, Showmax), and Electricity Discos with live profit margin monitoring.
+            Configure utility catalog, Cable TV bouquets (DSTV, GOTV, StarTimes, Showmax), and Electricity Discos synced with {activeTelecomProvider === 'vtpass' ? 'VTpass' : 'UlamaData'} &amp; live profit margin monitoring.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
+            type="button"
+            onClick={handleSyncAll}
+            disabled={syncing || loading}
+            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-2 transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            <span>{syncing ? 'Syncing...' : `Sync via ${activeTelecomProvider === 'vtpass' ? 'VTpass' : 'UlamaData'}`}</span>
+          </button>
+          <button
+            type="button"
             onClick={loadData}
             disabled={loading}
             className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
@@ -478,9 +513,14 @@ export const DigitalServicesManagement: React.FC = () => {
                 </div>
 
                 <div className="pt-2 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between text-xs">
-                  <div>
-                    <span className="text-slate-600 dark:text-slate-500 text-[11px]">Min. Purchase: </span>
-                    <span className="font-mono text-slate-900 dark:text-white font-semibold">₦{min.toLocaleString()}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div>
+                      <span className="text-slate-600 dark:text-slate-500 text-[11px]">Min: </span>
+                      <span className="font-mono tabular-nums text-slate-900 dark:text-white font-semibold">₦{min.toLocaleString()}</span>
+                    </div>
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/20 font-mono text-[10px] tabular-nums">
+                      Disc: {Number(disco.api_discount ?? 0).toFixed(2)}%
+                    </span>
                   </div>
                   <div className="flex items-center gap-1">
                     <button
@@ -694,17 +734,31 @@ export const DigitalServicesManagement: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">Minimum Purchase (₦)</label>
-                <input
-                  type="number"
-                  min="100"
-                  step="100"
-                  required
-                  value={discoForm.min_amount}
-                  onChange={(e) => setDiscoForm({ ...discoForm, min_amount: Number(e.target.value) })}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">Minimum Purchase (₦)</label>
+                  <input
+                    type="number"
+                    min="100"
+                    step="100"
+                    required
+                    value={discoForm.min_amount}
+                    onChange={(e) => setDiscoForm({ ...discoForm, min_amount: Number(e.target.value) })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">Provider API Discount (%)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="15"
+                    step="0.05"
+                    value={discoForm.api_discount}
+                    onChange={(e) => setDiscoForm({ ...discoForm, api_discount: Number(e.target.value) })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-2">

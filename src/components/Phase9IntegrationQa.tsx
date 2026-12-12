@@ -1078,7 +1078,7 @@ export const Phase9IntegrationQa: React.FC<Phase9IntegrationQaProps> = ({
           body: JSON.stringify({
             id_type: 'National ID Card',
             id_number: '12345678901',
-            doc_url: '/public/assets/aistudio/IMG_0484_0fb633df.png',
+            doc_url: '/logo.png',
           }),
         });
         const latency = Math.round(performance.now() - startTime);

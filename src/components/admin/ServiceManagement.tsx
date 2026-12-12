@@ -810,7 +810,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     try {
       await api.updateServiceProviders(updates);
       setSettings((prev: any) => ({ ...prev, ...updates }));
-      setSuccessMsg('Active provider routing updated.');
+      await fetchServices();
+      setSuccessMsg('Active provider routing updated and synchronized.');
       setTimeout(() => setSuccessMsg(null), 3500);
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to switch provider');
@@ -876,7 +877,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
           s.key === serviceKey
             ? {
                 ...s,
-                provider,
+                provider: res?.service?.provider ?? provider,
+                provider_id: res?.service?.provider_id ?? provider,
+                fulfilment_mode: res?.service?.fulfilment_mode ?? s.fulfilment_mode,
                 endpoint: res?.service?.endpoint ?? s.endpoint,
                 wholesale_cost: res?.service?.wholesale_cost ?? s.wholesale_cost,
                 profit_per_transaction: res?.service?.profit_per_transaction ?? s.profit_per_transaction,
@@ -1253,7 +1256,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       const defaultImg =
         editingSlipTemplate.category === 'BVN'
           ? '/assets/slips/bvn_basic.jpg'
-          : '/assets/aistudio/IMG_0483_23e1a1e1.png';
+          : '/logo.png';
       const payload: Partial<SlipTemplateItem> = {
         ...editingSlipTemplate,
         demo_image_url: editingSlipTemplate.demo_image_url || defaultImg,
@@ -1554,17 +1557,30 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                     const twoSureDef = providerConfigs.find(p => p.id === '2sureverify')?.is_default;
                                     const veripineDef = providerConfigs.find(p => p.id === 'veripine')?.is_default;
                                     const tgdDef = providerConfigs.find(p => p.id === 'thegreendome')?.is_default;
+                                    const skLower = String(srv.key || '').toLowerCase();
+                                    const catLower = String(srv.category || '').toLowerCase();
+                                    const veripineSupported = ![
+                                      'nin_modification',
+                                      'bvn_modification',
+                                      'enrolment',
+                                      'nin_enrolment',
+                                      'bvn_enrolment',
+                                      'additional_services',
+                                      'education_exams',
+                                    ].includes(catLower);
                                     const tgdSupported = [
                                       'bvn_v1', 'bvn_v2', 'bvn_v3',
                                       'nin_v1', 'nin_v2', 'nin_v3', 'vnin_verification',
                                       'phone_v1', 'phone_v2', 'phone_v3',
                                       'demo_v1', 'demo_v2', 'demo_v3',
                                       'ipe_clearance', 'nin_validation', 'nin_personalization', 'nin_personalization_2',
-                                    ].includes(String(srv.key || '').toLowerCase());
+                                    ].includes(skLower);
                                     return (
                                       <>
                                         <option value="2sureverify">2SureVerify ({twoSureDef || (!veripineDef && !tgdDef) ? 'Primary' : 'Failover'})</option>
-                                        <option value="veripine">Veripine ({veripineDef ? 'Primary' : 'Failover'})</option>
+                                        <option value="veripine" disabled={!veripineSupported}>
+                                          {veripineSupported ? `Veripine (${veripineDef ? 'Primary' : 'Failover'})` : 'Veripine (Unsupported)'}
+                                        </option>
                                         <option value="thegreendome" disabled={!tgdSupported}>
                                           {tgdSupported ? `TheGreenDome (${tgdDef ? 'Primary' : 'Independent'})` : 'TheGreenDome (Unsupported)'}
                                         </option>
@@ -1691,7 +1707,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     slip_code: defaultCat === 'BVN' ? 'bvnBasic' : 'ninStandard',
                     category: defaultCat,
                     price: defaultCat === 'BVN' ? 250 : 200,
-                    demo_image_url: defaultCat === 'BVN' ? '/assets/slips/bvn_basic.jpg' : '/assets/aistudio/IMG_0483_23e1a1e1.png',
+                    demo_image_url: defaultCat === 'BVN' ? '/assets/slips/bvn_basic.jpg' : '/logo.png',
                     description: '',
                     supported_service: defaultCat === 'BVN' ? 'all_bvn' : 'all_nin',
                     is_active: true,
@@ -1772,7 +1788,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       alt={template.name}
                       className="w-full h-full object-cover opacity-90"
                       onError={e => {
-                        (e.target as any).src = '/assets/aistudio/IMG_0483_23e1a1e1.png';
+                        (e.target as any).src = '/logo.png';
                       }}
                     />
                     {/* Watermark Overlay banner */}
@@ -2537,7 +2553,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 <option value="veripine">Veripine</option>
                 <option value="thegreendome">TheGreenDome</option>
                 <option value="ulamadata">UlamaData</option>
+                <option value="vtpass">VTpass</option>
                 <option value="paystack">Paystack</option>
+                <option value="hambak_manual">HAMBAK MANUAL</option>
               </select>
               <select
                 value={logStatusGroupFilter}
@@ -4424,8 +4442,32 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                       >
                         <option value="2sureverify">2SureVerify</option>
-                        <option value="veripine">Veripine</option>
-                        <option value="thegreendome">TheGreenDome</option>
+                        <option
+                          value="veripine"
+                          disabled={[
+                            'nin_modification',
+                            'bvn_modification',
+                            'enrolment',
+                            'nin_enrolment',
+                            'bvn_enrolment',
+                            'additional_services',
+                            'education_exams',
+                          ].includes(String(catalogForm.category_code || '').toLowerCase())}
+                        >
+                          Veripine
+                        </option>
+                        <option
+                          value="thegreendome"
+                          disabled={![
+                            'bvn_v1', 'bvn_v2', 'bvn_v3',
+                            'nin_v1', 'nin_v2', 'nin_v3', 'vnin_verification',
+                            'phone_v1', 'phone_v2', 'phone_v3',
+                            'demo_v1', 'demo_v2', 'demo_v3',
+                            'ipe_clearance', 'nin_validation', 'nin_personalization', 'nin_personalization_2',
+                          ].includes(String(catalogForm.service_key || '').toLowerCase())}
+                        >
+                          TheGreenDome
+                        </option>
                       </select>
                     </div>
                     <div className="sm:col-span-2">

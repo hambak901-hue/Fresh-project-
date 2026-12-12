@@ -531,6 +531,7 @@ $router->delete('/api/admin/slip-templates/:id', [AdminController::class, 'delet
 
 // Digital Services (Cable & Discos)
 $router->get('/api/admin/digital-services', [AdminController::class, 'digitalServices']);
+$router->post('/api/admin/digital-services/sync', [AdminController::class, 'syncDigitalServices']);
 $router->post('/api/admin/digital-services/cable-package', [AdminController::class, 'saveCablePackage']);
 $router->put('/api/admin/digital-services/cable-package/:id', [AdminController::class, 'saveCablePackage']);
 $router->delete('/api/admin/digital-services/cable-package/:id', [AdminController::class, 'deleteCablePackage']);

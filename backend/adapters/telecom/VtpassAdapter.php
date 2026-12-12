@@ -451,6 +451,130 @@ class VtpassAdapter implements TelecomAdapterInterface
         return is_array($variations) ? $variations : [];
     }
 
+    public function syncCablePackages(bool $recalculateUnlocked = false): array
+    {
+        $providers = ['dstv', 'gotv', 'startimes', 'showmax'];
+        $defaultMarkup = 2.0;
+        try {
+            $mRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "cable_default_markup_percent"');
+            if ($mRow && is_numeric($mRow['setting_value'])) {
+                $defaultMarkup = max(0.0, (float)$mRow['setting_value']);
+            }
+        } catch (Throwable) {
+        }
+
+        $synced = 0;
+        $inserted = 0;
+        $updated = 0;
+        $preservedOverrides = 0;
+
+        foreach ($providers as $prov) {
+            try {
+                $variations = $this->fetchServiceVariations($prov);
+                foreach ($variations as $v) {
+                    $code = trim((string)($v['variation_code'] ?? ''));
+                    $name = trim((string)($v['name'] ?? ''));
+                    $wholesale = (float)($v['variation_amount'] ?? 0);
+                    if ($code === '' || $name === '' || $wholesale <= 0) {
+                        continue;
+                    }
+                    $rowId = 'cab_vt_' . preg_replace('/[^a-zA-Z0-9_]/', '_', $prov . '_' . $code);
+                    $defaultSelling = round($wholesale * (1 + ($defaultMarkup / 100)), 2);
+
+                    $existing = $this->db->fetchOne('SELECT id, price, pricing_mode, admin_price_locked FROM cable_packages WHERE id = :id LIMIT 1', ['id' => $rowId]);
+                    if (!$existing) {
+                        $this->db->execute(
+                            'INSERT INTO cable_packages
+                             (id, provider, name, code, channels, wholesale_cost, price, pricing_mode, admin_price_locked, provider_id, is_active, updated_at)
+                             VALUES
+                             (:id, :prov, :name, :code, 0, :wc, :pr, "default_markup", 0, "vtpass", 1, NOW())',
+                            [
+                                'id' => $rowId,
+                                'prov' => $prov,
+                                'name' => mb_substr($name, 0, 100),
+                                'code' => $code,
+                                'wc' => $wholesale,
+                                'pr' => $defaultSelling,
+                            ]
+                        );
+                        $inserted++;
+                    } else {
+                        $isLocked = (int)($existing['admin_price_locked'] ?? 0) === 1
+                            || in_array((string)($existing['pricing_mode'] ?? ''), ['fixed', 'markup_percent', 'discount_percent'], true);
+                        if ($isLocked || !$recalculateUnlocked) {
+                            $this->db->execute(
+                                'UPDATE cable_packages SET provider = :prov, name = :name, code = :code, wholesale_cost = :wc, provider_id = "vtpass", is_active = 1, updated_at = NOW() WHERE id = :id',
+                                ['id' => $rowId, 'prov' => $prov, 'name' => mb_substr($name, 0, 100), 'code' => $code, 'wc' => $wholesale]
+                            );
+                            if ($isLocked) {
+                                $preservedOverrides++;
+                            }
+                        } else {
+                            $this->db->execute(
+                                'UPDATE cable_packages SET provider = :prov, name = :name, code = :code, wholesale_cost = :wc, price = :pr, provider_id = "vtpass", is_active = 1, updated_at = NOW() WHERE id = :id',
+                                ['id' => $rowId, 'prov' => $prov, 'name' => mb_substr($name, 0, 100), 'code' => $code, 'wc' => $wholesale, 'pr' => $defaultSelling]
+                            );
+                        }
+                        $updated++;
+                    }
+                    $synced++;
+                }
+            } catch (Throwable) {
+            }
+        }
+
+        return [
+            'synced_count' => $synced,
+            'inserted_count' => $inserted,
+            'updated_count' => $updated,
+            'preserved_overrides' => $preservedOverrides,
+            'provider' => 'vtpass',
+            'timestamp' => date('c'),
+        ];
+    }
+
+    public function syncElectricityDiscos(): array
+    {
+        $catalog = [
+            ['id' => 'disc_ikedc', 'name' => 'Ikeja Electric (IKEDC)', 'code' => 'ikedc'],
+            ['id' => 'disc_ekedc', 'name' => 'Eko Electric (EKEDC)', 'code' => 'ekedc'],
+            ['id' => 'disc_aedc', 'name' => 'Abuja Electric (AEDC)', 'code' => 'aedc'],
+            ['id' => 'disc_kedco', 'name' => 'Kano Electric (KEDCO)', 'code' => 'kedco'],
+            ['id' => 'disc_phed', 'name' => 'Port Harcourt Electric (PHED)', 'code' => 'phed'],
+            ['id' => 'disc_jed', 'name' => 'Jos Electric (JED)', 'code' => 'jed'],
+            ['id' => 'disc_ibedc', 'name' => 'Ibadan Electric (IBEDC)', 'code' => 'ibedc'],
+            ['id' => 'disc_kaedco', 'name' => 'Kaduna Electric (KAEDCO)', 'code' => 'kaedco'],
+            ['id' => 'disc_bedc', 'name' => 'Benin Electric (BEDC)', 'code' => 'bedc'],
+            ['id' => 'disc_eedc', 'name' => 'Enugu Electric (EEDC)', 'code' => 'eedc'],
+            ['id' => 'disc_aba', 'name' => 'Aba Power Electric (APLE)', 'code' => 'aba-electric'],
+            ['id' => 'disc_yedc', 'name' => 'Yola Electric (YEDC)', 'code' => 'yola-electric'],
+        ];
+
+        $synced = 0;
+        foreach ($catalog as $d) {
+            $existing = $this->db->fetchOne('SELECT id FROM electricity_discos WHERE id = :id OR LOWER(code) = :code LIMIT 1', ['id' => $d['id'], 'code' => $d['code']]);
+            if (!$existing) {
+                $this->db->execute(
+                    'INSERT INTO electricity_discos (id, name, code, minimum_amount, provider_id, is_active, updated_at)
+                     VALUES (:id, :name, :code, 500.00, "vtpass", 1, NOW())',
+                    ['id' => $d['id'], 'name' => $d['name'], 'code' => $d['code']]
+                );
+            } else {
+                $this->db->execute(
+                    'UPDATE electricity_discos SET name = :name, provider_id = "vtpass", is_active = 1, updated_at = NOW() WHERE id = :id',
+                    ['id' => $existing['id'], 'name' => $d['name']]
+                );
+            }
+            $synced++;
+        }
+
+        return [
+            'synced_count' => $synced,
+            'provider' => 'vtpass',
+            'timestamp' => date('c'),
+        ];
+    }
+
     public function syncLivePlans(): array
     {
         $services = ['MTN' => 'mtn-data', 'AIRTEL' => 'airtel-data', 'GLO' => 'glo-data', '9MOBILE' => 'etisalat-data'];

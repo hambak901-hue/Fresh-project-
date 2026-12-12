@@ -557,6 +557,12 @@ export interface ProviderConfigItem {
   is_active: boolean;
   is_default: boolean;
   timeout_seconds: number;
+  is_configured?: boolean;
+  desk_stats?: {
+    active_staff_count: number;
+    manual_services_count: number;
+    open_manual_orders: number;
+  };
   last_ping_status?: 'operational' | 'error' | 'untested' | 'unconfigured';
   last_ping_time?: string;
   last_ping_latency?: number;
@@ -725,6 +731,7 @@ export interface DataPinDenomination {
 export interface CablePackageItem {
   id: string;
   provider: 'DSTV' | 'GOTV' | 'STARTIMES' | 'SHOWMAX' | string;
+  provider_id?: string;
   name: string;
   code: string;
   price: number;
@@ -736,12 +743,14 @@ export interface CablePackageItem {
 
 export interface ElectricityDiscoItem {
   id: string;
+  provider_id?: string;
   name: string;
   code: string;
   state?: string;
   min_amount?: number;
   min?: number;
   minimum_amount?: number;
+  api_discount?: number;
   enabled: boolean;
 }
 
@@ -2549,6 +2558,10 @@ export interface ReferralQualifyingServices {
   bvn_modification?: boolean;
   enrolment?: boolean;
   nin_enrolment?: boolean;
+  additional_services?: boolean;
+  neco_ncee?: boolean;
+  printing?: boolean;
+  store?: boolean;
   telecom_data?: boolean;
   telecom_airtime?: boolean;
   telecom_pins?: boolean;

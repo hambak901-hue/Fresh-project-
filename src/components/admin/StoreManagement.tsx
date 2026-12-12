@@ -188,6 +188,16 @@ export const StoreManagement: React.FC = () => {
         </div>
       )}
 
+      <div className="px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-slate-700 dark:text-slate-300">
+          <span className="font-bold text-slate-900 dark:text-white">Store Fulfilment &amp; Payment Channels:</span>
+          <span>Wallet Debit &middot; Paystack &middot; Flutterwave &middot; Pre-Order Waitlist Desk</span>
+        </div>
+        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          Dispatch &amp; Waitlist Alerts: {settings.notification_email || 'Configured Store Desk'}
+        </span>
+      </div>
+
       {/* STORE SETTINGS CARD */}
       <div className="bg-white/85 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-6">
         <div className="flex items-center gap-3 mb-6">

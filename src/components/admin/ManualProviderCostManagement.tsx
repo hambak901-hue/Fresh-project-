@@ -209,6 +209,10 @@ export function ManualProviderCostManagement() {
       if (routeFilter === 'internal_manual' && s.fulfilment_mode !== 'internal_manual') return false;
       if (routeFilter === 'external' && s.fulfilment_mode === 'internal_manual') return false;
       if (routeFilter === 'instant_locked' && !s.is_instant_registry_sku) return false;
+      if (providerFilter !== 'all') {
+        const pid = String(s.provider_id || (s.fulfilment_mode === 'internal_manual' ? 'hambak_manual' : '')).toLowerCase();
+        if (pid !== providerFilter.toLowerCase()) return false;
+      }
       if (!q) return true;
       return (
         s.name.toLowerCase().includes(q) ||
@@ -217,7 +221,7 @@ export function ManualProviderCostManagement() {
         String(s.provider_name || s.provider_id || '').toLowerCase().includes(q)
       );
     });
-  }, [services, routeFilter, search]);
+  }, [services, routeFilter, providerFilter, search]);
 
   const filteredAuditSnapshots = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -590,6 +594,23 @@ export function ManualProviderCostManagement() {
         </div>
       )}
 
+      {/* Provider Coverage & Routing Health */}
+      <div className="px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-slate-700 dark:text-slate-300">
+          <span className="font-bold text-slate-900 dark:text-white">Identity &amp; Fulfilment Coverage:</span>
+          <span>
+            {externalIdentityProviders.map(p => `${p.name} (${p.is_active ? 'Active' : 'Disabled'})`).join(' • ')}
+          </span>
+          <span className="text-slate-400">|</span>
+          <span className="font-semibold text-amber-700 dark:text-amber-300">
+            HAMBAK MANUAL Desk ({hambakManualActive ? 'Active' : 'Disabled'})
+          </span>
+        </div>
+        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+          Telecom/Utility (UlamaData, VTpass), Payment (Paystack, Flutterwave), &amp; SMS (Termii) gateways are managed in Core Services &amp; Gateways.
+        </span>
+      </div>
+
       {/* Navigation Sub-tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
         <button
@@ -676,15 +697,31 @@ export function ManualProviderCostManagement() {
               ))}
             </div>
 
-            <div className="relative w-full md:w-72">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Search service, key, category..."
-                className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-              />
+            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+              <select
+                value={providerFilter}
+                onChange={e => setProviderFilter(e.target.value)}
+                className="px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+              >
+                <option value="all">All Providers</option>
+                <option value="hambak_manual">HAMBAK MANUAL</option>
+                {externalIdentityProviders.map(p => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+
+              <div className="relative flex-1 md:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  placeholder="Search service, key, category..."
+                  className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                />
+              </div>
             </div>
           </div>
 

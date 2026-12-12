@@ -301,6 +301,9 @@ export function CustomerDashboard({
       const filteredItems = sec.items
         .map(item => {
           const ov = moduleOverrides.get(item.id);
+          if (item.id === 'developer_portal') {
+            if (!ov || !ov.visible || ov.status === 'disabled') return null;
+          }
           if (!ov) return { ...item, _order: 999 };
           if (!ov.visible || ov.status === 'disabled') return null;
           return {
