@@ -363,11 +363,11 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
 verificationRouter.get('/status/:reference', requireAuth, async (req: any, res) => {
   try {
     const { reference } = req.params;
-    const provider = verificationManager.getProvider('2sureverify');
+    const record = (db.data.verifications || []).find(v => v.reference === reference);
+    const provider = verificationManager.getProvider(record?.provider || '2sureverify');
     const result = await provider.checkStatus(reference);
 
-    // If local record exists, update its status
-    const record = (db.data.verifications || []).find(v => v.reference === reference);
+    // Update local record status if it exists
     if (record && result.success) {
       record.status = result.pending ? 'pending' : 'completed';
       if (result.data) {

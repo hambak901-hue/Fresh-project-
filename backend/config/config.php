@@ -65,6 +65,11 @@ return [
             'api_key' => getenv('VERIPINE_API_KEY') ?: '',
             'timeout' => 30,
         ],
+        'thegreendome' => [
+            'base_url' => getenv('THEGREENDOME_BASE_URL') ?: 'https://thegreendome.com.ng/api',
+            'api_key' => getenv('THEGREENDOME_API_KEY') ?: '',
+            'timeout' => 30,
+        ],
         'ulamadata' => [
             'base_url' => getenv('ULAMADATA_BASE_URL') ?: 'https://www.ulamadata.ng',
             'api_key' => getenv('ULAMADATA_API_KEY') ?: '',

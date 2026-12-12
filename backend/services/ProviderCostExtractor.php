@@ -91,7 +91,9 @@ class ProviderCostExtractor
                     $raw['amount_charged'] ?? null,
                     $raw['charged_amount'] ?? null,
                     $raw['cost_price'] ?? null,
-                    $raw['cost'] ?? null
+                    $raw['cost'] ?? null,
+                    $raw['price'] ?? null,
+                    $providerResult['price'] ?? null
                 );
             }
             // Only accept providerResult['provider_cost'] directly if adapter didn't stub 0 when absent

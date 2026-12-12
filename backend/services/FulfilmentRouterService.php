@@ -49,6 +49,32 @@ class FulfilmentRouterService
         return strtolower(trim($categoryCode)) === 'education_exams';
     }
 
+    public static function isSupportedByTheGreenDome(string $serviceKey, string $categoryCode = ''): bool
+    {
+        $sk = strtolower(trim($serviceKey));
+        $cat = strtolower(trim($categoryCode));
+        $blockedCategories = [
+            'nin_modification',
+            'bvn_modification',
+            'enrolment',
+            'nin_enrolment',
+            'bvn_enrolment',
+            'personalisation',
+            'printing',
+        ];
+        if (in_array($cat, $blockedCategories, true)) {
+            return false;
+        }
+        $allowedKeys = [
+            'bvn_v1', 'bvn_v2', 'bvn_v3',
+            'nin_v1', 'nin_v2', 'nin_v3', 'vnin_verification',
+            'phone_v1', 'phone_v2', 'phone_v3',
+            'demo_v1', 'demo_v2', 'demo_v3',
+            'ipe_clearance', 'nin_validation', 'nin_personalization', 'nin_personalization_2',
+        ];
+        return in_array($sk, $allowedKeys, true);
+    }
+
     private Database $db;
 
     public function __construct(?Database $db = null)
@@ -90,6 +116,19 @@ class FulfilmentRouterService
             try {
                 $cfg = require __DIR__ . '/../config/config.php';
                 return trim((string)($cfg['providers']['veripine']['api_key'] ?? '')) !== '';
+            } catch (Throwable) {
+                return false;
+            }
+        }
+        if ($pid === 'thegreendome') {
+            $dbKey = trim((string)($providerRow['api_key'] ?? ''));
+            $envKey = trim((string)(getenv('THEGREENDOME_API_KEY') ?: ''));
+            if ($dbKey !== '' || $envKey !== '') {
+                return true;
+            }
+            try {
+                $cfg = require __DIR__ . '/../config/config.php';
+                return trim((string)($cfg['providers']['thegreendome']['api_key'] ?? '')) !== '';
             } catch (Throwable) {
                 return false;
             }
@@ -280,6 +319,15 @@ class FulfilmentRouterService
                 'allowed' => false,
                 'code' => 503,
                 'reason' => "External provider 'veripine' does not support verified modification/enrolment document upload schemas.",
+                'customer_message' => 'This service is temporarily unavailable for external automated dispatch. Please contact support.',
+            ];
+        }
+
+        if ($pid === 'thegreendome' && !self::isSupportedByTheGreenDome($sk, $catCode)) {
+            return [
+                'allowed' => false,
+                'code' => 503,
+                'reason' => "External provider 'thegreendome' does not support service '{$sk}' ({$catCode}).",
                 'customer_message' => 'This service is temporarily unavailable for external automated dispatch. Please contact support.',
             ];
         }
@@ -883,6 +931,13 @@ class FulfilmentRouterService
                     'message' => 'Veripine does not support verified modification, enrolment, or multipart document schemas. Route this SKU to HAMBAK MANUAL or a verified provider.',
                 ];
             }
+            if (strtolower($targetProvider) === 'thegreendome' && !self::isSupportedByTheGreenDome($sk, $catLower)) {
+                return [
+                    'ok' => false,
+                    'code' => 422,
+                    'message' => 'TheGreenDome supports BVN, NIN, Phone, Demographic verification plus IPE Clearance, NIN Validation, and Personalisation only. Route modification/enrolment/NPC/delinking SKUs to 2SureVerify or HAMBAK MANUAL.',
+                ];
+            }
             $pType = strtolower(trim((string)($providerRow['provider_type'] ?? '')));
             if (!in_array($pType, ['identity', 'verification'], true)) {
                 return [
@@ -903,16 +958,26 @@ class FulfilmentRouterService
         $targetSchemaVerified = array_key_exists('provider_schema_verified', $payload)
             ? !empty($payload['provider_schema_verified'])
             : (bool)$current['provider_schema_verified'];
+        $targetEndpoint = trim((string)($current['endpoint'] ?? ''));
+        $mappedWholesale = null;
 
         if (isset($payload['provider_id']) && $targetProvider !== $current['provider_id'] && $targetMode !== 'internal_manual') {
-            // Re-check mapping schema verification for the newly selected external provider
+            // Re-check mapping endpoint, wholesale tariff, and schema verification for the newly selected external provider
             try {
                 $psmRow = $this->db->fetchOne(
-                    'SELECT schema_verified FROM provider_service_mappings WHERE provider_id = :pid AND service_key = :sk LIMIT 1',
+                    'SELECT provider_endpoint, wholesale_cost, schema_verified FROM provider_service_mappings WHERE provider_id = :pid AND service_key = :sk LIMIT 1',
                     ['pid' => $targetProvider, 'sk' => $sk]
                 );
                 if (!array_key_exists('provider_schema_verified', $payload)) {
-                    $targetSchemaVerified = $psmRow ? !empty($psmRow['schema_verified']) : false;
+                    $targetSchemaVerified = $psmRow ? !empty($psmRow['schema_verified']) : (strtolower($targetProvider) === 'thegreendome');
+                }
+                if ($psmRow) {
+                    if (!empty($psmRow['provider_endpoint'])) {
+                        $targetEndpoint = trim((string)$psmRow['provider_endpoint']);
+                    }
+                    if (isset($psmRow['wholesale_cost']) && is_numeric($psmRow['wholesale_cost']) && (float)$psmRow['wholesale_cost'] > 0) {
+                        $mappedWholesale = round((float)$psmRow['wholesale_cost'], 2);
+                    }
                 }
             } catch (Throwable) {
             }
@@ -920,7 +985,7 @@ class FulfilmentRouterService
 
         $targetWholesale = array_key_exists('wholesale_cost', $payload)
             ? max(0.0, (float)$payload['wholesale_cost'])
-            : (float)$current['wholesale_cost'];
+            : ($mappedWholesale !== null ? $mappedWholesale : (float)$current['wholesale_cost']);
         $targetInternalCost = array_key_exists('internal_fulfilment_cost', $payload)
             ? max(0.0, (float)$payload['internal_fulfilment_cost'])
             : (float)$current['internal_fulfilment_cost'];
@@ -968,6 +1033,7 @@ class FulfilmentRouterService
             $current,
             $targetMode,
             $targetProvider,
+            $targetEndpoint,
             $targetEligible,
             $targetSchemaVerified,
             $targetWholesale,
@@ -986,6 +1052,7 @@ class FulfilmentRouterService
                 'UPDATE service_catalogue
                  SET fulfilment_mode = :mode,
                      provider_id = :pid,
+                     endpoint = :ep,
                      processing_type = :pt,
                      manual_label = :ml,
                      internal_manual_eligible = :ime,
@@ -1003,6 +1070,7 @@ class FulfilmentRouterService
                 [
                     'mode' => $targetMode,
                     'pid' => $targetProvider,
+                    'ep' => $targetEndpoint,
                     'pt' => $targetProcessingType,
                     'ml' => $targetManualLabel,
                     'ime' => $targetEligible ? 1 : 0,

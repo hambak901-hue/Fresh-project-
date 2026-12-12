@@ -24,8 +24,10 @@ use HambakTech\Services\SmsService;
 use HambakTech\Services\DashboardConfigService;
 use HambakTech\Services\AdminAuditService;
 use HambakTech\Services\IdentityNormalizationService;
+use HambakTech\Services\FulfilmentRouterService;
 use HambakTech\Adapters\Verification\VeripineAdapter;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
+use HambakTech\Adapters\Verification\TheGreenDomeAdapter;
 use HambakTech\Adapters\Telecom\UlamaDataAdapter;
 use HambakTech\Adapters\Telecom\VtpassAdapter;
 use HambakTech\Adapters\Payment\PaystackAdapter;
@@ -3091,12 +3093,12 @@ class AdminController
         }
 
         $primaryIdentity = strtolower(trim((string)($b['active_verification_provider'] ?? $b['primary_identity_provider'] ?? $b['primaryProviderId'] ?? '')));
-        if (in_array($primaryIdentity, ['2sureverify', 'veripine'], true)) {
+        if (in_array($primaryIdentity, ['2sureverify', 'veripine', 'thegreendome'], true)) {
             $this->syncIdentityProviderState($primaryIdentity);
         }
 
         $bvnPrimary = strtolower(trim((string)($b['bvn_primary_provider'] ?? '')));
-        if (in_array($bvnPrimary, ['2sureverify', 'veripine'], true)) {
+        if (in_array($bvnPrimary, ['2sureverify', 'veripine', 'thegreendome'], true)) {
             $this->db->execute(
                 'UPDATE service_catalogue
                  SET provider_id = :pid, updated_at = NOW()
@@ -3221,7 +3223,10 @@ class AdminController
         $body = $request->getBody();
 
         $existingRow = $this->db->fetchOne(
-            'SELECT * FROM service_catalogue WHERE service_key = :k LIMIT 1',
+            'SELECT s.*, COALESCE(c.code, "") AS category_code
+             FROM service_catalogue s
+             LEFT JOIN service_categories c ON c.id = s.category_id
+             WHERE s.service_key = :k LIMIT 1',
             ['k' => $key]
         );
         if (!$existingRow) {
@@ -3326,8 +3331,28 @@ class AdminController
                 if ($isManual || in_array($reqProv, ['hambak_manual', 'internal_manual'], true)) {
                     Response::error('Fulfilment mode and HAMBAK MANUAL routing must be configured through the Unified Service Routing panel.', 422);
                 }
+                if ($reqProv === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome($key, (string)($existingRow['category_code'] ?? ''))) {
+                    Response::error("TheGreenDome does not support service '{$key}'.", 422);
+                }
                 $updates[] = 'provider_id = :prov';
                 $paramsDb['prov'] = $reqProvRaw;
+                try {
+                    $mapRow = $this->db->fetchOne(
+                        'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE provider_id = :pid AND service_key = :sk LIMIT 1',
+                        ['pid' => $reqProv, 'sk' => $key]
+                    );
+                    if ($mapRow) {
+                        if ((!isset($body['endpoint']) || trim((string)$body['endpoint']) === '') && !empty($mapRow['provider_endpoint'])) {
+                            $updates[] = 'endpoint = :ep';
+                            $paramsDb['ep'] = (string)$mapRow['provider_endpoint'];
+                        }
+                        if (!isset($body['wholesale_cost']) && isset($mapRow['wholesale_cost']) && (float)$mapRow['wholesale_cost'] >= 0) {
+                            $updates[] = 'wholesale_cost = :wc';
+                            $paramsDb['wc'] = (float)$mapRow['wholesale_cost'];
+                        }
+                    }
+                } catch (Throwable) {
+                }
             }
         }
         if (isset($body['is_active']) || isset($body['enabled'])) {
@@ -3730,8 +3755,33 @@ class AdminController
                 if ($isManual || in_array($reqProv, ['hambak_manual', 'internal_manual'], true)) {
                     Response::error('Fulfilment mode and HAMBAK MANUAL routing must be configured through the Unified Service Routing panel.', 422);
                 }
+                $catCodeForChk = trim((string)($b['category_code'] ?? $b['category'] ?? ''));
+                if ($catCodeForChk === '' && !empty($existing['category_id'])) {
+                    $cRow = $this->db->fetchOne('SELECT code FROM service_categories WHERE id = :id LIMIT 1', ['id' => $existing['category_id']]);
+                    $catCodeForChk = (string)($cRow['code'] ?? '');
+                }
+                if ($reqProv === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome((string)$existing['service_key'], $catCodeForChk)) {
+                    Response::error("TheGreenDome does not support service '{$existing['service_key']}'.", 422);
+                }
                 $updates[] = 'provider_id = :pid';
                 $dbParams['pid'] = $reqProvRaw;
+                try {
+                    $mapRow = $this->db->fetchOne(
+                        'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE provider_id = :pid AND service_key = :sk LIMIT 1',
+                        ['pid' => $reqProv, 'sk' => (string)$existing['service_key']]
+                    );
+                    if ($mapRow) {
+                        if ((!isset($b['endpoint']) || trim((string)$b['endpoint']) === '') && !empty($mapRow['provider_endpoint'])) {
+                            $updates[] = 'endpoint = :ep';
+                            $dbParams['ep'] = (string)$mapRow['provider_endpoint'];
+                        }
+                        if (!isset($b['wholesale_cost']) && isset($mapRow['wholesale_cost']) && (float)$mapRow['wholesale_cost'] >= 0) {
+                            $updates[] = 'wholesale_cost = :wc';
+                            $dbParams['wc'] = (float)$mapRow['wholesale_cost'];
+                        }
+                    }
+                } catch (Throwable) {
+                }
             }
         }
         if (isset($b['endpoint']) && trim((string)$b['endpoint']) !== '') {
@@ -4194,6 +4244,12 @@ class AdminController
                 $operational = ($ping['status'] ?? '') === 'operational';
                 $latency = (int)($ping['latency_ms'] ?? 0);
                 $message = (string)($ping['message'] ?? '2SureVerify connectivity test completed.');
+            } elseif ($id === 'thegreendome') {
+                $adapter = new TheGreenDomeAdapter();
+                $ping = $adapter->ping();
+                $operational = ($ping['status'] ?? '') === 'operational';
+                $latency = (int)($ping['latency_ms'] ?? 0);
+                $message = (string)($ping['message'] ?? 'TheGreenDome connectivity test completed.');
             } elseif ($id === 'ulamadata') {
                 $adapter = new UlamaDataAdapter();
                 $balRes = $adapter->checkBalance();
@@ -6584,7 +6640,7 @@ class AdminController
                 $cfg[(string)$sr['setting_key']] = (string)$sr['setting_value'];
             }
             $providerName = strtolower(trim((string)($cfg['bvn_primary_provider'] ?? $cfg['active_verification_provider'] ?? '2sureverify')));
-            if (!in_array($providerName, ['2sureverify', 'veripine'], true)) {
+            if (!in_array($providerName, ['2sureverify', 'veripine', 'thegreendome'], true)) {
                 $providerName = '2sureverify';
             }
             $autoFbRaw = $cfg['bvn_auto_fallback'] ?? '1';
@@ -6592,17 +6648,24 @@ class AdminController
             $autoFb = ($autoFb === null) ? true : $autoFb;
             $fallbackProv = strtolower(trim((string)($cfg['bvn_fallback_provider'] ?? ($providerName === '2sureverify' ? 'veripine' : '2sureverify'))));
             $order = [$providerName];
-            if ($autoFb && in_array($fallbackProv, ['2sureverify', 'veripine'], true) && $fallbackProv !== $providerName) {
+            if ($autoFb && in_array($fallbackProv, ['2sureverify', 'veripine', 'thegreendome'], true) && $fallbackProv !== $providerName) {
                 $order[] = $fallbackProv;
             }
         } else {
             $activeSetting = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "active_verification_provider"');
             $providerName = strtolower(trim((string)($activeSetting['setting_value'] ?? '2sureverify')));
-            $order = ($providerName === 'veripine') ? ['veripine', '2sureverify'] : ['2sureverify', 'veripine'];
+            if ($providerName === 'veripine') {
+                $order = ['veripine', '2sureverify'];
+            } elseif ($providerName === 'thegreendome') {
+                $order = ['thegreendome', '2sureverify'];
+            } else {
+                $order = ['2sureverify', 'veripine'];
+            }
         }
 
         $veripine = new VeripineAdapter();
         $twosure = new TwoSureVerifyAdapter();
+        $theGreenDome = new TheGreenDomeAdapter();
 
         $providerRes = null;
         foreach ($order as $candProv) {
@@ -6614,6 +6677,11 @@ class AdminController
             } elseif ($candProv === 'veripine' && $veripine->hasCredentials()) {
                 $attempt = $veripine->verify(
                     $nin !== '' ? '/nin-verification' : '/bvn-verification',
+                    $nin !== '' ? ['nin' => $nin] : ['bvn' => $bvn]
+                );
+            } elseif ($candProv === 'thegreendome' && $theGreenDome->hasCredentials()) {
+                $attempt = $theGreenDome->verify(
+                    $nin !== '' ? '/nin/' : '/bvn/',
                     $nin !== '' ? ['nin' => $nin] : ['bvn' => $bvn]
                 );
             } else {

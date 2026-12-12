@@ -448,6 +448,194 @@ export class VeripineAdapter implements VerificationProviderInterface {
 }
 
 /**
+ * TheGreenDome Identity & NIMC Gateway Adapter
+ */
+export class TheGreenDomeAdapter implements VerificationProviderInterface {
+  private apiKey: string;
+  private baseUrl: string;
+
+  constructor(apiKey?: string, baseUrl?: string) {
+    this.apiKey = apiKey || CREDENTIALS.verification.thegreendome.apiKey || process.env.THEGREENDOME_API_KEY || '';
+    this.baseUrl = (baseUrl || CREDENTIALS.verification.thegreendome.baseUrl || 'https://thegreendome.com.ng/api').replace(/\/+$/, '');
+  }
+
+  getId(): string {
+    return 'thegreendome';
+  }
+
+  getName(): string {
+    return 'TheGreenDome Identity & NIMC Gateway';
+  }
+
+  getBaseUrl(): string {
+    return this.baseUrl;
+  }
+
+  private resolveEndpoint(serviceKey: string, endpoint: string): string {
+    const sk = String(serviceKey || '').toLowerCase().trim();
+    const ep = String(endpoint || '').trim();
+    if (ep && !ep.includes('/api/v1/')) {
+      return ep.startsWith('/') ? ep : `/${ep}`;
+    }
+    if (sk.startsWith('bvn_')) return '/bvn/';
+    if (sk.startsWith('phone_')) return '/phone/';
+    if (sk.startsWith('demo_')) return '/demographic/';
+    if (sk === 'ipe_clearance') return '/ipe/';
+    if (sk === 'nin_validation') return '/validation/';
+    if (sk === 'nin_personalization' || sk === 'nin_personalization_2') return '/personalization/';
+    return '/nin/';
+  }
+
+  async testConnection(): Promise<{ success: boolean; message: string; latency_ms: number }> {
+    const start = Date.now();
+    if (!this.apiKey) {
+      return { success: false, message: 'TheGreenDome API bearer token is not configured.', latency_ms: 0 };
+    }
+    try {
+      const response = await fetch(`${this.baseUrl}/personalization/personalization_check.php`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: JSON.stringify({ tracking_id: 'PING_HEALTH_CHECK' }),
+      });
+      const latency_ms = Date.now() - start;
+      const raw = await response.text();
+      if (!raw || /connection failed/i.test(raw)) {
+        return { success: false, message: raw.trim() || 'TheGreenDome upstream connection failed.', latency_ms };
+      }
+      if (response.status === 401 || response.status === 403) {
+        return { success: false, message: `TheGreenDome unauthorized (HTTP ${response.status})`, latency_ms };
+      }
+      return {
+        success: response.status < 500,
+        message: response.status < 500
+          ? `TheGreenDome gateway reachable (HTTP ${response.status})`
+          : `TheGreenDome gateway error (HTTP ${response.status})`,
+        latency_ms,
+      };
+    } catch (err: any) {
+      return { success: false, message: err.message || 'TheGreenDome connection failed', latency_ms: Date.now() - start };
+    }
+  }
+
+  async checkStatus(reference: string, serviceKey: string = 'ipe_clearance'): Promise<VerificationResponse> {
+    const start = Date.now();
+    const sk = String(serviceKey || '').toLowerCase();
+    const ep = sk === 'nin_validation'
+      ? '/validation/val-webhook.php'
+      : (sk.startsWith('nin_personalization') ? '/personalization/personalization_check.php' : '/ipe/ipe-webhook.php');
+    const bodyPayload = sk === 'nin_validation' ? { nin: reference } : { tracking_id: reference };
+    if (!this.apiKey) {
+      return { success: false, pending: false, message: 'TheGreenDome API bearer token is not configured.', reference, provider: this.getName() };
+    }
+    try {
+      const res = await fetch(`${this.baseUrl}${ep}`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: JSON.stringify(bodyPayload),
+      });
+      const raw = await res.text();
+      const json: any = (() => { try { return JSON.parse(raw); } catch { return null; } })();
+      if (!json || /connection failed/i.test(raw)) {
+        return { success: false, pending: false, message: 'TheGreenDome upstream unavailable.', reference, provider: this.getName() };
+      }
+      const st = String(json.status || '').toLowerCase();
+      return {
+        success: st === 'success' || st === 'completed',
+        pending: ['pending', 'processing', 'queued'].includes(st),
+        message: json.message || 'Status retrieved',
+        reference: json.reportID || reference,
+        provider: this.getName(),
+        data: json.data ?? json,
+        raw_response: json,
+      };
+    } catch (err: any) {
+      return { success: false, pending: false, message: err.message || 'Status check failed', reference, provider: this.getName() };
+    }
+  }
+
+  async executeService(serviceKey: string, endpoint: string, payload: any): Promise<VerificationResponse> {
+    if (!this.apiKey) {
+      return { success: false, message: 'TheGreenDome API bearer token is not configured.', provider: this.getName() };
+    }
+    const targetEp = this.resolveEndpoint(serviceKey, endpoint);
+    let bodyObj: Record<string, any> = {};
+    if (targetEp === '/bvn/' || targetEp === '/nin/') {
+      bodyObj = { number: payload.number || payload.bvn || payload.nin || '' };
+    } else if (targetEp === '/phone/') {
+      bodyObj = { number: payload.number || payload.phone || '' };
+    } else if (targetEp === '/demographic/') {
+      bodyObj = {
+        firstName: payload.firstName || payload.firstname || '',
+        lastName: payload.lastName || payload.lastname || '',
+        gender: String(payload.gender || '').toLowerCase().startsWith('f') ? 'f' : 'm',
+        dob: payload.dob || payload.birthdate || '',
+      };
+    } else if (targetEp === '/validation/' || targetEp === '/validation/val-webhook.php') {
+      bodyObj = { nin: payload.nin || payload.number || '' };
+    } else {
+      bodyObj = { tracking_id: payload.tracking_id || payload.ticket_id || '' };
+    }
+
+    try {
+      const res = await fetch(`${this.baseUrl}${targetEp}`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: JSON.stringify(bodyObj),
+      });
+      const raw = await res.text();
+      const json: any = (() => { try { return JSON.parse(raw); } catch { return null; } })();
+      if (!json || /connection failed/i.test(raw)) {
+        return { success: false, message: 'TheGreenDome upstream gateway temporarily unavailable.', provider: this.getName() };
+      }
+      const st = String(json.status || '').toLowerCase();
+      if (targetEp === '/personalization/' && res.ok && (st === 'success' || /accepted/i.test(String(json.message || '')))) {
+        return {
+          success: true,
+          pending: true,
+          message: json.message || 'Personalization accepted',
+          reference: json.reportID || `TGD_${Date.now()}`,
+          provider: this.getName(),
+          data: json.data ?? json,
+          raw_response: json,
+        };
+      }
+      if (res.ok && st === 'success') {
+        const recData = Array.isArray(json.data) ? (json.data[0] || {}) : (json.data || {});
+        return {
+          success: true,
+          pending: false,
+          message: json.message || 'Verified successfully',
+          reference: json.reportID || `TGD_${Date.now()}`,
+          provider: this.getName(),
+          data: recData,
+          raw_response: json,
+        };
+      }
+      return {
+        success: false,
+        message: json.message || `TheGreenDome returned status ${res.status}`,
+        provider: this.getName(),
+        raw_response: json,
+      };
+    } catch (err: any) {
+      return { success: false, message: `TheGreenDome request failed: ${err.message}`, provider: this.getName() };
+    }
+  }
+}
+
+/**
  * Global Verification Provider Registry
  */
 class VerificationProviderManager {
@@ -457,6 +645,7 @@ class VerificationProviderManager {
   constructor() {
     this.register(new TwoSureVerifyAdapter());
     this.register(new VeripineAdapter());
+    this.register(new TheGreenDomeAdapter());
   }
 
   register(provider: VerificationProviderInterface): void {

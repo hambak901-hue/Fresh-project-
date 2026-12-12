@@ -222,7 +222,7 @@ class Security
         if ($msg === '') {
             return false;
         }
-        if (preg_match('/(?:provider|ulamadata|olamiconnect|2sureverify|twosureverify|veripine|vtpass|merchant|upstream|randa|paystack|flutterwave|vendor|api\s+wallet|partner)/i', $msg) === 1) {
+        if (preg_match('/(?:provider|ulamadata|olamiconnect|2sureverify|twosureverify|veripine|thegreendome|greendome|vtpass|merchant|upstream|randa|paystack|flutterwave|vendor|api\s+wallet|partner)/i', $msg) === 1) {
             return false;
         }
         if (strcasecmp($msg, self::ERR_CUSTOMER_WALLET) === 0 || preg_match('/^your\s+wallet\s+balance\s+is\s+insufficient/i', $msg) === 1) {
@@ -283,9 +283,10 @@ class Security
         // 3. Provider HTTP 5xx, transport/cURL/SSL/JSON/SQL/internal failures
         if (
             ($status !== null && $status >= 500)
-            || preg_match('/\b(?:curl|guzzle|pdoexception|sqlstate|mariadb|mysql|syntax\s+error|stack\s+trace|uncaught|ssl|tls|socket|connection\s+(?:timed\s+out|refused|reset)|could\s+not\s+resolve\s+host|empty\s+reply|failed\s+to\s+open\s+stream|errno\s*=?\s*\d+|timed?\s*out|bad\s+gateway|service\s+unavailable|gateway\s+timeout)\b/i', $msg) === 1
+            || preg_match('/\b(?:curl|guzzle|pdoexception|sqlstate|mariadb|mysql|syntax\s+error|stack\s+trace|uncaught|ssl|tls|socket|connection\s+(?:timed\s+out|refused|reset|failed)|could\s+not\s+resolve\s+host|empty\s+reply|failed\s+to\s+open\s+stream|errno\s*=?\s*\d+|timed?\s*out|bad\s+gateway|service\s+unavailable|gateway\s+timeout)\b/i', $msg) === 1
             || preg_match('/https?:\/\/\S+/i', $msg) === 1
-            || preg_match('/\b(?:ulamadata|olamiconnect|vtpass|2sureverify|twosureverify|2sure|veripine|randa|flutterwave|rave|paystack|monnify)\b/i', $msg) === 1
+            || preg_match('/\b(?:ulamadata|olamiconnect|vtpass|2sureverify|twosureverify|2sure|veripine|thegreendome|greendome|randa|flutterwave|rave|paystack|monnify)\b/i', $msg) === 1
+            || preg_match('/\bbs_(?:live|test)_[a-z0-9]+/i', $msg) === 1
             || preg_match('/(?:\/home\/|\/var\/|\/app\/|\/usr\/|C:\\\\|\.php(?::\d+)?)/i', $msg) === 1
             || preg_match('/\b(?:table|column|duplicate\s+entry|foreign\s+key\s+constraint|integrity\s+constraint)\b/i', $msg) === 1
             || preg_match('/\bhttp\s*(?:4\d\d|5\d\d|status\s*\d+)\b/i', $msg) === 1
@@ -364,9 +365,10 @@ class Security
         // Mask URLs, endpoints, provider names, keys, HTTP/cURL/PDO/path internals
         $patterns = [
             '/https?:\/\/\S+/i',
-            '/\b(?:ulamadata|olamiconnect|vtpass|2sureverify|twosureverify|2sure|veripine|randa|flutterwave|rave|paystack|monnify)\b/i',
+            '/\b(?:ulamadata|olamiconnect|vtpass|2sureverify|twosureverify|2sure|veripine|thegreendome|greendome|randa|flutterwave|rave|paystack|monnify)\b/i',
+            '/\bbs_(?:live|test)_[a-z0-9]+/i',
             '/\b(?:api[_\s-]?key|secret[_\s-]?key|public[_\s-]?key|client[_\s-]?secret|client[_\s-]?id|bearer|authorization|webhook[_\s-]?hash|encryption[_\s-]?key|smtp|phpmailer)\b/i',
-            '/\b(?:curl|guzzle|pdoexception|sqlstate|mariadb|mysql|syntax\s+error|stack\s+trace|uncaught|ssl|tls|socket|connection\s+(?:timed\s+out|refused|reset)|could\s+not\s+resolve\s+host|empty\s+reply|failed\s+to\s+open\s+stream|errno\s*=?\s*\d+)\b/i',
+            '/\b(?:curl|guzzle|pdoexception|sqlstate|mariadb|mysql|syntax\s+error|stack\s+trace|uncaught|ssl|tls|socket|connection\s+(?:timed\s+out|refused|reset|failed)|could\s+not\s+resolve\s+host|empty\s+reply|failed\s+to\s+open\s+stream|errno\s*=?\s*\d+)\b/i',
             '/\b(?:upstream|merchant\s+wallet|provider\s+(?:error|timeout|balance|wallet|rejected|failed|unavailable|status)|gateway\s+(?:credentials|error|timeout))\b/i',
             '/(?:\/home\/|\/var\/|\/app\/|\/usr\/|C:\\\\|\.php(?::\d+)?)/i',
             '/\b(?:table|column|duplicate\s+entry|foreign\s+key\s+constraint|integrity\s+constraint)\b/i',

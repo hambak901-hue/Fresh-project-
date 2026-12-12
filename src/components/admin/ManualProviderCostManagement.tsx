@@ -184,6 +184,7 @@ export function ManualProviderCostManagement() {
     return [
       { id: '2sureverify', name: '2SureVerify Identity API', provider_type: 'identity', is_active: true },
       { id: 'veripine', name: 'Veripine Identity API', provider_type: 'identity', is_active: true },
+      { id: 'thegreendome', name: 'TheGreenDome Identity & NIMC Gateway', provider_type: 'identity', is_active: true },
     ];
   }, [providers]);
 
@@ -931,7 +932,7 @@ export function ManualProviderCostManagement() {
                 </h3>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Queries existing provider adapters (2SureVerify, Veripine, UlamaData, VTpass) without
+                Queries existing provider adapters (2SureVerify, Veripine, TheGreenDome, UlamaData, VTpass) without
                 modifying credentials, endpoints, mappings, or customer/telecom prices. Missing prices
                 always display <strong>NOT AVAILABLE</strong>.
               </p>
@@ -946,6 +947,7 @@ export function ManualProviderCostManagement() {
                 <option value="all">All Providers</option>
                 <option value="2sureverify">2SureVerify</option>
                 <option value="veripine">Veripine</option>
+                <option value="thegreendome">TheGreenDome</option>
                 <option value="ulamadata">UlamaData</option>
                 <option value="vtpass">VTpass</option>
               </select>

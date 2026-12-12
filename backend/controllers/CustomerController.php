@@ -26,6 +26,7 @@ use HambakTech\Services\StatusNormalizationService;
 use HambakTech\Services\IdentityNormalizationService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\VeripineAdapter;
+use HambakTech\Adapters\Verification\TheGreenDomeAdapter;
 
 class CustomerController
 {
@@ -744,6 +745,7 @@ class CustomerController
             try {
                 $veripine = new VeripineAdapter();
                 $twoSure = new TwoSureVerifyAdapter();
+                $theGreenDome = new TheGreenDomeAdapter();
                 $isBvnLookup = ($nin === '' && $bvn !== '');
                 if ($isBvnLookup) {
                     $settingRows = $this->db->fetchAll(
@@ -754,7 +756,7 @@ class CustomerController
                         $cfg[(string)$sr['setting_key']] = (string)$sr['setting_value'];
                     }
                     $primary = strtolower(trim((string)($cfg['bvn_primary_provider'] ?? $cfg['active_verification_provider'] ?? '2sureverify')));
-                    if (!in_array($primary, ['2sureverify', 'veripine'], true)) {
+                    if (!in_array($primary, ['2sureverify', 'veripine', 'thegreendome'], true)) {
                         $primary = '2sureverify';
                     }
                     $autoFbRaw = $cfg['bvn_auto_fallback'] ?? '1';
@@ -762,13 +764,19 @@ class CustomerController
                     $autoFb = ($autoFb === null) ? true : $autoFb;
                     $fallback = strtolower(trim((string)($cfg['bvn_fallback_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
                     $order = [$primary];
-                    if ($autoFb && in_array($fallback, ['2sureverify', 'veripine'], true) && $fallback !== $primary) {
+                    if ($autoFb && in_array($fallback, ['2sureverify', 'veripine', 'thegreendome'], true) && $fallback !== $primary) {
                         $order[] = $fallback;
                     }
                 } else {
                     $actRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "active_verification_provider"');
                     $primary = strtolower(trim((string)($actRow['setting_value'] ?? '2sureverify')));
-                    $order = ($primary === 'veripine') ? ['veripine', '2sureverify'] : ['2sureverify', 'veripine'];
+                    if ($primary === 'veripine') {
+                        $order = ['veripine', '2sureverify'];
+                    } elseif ($primary === 'thegreendome') {
+                        $order = ['thegreendome', '2sureverify'];
+                    } else {
+                        $order = ['2sureverify', 'veripine'];
+                    }
                 }
 
                 $res = null;
@@ -782,6 +790,10 @@ class CustomerController
                         $endpoint = $nin ? 'api/v1/nin_v1.php' : 'api/v1/bvn_v1.php';
                         $payload = $nin ? ['nin' => $nin, 'slip_type' => 'ninStandard'] : ['bvn' => $bvn, 'slip_type' => 'bvnBasic'];
                         $attempt = $twoSure->verify($endpoint, $payload);
+                    } elseif ($prov === 'thegreendome' && $theGreenDome->hasCredentials()) {
+                        $endpoint = $nin ? '/nin/' : '/bvn/';
+                        $payload = $nin ? ['nin' => $nin] : ['bvn' => $bvn];
+                        $attempt = $theGreenDome->verify($endpoint, $payload);
                     } else {
                         continue;
                     }

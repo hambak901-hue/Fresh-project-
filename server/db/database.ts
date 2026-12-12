@@ -259,7 +259,7 @@ export interface IdentityServiceConfig {
 }
 
 export interface ProviderConfigItem {
-  id: '2sureverify' | 'veripine';
+  id: '2sureverify' | 'veripine' | 'thegreendome';
   name: string;
   base_url: string;
   api_key: string;
@@ -1344,6 +1344,16 @@ function getDefaultData(): DatabaseSchema {
         last_ping_status: 'operational',
         last_ping_time: new Date().toISOString(),
         last_ping_latency: 210,
+      },
+      {
+        id: 'thegreendome',
+        name: 'TheGreenDome Identity & NIMC Gateway',
+        base_url: 'https://thegreendome.com.ng/api',
+        api_key: process.env.THEGREENDOME_API_KEY || '',
+        is_active: false,
+        is_default: false,
+        timeout_seconds: 30,
+        last_ping_status: 'untested',
       },
     ],
     provider_logs: [],
@@ -2458,7 +2468,20 @@ export function initDatabase(): void {
       if (!dbData.academy_application_events) dbData.academy_application_events = [];
       if (!dbData.academy_account_invitations) dbData.academy_account_invitations = [];
       if (!dbData.identity_services) dbData.identity_services = defaults.identity_services;
-      if (!dbData.provider_configs) dbData.provider_configs = defaults.provider_configs;
+      if (!dbData.provider_configs) {
+        dbData.provider_configs = defaults.provider_configs;
+      } else if (!dbData.provider_configs.some((c: any) => c.id === 'thegreendome')) {
+        dbData.provider_configs.push({
+          id: 'thegreendome',
+          name: 'TheGreenDome Identity & NIMC Gateway',
+          base_url: 'https://thegreendome.com.ng/api',
+          api_key: process.env.THEGREENDOME_API_KEY || '',
+          is_active: false,
+          is_default: false,
+          timeout_seconds: 30,
+          last_ping_status: 'untested',
+        });
+      }
       if (!dbData.provider_logs) dbData.provider_logs = defaults.provider_logs || [];
       if (!dbData.telecom_plans) dbData.telecom_plans = defaults.telecom_plans;
       if (!dbData.airtime_pin_denominations) dbData.airtime_pin_denominations = defaults.airtime_pin_denominations;

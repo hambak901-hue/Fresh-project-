@@ -1588,6 +1588,7 @@ class SchemaSync
         $providers = [
             ['2sureverify', '2SureVerify Identity API', 'identity', $twoSureUrl ?: 'https://2sureverify.com', 1, 1],
             ['veripine', 'Veripine Identity API', 'identity', getenv('VERIPINE_BASE_URL') ?: 'https://veripine.com/api', 1, 0],
+            ['thegreendome', 'TheGreenDome Gateway', 'identity', getenv('THEGREENDOME_BASE_URL') ?: 'https://thegreendome.com.ng/api', 1, 0],
             ['ulamadata', 'UlamaData VTU Gateway', 'telecom', getenv('ULAMADATA_BASE_URL') ?: 'https://www.ulamadata.ng', 1, 1],
             ['vtpass', 'VTpass Enterprise VTU', 'telecom', getenv('VTPASS_API_BASE_URL') ?: (getenv('VTPASS_BASE_URL') ?: ((getenv('VTPASS_ENV') === 'sandbox') ? 'https://sandbox.vtpass.com/api' : 'https://api-service.vtpass.com/api')), 1, 0],
             ['paystack', 'Paystack Checkout', 'payment', 'https://api.paystack.co', 1, 1],
@@ -1604,6 +1605,7 @@ class SchemaSync
                 $errors[] = "provider:{$p[0]} => " . $e->getMessage();
             }
         }
+        self::syncTheGreenDomeMappings($db);
 
         // Seed core roles, categories, verification catalogue, utilities, and baseline settings if missing (idempotent)
         try {
@@ -5812,6 +5814,45 @@ class SchemaSync
                 );
             }
         } catch (Throwable) {
+        }
+    }
+
+    public static function syncTheGreenDomeMappings(Database $db): void
+    {
+        $mappings = [
+            ['psm_tgd_bvn_v1', 'bvn_v1', '/bvn/', 55.00],
+            ['psm_tgd_bvn_v2', 'bvn_v2', '/bvn/', 55.00],
+            ['psm_tgd_bvn_v3', 'bvn_v3', '/bvn/', 55.00],
+            ['psm_tgd_nin_v1', 'nin_v1', '/nin/', 90.00],
+            ['psm_tgd_nin_v2', 'nin_v2', '/nin/', 90.00],
+            ['psm_tgd_nin_v3', 'nin_v3', '/nin/', 90.00],
+            ['psm_tgd_vnin', 'vnin_verification', '/nin/', 90.00],
+            ['psm_tgd_phone_v1', 'phone_v1', '/phone/', 80.00],
+            ['psm_tgd_phone_v2', 'phone_v2', '/phone/', 80.00],
+            ['psm_tgd_phone_v3', 'phone_v3', '/phone/', 80.00],
+            ['psm_tgd_demo_v1', 'demo_v1', '/demographic/', 90.00],
+            ['psm_tgd_demo_v2', 'demo_v2', '/demographic/', 90.00],
+            ['psm_tgd_demo_v3', 'demo_v3', '/demographic/', 90.00],
+            ['psm_tgd_ipe', 'ipe_clearance', '/ipe/', 295.00],
+            ['psm_tgd_validation', 'nin_validation', '/validation/', 350.00],
+            ['psm_tgd_personalization', 'nin_personalization', '/personalization/', 140.00],
+            ['psm_tgd_personalization_2', 'nin_personalization_2', '/personalization/', 140.00],
+        ];
+        foreach ($mappings as [$id, $sk, $ep, $cost]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT id FROM provider_service_mappings WHERE provider_id = "thegreendome" AND service_key = :sk LIMIT 1',
+                    ['sk' => $sk]
+                );
+                if (!$exists) {
+                    $db->execute(
+                        'INSERT IGNORE INTO provider_service_mappings (id, provider_id, service_key, provider_endpoint, provider_plan_code, wholesale_cost, is_active)
+                         VALUES (:id, "thegreendome", :sk, :ep, NULL, :wc, 1)',
+                        ['id' => $id, 'sk' => $sk, 'ep' => $ep, 'wc' => $cost]
+                    );
+                }
+            } catch (Throwable) {
+            }
         }
     }
 

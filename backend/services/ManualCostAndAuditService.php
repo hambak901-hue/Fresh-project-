@@ -546,9 +546,10 @@ class ManualCostAndAuditService
                  ORDER BY CASE provider_id
                     WHEN "2sureverify" THEN 1
                     WHEN "veripine" THEN 2
-                    WHEN "ulamadata" THEN 3
-                    WHEN "vtpass" THEN 4
-                    ELSE 5
+                    WHEN "thegreendome" THEN 3
+                    WHEN "ulamadata" THEN 4
+                    WHEN "vtpass" THEN 5
+                    ELSE 6
                  END, service_name ASC'
             );
             foreach ($rows as &$r) {
@@ -825,6 +826,55 @@ class ManualCostAndAuditService
             'NOT AVAILABLE',
             'Veripine API exposes no wholesale tariff/pricing endpoint (balance and verification endpoints only).'
         );
+
+        // ---------------------------------------------------------------------
+        // 2B. TheGreenDome (No live tariff/balance listing endpoint exists; ping free health check)
+        // ---------------------------------------------------------------------
+        $tgd = new \HambakTech\Adapters\Verification\TheGreenDomeAdapter();
+        if (!$tgd->hasCredentials()) {
+            $this->upsertAuditSnapshot(
+                'thegreendome',
+                'TheGreenDome Identity & NIMC Gateway',
+                'thegreendome_wholesale_catalog',
+                'TheGreenDome Documented Gateway Tariffs',
+                '/personalization/personalization_check.php',
+                null,
+                'NOT AVAILABLE',
+                'TheGreenDome API bearer token is not configured on server; live gateway audit NOT AVAILABLE.'
+            );
+        } else {
+            try {
+                $pingRes = $tgd->ping();
+                $isOp = ($pingRes['status'] ?? '') === 'operational';
+                $this->upsertAuditSnapshot(
+                    'thegreendome',
+                    'TheGreenDome Identity & NIMC Gateway',
+                    'thegreendome_wholesale_catalog',
+                    'TheGreenDome Gateway Tariffs (Documented Schedule)',
+                    '/personalization/personalization_check.php',
+                    null,
+                    $isOp ? 'NOT AVAILABLE' : 'ERROR',
+                    $isOp
+                        ? 'TheGreenDome gateway reachable, but exposes no live tariff/balance listing endpoint (documented fixed rates stored in provider_service_mappings).'
+                        : (string)($pingRes['message'] ?? 'TheGreenDome gateway ping failed.'),
+                    [
+                        'gateway_status' => $pingRes['status'] ?? 'error',
+                        'documented_costs_ngn' => \HambakTech\Adapters\Verification\TheGreenDomeAdapter::SERVICE_COSTS,
+                    ]
+                );
+            } catch (Throwable $e) {
+                $this->upsertAuditSnapshot(
+                    'thegreendome',
+                    'TheGreenDome Identity & NIMC Gateway',
+                    'thegreendome_wholesale_catalog',
+                    'TheGreenDome Gateway Tariffs',
+                    '/personalization/personalization_check.php',
+                    null,
+                    'ERROR',
+                    $e->getMessage()
+                );
+            }
+        }
 
         // ---------------------------------------------------------------------
         // 3. UlamaData Telecom API (strictly read-only endpoints; zero DB writes)

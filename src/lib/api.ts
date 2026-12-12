@@ -75,7 +75,7 @@ function sanitizeClientFacingError(rawMessage: string, endpoint: string, payload
 
   // Strip/mask upstream provider names, merchant balances, SQL/stack traces, URLs, or secret key leaks
   if (
-    /ulamadata|vtpass|2sureverify|sureverify|veripine|randa|flutterwave|monnify|merchant\s+(wallet|balance)|provider\s+(balance|wallet|api|error)|sqlstate|pdoexception|uncaught\s+(error|exception)|stack\s+trace|curl\s+error|econnrefused|enotfound|https?:\/\/[^\s]+|flwseck|sk_live_|sk_test_/i.test(
+    /ulamadata|vtpass|2sureverify|sureverify|veripine|thegreendome|greendome|randa|flutterwave|monnify|merchant\s+(wallet|balance)|provider\s+(balance|wallet|api|error)|sqlstate|pdoexception|uncaught\s+(error|exception)|stack\s+trace|curl\s+error|econnrefused|enotfound|https?:\/\/[^\s]+|flwseck|sk_live_|sk_test_|bs_(?:live|test)_[a-z0-9]+/i.test(
       msg
     )
   ) {

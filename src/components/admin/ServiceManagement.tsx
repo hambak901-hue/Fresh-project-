@@ -868,11 +868,22 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
   const handleChangeServiceProvider = async (serviceKey: string, provider: string) => {
     setErrorMsg(null);
     try {
-      await api.updateAdminVerificationPricing(serviceKey, {
+      const res = await api.updateAdminVerificationPricing(serviceKey, {
         provider,
       });
       setIdentityServices(prev =>
-        prev.map(s => (s.key === serviceKey ? { ...s, provider } : s))
+        prev.map(s =>
+          s.key === serviceKey
+            ? {
+                ...s,
+                provider,
+                endpoint: res?.service?.endpoint ?? s.endpoint,
+                wholesale_cost: res?.service?.wholesale_cost ?? s.wholesale_cost,
+                profit_per_transaction: res?.service?.profit_per_transaction ?? s.profit_per_transaction,
+                margin_percent: res?.service?.margin_percent ?? s.margin_percent,
+              }
+            : s
+        )
       );
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to assign provider');
@@ -1512,9 +1523,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                 <>
                                   <span>&bull;</span>
                                   <span className="text-indigo-700 dark:text-indigo-400">
-                                    {String(srv.endpoint).replace(/^\/+/, '').startsWith('api/v1/')
-                                      ? String(srv.endpoint).replace(/^\/+/, '')
-                                      : `api/v1/${String(srv.endpoint).replace(/^\/+/, '')}`}
+                                    {srv.provider === 'thegreendome' || srv.provider === 'veripine'
+                                      ? String(srv.endpoint)
+                                      : String(srv.endpoint).replace(/^\/+/, '').startsWith('api/v1/')
+                                        ? String(srv.endpoint).replace(/^\/+/, '')
+                                        : `api/v1/${String(srv.endpoint).replace(/^\/+/, '')}`}
                                   </span>
                                 </>
                               )}
@@ -1533,17 +1546,28 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                             ) : (
                               <div className="space-y-1">
                                 <select
-                                  value={srv.provider === 'veripine' ? 'veripine' : '2sureverify'}
+                                  value={srv.provider || '2sureverify'}
                                   onChange={e => handleChangeServiceProvider(srv.key, e.target.value)}
                                   className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1 text-slate-700 dark:text-slate-300 text-xs focus:outline-none focus:border-indigo-500"
                                 >
                                   {(() => {
                                     const twoSureDef = providerConfigs.find(p => p.id === '2sureverify')?.is_default;
                                     const veripineDef = providerConfigs.find(p => p.id === 'veripine')?.is_default;
+                                    const tgdDef = providerConfigs.find(p => p.id === 'thegreendome')?.is_default;
+                                    const tgdSupported = [
+                                      'bvn_v1', 'bvn_v2', 'bvn_v3',
+                                      'nin_v1', 'nin_v2', 'nin_v3', 'vnin_verification',
+                                      'phone_v1', 'phone_v2', 'phone_v3',
+                                      'demo_v1', 'demo_v2', 'demo_v3',
+                                      'ipe_clearance', 'nin_validation', 'nin_personalization', 'nin_personalization_2',
+                                    ].includes(String(srv.key || '').toLowerCase());
                                     return (
                                       <>
-                                        <option value="2sureverify">2SureVerify ({twoSureDef || !veripineDef ? 'Primary' : 'Failover'})</option>
+                                        <option value="2sureverify">2SureVerify ({twoSureDef || (!veripineDef && !tgdDef) ? 'Primary' : 'Failover'})</option>
                                         <option value="veripine">Veripine ({veripineDef ? 'Primary' : 'Failover'})</option>
+                                        <option value="thegreendome" disabled={!tgdSupported}>
+                                          {tgdSupported ? `TheGreenDome (${tgdDef ? 'Primary' : 'Independent'})` : 'TheGreenDome (Unsupported)'}
+                                        </option>
                                       </>
                                     );
                                   })()}
@@ -2117,6 +2141,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 >
                   <option value="2sureverify">2SureVerify (Primary Recommended)</option>
                   <option value="veripine">Veripine</option>
+                  <option value="thegreendome">TheGreenDome</option>
                 </select>
               </div>
 
@@ -2134,6 +2159,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 >
                   <option value="veripine">Veripine</option>
                   <option value="2sureverify">2SureVerify</option>
+                  <option value="thegreendome">TheGreenDome</option>
                   <option value="none">No Fallback (Single Provider Only)</option>
                 </select>
               </div>
@@ -2509,6 +2535,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 <option value="all">All Providers</option>
                 <option value="2sureverify">2SureVerify</option>
                 <option value="veripine">Veripine</option>
+                <option value="thegreendome">TheGreenDome</option>
                 <option value="ulamadata">UlamaData</option>
                 <option value="paystack">Paystack</option>
               </select>
@@ -4398,6 +4425,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       >
                         <option value="2sureverify">2SureVerify</option>
                         <option value="veripine">Veripine</option>
+                        <option value="thegreendome">TheGreenDome</option>
                       </select>
                     </div>
                     <div className="sm:col-span-2">

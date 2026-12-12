@@ -31,7 +31,11 @@ class IdentityNormalizationService
                 continue;
             }
             if (isset($current['data']) && is_array($current['data']) && !empty($current['data'])) {
-                $current = $current['data'];
+                if (array_is_list($current['data']) && isset($current['data'][0]) && is_array($current['data'][0])) {
+                    $current = $current['data'][0];
+                } else {
+                    $current = $current['data'];
+                }
                 continue;
             }
             if ($depth === 0 && isset($current['result']) && is_array($current['result']) && !empty($current['result'])) {

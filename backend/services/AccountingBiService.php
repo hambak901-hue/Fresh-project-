@@ -45,6 +45,7 @@ class AccountingBiService
         'ulamadata' => 'UlamaData',
         '2sureverify' => '2SureVerify',
         'veripine' => 'Veripine',
+        'thegreendome' => 'TheGreenDome',
         'dojah' => 'Dojah',
         'randa' => 'Randa',
         'nimc' => 'NIMC / AuthNIN',

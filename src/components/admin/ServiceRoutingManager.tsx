@@ -210,6 +210,13 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
         is_active: true,
         is_configured: false,
       },
+      {
+        id: 'thegreendome',
+        name: 'TheGreenDome Identity & NIMC Gateway',
+        provider_type: 'identity',
+        is_active: true,
+        is_configured: false,
+      },
     ];
   }, [providers]);
 

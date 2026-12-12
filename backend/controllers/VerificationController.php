@@ -30,6 +30,7 @@ use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Services\IdentityNormalizationService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\VeripineAdapter;
+use HambakTech\Adapters\Verification\TheGreenDomeAdapter;
 
 class VerificationController
 {
@@ -329,11 +330,12 @@ class VerificationController
 
     private function resolveActiveProviderId(?string $serviceProvider = null): string
     {
+        $allowed = ['2sureverify', 'veripine', 'thegreendome'];
         try {
             $setting = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "active_verification_provider"');
             if ($setting && !empty($setting['setting_value'])) {
                 $val = strtolower(trim((string)$setting['setting_value']));
-                if (in_array($val, ['2sureverify', 'veripine'], true)) {
+                if (in_array($val, $allowed, true)) {
                     $provRow = $this->db->fetchOne('SELECT is_active FROM providers WHERE id = :id LIMIT 1', ['id' => $val]);
                     if (!$provRow || (bool)$provRow['is_active']) {
                         return $val;
@@ -346,14 +348,15 @@ class VerificationController
             }
         } catch (Throwable) {
         }
-        if (!empty($serviceProvider) && in_array(strtolower($serviceProvider), ['2sureverify', 'veripine'], true)) {
+        if (!empty($serviceProvider) && in_array(strtolower($serviceProvider), $allowed, true)) {
             return strtolower($serviceProvider);
         }
         return '2sureverify';
     }
 
-    private function resolveProviderChain(string $categoryKey, ?string $serviceProvider = null, bool $requirePdfProvider = false): array
+    private function resolveProviderChain(string $categoryKey, ?string $serviceProvider = null, bool $requirePdfProvider = false, bool $explicitServiceRoute = false): array
     {
+        $allowed = ['2sureverify', 'veripine', 'thegreendome'];
         $settings = [];
         try {
             $rows = $this->db->fetchAll(
@@ -369,9 +372,9 @@ class VerificationController
             ? (json_decode($settings['provider_integration_settings'], true) ?: [])
             : [];
 
-        $activeMap = ['2sureverify' => true, 'veripine' => true];
+        $activeMap = ['2sureverify' => true, 'veripine' => true, 'thegreendome' => false];
         try {
-            $provRows = $this->db->fetchAll('SELECT id, is_active FROM providers WHERE id IN ("2sureverify", "veripine")');
+            $provRows = $this->db->fetchAll('SELECT id, is_active FROM providers WHERE id IN ("2sureverify", "veripine", "thegreendome")');
             foreach ($provRows as $pr) {
                 $activeMap[strtolower((string)$pr['id'])] = (bool)$pr['is_active'];
             }
@@ -380,35 +383,48 @@ class VerificationController
 
         $twoSure = new TwoSureVerifyAdapter();
         $veripine = new VeripineAdapter();
+        $theGreenDome = new TheGreenDomeAdapter();
         $adapters = [
             '2sureverify' => $twoSure,
             'veripine' => $veripine,
+            'thegreendome' => $theGreenDome,
         ];
         $usable = [
             '2sureverify' => $activeMap['2sureverify'] && $twoSure->hasCredentials(),
             'veripine' => $activeMap['veripine'] && $veripine->hasCredentials(),
+            'thegreendome' => $activeMap['thegreendome'] && $theGreenDome->hasCredentials(),
         ];
+
+        $svcProvClean = strtolower(trim((string)$serviceProvider));
+        $isExplicit = $explicitServiceRoute || $svcProvClean === 'thegreendome';
 
         $isBvn = ($categoryKey === 'bvn_verification');
         if ($isBvn) {
-            $primary = strtolower(trim((string)($settings['bvn_primary_provider'] ?? '')));
-            if (!in_array($primary, ['2sureverify', 'veripine'], true)) {
-                $primary = !empty($serviceProvider) && in_array(strtolower($serviceProvider), ['2sureverify', 'veripine'], true)
-                    ? strtolower($serviceProvider)
-                    : $this->resolveActiveProviderId($serviceProvider);
+            if ($isExplicit && in_array($svcProvClean, $allowed, true) && !empty($usable[$svcProvClean])) {
+                $primary = $svcProvClean;
+            } else {
+                $primary = strtolower(trim((string)($settings['bvn_primary_provider'] ?? '')));
+                if (!in_array($primary, $allowed, true)) {
+                    $primary = ($svcProvClean !== '' && in_array($svcProvClean, $allowed, true))
+                        ? $svcProvClean
+                        : $this->resolveActiveProviderId($serviceProvider);
+                }
             }
             $autoFallbackRaw = $settings['bvn_auto_fallback'] ?? ($integ['auto_failover_enabled'] ?? '1');
             $autoFallback = filter_var($autoFallbackRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             $autoFallback = $autoFallback === null ? true : $autoFallback;
             $fallback = strtolower(trim((string)($settings['bvn_fallback_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
         } else {
-            $primary = $this->resolveActiveProviderId($serviceProvider);
-            // NIN slip services that issue official provider PDFs must prefer PDF-capable 2SureVerify over biodata-only Veripine
-            // and never silently fail over to Veripine (which returns JSON biodata only and no official slip PDF).
-            if ($requirePdfProvider && !empty($usable['2sureverify'])) {
-                $svcProvClean = strtolower(trim((string)$serviceProvider));
-                if ($svcProvClean === '2sureverify' || $primary === 'veripine') {
-                    $primary = '2sureverify';
+            if ($isExplicit && in_array($svcProvClean, $allowed, true) && !empty($usable[$svcProvClean])) {
+                $primary = $svcProvClean;
+            } else {
+                $primary = $this->resolveActiveProviderId($serviceProvider);
+                // NIN slip services that issue official provider PDFs must prefer PDF-capable 2SureVerify over biodata-only Veripine
+                // unless explicitly routed to TheGreenDome (which renders normalized identity biodata onto the local HAMBAK slip).
+                if ($requirePdfProvider && $primary !== 'thegreendome' && !empty($usable['2sureverify'])) {
+                    if ($svcProvClean === '2sureverify' || $primary === 'veripine') {
+                        $primary = '2sureverify';
+                    }
                 }
             }
             $autoFallbackRaw = $settings['identity_auto_fallback'] ?? ($integ['auto_failover_enabled'] ?? '1');
@@ -429,7 +445,7 @@ class VerificationController
         // If configured primary is unconfigured/inactive, fall back to any active configured identity adapter
         // (for PDF-required NIN slips, only fall back to non-PDF providers if no PDF-capable adapter is usable)
         if (empty($chain)) {
-            $candidates = $requirePdfProvider ? ['2sureverify'] : ['2sureverify', 'veripine'];
+            $candidates = $requirePdfProvider ? ['2sureverify'] : ['2sureverify', 'veripine', 'thegreendome'];
             foreach ($candidates as $cand) {
                 if (!empty($usable[$cand])) {
                     $chain[] = $cand;
@@ -840,8 +856,8 @@ class VerificationController
                     if (!$isAdmin && $remarkText !== '') {
                         $remarkText = Security::sanitizeCustomerError($remarkText);
                         $remarkText = str_ireplace(
-                            ['HAMBAK Manual Desk', 'HAMBAK MANUAL', 'HAMBAK Desk', 'hambak_manual', '2SureVerify', 'Veripine'],
-                            ['Manual Processing', 'manual processing', 'processing team', 'manual', 'verification provider', 'verification provider'],
+                            ['HAMBAK Manual Desk', 'HAMBAK MANUAL', 'HAMBAK Desk', 'hambak_manual', '2SureVerify', 'Veripine', 'TheGreenDome', 'thegreendome'],
+                            ['Manual Processing', 'manual processing', 'processing team', 'manual', 'verification provider', 'verification provider', 'verification provider', 'verification provider'],
                             $remarkText
                         );
                     }
@@ -1444,7 +1460,8 @@ class VerificationController
                 $usedProvider = '2sureverify';
             } else {
                 $requirePdfProvider = $isNinVerification && ($resolvedSlipCode !== '');
-                $routing = $this->resolveProviderChain($categoryKey, $route['provider_id'] ?? ($service['provider_id'] ?? null), $requirePdfProvider);
+                $explicitServiceRoute = !empty($route['routing_updated_at']);
+                $routing = $this->resolveProviderChain($categoryKey, $route['provider_id'] ?? ($service['provider_id'] ?? null), $requirePdfProvider, $explicitServiceRoute);
                 $providerChain = $routing['chain'];
                 $adapters = $routing['adapters'];
 
@@ -2064,7 +2081,9 @@ class VerificationController
             try {
                 $hdrs = ($usedProvider === '2sureverify' && class_exists(TwoSureVerifyAdapter::class))
                     ? (new TwoSureVerifyAdapter())->getAuthHeaders()
-                    : [];
+                    : (($usedProvider === 'thegreendome' && class_exists(TheGreenDomeAdapter::class))
+                        ? (new TheGreenDomeAdapter())->getAuthHeaders()
+                        : []);
                 $syncInput = array_merge($resultData, $providerResult);
                 $pdfSync = ResultDocumentService::syncVerificationPdfFromProvider(
                     $this->db,
@@ -2624,7 +2643,11 @@ class VerificationController
         }
 
         $recProvider = strtolower(trim((string)($record['provider'] ?? '2sureverify')));
-        $adapter = ($recProvider === 'veripine') ? new VeripineAdapter() : new TwoSureVerifyAdapter();
+        $adapter = match ($recProvider) {
+            'veripine' => new VeripineAdapter(),
+            'thegreendome' => new TheGreenDomeAdapter(),
+            default => new TwoSureVerifyAdapter(),
+        };
         if (!$adapter->hasCredentials()) {
             Response::error(Security::ERR_PROVIDER_AUTH, 503);
         }
@@ -2638,7 +2661,16 @@ class VerificationController
         try {
             $provRef = trim((string)($record['provider_reference'] ?? '')) ?: (string)$record['reference'];
             $provTxId = trim((string)($record['provider_transaction_id'] ?? ''));
-            $res = $adapter->checkStatus($provRef, (string)($record['service_key'] ?? ''), $provTxId !== '' ? $provTxId : null);
+            if ($adapter instanceof TheGreenDomeAdapter) {
+                $res = $adapter->checkStatus(
+                    $provRef,
+                    (string)($record['service_key'] ?? ''),
+                    $provTxId !== '' ? $provTxId : null,
+                    ['search_value' => (string)($record['search_value'] ?? '')]
+                );
+            } else {
+                $res = $adapter->checkStatus($provRef, (string)($record['service_key'] ?? ''), $provTxId !== '' ? $provTxId : null);
+            }
 
             $nested = is_array($res['data'] ?? null) ? $res['data'] : [];
             $statusLower = strtolower(trim((string)($res['status'] ?? $nested['status'] ?? '')));

@@ -32,6 +32,7 @@ use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Services\AdminAuditService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
+use HambakTech\Adapters\Verification\TheGreenDomeAdapter;
 
 class AdditionalServicesController
 {
@@ -42,6 +43,21 @@ class AdditionalServicesController
     {
         $this->db = Database::getInstance();
         $this->walletService = new WalletService();
+    }
+
+    private function resolveAdapter(?string $providerId): TwoSureVerifyAdapter|TheGreenDomeAdapter
+    {
+        return strtolower(trim((string)$providerId)) === 'thegreendome'
+            ? new TheGreenDomeAdapter()
+            : new TwoSureVerifyAdapter();
+    }
+
+    private function getMappingSpec(string $serviceKey, ?string $providerId = null): ?array
+    {
+        if (strtolower(trim((string)$providerId)) === 'thegreendome') {
+            return TheGreenDomeAdapter::getAdditionalMappingSpec($serviceKey);
+        }
+        return TwoSureVerifyAdapter::getAdditionalMappingSpec($serviceKey);
     }
 
     /**
@@ -176,7 +192,8 @@ class AdditionalServicesController
         $selling = (float)($row['selling_price'] ?? $row['price'] ?? 0);
         $wholesale = (float)($row['wholesale_cost'] ?? 0);
         $serviceKey = (string)($row['service_key'] ?? $row['key'] ?? '');
-        $spec = TwoSureVerifyAdapter::getAdditionalMappingSpec($serviceKey);
+        $providerId = strtolower(trim((string)($row['provider_id'] ?? '2sureverify')));
+        $spec = $this->getMappingSpec($serviceKey, $providerId) ?? TwoSureVerifyAdapter::getAdditionalMappingSpec($serviceKey);
         $isRefundable = array_key_exists('is_refundable', $row)
             ? (bool)(int)$row['is_refundable']
             : (bool)($spec['is_refundable'] ?? true);
@@ -220,7 +237,10 @@ class AdditionalServicesController
             $formatted['provider_id'] = (string)($row['provider_id'] ?? '2sureverify');
             $formatted['provider'] = $formatted['provider_id'];
             $formatted['endpoint'] = (string)($row['endpoint'] ?? ($spec['endpoint'] ?? ''));
-            $formatted['status_endpoint'] = (string)($spec['status_endpoint'] ?? TwoSureVerifyAdapter::getStatusEndpointForService($serviceKey));
+            $defaultStatusEp = $providerId === 'thegreendome'
+                ? TheGreenDomeAdapter::getStatusEndpointForService($serviceKey)
+                : TwoSureVerifyAdapter::getStatusEndpointForService($serviceKey);
+            $formatted['status_endpoint'] = (string)($spec['status_endpoint'] ?? $defaultStatusEp);
             $formatted['wholesale_cost'] = $wholesale;
             $formatted['internal_fulfilment_cost'] = $internalCost;
             $effectiveCost = $fulfilmentMode === 'internal_manual' ? $internalCost : $wholesale;
@@ -296,8 +316,8 @@ class AdditionalServicesController
                 if (!$isAdmin && $remarkText !== '') {
                     $remarkText = $this->sanitizeCustomerError($remarkText);
                     $remarkText = str_ireplace(
-                        ['HAMBAK Manual Desk', 'HAMBAK MANUAL', 'HAMBAK Desk', 'hambak_manual', '2SureVerify', 'Veripine'],
-                        ['Manual Processing', 'manual processing', 'processing team', 'manual', 'verification provider', 'verification provider'],
+                        ['HAMBAK Manual Desk', 'HAMBAK MANUAL', 'HAMBAK Desk', 'hambak_manual', '2SureVerify', 'Veripine', 'TheGreenDome', 'thegreendome'],
+                        ['Manual Processing', 'manual processing', 'processing team', 'manual', 'verification provider', 'verification provider', 'verification provider', 'verification provider'],
                         $remarkText
                     );
                 }
@@ -623,7 +643,8 @@ class AdditionalServicesController
 
         $services = [];
         foreach ($rows as $row) {
-            if (TwoSureVerifyAdapter::getAdditionalMappingSpec((string)($row['service_key'] ?? '')) !== null) {
+            $sk = (string)($row['service_key'] ?? '');
+            if (($this->getMappingSpec($sk, $row['provider_id'] ?? null) ?? TwoSureVerifyAdapter::getAdditionalMappingSpec($sk)) !== null) {
                 $services[] = $this->formatServiceRow($row, $isAdmin);
             }
         }
@@ -862,7 +883,8 @@ class AdditionalServicesController
             Response::error('This service is not yet supported on HAMBAKTECH because no verified upstream fulfillment endpoint is active.', 422);
         }
 
-        $mappingSpec = TwoSureVerifyAdapter::getAdditionalMappingSpec($serviceKey);
+        $mappingSpec = TwoSureVerifyAdapter::getAdditionalMappingSpec($serviceKey)
+            ?? TheGreenDomeAdapter::getAdditionalMappingSpec($serviceKey);
         if (!$mappingSpec) {
             Response::error('Selected service is not a supported async additional/clearance service.', 422);
         }
@@ -1089,8 +1111,14 @@ class AdditionalServicesController
             ? 'add:' . hash('sha256', (string)$user['id'] . '|' . $idempKeyNorm)
             : null;
         $etaText = (string)(!empty($serviceRow['estimated_turnaround']) ? $serviceRow['estimated_turnaround'] : '24 – 72 Hours');
-        $endpoint = (string)($orderMeta['endpoint'] ?: $mappingSpec['endpoint']);
-        $providerId = (string)$orderMeta['provider_id'];
+        $providerId = strtolower(trim((string)$orderMeta['provider_id']));
+        $providerSpec = $this->getMappingSpec($serviceKey, $providerId) ?? $mappingSpec;
+        $orderEp = trim((string)($orderMeta['endpoint'] ?? ''));
+        if ($orderEp !== '' && ($providerId !== 'thegreendome' || !str_contains(strtolower($orderEp), '/api/v1/'))) {
+            $endpoint = $orderEp;
+        } else {
+            $endpoint = (string)($providerSpec['endpoint'] ?? $mappingSpec['endpoint']);
+        }
         $persistedCost = $isManualRoute ? (float)$orderMeta['internal_fulfilment_cost'] : $expectedWholesale;
         $initialProfit = max(0.0, round($customerPrice - $persistedCost, 2));
 
@@ -1350,7 +1378,7 @@ class AdditionalServicesController
             ], 'Service request recorded and awaiting upstream dispatch.');
             return;
         }
-        $adapter = new TwoSureVerifyAdapter();
+        $adapter = $this->resolveAdapter($providerId);
         $providerRes = $adapter->submitAdditionalService(
             $serviceKey,
             array_merge($submittedFields, ['reference' => $paymentRef]),
@@ -1706,12 +1734,17 @@ class AdditionalServicesController
             return ['updated' => false, 'message' => 'No provider reference or transaction_id attached.', 'row' => $row];
         }
 
-        $adapter = new TwoSureVerifyAdapter();
+        $adapter = $this->resolveAdapter((string)($row['provider_id'] ?? '2sureverify'));
         if (!$adapter->hasCredentials()) {
             return ['updated' => false, 'message' => Security::ERR_PROVIDER_AUTH, 'row' => $row];
         }
 
-        $res = $adapter->checkStatus($lookupRef, (string)($row['service_key'] ?? ''), $lookupTxId !== '' ? $lookupTxId : null);
+        if ($adapter instanceof TheGreenDomeAdapter) {
+            $submittedFields = $this->decodeJsonColumn($row['submitted_fields'] ?? null, []);
+            $res = $adapter->checkStatus($lookupRef, (string)($row['service_key'] ?? ''), $lookupTxId !== '' ? $lookupTxId : null, $submittedFields);
+        } else {
+            $res = $adapter->checkStatus($lookupRef, (string)($row['service_key'] ?? ''), $lookupTxId !== '' ? $lookupTxId : null);
+        }
         $rawStatus = strtolower(trim((string)($res['status'] ?? $res['data']['status'] ?? '')));
         $remarks = trim((string)($res['message'] ?? $res['remarks'] ?? $res['data']['remarks'] ?? $res['data']['admin_note'] ?? $res['data']['message'] ?? ''));
         $resolvedTxId = trim((string)($res['provider_transaction_id'] ?? $res['transaction_id'] ?? $res['data']['transaction_id'] ?? $lookupTxId));
@@ -2130,13 +2163,15 @@ class AdditionalServicesController
                 if ($exists) {
                     return false;
                 }
+                $whProviderId = strtolower(trim((string)($row['provider_id'] ?? '2sureverify'))) ?: '2sureverify';
                 $db->execute(
                     'INSERT INTO identity_webhook_deliveries
                         (id, delivery_id, provider_id, reference, transaction_id, event_type, status_received, payload_hash, domain, record_id, created_at)
-                     VALUES (:id, :did, "2sureverify", :ref, :tx, :ev, :st, :ph, "additional", :rid, NOW())',
+                     VALUES (:id, :did, :pid, :ref, :tx, :ev, :st, :ph, "additional", :rid, NOW())',
                     [
                         'id' => Security::generateUuid(),
                         'did' => $effectiveDeliveryId,
+                        'pid' => $whProviderId,
                         'ref' => $ref !== '' ? $ref : null,
                         'tx' => $txId !== '' ? $txId : null,
                         'ev' => $eventType !== '' ? $eventType : null,
@@ -2179,7 +2214,7 @@ class AdditionalServicesController
             ];
         }
 
-        $adapter = new TwoSureVerifyAdapter();
+        $adapter = $this->resolveAdapter((string)($row['provider_id'] ?? '2sureverify'));
         $prevStatus = (string)$row['status'];
         $isTerminal = StatusNormalizationService::isTerminalStatus($prevStatus);
         $sanitizedWebhookResp = ProviderResponseSanitizer::appendEventHistory(
@@ -2305,11 +2340,21 @@ class AdditionalServicesController
             $freshForDoc = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $row['id']]) ?: $row;
             $docSync = ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $body, $adapter->getAuthHeaders());
             if (empty($docSync['document']) && (!empty($row['provider_reference']) || $txId !== '' || !empty($row['provider_transaction_id']))) {
-                $polled = $adapter->checkStatus(
-                    (string)($row['provider_reference'] ?? ''),
-                    (string)($row['service_key'] ?? ''),
-                    $txId !== '' ? $txId : ($row['provider_transaction_id'] ?? null)
-                );
+                if ($adapter instanceof TheGreenDomeAdapter) {
+                    $submittedFields = $this->decodeJsonColumn($row['submitted_fields'] ?? null, []);
+                    $polled = $adapter->checkStatus(
+                        (string)($row['provider_reference'] ?? ''),
+                        (string)($row['service_key'] ?? ''),
+                        $txId !== '' ? $txId : ($row['provider_transaction_id'] ?? null),
+                        $submittedFields
+                    );
+                } else {
+                    $polled = $adapter->checkStatus(
+                        (string)($row['provider_reference'] ?? ''),
+                        (string)($row['service_key'] ?? ''),
+                        $txId !== '' ? $txId : ($row['provider_transaction_id'] ?? null)
+                    );
+                }
                 if (!empty($polled)) {
                     ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $polled, $adapter->getAuthHeaders());
                 }
@@ -3317,7 +3362,8 @@ class AdditionalServicesController
 
         $services = [];
         foreach ($rows as $row) {
-            if (TwoSureVerifyAdapter::getAdditionalMappingSpec((string)($row['service_key'] ?? '')) !== null) {
+            $sk = (string)($row['service_key'] ?? '');
+            if (($this->getMappingSpec($sk, $row['provider_id'] ?? null) ?? TwoSureVerifyAdapter::getAdditionalMappingSpec($sk)) !== null) {
                 $services[] = $this->formatServiceRow($row, true);
             }
         }

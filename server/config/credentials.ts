@@ -31,6 +31,10 @@ export const CREDENTIALS = {
       apiKey: process.env.SUREVERIFY_API_KEY || '',
       baseUrl: 'https://api.2sureverify.com/api',
     },
+    thegreendome: {
+      apiKey: process.env.THEGREENDOME_API_KEY || '',
+      baseUrl: process.env.THEGREENDOME_BASE_URL || 'https://thegreendome.com.ng/api',
+    },
   },
 
   // Telecommunications & VTU Providers

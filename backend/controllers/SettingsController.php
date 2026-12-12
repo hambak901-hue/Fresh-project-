@@ -197,10 +197,10 @@ class SettingsController
                 }
                 $primaryIdentity = ($defaultRow && !empty($defaultRow['id']))
                     ? strtolower((string)$defaultRow['id'])
-                    : (in_array($liveActive, ['2sureverify', 'veripine'], true)
+                    : (in_array($liveActive, ['2sureverify', 'veripine', 'thegreendome'], true)
                         ? $liveActive
                         : strtolower(trim((string)($stored['primary_identity_provider'] ?? '2sureverify'))));
-                if (!in_array($primaryIdentity, ['2sureverify', 'veripine'], true)) {
+                if (!in_array($primaryIdentity, ['2sureverify', 'veripine', 'thegreendome'], true)) {
                     $primaryIdentity = '2sureverify';
                 }
                 $fallbackIdentity = $primaryIdentity === '2sureverify' ? 'veripine' : '2sureverify';
@@ -511,7 +511,7 @@ class SettingsController
 
         if ($category === 'provider_integration') {
             $primaryId = strtolower(trim((string)($settingsData['primary_identity_provider'] ?? $settingsData['active_verification_provider'] ?? '')));
-            if (in_array($primaryId, ['2sureverify', 'veripine'], true)) {
+            if (in_array($primaryId, ['2sureverify', 'veripine', 'thegreendome'], true)) {
                 $settingsData['primary_identity_provider'] = $primaryId;
                 if (empty($settingsData['fallback_identity_provider']) || $settingsData['fallback_identity_provider'] === $primaryId) {
                     $settingsData['fallback_identity_provider'] = $primaryId === '2sureverify' ? 'veripine' : '2sureverify';
