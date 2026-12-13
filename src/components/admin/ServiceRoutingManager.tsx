@@ -86,6 +86,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
   const [scopeFilter, setScopeFilter] = useState<DomainScopeFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [modeFilter, setModeFilter] = useState<'all' | FulfilmentMode>('all');
+  const [providerFilter, setProviderFilter] = useState<string>('all');
 
   // Mapping filters
   const [mappingSearch, setMappingSearch] = useState('');
@@ -254,6 +255,10 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
 
       if (categoryFilter !== 'all' && cat !== categoryFilter) return false;
       if (modeFilter !== 'all' && s.fulfilment_mode !== modeFilter) return false;
+      if (providerFilter !== 'all') {
+        const pid = String(s.provider_id || (s.fulfilment_mode === 'internal_manual' ? 'hambak_manual' : '')).toLowerCase();
+        if (pid !== providerFilter.toLowerCase()) return false;
+      }
       if (!q) return true;
       return (
         name.includes(q) ||
@@ -263,7 +268,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
         String(s.endpoint || '').toLowerCase().includes(q)
       );
     });
-  }, [services, search, scopeFilter, categoryFilter, modeFilter]);
+  }, [services, search, scopeFilter, categoryFilter, modeFilter, providerFilter]);
 
   const filteredMappings = useMemo(() => {
     const q = mappingSearch.trim().toLowerCase();
@@ -805,6 +810,25 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
               <option value="provider_async">Provider Async</option>
               <option value="internal_manual">HAMBAK MANUAL</option>
             </select>
+            <select
+              value={providerFilter}
+              onChange={e => setProviderFilter(e.target.value)}
+              className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:border-indigo-500"
+            >
+              <option value="all">All Providers</option>
+              <option value="hambak_manual">HAMBAK MANUAL</option>
+              {externalIdentityProviders.map(p => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong className="text-slate-900 dark:text-white">Routing Guard:</strong> Instant NIN/BVN verification SKUs remain locked against manual desk override; asynchronous modification, enrolment, and clearance SKUs can be assigned to any eligible gateway or HAMBAK MANUAL Desk.
+            </span>
           </div>
 
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">

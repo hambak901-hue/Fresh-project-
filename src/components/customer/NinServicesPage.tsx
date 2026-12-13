@@ -8,11 +8,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../lib/api';
-import {
-  fallbackResultFilename,
-  getResultTypeLabel,
-  isPdfDocument,
-} from '../../lib/resultFormat';
+import { isPdfDocument } from '../../lib/resultFormat';
 import {
   buildOperationSignature,
   isTerminalRejectionError,
@@ -28,15 +24,27 @@ import {
   ModificationServiceItem,
   ModificationRequestItem,
   EnrolmentOrderItem,
+  EnrolmentServiceItem,
+  AdditionalServiceCatalogItem,
   AdditionalServiceRequest,
 } from '../../types';
 import { IdentitySlipModal } from './IdentitySlipModal';
 import { TransactionPinModal } from './TransactionPinModal';
-import { ModificationSection, getModificationStatusStyle } from './ModificationSection';
-import { EnrolmentSection, getEnrolmentStatusStyle } from './EnrolmentSection';
-import { AdditionalServicesSection, getAdditionalServiceStatusStyle } from './AdditionalServicesSection';
+import { ModificationSection } from './ModificationSection';
+import { EnrolmentSection } from './EnrolmentSection';
+import { AdditionalServicesSection } from './AdditionalServicesSection';
 import { AdditionalInfoSubmissionSection } from './AdditionalInfoSubmissionSection';
 import { DedicatedUnverifiedNoticeCard, UnverifiedServiceKey } from './DedicatedUnverifiedNoticeCard';
+import { IdentityConsoleShell } from './nin/IdentityConsoleShell';
+import { IdentityOverviewView } from './nin/IdentityOverviewView';
+import { ServiceSubmissionCallout } from './nin/ServiceSubmissionCallout';
+import { SlipFormatPicker } from './nin/SlipFormatPicker';
+import { VerificationHistoryView } from './nin/VerificationHistoryView';
+import {
+  IdentityHubCategory,
+  IdentityNavSelection,
+  WalletOverviewSummary,
+} from './nin/types';
 import { downloadVerificationReportPdf, extractVerificationReport } from '../../lib/pdfReport';
 import {
   ShieldCheck,
@@ -45,24 +53,22 @@ import {
   AlertCircle,
   Download,
   Printer,
+  ArrowLeft,
   ArrowRight,
   RefreshCw,
   FileText,
   Phone,
-  Edit3,
-  UserCheck,
-  GraduationCap,
-  Briefcase,
   Eye,
-  Star,
-  Wallet,
   Loader2,
   Lock,
   X,
   Clock,
+  Fingerprint,
+  CreditCard,
+  Wallet,
 } from 'lucide-react';
 
-type HubCategory = 'nin_verify' | 'bvn_verify' | 'nin_mod' | 'bvn_mod' | 'enrolment' | 'additional' | 'history';
+type HubCategory = IdentityHubCategory;
 type NinSearchType = 'nin_v1' | 'phone_v1' | 'demo_v1' | 'vnin_verification';
 type BvnSearchMode = 'bvn_number' | 'bvn_retrieval';
 
@@ -141,13 +147,17 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   const { branding } = useCms();
   const companyName = branding?.company_name || 'HAMBAK TECH & SERVICES';
 
-  const [activeCategory, setActiveCategory] = useState<HubCategory>('nin_verify');
+  const [activeCategory, setActiveCategory] = useState<HubCategory>('overview');
   const [dedicatedService, setDedicatedService] = useState<string | null>(() => {
     if (initialServiceView && SUPPORTED_DEDICATED_KEYS.has(initialServiceView)) {
       return initialServiceView;
     }
     return readServiceFromLocation();
   });
+  const [selectedModServiceKey, setSelectedModServiceKey] = useState<string | null>(null);
+  const [enrolmentServices, setEnrolmentServices] = useState<EnrolmentServiceItem[]>([]);
+  const [additionalCatalog, setAdditionalCatalog] = useState<AdditionalServiceCatalogItem[]>([]);
+  const [walletSummary, setWalletSummary] = useState<WalletOverviewSummary | null>(null);
   const [services, setServices] = useState<IdentityService[]>([]);
   const [categories, setCategories] = useState<Record<string, IdentityService[]>>({});
   const [slipTemplates, setSlipTemplates] = useState<SlipTemplateItem[]>([]);
@@ -295,15 +305,47 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
     try {
       setLoadingServices(true);
       setLoadingModServices(true);
-      const [res, modRes] = await Promise.all([
+      const [verRes, modRes, enrRes, addRes, bankRes, walletRes] = await Promise.allSettled([
         api.getVerificationServices(),
-        api.getModificationServices().catch(() => null),
+        api.getModificationServices(),
+        api.getEnrolmentServices(),
+        api.getAdditionalServicesCatalog(),
+        api.getBvnModificationBanks(),
+        api.getWalletSummary(),
       ]);
-      if (modRes?.success) {
-        setNinModServices(modRes.nin_modification || []);
-        setBvnModServices(modRes.bvn_modification || []);
+
+      const modVal = modRes.status === 'fulfilled' ? modRes.value : null;
+      if (modVal?.success) {
+        setNinModServices(modVal.nin_modification || []);
+        setBvnModServices(modVal.bvn_modification || []);
       }
-      if (res.success) {
+
+      const enrVal = enrRes.status === 'fulfilled' ? enrRes.value : null;
+      if (enrVal?.success) {
+        setEnrolmentServices(Array.isArray(enrVal.services) ? enrVal.services : []);
+      }
+
+      const addVal = addRes.status === 'fulfilled' ? addRes.value : null;
+      if (addVal?.success) {
+        setAdditionalCatalog(Array.isArray(addVal.services) ? addVal.services : []);
+      }
+
+      const bankVal = bankRes.status === 'fulfilled' ? bankRes.value : null;
+      if (bankVal?.success && Array.isArray(bankVal.data)) {
+        setModBanks(bankVal.data);
+      }
+
+      const walletVal = walletRes.status === 'fulfilled' ? walletRes.value : null;
+      if (walletVal?.success) {
+        setWalletSummary({
+          totalSpent: walletVal.totalSpent,
+          totalFunded: walletVal.totalFunded,
+          bankDetails: walletVal.bankDetails,
+        });
+      }
+
+      const res = verRes.status === 'fulfilled' ? verRes.value : null;
+      if (res && res.success) {
         setServices(res.services || []);
         setCategories(res.categories || {});
         let templates: SlipTemplateItem[] = res.slipTemplates || [];
@@ -632,6 +674,51 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       const firstAdd = (categories.additional_services || []).filter(s => !s.key.toLowerCase().startsWith('demo_'))[0];
       setSelectedServiceKey(firstAdd?.key || '');
     }
+  };
+
+  const handleConsoleNavigate = (selection: IdentityNavSelection) => {
+    if (selection.dedicatedService) {
+      setSelectedModServiceKey(null);
+      openDedicatedService(selection.dedicatedService);
+      return;
+    }
+
+    if (selection.ninSearchType) {
+      setNinSearchType(selection.ninSearchType);
+      setNinInputValue('');
+    }
+    if (selection.bvnSearchMode) {
+      setBvnSearchMode(selection.bvnSearchMode);
+      setBvnInputValue('');
+    }
+    if (selection.modServiceKey !== undefined) {
+      setSelectedModServiceKey(selection.modServiceKey);
+    } else if (selection.category !== 'nin_mod' && selection.category !== 'bvn_mod') {
+      setSelectedModServiceKey(null);
+    }
+    if (selection.historyTab) {
+      setHistoryTabFilter(selection.historyTab);
+    }
+
+    const nextCategory = selection.category || 'overview';
+    if (nextCategory === 'overview') {
+      setDedicatedService(null);
+      setActiveCategory('overview');
+      setVerifiedRecord(null);
+      setPendingVerification(null);
+      setError(null);
+      setSuccessMessage(null);
+      resetIdempotency();
+      if (typeof window !== 'undefined' && window.location.hash.includes('service=')) {
+        try {
+          window.history.replaceState(null, '', '#nin');
+        } catch {
+        }
+      }
+      return;
+    }
+
+    handleSwitchCategory(nextCategory);
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -1244,153 +1331,96 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       ].filter(item => Boolean(item.value))
     : [];
 
+  const activeViewLabel = dedicatedService
+    ? DEDICATED_11_SERVICES.find(s => s.key === dedicatedService)?.label ||
+      (dedicatedService === 'nin_delinking' ? 'NIN Delinking' : dedicatedService.replace(/_/g, ' '))
+    : activeCategory === 'nin_verify'
+    ? 'NIN Verification'
+    : activeCategory === 'bvn_verify'
+    ? 'BVN Verification'
+    : activeCategory === 'nin_mod'
+    ? 'NIN Modification'
+    : activeCategory === 'bvn_mod'
+    ? 'BVN Modification'
+    : activeCategory === 'enrolment'
+    ? 'NIN Enrolment'
+    : activeCategory === 'additional'
+    ? 'Clearance & Additional Services'
+    : activeCategory === 'history'
+    ? 'Verification & Request History'
+    : 'Overview';
+
   return (
-    <div className="space-y-6 font-sans overflow-x-hidden">
-      {/* Clean Page Header */}
-      <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-        <div>
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-emerald-400">
-            <ShieldCheck className="w-4 h-4" />
-            <span>Identity &amp; Verification Services</span>
-          </div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight mt-1">
-            NIN &amp; Identity Services
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">
-            Verify National Identification Numbers quickly, select your preferred slip layout, and download or print your verification report.
-          </p>
-        </div>
-
-        {/* Available Wallet Balance */}
-        <div className="flex items-center gap-3 px-4 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm self-start sm:self-auto">
-          <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-            <Wallet className="w-4 h-4" />
-          </div>
-          <div>
-            <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold tracking-wider block">
-              Available Wallet Balance
-            </span>
-            <span className="text-base sm:text-lg font-extrabold font-mono text-emerald-700 dark:text-emerald-400 tabular-nums">
-              ₦{walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Category Tabs */}
-      <div className="no-print flex items-center gap-2 overflow-x-auto pb-2 border-b border-slate-200 dark:border-slate-800 text-xs">
-        {[
-          { id: 'nin_verify', label: 'NIN Verification', icon: ShieldCheck },
-          { id: 'bvn_verify', label: 'BVN Verification', icon: UserCheck },
-          { id: 'nin_mod', label: 'NIN Modification', icon: Edit3 },
-          { id: 'bvn_mod', label: 'BVN Modification', icon: Briefcase },
-          { id: 'enrolment', label: 'Enrolment', icon: GraduationCap },
-          { id: 'additional', label: 'Clearance & Additional Services', icon: Briefcase },
-          { id: 'history', label: 'Verification History', icon: FileText, count: history.length + modHistory.length + enrolmentHistory.length + additionalHistory.length },
-        ].map(tab => {
-          const Icon = tab.icon;
-          const isActive = !dedicatedService && activeCategory === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => handleSwitchCategory(tab.id as HubCategory)}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold whitespace-nowrap transition-all shrink-0 ${
-                isActive
-                  ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
-                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-              {typeof tab.count === 'number' && (
-                <span
-                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
-                    isActive
-                      ? 'bg-white/20 text-white'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {tab.count}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Dedicated 11-Service Direct Form Launcher Strip */}
-      <div className="no-print rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-2.5 shadow-sm">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-            Dedicated NIN / BVN Clearance, Enrolment &amp; Clarification Forms (11 Services)
-          </div>
-          {dedicatedService && (
-            <button
-              type="button"
-              onClick={() => openDedicatedService(null)}
-              className="text-[11px] font-semibold text-blue-600 dark:text-emerald-400 hover:underline"
-            >
-              Exit Dedicated View
-            </button>
-          )}
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-2">
-          {DEDICATED_11_SERVICES.map(item => {
-            const isSelected = dedicatedService === item.key;
-            return (
+    <>
+      <IdentityConsoleShell
+        companyName={companyName}
+        logoUrl={branding?.logo_url}
+        userFullName={user?.full_name}
+        userTier={user?.tier || 1}
+        walletBalance={walletBalance}
+        activeCategory={activeCategory}
+        dedicatedService={dedicatedService}
+        ninSearchType={ninSearchType}
+        bvnSearchMode={bvnSearchMode}
+        demoVerificationAvailable={demoVerificationAvailable}
+        vninAvailable={vninAvailable}
+        bvnRetrievalAvailable={bvnRetrievalAvailable}
+        pendingQueryCount={pendingQueryCount}
+        totalHistoryCount={
+          history.length + modHistory.length + enrolmentHistory.length + additionalHistory.length
+        }
+        onNavigate={handleConsoleNavigate}
+      >
+        {(dedicatedService || activeCategory !== 'overview') && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-4 py-2.5 shadow-xs">
+            <div className="flex items-center gap-3 min-w-0">
               <button
-                key={item.key}
                 type="button"
-                onClick={() => openDedicatedService(item.key)}
-                className={`px-3 py-2 rounded-xl border text-left transition flex flex-col justify-between gap-1 ${
-                  isSelected
-                    ? 'bg-blue-600 border-blue-600 text-white shadow-sm'
-                    : item.supported
-                    ? 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-emerald-500/60 text-slate-800 dark:text-slate-200'
-                    : 'bg-slate-50/70 dark:bg-slate-950/70 border-slate-200/80 dark:border-slate-800/80 hover:border-amber-400/60 text-slate-600 dark:text-slate-400'
-                }`}
+                onClick={() => handleConsoleNavigate({ category: 'overview', dedicatedService: null })}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 dark:text-blue-400 hover:underline min-h-[36px] shrink-0"
               >
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="text-[11px] font-bold truncate">{item.label}</span>
-                  {item.key === 'additional_info' && pendingQueryCount > 0 && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold shrink-0 ${
-                        isSelected
-                          ? 'bg-white/25 text-white'
-                          : 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
-                      }`}
-                    >
-                      {pendingQueryCount}
-                    </span>
-                  )}
-                  {!item.supported && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${
-                        isSelected
-                          ? 'bg-white/20 text-white'
-                          : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
-                      Hold
-                    </span>
-                  )}
-                </div>
-                <span
-                  className={`text-[10px] truncate ${
-                    isSelected ? 'text-blue-100' : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  {item.subtitle}
-                </span>
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back to Overview</span>
               </button>
-            );
-          })}
-        </div>
-      </div>
+              <span className="text-slate-300 dark:text-slate-700 hidden sm:inline" aria-hidden="true">|</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 truncate hidden sm:inline">
+                {activeViewLabel}
+              </span>
+            </div>
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-500/15 border border-blue-200/80 dark:border-blue-500/30 text-[11px] font-bold text-blue-800 dark:text-blue-300 shrink-0 tabular-nums">
+              <Wallet className="w-3.5 h-3.5" />
+              <span>Wallet: ₦{walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}</span>
+            </div>
+          </div>
+        )}
 
       {/* Main Workspace */}
-      {dedicatedService === 'additional_info' ? (
+      {!dedicatedService && activeCategory === 'overview' ? (
+        <IdentityOverviewView
+          user={user}
+          walletBalance={walletBalance}
+          walletSummary={walletSummary}
+          services={services}
+          activeNinSlips={activeNinSlips}
+          activeBvnSlips={activeBvnSlips}
+          demoVerificationAvailable={demoVerificationAvailable}
+          vninAvailable={vninAvailable}
+          bvnRetrievalAvailable={bvnRetrievalAvailable}
+          ninModServices={ninModServices}
+          bvnModServices={bvnModServices}
+          modBanks={modBanks}
+          enrolmentServices={enrolmentServices}
+          additionalCatalog={additionalCatalog}
+          history={history}
+          modHistory={modHistory}
+          enrolmentHistory={enrolmentHistory}
+          additionalHistory={additionalHistory}
+          pendingQueryCount={pendingQueryCount}
+          loadingServices={loadingServices || loadingModServices}
+          onNavigate={handleConsoleNavigate}
+          onOpenVerificationRecord={item => void handleOpenHistoryRecord(item)}
+        />
+      ) : dedicatedService === 'additional_info' ? (
         <AdditionalInfoSubmissionSection
           key="dedicated-additional-info"
           onBackToHub={() => openDedicatedService(null)}
@@ -1468,6 +1498,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
           mode="NIN"
           services={ninModServices}
           loadingServices={loadingModServices}
+          initialServiceKey={selectedModServiceKey}
           onOpenHistoryTab={() => {
             setHistoryTabFilter('nin_mod');
             handleSwitchCategory('history');
@@ -1512,12 +1543,85 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
           <div className="no-print lg:col-span-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5 shadow-sm">
             {activeCategory === 'nin_verify' ? (
               <>
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">NIN Verification</h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    Choose a search method, select your slip format, review the charge, and verify immediately.
-                  </p>
+                {/* Service Header Block */}
+                <div className="flex items-start gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-blue-700 text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <Fingerprint className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
+                      {ninSearchType === 'phone_v1'
+                        ? 'Phone Verification'
+                        : ninSearchType === 'demo_v1'
+                        ? 'Demographic Search'
+                        : ninSearchType === 'vnin_verification'
+                        ? 'Virtual NIN Verification'
+                        : 'NIN Verification'}
+                    </h2>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      {ninSearchType === 'phone_v1'
+                        ? 'Verify NIN records using a registered 11-digit Nigerian phone number.'
+                        : ninSearchType === 'demo_v1'
+                        ? 'Look up verified NIN identity using first name, surname, date of birth, and gender.'
+                        : ninSearchType === 'vnin_verification'
+                        ? 'Validate a NIMC Virtual NIN (VNIN) token securely.'
+                        : 'Verify National Identification Number details and generate an official slip.'}
+                    </p>
+                  </div>
                 </div>
+
+                {/* Quick Search Mode Tabs */}
+                <div className="flex flex-wrap gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  {[
+                    { id: 'nin_v1' as NinSearchType, label: 'NIN Number', show: true },
+                    { id: 'phone_v1' as NinSearchType, label: 'Phone Number', show: true },
+                    { id: 'demo_v1' as NinSearchType, label: 'Demographic', show: demoVerificationAvailable },
+                    { id: 'vnin_verification' as NinSearchType, label: 'Virtual NIN', show: vninAvailable },
+                  ]
+                    .filter(m => m.show)
+                    .map(m => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          setNinSearchType(m.id);
+                          setNinInputValue('');
+                          setError(null);
+                          setSuccessMessage(null);
+                          resetIdempotency();
+                        }}
+                        className={`flex-1 min-w-[90px] px-2.5 py-2 rounded-xl text-[11px] font-bold whitespace-nowrap transition ${
+                          ninSearchType === m.id
+                            ? 'bg-blue-700 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                </div>
+
+                {/* Dark Navy Submission Format Callout */}
+                <ServiceSubmissionCallout
+                  title="Submission Format"
+                  description={
+                    ninSearchType === 'phone_v1'
+                      ? 'Enter the exact 11-digit Nigerian phone number linked to the applicant NIN record, select your slip format, and authorize.'
+                      : ninSearchType === 'demo_v1'
+                      ? 'Enter the applicant first name, surname, date of birth, and gender exactly as registered on NIMC.'
+                      : ninSearchType === 'vnin_verification'
+                      ? 'Enter the 11-digit NIN or authorized Virtual NIN reference to retrieve the verified report.'
+                      : 'Enter an 11-digit NIN (numeric digits only), select a slip format below, and authorize with your PIN.'
+                  }
+                  exampleLabel="Format Example"
+                  exampleText={
+                    ninSearchType === 'phone_v1'
+                      ? '08012345678'
+                      : ninSearchType === 'demo_v1'
+                      ? 'FIRSTNAME: AHMAD · SURNAME: BELLO · DOB: 1995-04-12'
+                      : '12345678901'
+                  }
+                />
 
                 {error && (
                   <div className="space-y-2.5 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-rose-700 dark:text-rose-300 text-xs">
@@ -1571,14 +1675,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                 )}
 
                 <form onSubmit={handleFormSubmit} className="space-y-4">
-                  {/* 1. Select Search Type Dropdown */}
-                  <div>
-                    <label
-                      htmlFor="nin-search-type"
-                      className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
-                    >
-                      Select Search Type
-                    </label>
+                  {/* Accessible Search Type Selector Sync */}
+                  <div className="sr-only">
+                    <label htmlFor="nin-search-type">Select Search Type</label>
                     <select
                       id="nin-search-type"
                       value={ninSearchType}
@@ -1589,7 +1688,6 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                         setSuccessMessage(null);
                         resetIdempotency();
                       }}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="nin_v1">NIN Number</option>
                       <option value="phone_v1">Phone Number</option>
@@ -1602,14 +1700,64 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     </select>
                   </div>
 
-                  {/* 2. Dynamic Search Input Field(s) */}
+                  {/* Card Section Header */}
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                    <span className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white">
+                      {ninSearchType === 'phone_v1' ? (
+                        <Phone className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                      ) : (
+                        <Fingerprint className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                      )}
+                      <span>
+                        {ninSearchType === 'phone_v1'
+                          ? 'Verify Phone'
+                          : ninSearchType === 'demo_v1'
+                          ? 'Demographic Check'
+                          : ninSearchType === 'vnin_verification'
+                          ? 'Verify Virtual NIN'
+                          : 'Verify NIN'}
+                      </span>
+                    </span>
+                    <span className="text-[11px] font-mono font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                      {ninSearchType === 'demo_v1'
+                        ? '4 fields'
+                        : `${ninInputValue.replace(/\D/g, '').length}/11`}
+                    </span>
+                  </div>
+
+                  {/* Step 1: Visual Slip Format Grid */}
+                  {(currentService as any).slip_type_supported !== false && (
+                    <SlipFormatPicker
+                      slips={activeNinSlips}
+                      selectedSlip={selectedNinSlip}
+                      loading={loadingServices}
+                      emptyMessage="No active NIN slip formats are currently available. Please contact support."
+                      getPrice={slip =>
+                        slip.price !== null && slip.price !== undefined
+                          ? Number(slip.price)
+                          : Number((currentService as any).price ?? (currentService as any).selling_price ?? 0)
+                      }
+                      onSelect={id => {
+                        setSelectedSlipId(id);
+                        setError(null);
+                        resetIdempotency();
+                      }}
+                      onPreviewSpecimen={slip => setPreviewModalTemplate(slip)}
+                      stepLabel="Step 1: Choose Slip Format"
+                    />
+                  )}
+
+                  {/* Step 2: Dynamic Input Field(s) */}
                   {ninSearchType === 'demo_v1' ? (
                     <div className="space-y-3 rounded-2xl bg-slate-50/70 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-3.5">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 block">
+                        Step 2: Applicant Demographic Details
+                      </span>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label
                             htmlFor="demo-first-name"
-                            className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1"
+                            className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1"
                           >
                             First Name
                           </label>
@@ -1630,7 +1778,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                         <div>
                           <label
                             htmlFor="demo-last-name"
-                            className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1"
+                            className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1"
                           >
                             Surname
                           </label>
@@ -1653,7 +1801,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                         <div>
                           <label
                             htmlFor="demo-dob"
-                            className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1"
+                            className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1"
                           >
                             Date of Birth
                           </label>
@@ -1674,7 +1822,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                         <div>
                           <label
                             htmlFor="demo-gender"
-                            className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1"
+                            className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1"
                           >
                             Gender
                           </label>
@@ -1699,23 +1847,24 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                       <div className="flex items-center justify-between mb-1.5">
                         <label
                           htmlFor="nin-search-value"
-                          className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                          className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200"
                         >
+                          {(currentService as any).slip_type_supported !== false ? 'Step 2: ' : ''}
                           {ninSearchType === 'nin_v1'
-                            ? 'NIN Number (11 Digits)'
+                            ? 'NIN Number'
                             : ninSearchType === 'vnin_verification'
-                            ? 'NIN Number for VNIN Slip (11 Digits)'
-                            : 'Phone Number (11 Digits)'}
+                            ? 'Virtual NIN / NIN Number'
+                            : 'Phone Number'}
                         </label>
-                        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                           {ninInputValue.replace(/\D/g, '').length}/11 digits
                         </span>
                       </div>
                       <div className="relative">
                         {ninSearchType === 'phone_v1' ? (
-                          <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                          <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                         ) : (
-                          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                         )}
                         <input
                           id="nin-search-value"
@@ -1731,139 +1880,36 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                           }}
                           placeholder={
                             ninSearchType === 'nin_v1'
-                              ? 'Enter 11-digit NIN number'
+                              ? 'Enter 11-digit NIN (e.g. 12345678901)'
                               : ninSearchType === 'vnin_verification'
                               ? 'Enter 11-digit NIN for VNIN slip'
                               : 'e.g. 08012345678'
                           }
-                          className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                          className="w-full min-h-[46px] pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono tabular-nums"
                           required
                         />
                       </div>
                     </div>
                   )}
 
-                  {/* 3. Select Slip Type Dropdown */}
-                  <div>
-                    <label
-                      htmlFor="nin-slip-type"
-                      className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
-                    >
-                      Select Slip Type
-                    </label>
-                    {loadingServices ? (
-                      <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-500">
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Loading slip options...</span>
-                      </div>
-                    ) : activeNinSlips.length === 0 ? (
-                      <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 text-xs text-amber-800 dark:text-amber-300">
-                        No active NIN slip types are currently available. Please contact support.
-                      </div>
-                    ) : (
-                      <select
-                        id="nin-slip-type"
-                        value={selectedNinSlip?.id || ''}
-                        onChange={e => {
-                          setSelectedSlipId(e.target.value);
-                          setError(null);
-                          resetIdempotency();
-                        }}
-                        className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      >
-                        {activeNinSlips.map(slip => {
-                          const slipPrice =
-                            slip.price !== null && slip.price !== undefined
-                              ? Number(slip.price)
-                              : Number((currentService as any).price ?? (currentService as any).selling_price ?? 0);
-                          return (
-                            <option key={slip.id} value={slip.id}>
-                              {slip.name} — ₦{slipPrice.toLocaleString('en-NG')}
-                              {slip.is_recommended ? ' (Recommended)' : ''}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    )}
-                  </div>
-
-                  {/* 4. Selected Slip Specimen Preview, Description & Price */}
-                  {selectedNinSlip && (
-                    <div className="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-bold text-slate-900 dark:text-white">
-                              {selectedNinSlip.name}
-                            </span>
-                            {(selectedNinSlip.is_recommended || selectedNinSlip.badge) && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 text-[10px] font-bold">
-                                {selectedNinSlip.is_recommended && <Star className="w-2.5 h-2.5 fill-current" />}
-                                <span>{selectedNinSlip.badge || 'Recommended'}</span>
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
-                            {selectedNinSlip.description}
-                          </p>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <span className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400 block">
-                            Price
-                          </span>
-                          <span className="text-sm font-extrabold font-mono text-blue-700 dark:text-emerald-400">
-                            ₦{finalCharge.toLocaleString('en-NG')}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Specimen Image with Watermark & Zoom */}
-                      <div className="relative h-36 w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-                        <img
-                          src={selectedNinSlip.demo_image_url}
-                          alt={`${selectedNinSlip.name} Specimen`}
-                          className="w-full h-full object-cover"
-                          onError={e => {
-                            const img = e.currentTarget;
-                            img.onerror = null;
-                            img.src = '/logo.png';
-                          }}
-                        />
-                        <div className="absolute inset-0 bg-slate-950/30 flex items-center justify-center pointer-events-none">
-                          <span className="px-2.5 py-1 rounded-md bg-amber-950/85 border border-amber-400/60 text-amber-200 font-mono text-[10px] font-bold tracking-wider rotate-[-4deg]">
-                            {selectedNinSlip.watermark_text || 'SAMPLE SPECIMEN'}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setPreviewModalTemplate(selectedNinSlip)}
-                          className="absolute top-2 right-2 min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-900/85 hover:bg-slate-900 text-white text-[10px] font-semibold inline-flex items-center gap-1 transition"
-                        >
-                          <Eye className="w-3 h-3" />
-                          <span>Preview</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 5. Wallet & Final Charge Breakdown */}
+                  {/* Wallet & Final Charge Breakdown */}
                   <div className="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-2 text-xs">
                     <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
                       <span>Available Wallet Balance</span>
-                      <span className="font-mono font-bold text-slate-900 dark:text-white">
+                      <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
                         ₦{walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
                       <span>Final Customer Charge</span>
-                      <span className="font-mono font-extrabold text-blue-700 dark:text-emerald-400">
+                      <span className="font-mono font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
                         ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                       </span>
                     </div>
                     <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between font-semibold">
                       <span className="text-slate-700 dark:text-slate-300">Balance After Verification</span>
                       <span
-                        className={`font-mono ${
+                        className={`font-mono tabular-nums ${
                           insufficientBalance
                             ? 'text-rose-600 dark:text-rose-400'
                             : 'text-emerald-700 dark:text-emerald-400'
@@ -1876,7 +1922,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     </div>
                   </div>
 
-                  {/* 6. Legal Authorization / Consent Checkbox */}
+                  {/* Legal Authorization / Consent Checkbox */}
                   <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1892,11 +1938,11 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     </span>
                   </label>
 
-                  {/* 7. Verify & Debit Wallet Button */}
+                  {/* Verify & Debit Wallet Button */}
                   <button
                     type="submit"
-                    disabled={submitting || activeNinSlips.length === 0}
-                    className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-bold transition-all shadow-lg shadow-blue-600/20 flex items-center justify-center gap-2"
+                    disabled={submitting || ((currentService as any).slip_type_supported !== false && activeNinSlips.length === 0)}
+                    className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-bold transition-all shadow-lg shadow-blue-700/20 flex items-center justify-center gap-2 whitespace-nowrap"
                   >
                     {submitting ? (
                       <>
@@ -1905,21 +1951,82 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                       </>
                     ) : (
                       <>
-                        <span>Verify &amp; Debit Wallet (₦{finalCharge.toLocaleString('en-NG')})</span>
+                        <span>
+                          Verify {ninSearchType === 'phone_v1' ? 'Phone' : ninSearchType === 'demo_v1' ? 'Demographic' : 'NIN'} · ₦{finalCharge.toLocaleString('en-NG')}
+                        </span>
                         <ArrowRight className="w-4 h-4" />
                       </>
                     )}
                   </button>
+
+                  <p className="text-[11px] text-center text-slate-500 dark:text-slate-400 flex items-center justify-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span>Protected wallet debit with automatic refund if verification fails</span>
+                  </p>
                 </form>
               </>
             ) : activeCategory === 'bvn_verify' ? (
               <>
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">BVN Verification</h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    Verify a Bank Verification Number or retrieve BVN via phone number, select your BVN slip format, and download your report.
-                  </p>
+                {/* Service Header Block */}
+                <div className="flex items-start gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-blue-700 text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <CreditCard className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
+                      {bvnSearchMode === 'bvn_retrieval' ? 'BVN Retrieval' : 'BVN Verification'}
+                    </h2>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      {bvnSearchMode === 'bvn_retrieval'
+                        ? 'Retrieve a registered Bank Verification Number using applicant name and linked phone number.'
+                        : 'Verify a Bank Verification Number, choose your BVN slip format, and download your report.'}
+                    </p>
+                  </div>
                 </div>
+
+                {/* BVN Mode Tabs */}
+                {bvnRetrievalAvailable && (
+                  <div className="flex flex-wrap gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    {[
+                      { id: 'bvn_number' as BvnSearchMode, label: 'BVN Number' },
+                      { id: 'bvn_retrieval' as BvnSearchMode, label: 'BVN Retrieval (Phone)' },
+                    ].map(m => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          setBvnSearchMode(m.id);
+                          setBvnInputValue('');
+                          setError(null);
+                          setSuccessMessage(null);
+                          resetIdempotency();
+                        }}
+                        className={`flex-1 px-3 py-2 rounded-xl text-[11px] font-bold whitespace-nowrap transition ${
+                          bvnSearchMode === m.id
+                            ? 'bg-blue-700 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <ServiceSubmissionCallout
+                  title="Submission Format"
+                  description={
+                    bvnSearchMode === 'bvn_retrieval'
+                      ? 'Provide the registered first name, surname, and 11-digit phone number linked to the BVN record.'
+                      : 'Enter an 11-digit Bank Verification Number (digits only), select your BVN slip format, and verify.'
+                  }
+                  exampleLabel="Format Example"
+                  exampleText={
+                    bvnSearchMode === 'bvn_retrieval'
+                      ? 'MUSA IBRAHIM · 08012345678'
+                      : '22123456789'
+                  }
+                />
 
                 {error && (
                   <div className="space-y-2.5 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-rose-700 dark:text-rose-300 text-xs">
@@ -1973,14 +2080,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                 )}
 
                 <form onSubmit={handleFormSubmit} className="space-y-4">
-                  {/* 1. Select Search Type Dropdown */}
-                  <div>
-                    <label
-                      htmlFor="bvn-search-type"
-                      className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
-                    >
-                      Select Search Type
-                    </label>
+                  {/* Accessible BVN Mode Select */}
+                  <div className="sr-only">
+                    <label htmlFor="bvn-search-type">Select Search Type</label>
                     <select
                       id="bvn-search-type"
                       value={bvnSearchMode}
@@ -1991,7 +2093,6 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                         setSuccessMessage(null);
                         resetIdempotency();
                       }}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="bvn_number">BVN Number</option>
                       {bvnRetrievalAvailable && (
@@ -2000,12 +2101,39 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     </select>
                   </div>
 
+                  {/* Card Header */}
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                    <span className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white">
+                      <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                      <span>{bvnSearchMode === 'bvn_retrieval' ? 'Retrieve BVN' : 'Verify BVN'}</span>
+                    </span>
+                    <span className="text-[11px] font-mono font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                      {bvnInputValue.replace(/\D/g, '').length}/11
+                    </span>
+                  </div>
+
+                  {/* Step 1: Visual BVN Slip Grid */}
+                  <SlipFormatPicker
+                    slips={activeBvnSlips}
+                    selectedSlip={selectedBvnSlip}
+                    loading={loadingServices}
+                    emptyMessage="No active BVN slip formats are currently available. Please contact support."
+                    getPrice={slip => computeBvnSlipPrice(slip)}
+                    onSelect={id => {
+                      setSelectedBvnSlipId(id);
+                      setError(null);
+                      resetIdempotency();
+                    }}
+                    onPreviewSpecimen={slip => setPreviewModalTemplate(slip)}
+                    stepLabel="Step 1: Choose BVN Slip Format"
+                  />
+
                   {bvnSearchMode === 'bvn_retrieval' && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label
                           htmlFor="bvn-ret-firstname"
-                          className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
+                          className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1.5"
                         >
                           First Name
                         </label>
@@ -2026,7 +2154,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                       <div>
                         <label
                           htmlFor="bvn-ret-lastname"
-                          className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
+                          className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1.5"
                         >
                           Last Name (Surname)
                         </label>
@@ -2047,24 +2175,24 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     </div>
                   )}
 
-                  {/* 2. Dynamic BVN / Phone Input Field */}
+                  {/* Step 2: BVN / Phone Input Field */}
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label
                         htmlFor="bvn-search-value"
-                        className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                        className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200"
                       >
-                        {bvnSearchMode === 'bvn_number' ? 'BVN Number (11 Digits)' : 'Phone Number (11 Digits)'}
+                        Step 2: {bvnSearchMode === 'bvn_number' ? 'BVN Number (11 Digits)' : 'Phone Number (11 Digits)'}
                       </label>
-                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                         {bvnInputValue.replace(/\D/g, '').length}/11 digits
                       </span>
                     </div>
                     <div className="relative">
                       {bvnSearchMode === 'bvn_number' ? (
-                        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                       ) : (
-                        <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                        <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                       )}
                       <input
                         id="bvn-search-value"
@@ -2080,130 +2208,33 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                         }}
                         placeholder={
                           bvnSearchMode === 'bvn_number'
-                            ? 'Enter 11-digit BVN number'
+                            ? 'Enter 11-digit BVN (e.g. 22123456789)'
                             : 'e.g. 08012345678'
                         }
-                        className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                        className="w-full min-h-[46px] pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono tabular-nums"
                         required
                       />
                     </div>
                   </div>
 
-                  {/* 3. Select BVN Slip Type Dropdown */}
-                  <div>
-                    <label
-                      htmlFor="bvn-slip-type"
-                      className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
-                    >
-                      Select Slip Type
-                    </label>
-                    {loadingServices ? (
-                      <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-500">
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Loading BVN slip formats...</span>
-                      </div>
-                    ) : activeBvnSlips.length === 0 ? (
-                      <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 text-xs text-amber-800 dark:text-amber-300">
-                        No active BVN slip types are currently available. Please contact support.
-                      </div>
-                    ) : (
-                      <select
-                        id="bvn-slip-type"
-                        value={selectedBvnSlip?.id || ''}
-                        onChange={e => {
-                          setSelectedBvnSlipId(e.target.value);
-                          setError(null);
-                          resetIdempotency();
-                        }}
-                        className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      >
-                        {activeBvnSlips.map(slip => {
-                          const effectivePrice = computeBvnSlipPrice(slip);
-                          return (
-                            <option key={slip.id} value={slip.id}>
-                              {slip.name} — ₦{effectivePrice.toLocaleString('en-NG')}
-                              {slip.is_recommended ? ' (Recommended)' : ''}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    )}
-                  </div>
-
-                  {/* 4. Selected BVN Slip Specimen Preview, Description & Price */}
-                  {selectedBvnSlip && (
-                    <div className="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-bold text-slate-900 dark:text-white">
-                              {selectedBvnSlip.name}
-                            </span>
-                            {(selectedBvnSlip.is_recommended || selectedBvnSlip.badge) && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 text-[10px] font-bold">
-                                {selectedBvnSlip.is_recommended && <Star className="w-2.5 h-2.5 fill-current" />}
-                                <span>{selectedBvnSlip.badge || 'Recommended'}</span>
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
-                            {selectedBvnSlip.description}
-                          </p>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <span className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400 block">
-                            Price
-                          </span>
-                          <span className="text-sm font-extrabold font-mono text-blue-700 dark:text-emerald-400">
-                            ₦{finalCharge.toLocaleString('en-NG')}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="relative h-36 w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-                        <img
-                          src={selectedBvnSlip.demo_image_url}
-                          alt={`${selectedBvnSlip.name} Specimen`}
-                          className="w-full h-full object-cover"
-                          onError={e => {
-                            (e.target as HTMLImageElement).src = '/assets/slips/bvn_basic.jpg';
-                          }}
-                        />
-                        <div className="absolute inset-0 bg-slate-950/30 flex items-center justify-center pointer-events-none">
-                          <span className="px-2.5 py-1 rounded-md bg-amber-950/85 border border-amber-400/60 text-amber-200 font-mono text-[10px] font-bold tracking-wider rotate-[-4deg]">
-                            {selectedBvnSlip.watermark_text || 'SAMPLE SPECIMEN'}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setPreviewModalTemplate(selectedBvnSlip)}
-                          className="absolute top-2 right-2 min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-900/85 hover:bg-slate-900 text-white text-[10px] font-semibold inline-flex items-center gap-1 transition"
-                        >
-                          <Eye className="w-3 h-3" />
-                          <span>Preview</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 5. Wallet & Final Charge Breakdown */}
+                  {/* Wallet & Final Charge Breakdown */}
                   <div className="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-2 text-xs">
                     <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
                       <span>Available Wallet Balance</span>
-                      <span className="font-mono font-bold text-slate-900 dark:text-white">
+                      <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
                         ₦{walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
                       <span>Final Customer Charge</span>
-                      <span className="font-mono font-extrabold text-blue-700 dark:text-emerald-400">
+                      <span className="font-mono font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
                         ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                       </span>
                     </div>
                     <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between font-semibold">
                       <span className="text-slate-700 dark:text-slate-300">Balance After Verification</span>
                       <span
-                        className={`font-mono ${
+                        className={`font-mono tabular-nums ${
                           insufficientBalance
                             ? 'text-rose-600 dark:text-rose-400'
                             : 'text-emerald-700 dark:text-emerald-400'
@@ -2216,7 +2247,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     </div>
                   </div>
 
-                  {/* 6. Legal Authorization / Consent Checkbox */}
+                  {/* Legal Authorization / Consent Checkbox */}
                   <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer">
                     <input
                       type="checkbox"
@@ -2232,11 +2263,11 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     </span>
                   </label>
 
-                  {/* 7. Verify & Debit Wallet Button */}
+                  {/* Verify & Debit Wallet Button */}
                   <button
                     type="submit"
                     disabled={submitting || activeBvnSlips.length === 0}
-                    className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-bold transition-all shadow-lg shadow-blue-600/20 flex items-center justify-center gap-2"
+                    className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-bold transition-all shadow-lg shadow-blue-700/20 flex items-center justify-center gap-2 whitespace-nowrap"
                   >
                     {submitting ? (
                       <>
@@ -2245,11 +2276,18 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                       </>
                     ) : (
                       <>
-                        <span>Verify &amp; Debit Wallet (₦{finalCharge.toLocaleString('en-NG')})</span>
+                        <span>
+                          {bvnSearchMode === 'bvn_retrieval' ? 'Retrieve BVN' : 'Verify BVN'} · ₦{finalCharge.toLocaleString('en-NG')}
+                        </span>
                         <ArrowRight className="w-4 h-4" />
                       </>
                     )}
                   </button>
+
+                  <p className="text-[11px] text-center text-slate-500 dark:text-slate-400 flex items-center justify-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span>Protected wallet debit with automatic refund if verification fails</span>
+                  </p>
                 </form>
               </>
             ) : (
@@ -2548,11 +2586,10 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
             )}
           </div>
 
-          {/* Right Column: Human-Readable Verification Report */}
           <div className="lg:col-span-7 space-y-4">
             {submitting ? (
               <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 sm:p-14 text-center space-y-4 shadow-sm">
-                <Loader2 className="w-10 h-10 text-blue-600 dark:text-emerald-400 animate-spin mx-auto" />
+                <Loader2 className="w-10 h-10 text-blue-600 dark:text-blue-400 animate-spin mx-auto" />
                 <div>
                   <h3 className="text-base font-bold text-slate-900 dark:text-white">Verifying Identity Record</h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto mt-1">
@@ -2635,11 +2672,11 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                 </div>
               </div>
             ) : report && verifiedRecord ? (
-              <div className={`rounded-3xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 p-5 sm:p-8 space-y-6 shadow-lg ${slipModalOpen ? 'no-print' : 'print-only-area'}`}>
+              <div className={`rounded-3xl bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-500/30 p-5 sm:p-8 space-y-6 shadow-sm ${slipModalOpen ? 'no-print' : 'print-only-area'}`}>
                 {/* Report Top Bar */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                    <div className="w-10 h-10 rounded-2xl bg-blue-600/15 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
                       <CheckCircle2 className="w-6 h-6" />
                     </div>
                     <div>
@@ -2677,7 +2714,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                           setActiveSlipRecord(verifiedRecord);
                           setSlipModalOpen(true);
                         }}
-                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-sm"
+                        className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs whitespace-nowrap"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         <span>Preview Official PDF</span>
@@ -2688,7 +2725,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                         type="button"
                         onClick={() => handleDirectDownloadPdf(verifiedRecord)}
                         disabled={downloadingPdf}
-                        className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-sm"
+                        className="px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs whitespace-nowrap"
                       >
                         {downloadingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                         <span>
@@ -2703,7 +2740,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     <button
                       type="button"
                       onClick={() => window.print()}
-                      className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold flex items-center gap-1.5 transition"
+                      className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap"
                     >
                       <Printer className="w-3.5 h-3.5" />
                       <span>Print</span>
@@ -2714,7 +2751,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                         setActiveSlipRecord(verifiedRecord);
                         setSlipModalOpen(true);
                       }}
-                      className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 transition"
+                      className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap"
                     >
                       <Eye className="w-3.5 h-3.5" />
                       <span>Full View</span>
@@ -2804,7 +2841,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
 
                 {/* Legal Notice */}
                 <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400 flex items-start gap-2.5">
-                  <Lock className="w-4 h-4 text-blue-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <Lock className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
                   <span>
                     This {companyName} verification report is provided for authorized identity validation and KYC records. It does not replace {report.isBvnReport ? 'official banking credentials issued directly by CBN/NIBSS' : 'an official government-issued NIMC identity card'}.
                   </span>
@@ -2813,20 +2850,20 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
             ) : (
               /* Clean Empty State */
               <div className="no-print rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 sm:p-12 text-center space-y-4 shadow-sm">
-                <div className="w-14 h-14 rounded-2xl bg-blue-50 dark:bg-slate-800 text-blue-600 dark:text-emerald-400 mx-auto flex items-center justify-center">
+                <div className="w-14 h-14 rounded-2xl bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 mx-auto flex items-center justify-center">
                   <FileText className="w-7 h-7" />
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-slate-900 dark:text-white">Ready to Verify</h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto mt-1 leading-relaxed">
                     {activeCategory === 'bvn_verify'
-                      ? 'Select a BVN search type, enter the 11-digit BVN or linked phone number, pick your preferred BVN slip format, and click '
-                      : 'Select a search type, enter the NIN, phone number, or demographic details, pick your preferred slip type, and click '}
-                    <strong>Verify &amp; Debit Wallet</strong> to view your report.
+                      ? 'Pick your preferred BVN slip format, enter the 11-digit BVN or linked phone number, and click '
+                      : 'Choose a search method, select your preferred slip format, enter the NIN or phone number, and click '}
+                    <strong>Verify</strong> to view your report.
                   </p>
                 </div>
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 max-w-md mx-auto text-left text-xs space-y-1.5">
-                  <div className="font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                  <div className="font-semibold text-blue-700 dark:text-blue-400 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4" />
                     <span>Automatic Wallet Protection</span>
                   </div>
@@ -2839,636 +2876,28 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
           </div>
         </div>
       ) : (
-        /* Verification & Modification History */
-        <div className="no-print rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-6 shadow-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">Verification &amp; Modification History</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Search instant verification reports or inspect separated NIN Modification and BVN Modification statuses.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={historySearch}
-                onChange={e => setHistorySearch(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && loadHistory()}
-                placeholder="Search reference or number..."
-                className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-              <button
-                type="button"
-                onClick={loadHistory}
-                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition"
-                title="Refresh history"
-              >
-                <RefreshCw className={`w-4 h-4 ${historyLoading ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 w-fit overflow-x-auto">
-            {[
-              { id: 'instant', label: `Instant Verifications (${history.length})` },
-              { id: 'nin_mod', label: `NIN Modifications (${modHistory.filter(m => m.identity_type === 'NIN').length})` },
-              { id: 'bvn_mod', label: `BVN Modifications (${modHistory.filter(m => m.identity_type === 'BVN').length})` },
-              { id: 'enrolment', label: `NIN Enrolments (${enrolmentHistory.length})` },
-              { id: 'additional', label: `Clearance & Additional (${additionalHistory.length})` },
-            ].map(tab => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setHistoryTabFilter(tab.id as any)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
-                  historyTabFilter === tab.id
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {historyTabFilter === 'instant' ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400 font-semibold uppercase text-[10px] border-b border-slate-200 dark:border-slate-800">
-                  <tr>
-                    <th className="py-3 px-4">Type</th>
-                    <th className="py-3 px-4">Search Value</th>
-                    <th className="py-3 px-4">Reference</th>
-                    <th className="py-3 px-4">Amount</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4">Date</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono">
-                  {history.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-12 text-center text-slate-500 font-sans">
-                        No verification records found yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    history.map(item => (
-                      <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="py-3.5 px-4 font-sans font-bold text-slate-900 dark:text-white">
-                          {item.type}
-                        </td>
-                        <td className="py-3.5 px-4 text-blue-700 dark:text-emerald-400 font-bold">{item.search_value}</td>
-                        <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400 text-[11px] truncate max-w-[150px]">
-                          {item.reference || item.id}
-                        </td>
-                        <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">₦{item.cost.toLocaleString()}</td>
-                        <td className="py-3.5 px-4">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              item.status === 'completed'
-                                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20'
-                                : item.status === 'pending'
-                                ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20'
-                                : 'bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20'
-                            }`}
-                          >
-                            {item.status.toUpperCase()}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400 font-sans text-[11px]">
-                          {new Date(item.created_at).toLocaleString('en-NG')}
-                        </td>
-                        <td className="py-3.5 px-4 text-right space-x-2">
-                          {item.status === 'pending' &&
-                            (item.fulfilment_mode === 'internal_manual' || item.provider === 'hambak_manual' ? (
-                              <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-sans font-semibold inline-block">
-                                Manual Desk{item.sla_due_at ? ` · Due ${new Date(item.sla_due_at).toLocaleDateString('en-NG')}` : ''}
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => handlePollStatus(item.id || item.reference || '', false)}
-                                disabled={pollingRef === (item.id || item.reference)}
-                                className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-sans hover:bg-amber-500/25 transition"
-                              >
-                                {pollingRef === (item.id || item.reference) ? 'Checking...' : 'Check Status'}
-                              </button>
-                            ))}
-                          {item.status === 'completed' && (() => {
-                            const hasStoredOrOriginalPdf = Boolean(
-                              (item as any).has_original_pdf ||
-                                item.has_result_document ||
-                                item.result_document?.file_url ||
-                                item.result?.pdf_url
-                            );
-                            const officialPdfUrl =
-                              item.result_document?.download_url ||
-                              item.result_document?.file_url ||
-                              (hasStoredOrOriginalPdf
-                                ? item.result?.pdf_url || `/api/verification/record/${encodeURIComponent(item.id)}/pdf?download=1`
-                                : null);
-                            const officialPdfName =
-                              item.result_document?.original_name ||
-                              `HAMBAK_VERIFY_${item.reference || item.id}.pdf`;
-                            const officialPdfMime = item.result_document?.mime_type || 'application/pdf';
-                            const isBvnHistoryRow =
-                              String((item as any).service_key || '')
-                                .toLowerCase()
-                                .startsWith('bvn') ||
-                              String(item.type || '')
-                                .toLowerCase()
-                                .includes('bvn');
-                            return (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenHistoryRecord(item)}
-                                  disabled={loadingRecordId === item.id}
-                                  className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-800 dark:text-slate-200 text-[11px] font-sans font-semibold inline-flex items-center gap-1 transition"
-                                >
-                                  {loadingRecordId === item.id && <Loader2 className="w-3 h-3 animate-spin" />}
-                                  <span>{loadingRecordId === item.id ? 'Loading...' : 'View Report'}</span>
-                                </button>
-                                {officialPdfUrl ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        void handleOfficialResultFile(
-                                          `ver_preview_${item.id}`,
-                                          officialPdfUrl,
-                                          officialPdfName,
-                                          officialPdfMime,
-                                          'preview'
-                                        )
-                                      }
-                                      disabled={loadingOfficialDocId === `ver_preview_${item.id}`}
-                                      className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-[11px] font-sans font-semibold inline-flex items-center gap-1 transition"
-                                    >
-                                      {loadingOfficialDocId === `ver_preview_${item.id}` ? (
-                                        <Loader2 className="w-3 h-3 animate-spin" />
-                                      ) : (
-                                        <Eye className="w-3 h-3" />
-                                      )}
-                                      <span>Preview PDF</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        void handleOfficialResultFile(
-                                          `ver_res_${item.id}`,
-                                          officialPdfUrl,
-                                          officialPdfName,
-                                          officialPdfMime,
-                                          'download'
-                                        )
-                                      }
-                                      disabled={loadingOfficialDocId === `ver_res_${item.id}`}
-                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-sans font-semibold inline-flex items-center gap-1 transition"
-                                    >
-                                      {loadingOfficialDocId === `ver_res_${item.id}` ? (
-                                        <Loader2 className="w-3 h-3 animate-spin" />
-                                      ) : (
-                                        <Download className="w-3 h-3" />
-                                      )}
-                                      <span>Official PDF</span>
-                                    </button>
-                                  </>
-                                ) : isBvnHistoryRow ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleDownloadHistorySummaryPdf(item)}
-                                    disabled={loadingOfficialDocId === `ver_sum_${item.id}`}
-                                    className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-[11px] font-sans font-semibold inline-flex items-center gap-1 transition"
-                                  >
-                                    {loadingOfficialDocId === `ver_sum_${item.id}` ? (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                    ) : (
-                                      <Download className="w-3 h-3" />
-                                    )}
-                                    <span>Summary PDF</span>
-                                  </button>
-                                ) : null}
-                              </>
-                            );
-                          })()}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          ) : historyTabFilter === 'enrolment' ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400 font-semibold uppercase text-[10px] border-b border-slate-200 dark:border-slate-800">
-                  <tr>
-                    <th className="py-3 px-4">Order #</th>
-                    <th className="py-3 px-4">Service</th>
-                    <th className="py-3 px-4">Applicant</th>
-                    <th className="py-3 px-4">Charge</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4">Submitted</th>
-                    <th className="py-3 px-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {enrolmentHistory.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-12 text-center text-slate-500">
-                        No NIN Enrolment orders found yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    enrolmentHistory.map(order => {
-                      const st = getEnrolmentStatusStyle(order.status);
-                      const hasResultPdf = Boolean(order.has_result_document && order.result_document?.file_url);
-                      return (
-                        <tr key={order.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="py-3.5 px-4 font-mono font-bold text-slate-900 dark:text-white">
-                            <div>{order.order_number}</div>
-                            {order.provider_tracking_id && (
-                              <div className="text-[10px] font-mono font-normal text-blue-700 dark:text-emerald-400">
-                                Tracking: {order.provider_tracking_id}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">
-                            <div>{order.service_name}</div>
-                            {order.refund_reference && (
-                              <div className="text-[10px] font-mono text-purple-600 dark:text-purple-300 mt-0.5">
-                                Refund: {order.refund_reference}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <div className="font-medium text-slate-800 dark:text-slate-200">{order.applicant_name}</div>
-                            <div className="text-[11px] font-mono text-slate-500">{order.applicant_phone_masked}</div>
-                          </td>
-                          <td className="py-3.5 px-4 font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                            ₦{Number(order.customer_price).toLocaleString('en-NG')}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${st.classes}`}>
-                              {st.label}
-                            </span>
-                            {String(order.status).toLowerCase() === 'completed' && !hasResultPdf && (
-                              <div className="text-[10px] text-slate-500 mt-0.5">No PDF file</div>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400 text-[11px]">
-                            {new Date(order.created_at).toLocaleString('en-NG')}
-                          </td>
-                          <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
-                            {hasResultPdf && order.result_document && (() => {
-                              const docLabel = getResultTypeLabel(
-                                order.result_document.mime_type,
-                                order.result_document.original_name
-                              );
-                              const fileName = fallbackResultFilename(
-                                `HAMBAK_ENROLMENT_${order.order_number}`,
-                                order.result_document.mime_type,
-                                order.result_document.original_name
-                              );
-                              return (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleOfficialResultFile(
-                                        `enr_prev_${order.id}`,
-                                        order.result_document!.file_url,
-                                        fileName,
-                                        order.result_document!.mime_type,
-                                        'preview'
-                                      )
-                                    }
-                                    disabled={loadingOfficialDocId === `enr_prev_${order.id}`}
-                                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
-                                  >
-                                    {loadingOfficialDocId === `enr_prev_${order.id}` ? (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                    ) : (
-                                      <Eye className="w-3 h-3" />
-                                    )}
-                                    <span>Preview</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleOfficialResultFile(
-                                        `enr_dl_${order.id}`,
-                                        order.result_document!.file_url,
-                                        fileName,
-                                        order.result_document!.mime_type,
-                                        'download'
-                                      )
-                                    }
-                                    disabled={loadingOfficialDocId === `enr_dl_${order.id}`}
-                                    className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
-                                  >
-                                    {loadingOfficialDocId === `enr_dl_${order.id}` ? (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                    ) : (
-                                      <Download className="w-3 h-3" />
-                                    )}
-                                    <span>Official {docLabel}</span>
-                                  </button>
-                                </>
-                              );
-                            })()}
-                            <button
-                              type="button"
-                              onClick={() => handleSwitchCategory('enrolment')}
-                              className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-[11px] font-semibold"
-                            >
-                              Open Tracker
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          ) : historyTabFilter === 'additional' ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400 font-semibold uppercase text-[10px] border-b border-slate-200 dark:border-slate-800">
-                  <tr>
-                    <th className="py-3 px-4">Request #</th>
-                    <th className="py-3 px-4">Service</th>
-                    <th className="py-3 px-4">Identifier</th>
-                    <th className="py-3 px-4">Charge</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4">Submitted</th>
-                    <th className="py-3 px-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {additionalHistory.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-12 text-center text-slate-500">
-                        No clearance or additional service requests found yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    additionalHistory.map(item => {
-                      const st = getAdditionalServiceStatusStyle(item.status);
-                      const hasResultPdf = Boolean(item.has_result_document && item.result_document?.file_url);
-                      return (
-                        <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="py-3.5 px-4 font-mono font-bold text-slate-900 dark:text-white">
-                            <div>{item.request_number}</div>
-                            {item.provider_tracking_id && (
-                              <div className="text-[10px] font-mono font-normal text-blue-700 dark:text-emerald-400">
-                                Tracking: {item.provider_tracking_id}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">
-                            <div>{item.service_name}</div>
-                            {item.is_refundable === false && (
-                              <div className="text-[10px] text-rose-600 dark:text-rose-400 font-semibold mt-0.5">
-                                Non-Refundable
-                              </div>
-                            )}
-                            {item.refund_reference && (
-                              <div className="text-[10px] font-mono text-purple-600 dark:text-purple-300 mt-0.5">
-                                Refund: {item.refund_reference}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 font-mono text-blue-700 dark:text-emerald-400">
-                            {item.masked_identifier}
-                          </td>
-                          <td className="py-3.5 px-4 font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                            ₦{Number(item.customer_price).toLocaleString('en-NG')}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${st.badgeClass}`}>
-                              {st.label}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400 text-[11px]">
-                            {new Date(item.created_at).toLocaleString('en-NG')}
-                          </td>
-                          <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
-                            {hasResultPdf && item.result_document && (() => {
-                              const docLabel = getResultTypeLabel(
-                                item.result_document.mime_type,
-                                item.result_document.original_name
-                              );
-                              const fileName = fallbackResultFilename(
-                                `HAMBAK_RESULT_${item.request_number}`,
-                                item.result_document.mime_type,
-                                item.result_document.original_name
-                              );
-                              return (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleOfficialResultFile(
-                                        `add_prev_${item.id}`,
-                                        item.result_document!.file_url,
-                                        fileName,
-                                        item.result_document!.mime_type,
-                                        'preview'
-                                      )
-                                    }
-                                    disabled={loadingOfficialDocId === `add_prev_${item.id}`}
-                                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
-                                  >
-                                    {loadingOfficialDocId === `add_prev_${item.id}` ? (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                    ) : (
-                                      <Eye className="w-3 h-3" />
-                                    )}
-                                    <span>Preview</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleOfficialResultFile(
-                                        `add_dl_${item.id}`,
-                                        item.result_document!.file_url,
-                                        fileName,
-                                        item.result_document!.mime_type,
-                                        'download'
-                                      )
-                                    }
-                                    disabled={loadingOfficialDocId === `add_dl_${item.id}`}
-                                    className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
-                                  >
-                                    {loadingOfficialDocId === `add_dl_${item.id}` ? (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                    ) : (
-                                      <Download className="w-3 h-3" />
-                                    )}
-                                    <span>Official {docLabel}</span>
-                                  </button>
-                                </>
-                              );
-                            })()}
-                            <button
-                              type="button"
-                              onClick={() => handleSwitchCategory('additional')}
-                              className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-[11px] font-semibold"
-                            >
-                              Open Tracker
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400 font-semibold uppercase text-[10px] border-b border-slate-200 dark:border-slate-800">
-                  <tr>
-                    <th className="py-3 px-4">Request #</th>
-                    <th className="py-3 px-4">Service</th>
-                    <th className="py-3 px-4">Masked ID</th>
-                    <th className="py-3 px-4">Charge</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4">Submitted</th>
-                    <th className="py-3 px-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {(() => {
-                    const targetDomain = historyTabFilter === 'bvn_mod' ? 'BVN' : 'NIN';
-                    const scopedMods = modHistory.filter(m => m.identity_type === targetDomain);
-                    if (scopedMods.length === 0) {
-                      return (
-                        <tr>
-                          <td colSpan={7} className="py-12 text-center text-slate-500">
-                            No {targetDomain} modification requests found yet.
-                          </td>
-                        </tr>
-                      );
-                    }
-                    return scopedMods.map(item => {
-                      const st = getModificationStatusStyle(item.status);
-                      const hasResultPdf = Boolean(item.has_result_document && item.result_document?.file_url);
-                      return (
-                        <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="py-3.5 px-4 font-mono font-bold text-slate-900 dark:text-white">
-                            <div>{item.request_number}</div>
-                            {item.provider_tracking_id && (
-                              <div className="text-[10px] font-mono font-normal text-blue-700 dark:text-emerald-400">
-                                Tracking: {item.provider_tracking_id}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">
-                            <div>{item.service_name}</div>
-                            {item.refund_reference && (
-                              <div className="text-[10px] font-mono text-purple-600 dark:text-purple-300 mt-0.5">
-                                Refund: {item.refund_reference}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 font-mono text-blue-700 dark:text-emerald-400">
-                            {item.masked_identifier}
-                          </td>
-                          <td className="py-3.5 px-4 font-mono font-bold text-slate-900 dark:text-white">
-                            ₦{Number(item.customer_price).toLocaleString('en-NG')}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${st.classes}`}>
-                              {st.label}
-                            </span>
-                            {String(item.status).toLowerCase() === 'completed' && !hasResultPdf && (
-                              <div className="text-[10px] text-slate-500 mt-0.5">No result file</div>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400 text-[11px]">
-                            {new Date(item.created_at).toLocaleString('en-NG')}
-                          </td>
-                          <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
-                            {hasResultPdf && item.result_document && (() => {
-                              const docLabel = getResultTypeLabel(
-                                item.result_document.mime_type,
-                                item.result_document.original_name
-                              );
-                              const fileName = fallbackResultFilename(
-                                `HAMBAK_RESULT_${item.request_number}`,
-                                item.result_document.mime_type,
-                                item.result_document.original_name
-                              );
-                              return (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleOfficialResultFile(
-                                        `mod_prev_${item.id}`,
-                                        item.result_document!.file_url,
-                                        fileName,
-                                        item.result_document!.mime_type,
-                                        'preview'
-                                      )
-                                    }
-                                    disabled={loadingOfficialDocId === `mod_prev_${item.id}`}
-                                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
-                                  >
-                                    {loadingOfficialDocId === `mod_prev_${item.id}` ? (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                    ) : (
-                                      <Eye className="w-3 h-3" />
-                                    )}
-                                    <span>Preview</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleOfficialResultFile(
-                                        `mod_dl_${item.id}`,
-                                        item.result_document!.file_url,
-                                        fileName,
-                                        item.result_document!.mime_type,
-                                        'download'
-                                      )
-                                    }
-                                    disabled={loadingOfficialDocId === `mod_dl_${item.id}`}
-                                    className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
-                                  >
-                                    {loadingOfficialDocId === `mod_dl_${item.id}` ? (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                    ) : (
-                                      <Download className="w-3 h-3" />
-                                    )}
-                                    <span>Official {docLabel}</span>
-                                  </button>
-                                </>
-                              );
-                            })()}
-                            <button
-                              type="button"
-                              onClick={() => handleSwitchCategory(targetDomain === 'BVN' ? 'bvn_mod' : 'nin_mod')}
-                              className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-[11px] font-semibold"
-                            >
-                              Open Tracker
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    });
-                  })()}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+        <VerificationHistoryView
+          history={history}
+          modHistory={modHistory}
+          enrolmentHistory={enrolmentHistory}
+          additionalHistory={additionalHistory}
+          historyTabFilter={historyTabFilter}
+          historySearch={historySearch}
+          historyLoading={historyLoading}
+          pollingRef={pollingRef}
+          loadingRecordId={loadingRecordId}
+          loadingOfficialDocId={loadingOfficialDocId}
+          onChangeTab={tab => setHistoryTabFilter(tab)}
+          onChangeSearch={q => setHistorySearch(q)}
+          onRefresh={() => void loadHistory()}
+          onPollInstantStatus={(idOrRef, isManual) => void handlePollStatus(idOrRef, isManual)}
+          onOpenInstantReport={item => void handleOpenHistoryRecord(item)}
+          onOfficialResultFile={(key, url, name, mime, mode) =>
+            void handleOfficialResultFile(key, url, name, mime, mode)
+          }
+          onDownloadHistorySummaryPdf={item => void handleDownloadHistorySummaryPdf(item)}
+          onSwitchWorkspace={cat => handleSwitchCategory(cat)}
+        />
       )}
 
       {/* Printable & Downloadable Report Modal */}
@@ -3613,6 +3042,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
           </div>
         </div>
       )}
-    </div>
+      </IdentityConsoleShell>
+    </>
   );
 };

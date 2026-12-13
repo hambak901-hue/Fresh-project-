@@ -27,6 +27,23 @@
   }
 }
 
+/* Subtle blueprint grid backdrop for Identity Console workspace */
+.identity-grid-backdrop {
+  background-color: #f8fafc;
+  background-image:
+    linear-gradient(to right, rgba(29, 78, 216, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(29, 78, 216, 0.045) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.dark .identity-grid-backdrop {
+  background-color: #020617;
+  background-image:
+    linear-gradient(to right, rgba(59, 130, 246, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(59, 130, 246, 0.08) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
 /* Custom scrollbar styling supporting Light and Night themes */
 ::-webkit-scrollbar {
   width: 7px;

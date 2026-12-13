@@ -58,6 +58,7 @@ interface ModificationSectionProps {
   mode: 'NIN' | 'BVN';
   services: ModificationServiceItem[];
   loadingServices?: boolean;
+  initialServiceKey?: string | null;
   onOpenHistoryTab?: () => void;
 }
 
@@ -133,6 +134,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
   mode,
   services,
   loadingServices = false,
+  initialServiceKey = null,
   onOpenHistoryTab,
 }) => {
   const { user, refreshUser, updateBalance, openPinSetupModal } = useAuth();
@@ -220,10 +222,19 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
     modIdemp.retireKey();
     if (mode === 'BVN' && domainServices.length > 0) {
       setSelectedServiceKey(domainServices[0].key || domainServices[0].service_key);
+    } else if (initialServiceKey && domainServices.some(s => (s.key || s.service_key) === initialServiceKey)) {
+      setSelectedServiceKey(initialServiceKey);
     } else {
       setSelectedServiceKey('');
     }
   }, [mode]);
+
+  useEffect(() => {
+    if (!initialServiceKey || domainServices.length === 0) return;
+    if (domainServices.some(s => (s.key || s.service_key) === initialServiceKey)) {
+      setSelectedServiceKey(initialServiceKey);
+    }
+  }, [initialServiceKey, domainServices]);
 
   // Ensure selected service stays valid in current domain without auto-selecting a NIN card before user chooses
   useEffect(() => {
@@ -1277,31 +1288,34 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
         <div className="lg:col-span-7 space-y-5">
           {selectedService ? (
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5 shadow-sm">
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-emerald-400">
-                      {mode} Modification Form
-                    </span>
-                    <span className="text-[11px] text-slate-400">&middot;</span>
-                    <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                      {selectedService.manual_label || 'Manual Processing'}
-                    </span>
+              {/* Focused Inner Service Banner Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-start gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-blue-700 text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <ShieldCheck className="w-5 h-5" />
                   </div>
-                  <h3 className="text-lg font-extrabold text-slate-900 dark:text-white mt-1">
-                    {selectedService.name}
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                    Complete all required details accurately and attach clear supporting documents.
-                  </p>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                        {mode === 'BVN' ? 'Agency / Bank BVN Modification' : 'NIMC NIN Modification'}
+                      </span>
+                      <span className="text-[11px] text-slate-400">&middot;</span>
+                      <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                        {selectedService.manual_label || 'Manual Processing'}
+                      </span>
+                    </div>
+                    <h3 className="text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
+                      {selectedService.name}
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                      Complete all required details accurately and attach clear supporting documents.
+                    </p>
+                  </div>
                 </div>
 
-                <div className="text-left sm:text-right shrink-0">
-                  <span className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400 block">
-                    Total Charge
-                  </span>
-                  <span className="text-xl font-extrabold font-mono text-blue-700 dark:text-emerald-400 tabular-nums">
-                    ₦{finalCharge.toLocaleString('en-NG')}
+                <div className="inline-flex items-center px-3.5 py-2 rounded-xl bg-blue-50 dark:bg-blue-500/15 border border-blue-200/80 dark:border-blue-500/30 shrink-0 self-start sm:self-center">
+                  <span className="text-base font-extrabold font-mono text-blue-800 dark:text-blue-300 tabular-nums">
+                    ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                   </span>
                 </div>
               </div>
@@ -1372,9 +1386,9 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                   </div>
                 )}
 
-                {/* Dynamic Input Fields */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {visibleSchemaFields.map(field => {
+                {/* Dynamic Input Fields Grouped by Requirements / Old Records / New Records */}
+                {(() => {
+                  const renderModField = (field: ModificationFormField) => {
                     const helpMsg = field.help_text || field.helper || '';
                     const inlineErr = fieldErrors[field.key];
                     const isFullWidth =
@@ -1390,7 +1404,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                           <div className="flex items-center justify-between gap-2">
                             <label
                               htmlFor={`mod-field-${field.key}`}
-                              className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                              className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200"
                             >
                               {field.label} {field.required && <span className="text-rose-500">*</span>}
                             </label>
@@ -1398,7 +1412,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                               type="button"
                               onClick={() => loadBvnTypes(true)}
                               disabled={loadingBvnTypes}
-                              className="text-[11px] font-semibold text-blue-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
+                              className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
                             >
                               <RefreshCw className={`w-3 h-3 ${loadingBvnTypes ? 'animate-spin' : ''}`} />
                               <span>Refresh Bank List</span>
@@ -1451,7 +1465,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                         <div key={field.key} className={isFullWidth ? 'sm:col-span-2' : ''}>
                           <label
                             htmlFor={`mod-field-${field.key}`}
-                            className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
+                            className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 mb-1.5"
                           >
                             {field.label} {field.required && <span className="text-rose-500">*</span>}
                           </label>
@@ -1490,7 +1504,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                         <div key={field.key} className="sm:col-span-2">
                           <label
                             htmlFor={`mod-field-${field.key}`}
-                            className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
+                            className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 mb-1.5"
                           >
                             {field.label} {field.required && <span className="text-rose-500">*</span>}
                           </label>
@@ -1524,7 +1538,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                         <div key={field.key} className="sm:col-span-2">
                           <label
                             htmlFor={`mod-field-${field.key}`}
-                            className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
+                            className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 mb-1.5"
                           >
                             {field.label} {field.required && <span className="text-rose-500">*</span>}
                           </label>
@@ -1557,7 +1571,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                             <p className="text-[11px] text-rose-600 dark:text-rose-400 font-medium mt-1">{inlineErr}</p>
                           ) : (
                             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1">
-                              <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              <Lock className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
                               <span>
                                 {helpMsg ||
                                   'Used strictly for encrypted portal submission and never stored in plain text.'}
@@ -1573,7 +1587,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                       <div key={field.key} className={isFullWidth ? 'sm:col-span-2' : ''}>
                         <label
                           htmlFor={`mod-field-${field.key}`}
-                          className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
+                          className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 mb-1.5"
                         >
                           {field.label} {field.required && <span className="text-rose-500">*</span>}
                         </label>
@@ -1610,14 +1624,61 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                         )}
                       </div>
                     );
-                  })}
-                </div>
+                  };
+
+                  const isOldField = (f: ModificationFormField) => {
+                    const k = f.key.toLowerCase();
+                    const l = f.label.toLowerCase();
+                    return k.startsWith('old_') || k.startsWith('current_') || l.startsWith('old ') || l.startsWith('current ');
+                  };
+                  const isNewField = (f: ModificationFormField) => {
+                    const k = f.key.toLowerCase();
+                    const l = f.label.toLowerCase();
+                    return (
+                      k.startsWith('new_') ||
+                      k.startsWith('requested_') ||
+                      k.startsWith('updated_') ||
+                      k.startsWith('corrected_') ||
+                      l.startsWith('new ') ||
+                      l.startsWith('requested ') ||
+                      l.startsWith('updated ') ||
+                      l.startsWith('corrected ')
+                    );
+                  };
+
+                  const oldFields = visibleSchemaFields.filter(isOldField);
+                  const newFields = visibleSchemaFields.filter(f => !isOldField(f) && isNewField(f));
+                  const requirementFields = visibleSchemaFields.filter(f => !isOldField(f) && !isNewField(f));
+
+                  const sections = [
+                    { id: 'requirements', title: 'Requirements', fields: requirementFields },
+                    { id: 'old', title: 'Old / Current Records', fields: oldFields },
+                    { id: 'new', title: 'New / Requested Details', fields: newFields },
+                  ].filter(s => s.fields.length > 0);
+
+                  return (
+                    <div className="space-y-5">
+                      {sections.map(sec => (
+                        <div key={sec.id} className="space-y-3">
+                          <div className="pb-1.5 border-b border-slate-200 dark:border-slate-800">
+                            <span className="text-[11px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                              {sec.title}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            {sec.fields.map(renderModField)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 {/* Supporting Document Upload Section */}
                 <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-3">
                   <div>
-                    <h4 className="text-xs font-bold text-slate-900 dark:text-white">
-                      Supporting Documents Upload
+                    <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                      Supporting Documents
                     </h4>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                       Private, role-restricted identity uploads. Accepted formats and size limits are shown on each document card.
@@ -1879,7 +1940,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                   id="nin-mod-continue-btn"
                   type="submit"
                   disabled={submitting || uploadingDocKey !== null}
-                  className="w-full min-h-[48px] py-3.5 px-5 rounded-2xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-bold transition-all shadow-lg shadow-blue-600/20 flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                  className="w-full min-h-[48px] py-3.5 px-5 rounded-2xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-bold transition-all shadow-lg shadow-blue-700/20 flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
                 >
                   {submitting ? (
                     <>
@@ -1888,7 +1949,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                     </>
                   ) : (
                     <>
-                      <span>Continue (₦{finalCharge.toLocaleString('en-NG')})</span>
+                      <span>Submit Request · ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}</span>
                       <ArrowRight className="w-4 h-4" />
                     </>
                   )}
@@ -1904,12 +1965,12 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
       <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-emerald-400" />
-              <span>Your {mode} Modification Requests</span>
+            <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <span>My Requests ({requests.length})</span>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Track live manual processing status, respond to administrator queries, or check provider updates.
+              Track live {mode} modification progress, respond to queries, or download official documents.
             </p>
           </div>
 

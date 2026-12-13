@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowLeft,
   CheckCircle2,
   Clock,
   Eye,
@@ -389,31 +388,29 @@ export const AdditionalInfoSubmissionSection: React.FC<AdditionalInfoSubmissionS
     <div className="space-y-6">
       {/* Header Bar */}
       <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
-            {onBackToHub && (
-              <button
-                type="button"
-                onClick={onBackToHub}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-emerald-400 hover:underline mb-1"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Identity Services Hub</span>
-              </button>
-            )}
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white tracking-tight">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-blue-700 text-white flex items-center justify-center shrink-0 shadow-sm">
+              <MessageSquare className="w-5 h-5" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                  Query &amp; Clarification Desk
+                </span>
+                {counts.needsAction > 0 && (
+                  <span className="px-2.5 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-[11px] font-bold">
+                    {counts.needsAction} Action Required
+                  </span>
+                )}
+              </div>
+              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
                 Additional-Information &amp; Clarification Submission
               </h2>
-              {counts.needsAction > 0 && (
-                <span className="px-2.5 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-[11px] font-bold">
-                  {counts.needsAction} Action Required
-                </span>
-              )}
+              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-3xl leading-relaxed">
+                Respond to admin queries, review flagged supporting documents, and submit corrected files or clarifications across your NIN/BVN Modifications, Enrolments, and Clearance orders — with zero duplicate charge.
+              </p>
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 max-w-3xl">
-              Respond to admin queries, review flagged supporting documents, and submit corrected files or clarifications across your NIN/BVN Modifications, Enrolments, and Clearance orders — with zero duplicate charge.
-            </p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -483,14 +480,14 @@ export const AdditionalInfoSubmissionSection: React.FC<AdditionalInfoSubmissionS
 
       {loading ? (
         <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-14 text-center space-y-3">
-          <Loader2 className="w-7 h-7 animate-spin text-blue-600 dark:text-emerald-400 mx-auto" />
+          <Loader2 className="w-7 h-7 animate-spin text-blue-600 dark:text-blue-400 mx-auto" />
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Scanning Modification, Enrolment, and Clearance orders for pending queries...
           </p>
         </div>
       ) : filteredItems.length === 0 ? (
         <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 text-center space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center">
+          <div className="w-12 h-12 rounded-2xl bg-blue-500/10 text-blue-700 dark:text-blue-400 mx-auto flex items-center justify-center">
             <ShieldCheck className="w-6 h-6" />
           </div>
           <div className="space-y-1 max-w-md mx-auto">
@@ -539,8 +536,8 @@ export const AdditionalInfoSubmissionSection: React.FC<AdditionalInfoSubmissionS
                   onClick={() => handleSelectItem(item.id)}
                   className={`w-full p-4 rounded-2xl border text-left transition space-y-2 ${
                     active
-                      ? 'bg-blue-50/70 dark:bg-emerald-500/10 border-blue-500 dark:border-emerald-500 ring-1 ring-blue-500/20'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                      ? 'bg-blue-50/90 dark:bg-blue-500/15 border-blue-600 dark:border-blue-400 ring-1 ring-blue-600/20'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-slate-700'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -586,7 +583,7 @@ export const AdditionalInfoSubmissionSection: React.FC<AdditionalInfoSubmissionS
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-xs font-bold text-blue-600 dark:text-emerald-400">
+                    <span className="font-mono text-xs font-bold text-blue-700 dark:text-blue-400">
                       {selectedItem.referenceNumber}
                     </span>
                     <span className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold ${getDomainBadgeClass(selectedItem.domain)}`}>
@@ -634,7 +631,7 @@ export const AdditionalInfoSubmissionSection: React.FC<AdditionalInfoSubmissionS
               {selectedItem.supportingDocuments.length > 0 && (
                 <div className="space-y-2.5">
                   <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <FileCheck2 className="w-4 h-4 text-blue-600 dark:text-emerald-400" />
+                    <FileCheck2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                     <span>Uploaded Documents &amp; Verification Status</span>
                   </div>
                   <div className="space-y-2">

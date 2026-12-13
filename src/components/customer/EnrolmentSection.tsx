@@ -37,7 +37,6 @@ import { ResultAvailabilityBadge } from '../common/ResultAvailabilityBadge';
 import { getChecklistStatusBadge } from './AdditionalServicesSection';
 import {
   AlertCircle,
-  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Clock,
@@ -56,6 +55,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { ServiceSubmissionCallout } from './nin/ServiceSubmissionCallout';
 
 interface EnrolmentSectionProps {
   lockedServiceKey?: 'bvn_enroll_adult' | 'bvn_enroll_child';
@@ -126,7 +126,7 @@ export function getEnrolmentStatusStyle(status: string): {
 
 export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
   lockedServiceKey,
-  onBackToHub,
+  onBackToHub: _onBackToHub,
   onOrderUpdated,
   onOpenHistoryTab,
 }) => {
@@ -739,37 +739,42 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
     <div className="space-y-6">
       {/* Compact Header & Service Selection Bar */}
       <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
-            {onBackToHub && (
-              <button
-                type="button"
-                onClick={onBackToHub}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-emerald-400 hover:underline mb-0.5"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Identity Services Hub</span>
-              </button>
-            )}
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
-              {lockedServiceKey === 'bvn_enroll_adult'
-                ? 'NIN Adult Enrolment'
-                : lockedServiceKey === 'bvn_enroll_child'
-                ? 'NIN Child Enrolment'
-                : 'NIN Enrolment Centre'}
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-              {lockedServiceKey
-                ? 'Complete all required applicant biodata fields and upload a clear passport photograph below. Processing and tracking updates are shown directly in your order history.'
-                : 'Select a verified NIN Enrolment service below. Status updates are tracked directly in your order history.'}
-            </p>
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-blue-700 text-white flex items-center justify-center shrink-0 shadow-sm">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                  NIMC Enrolment Desk
+                </span>
+                {selectedService && (
+                  <span className="px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/30 font-mono text-[11px] font-bold text-blue-800 dark:text-blue-300 tabular-nums">
+                    ₦{finalCharge.toLocaleString('en-NG')}
+                  </span>
+                )}
+              </div>
+              <h2 className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
+                {lockedServiceKey === 'bvn_enroll_adult'
+                  ? 'NIN Adult Enrolment'
+                  : lockedServiceKey === 'bvn_enroll_child'
+                  ? 'NIN Child Enrolment'
+                  : 'NIN Enrolment Centre'}
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                {lockedServiceKey
+                  ? 'Complete all required applicant biodata fields and upload a clear passport photograph below. Processing and tracking updates are shown directly in your order history.'
+                  : 'Select a verified NIN Enrolment service below. Status updates are tracked directly in your order history.'}
+              </p>
+            </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
             {onOpenHistoryTab && (
               <button
                 type="button"
                 onClick={onOpenHistoryTab}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition whitespace-nowrap"
+                className="min-h-[38px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition whitespace-nowrap"
               >
                 Full History
               </button>
@@ -778,7 +783,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
               type="button"
               onClick={loadServices}
               disabled={loadingServices}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+              className="min-h-[38px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingServices ? 'animate-spin' : ''}`} />
               <span>Refresh Services</span>
@@ -914,7 +919,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
                   {selectedService.name}
                 </h3>
-                <span className="font-mono font-extrabold text-base text-blue-700 dark:text-emerald-400 tabular-nums shrink-0">
+                <span className="font-mono font-extrabold text-base text-blue-700 dark:text-blue-400 tabular-nums shrink-0">
                   ₦{finalCharge.toLocaleString('en-NG')}
                 </span>
               </div>
@@ -1110,6 +1115,18 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
                 </p>
               </div>
             </div>
+
+            <ServiceSubmissionCallout
+              title="Submission Format"
+              description={
+                selectedService.supported_notes ||
+                selectedService.description ||
+                'Complete every required applicant biodata field carefully and upload a clear passport photograph and supporting document.'
+              }
+              exampleLabel="Service Queue & Turnaround"
+              exampleText={`${selectedService.name} · ${selectedService.estimated_turnaround || 'Manual NIMC Processing'}`}
+              footnote="Manual processing only. Once submitted, track assignment, clarification queries, and official slip delivery in your order history below."
+            />
 
             {formError && (
               <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-rose-700 dark:text-rose-300 text-xs flex items-start gap-2.5">
@@ -1368,7 +1385,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
               </div>
               <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
                 <span>Enrolment Service Charge</span>
-                <span className="font-mono font-extrabold text-blue-700 dark:text-emerald-400 tabular-nums">
+                <span className="font-mono font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
                   ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                 </span>
               </div>
@@ -1390,7 +1407,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
             <button
               type="submit"
               disabled={submitting || uploadingDocKey !== null}
-              className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-bold transition shadow-lg shadow-blue-600/20 flex items-center justify-center gap-2"
+              className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-bold transition shadow-lg shadow-blue-700/20 flex items-center justify-center gap-2"
             >
               {submitting ? (
                 <>
@@ -1466,151 +1483,134 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400 font-semibold uppercase text-[10px] border-b border-slate-200 dark:border-slate-800">
-              <tr>
-                <th className="py-3 px-4">Order #</th>
-                <th className="py-3 px-4">Service</th>
-                <th className="py-3 px-4">Applicant</th>
-                <th className="py-3 px-4">Charge</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Submitted</th>
-                <th className="py-3 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {loadingOrders && visibleOrders.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-500">
-                    <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-blue-600" />
-                    <span>Loading NIN Enrolment orders...</span>
-                  </td>
-                </tr>
-              ) : visibleOrders.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-500">
-                    No NIN Enrolment orders found for this filter yet.
-                  </td>
-                </tr>
-              ) : (
-                visibleOrders.map(order => {
-                  const st = getEnrolmentStatusStyle(order.status);
-                  const canPoll =
-                    order.fulfilment_mode !== 'internal_manual' &&
-                    order.provider_id !== 'hambak_manual' &&
-                    order.status !== 'completed' &&
-                    order.status !== 'refunded' &&
-                    order.status !== 'failed' &&
-                    order.status !== 'rejected';
-                  const hasResultPdf = Boolean(order.has_result_document && order.result_document?.file_url);
-                  return (
-                    <tr key={order.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-3.5 px-4 font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
-                        <div>{order.order_number}</div>
-                        {order.provider_tracking_id && (
-                          <div className="text-[10px] font-mono font-normal text-blue-700 dark:text-emerald-400">
-                            Tracking: {order.provider_tracking_id}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-900 dark:text-white">
-                          {order.service_name}
-                        </div>
-                        {order.refund_reference && (
-                          <div className="text-[10px] font-mono text-purple-600 dark:text-purple-300 mt-0.5">
-                            Refund: {order.refund_reference}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <div className="font-medium text-slate-800 dark:text-slate-200">
-                          {order.applicant_name}
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-500 tabular-nums">
-                          {order.applicant_phone_masked}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 font-mono font-bold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
+        <div className="space-y-3">
+          {loadingOrders && visibleOrders.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-500">
+              <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-blue-600" />
+              <span>Loading NIN Enrolment orders...</span>
+            </div>
+          ) : visibleOrders.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-500">
+              No NIN Enrolment orders found for this filter yet.
+            </div>
+          ) : (
+            visibleOrders.map(order => {
+              const st = getEnrolmentStatusStyle(order.status);
+              const canPoll =
+                order.fulfilment_mode !== 'internal_manual' &&
+                order.provider_id !== 'hambak_manual' &&
+                order.status !== 'completed' &&
+                order.status !== 'refunded' &&
+                order.status !== 'failed' &&
+                order.status !== 'rejected';
+              const hasResultPdf = Boolean(order.has_result_document && order.result_document?.file_url);
+              return (
+                <div
+                  key={order.id}
+                  className="p-4 rounded-2xl bg-slate-50/80 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-slate-700 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">
+                        {order.order_number}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${st.classes}`}>
+                        {st.label}
+                      </span>
+                      <ResultAvailabilityBadge state={order.result_availability_state} />
+                    </div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      {order.service_name}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="font-medium text-slate-700 dark:text-slate-300">
+                        {order.applicant_name}
+                      </span>
+                      <span className="font-mono tabular-nums">{order.applicant_phone_masked}</span>
+                      <span className="font-mono font-bold text-blue-700 dark:text-blue-400 tabular-nums">
                         ₦{Number(order.customer_price).toLocaleString('en-NG')}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className={`px-2 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${st.classes}`}>
-                            {st.label}
+                      </span>
+                      <span>{new Date(order.created_at).toLocaleString('en-NG')}</span>
+                    </div>
+                    {(order.provider_tracking_id || order.refund_reference) && (
+                      <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono pt-0.5">
+                        {order.provider_tracking_id && (
+                          <span className="text-blue-700 dark:text-blue-400">
+                            Tracking: {order.provider_tracking_id}
                           </span>
-                          <ResultAvailabilityBadge state={order.result_availability_state} />
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400 text-[11px] whitespace-nowrap">
-                        {new Date(order.created_at).toLocaleString('en-NG')}
-                      </td>
-                      <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
-                        {hasResultPdf && order.result_document && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openProtectedFile(
-                                `res_dl_${order.id}`,
-                                order.result_document!.file_url,
-                                fallbackResultFilename(
-                                  `HAMBAK_ENROLMENT_${order.order_number}`,
-                                  order.result_document!.mime_type,
-                                  order.result_document!.original_name
-                                ),
-                                order.result_document!.mime_type,
-                                'download'
-                              )
-                            }
-                            disabled={loadingPreviewId === `res_dl_${order.id}`}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition"
-                          >
-                            {loadingPreviewId === `res_dl_${order.id}` ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Download className="w-3 h-3" />
-                            )}
-                            <span>
-                              Official{' '}
-                              {getResultTypeLabel(
-                                order.result_document.mime_type,
-                                order.result_document.original_name
-                              )}
-                            </span>
-                          </button>
                         )}
-                        {canPoll && (
-                          <button
-                            type="button"
-                            onClick={() => handlePollOrder(order.id)}
-                            disabled={pollingId === order.id}
-                            className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[11px] font-semibold hover:bg-amber-500/25 inline-flex items-center gap-1 transition"
-                          >
-                            <RefreshCw className={`w-3 h-3 ${pollingId === order.id ? 'animate-spin' : ''}`} />
-                            <span>{pollingId === order.id ? 'Checking...' : 'Check Status'}</span>
-                          </button>
+                        {order.refund_reference && (
+                          <span className="text-purple-600 dark:text-purple-300">
+                            Refund: {order.refund_reference}
+                          </span>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDetailOrder(order);
-                            setQueryNote('');
-                            setQueryDocs({});
-                            setQueryFeedback(null);
-                            setQueryError(null);
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-[11px] font-semibold transition"
-                        >
-                          Details
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {hasResultPdf && order.result_document && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openProtectedFile(
+                            `res_dl_${order.id}`,
+                            order.result_document!.file_url,
+                            fallbackResultFilename(
+                              `HAMBAK_ENROLMENT_${order.order_number}`,
+                              order.result_document!.mime_type,
+                              order.result_document!.original_name
+                            ),
+                            order.result_document!.mime_type,
+                            'download'
+                          )
+                        }
+                        disabled={loadingPreviewId === `res_dl_${order.id}`}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                      >
+                        {loadingPreviewId === `res_dl_${order.id}` ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Download className="w-3 h-3" />
+                        )}
+                        <span>
+                          Official{' '}
+                          {getResultTypeLabel(
+                            order.result_document.mime_type,
+                            order.result_document.original_name
+                          )}
+                        </span>
+                      </button>
+                    )}
+                    {canPoll && (
+                      <button
+                        type="button"
+                        onClick={() => handlePollOrder(order.id)}
+                        disabled={pollingId === order.id}
+                        className="px-3 py-1.5 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[11px] font-semibold hover:bg-amber-500/25 inline-flex items-center gap-1 transition"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${pollingId === order.id ? 'animate-spin' : ''}`} />
+                        <span>{pollingId === order.id ? 'Checking...' : 'Check Status'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailOrder(order);
+                        setQueryNote('');
+                        setQueryDocs({});
+                        setQueryFeedback(null);
+                        setQueryError(null);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 text-[11px] font-semibold transition"
+                    >
+                      Details
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
         </div>
       </div>
 
@@ -1620,7 +1620,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
             <div className="flex items-center justify-between px-5 py-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-emerald-400" />
+                <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 <h4 className="text-sm font-bold text-slate-900 dark:text-white">
                   Confirm NIN Enrolment Order
                 </h4>
@@ -1662,7 +1662,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
                 </div>
                 <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between gap-2">
                   <span className="text-slate-600 dark:text-slate-300 font-semibold">Wallet Debit Amount</span>
-                  <span className="font-mono font-extrabold text-blue-700 dark:text-emerald-400 tabular-nums">
+                  <span className="font-mono font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
                     ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                   </span>
                 </div>

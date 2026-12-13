@@ -34,6 +34,7 @@ import {
   useIdempotentOperation,
 } from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
+import { ServiceSubmissionCallout } from './nin/ServiceSubmissionCallout';
 import {
   AdditionalServiceCatalogItem,
   AdditionalServiceRequest,
@@ -756,28 +757,30 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         <div className={`${useWideFormColumn ? 'lg:col-span-7' : 'lg:col-span-6'} space-y-5`}>
           <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5 shadow-sm">
             <div className="flex items-start justify-between gap-3">
-              <div className="space-y-1">
-                {onBackToHub && (
-                  <button
-                    type="button"
-                    onClick={onBackToHub}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-emerald-400 hover:underline mb-0.5"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Back to Identity Services Hub</span>
-                  </button>
-                )}
-                <span className="block text-[11px] font-mono uppercase tracking-wider text-blue-600 dark:text-emerald-400 font-bold">
-                  {isDedicatedMode ? 'Dedicated Service Workspace' : 'Verified Async NIMC / Clearance Services'}
-                </span>
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white mt-0.5">
-                  {serviceTitleOverride || (isDedicatedMode && selectedService ? selectedService.name : 'Clearance, Validation & Personalisation')}
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  {isDedicatedMode && selectedService
-                    ? selectedService.description
-                    : 'Submit genuine async clearance, validation, personalisation, NPC attestation, or NIN delinking requests directly to NIMC/provider pipelines.'}
-                </p>
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-blue-700 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                      {isDedicatedMode ? 'Identity & Clearance Service' : 'Clearance, Validation & Personalisation'}
+                    </span>
+                    {selectedService && (
+                      <span className="px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/30 font-mono text-[11px] font-bold text-blue-800 dark:text-blue-300 tabular-nums">
+                        ₦{Number(selectedService.selling_price ?? selectedService.price ?? 0).toLocaleString('en-NG')}
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
+                    {serviceTitleOverride || (isDedicatedMode && selectedService ? selectedService.name : 'Clearance, Validation & Personalisation')}
+                  </h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    {isDedicatedMode && selectedService
+                      ? selectedService.description
+                      : 'Submit genuine async clearance, validation, personalisation, NPC attestation, or NIN delinking requests directly to NIMC/provider pipelines.'}
+                  </p>
+                </div>
               </div>
               {onOpenHistoryTab && (
                 <button
@@ -790,6 +793,34 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
               )}
             </div>
 
+            {selectedService && (
+              <ServiceSubmissionCallout
+                title={visibleCatalogServices.length > 1 ? 'Service Charges & Format' : 'Submission Format'}
+                description={
+                  selectedService.service_key === 'nin_validation'
+                    ? 'Select the validation issue type, provide the exact 11-digit NIN or Tracking ID, and verify all details carefully before authorizing.'
+                    : selectedService.service_key === 'ipe_clearance'
+                    ? 'Enter the exact 15-character NIMC Tracking ID to run IPE clearance audit and recover cleared identity records.'
+                    : selectedService.service_key.startsWith('nin_personalization')
+                    ? `Choose your preferred Personalisation processing tier (${visibleCatalogServices
+                        .map(s => `${s.name}: ₦${Number(s.selling_price ?? s.price ?? 0).toLocaleString('en-NG')}`)
+                        .join(' · ')}) and enter the 15-character Tracking ID.`
+                    : selectedService.description || 'Complete every required field carefully before authorizing your request.'
+                }
+                exampleLabel={selectedService.service_key.includes('ipe') || selectedService.service_key.includes('personalization') ? 'Tracking ID Format' : 'Service Turnaround'}
+                exampleText={
+                  selectedService.service_key.includes('ipe') || selectedService.service_key.includes('personalization')
+                    ? '0T1234567890123  (15 characters · Est. ' + (selectedService.estimated_turnaround || 'Async') + ')'
+                    : `${selectedService.name} · ${selectedService.estimated_turnaround || 'Standard Queue'}`
+                }
+                footnote={
+                  !selectedService.is_refundable
+                    ? 'Important: Once accepted into NIMC processing, this request is strictly non-refundable.'
+                    : undefined
+                }
+              />
+            )}
+
             {loadingCatalog ? (
               <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -797,12 +828,12 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
               </div>
             ) : (
               <>
-                {/* Service Picker (Full 7-Service Grid in Hub Mode, Clean Option Switcher when multiple variants like Personalisation V1/V2) */}
+                {/* Service Picker (Full Grid in Hub Mode, Option Cards when multiple variants like Personalisation V1/V2) */}
                 {(!isDedicatedMode || visibleCatalogServices.length > 1) && (
                   <div className="space-y-2">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
                       {isDedicatedMode
-                        ? `Select Personalisation Option (${visibleCatalogServices.length})`
+                        ? `Choose Personalisation Option (${visibleCatalogServices.length})`
                         : `Select Verified Service (${visibleCatalogServices.length})`}
                     </label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -814,17 +845,17 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                             key={srv.service_key}
                             type="button"
                             onClick={() => setSelectedKey(srv.service_key)}
-                            className={`p-3 rounded-2xl border text-left transition flex flex-col justify-between gap-2 ${
+                            className={`p-3.5 rounded-2xl border text-left transition flex flex-col justify-between gap-2 ${
                               active
-                                ? 'bg-blue-50/80 dark:bg-emerald-500/10 border-blue-500 dark:border-emerald-500 ring-1 ring-blue-500/20 dark:ring-emerald-500/20'
-                                : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                                ? 'bg-blue-50/90 dark:bg-blue-500/15 border-blue-600 dark:border-blue-400 ring-1 ring-blue-600/25'
+                                : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-slate-700'
                             }`}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <span className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
                                 {srv.name}
                               </span>
-                              <span className="font-mono tabular-nums text-xs font-extrabold text-blue-700 dark:text-emerald-400 shrink-0">
+                              <span className="font-mono tabular-nums text-xs font-extrabold text-blue-700 dark:text-blue-400 shrink-0">
                                 ₦{price.toLocaleString('en-NG')}
                               </span>
                             </div>
@@ -868,7 +899,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                     <div className="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-bold text-slate-900 dark:text-white">{selectedService.name}</span>
-                        <span className="font-mono tabular-nums text-xs font-extrabold text-blue-700 dark:text-emerald-400">
+                        <span className="font-mono tabular-nums text-xs font-extrabold text-blue-700 dark:text-blue-400">
                           ₦{Number(selectedService.selling_price ?? selectedService.price ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                         </span>
                       </div>
@@ -1061,13 +1092,13 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-bold transition shadow-lg shadow-blue-600/20 flex items-center justify-center gap-2"
+                      className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-bold transition shadow-lg shadow-blue-700/20 flex items-center justify-center gap-2 whitespace-nowrap"
                     >
-                      <Lock className="w-3.5 h-3.5" />
+                      <Lock className="w-4 h-4" />
                       <span>
-                        Authorize &amp; Submit (₦{Number(selectedService.selling_price ?? selectedService.price ?? 0).toLocaleString('en-NG')})
+                        Authorize &amp; Submit · ₦{Number(selectedService.selling_price ?? selectedService.price ?? 0).toLocaleString('en-NG')}
                       </span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      <ArrowRight className="w-4 h-4" />
                     </button>
                   </form>
                 )}

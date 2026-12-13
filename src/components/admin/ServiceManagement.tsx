@@ -408,6 +408,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     fetchServices();
   }, []);
 
+  const activeTelecomProvider =
+    providerConfigs.find(p => p.provider_type === 'telecom' && p.is_default)?.id || 'ulamadata';
+  const activeTelecomProviderLabel =
+    activeTelecomProvider === 'vtpass' ? 'VTpass' : 'UlamaData';
+
   const handleSyncDataPlans = async () => {
     setSyncingDataPlans(true);
     setErrorMsg(null);
@@ -419,11 +424,11 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       }
       setSuccessMsg(
         res.message ||
-          `Synced ${res.synced_count} live plans from Ulamadata (preserved ${res.preserved_overrides} admin-configured prices).`
+          `Synced ${res.synced_count} live plans from ${activeTelecomProviderLabel} (preserved ${res.preserved_overrides} admin-configured prices).`
       );
       await fetchAdminTelecomData();
     } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to sync live plans from Ulamadata');
+      setErrorMsg(err.message || `Failed to sync live plans from ${activeTelecomProviderLabel}`);
       await fetchAdminTelecomData();
     } finally {
       setSyncingDataPlans(false);
@@ -2391,7 +2396,17 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-xl p-3">
                         <span className="text-slate-600 dark:text-slate-500 text-[10px] uppercase font-mono">Auth Header</span>
                         <p className="text-slate-900 dark:text-white font-mono font-semibold mt-0.5">
-                          {is2Sure ? 'X-Api-Key' : provider.id === 'veripine' ? 'x-api-key' : 'Bearer Token'}
+                          {is2Sure
+                            ? 'X-Api-Key'
+                            : provider.id === 'veripine'
+                            ? 'x-api-key'
+                            : provider.id === 'vtpass'
+                            ? 'api-key + public/secret'
+                            : provider.id === 'ulamadata'
+                            ? 'Token Header'
+                            : provider.id === 'termii'
+                            ? 'API Key (Payload)'
+                            : 'Bearer Token'}
                         </p>
                       </div>
                     </div>
@@ -2471,6 +2486,123 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               );
             })}
           </div>
+
+          {/* Dedicated HAMBAK MANUAL Internal Fulfilment Desk Card */}
+          {(() => {
+            const manualDesk =
+              providerConfigs.find(p => p.id === 'hambak_manual') || {
+                id: 'hambak_manual',
+                name: 'HAMBAK MANUAL Internal Fulfilment Desk',
+                provider_type: 'manual_desk',
+                base_url: 'internal://hambak-manual-desk',
+                api_key: '',
+                is_active: true,
+                is_default: false,
+                timeout_seconds: 0,
+              };
+            const manualTest = testResult['hambak_manual'];
+            const isTestingManual = testingProvider === 'hambak_manual';
+            const stats = manualDesk.desk_stats;
+            return (
+              <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-6 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex items-center justify-center text-amber-700 dark:text-amber-400">
+                      <ShieldCheck className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-bold text-slate-900 dark:text-white text-sm">
+                          {manualDesk.name || 'HAMBAK MANUAL Internal Fulfilment Desk'}
+                        </h3>
+                        <span className="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[10px] font-semibold border border-amber-200 dark:border-amber-500/20">
+                          Internal Desk Engine
+                        </span>
+                      </div>
+                      <p className="text-slate-600 dark:text-slate-400 text-[11px]">
+                        ID: hambak_manual &bull; Routes NECO, NIN/BVN modifications, enrolment, printing, &amp; manual clearance orders to staff operators
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleProviderActive(manualDesk as ProviderConfigItem)}
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition self-start sm:self-auto ${
+                      manualDesk.is_active
+                        ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {manualDesk.is_active ? 'Desk Operational' : 'Desk Paused'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+                    <span className="text-[10px] uppercase font-mono text-slate-500">Active Staff Operators</span>
+                    <p className="text-base font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-0.5">
+                      {stats ? stats.active_staff_count : '—'}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+                    <span className="text-[10px] uppercase font-mono text-slate-500">Manual-Routed SKUs</span>
+                    <p className="text-base font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-0.5">
+                      {stats ? stats.manual_services_count : '—'}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+                    <span className="text-[10px] uppercase font-mono text-slate-500">Open Desk Queue</span>
+                    <p className="text-base font-bold font-mono tabular-nums text-amber-700 dark:text-amber-300 mt-0.5">
+                      {stats ? stats.open_manual_orders : '—'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    No external API secret required &bull; Staff role assignments &amp; manual fulfilment costs remain confidentially audited.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleTestProvider('hambak_manual')}
+                    disabled={isTestingManual}
+                    className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl font-semibold flex items-center gap-2 transition"
+                  >
+                    {isTestingManual ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Checking Desk Readiness...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Activity className="w-3.5 h-3.5" />
+                        <span>Test Desk Readiness</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {manualTest && (
+                  <div
+                    className={`p-3 rounded-xl border flex items-start gap-2.5 ${
+                      manualTest.success
+                        ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                    }`}
+                  >
+                    {manualTest.success ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0 mt-0.5" />
+                    )}
+                    <div className="font-semibold flex items-center justify-between flex-1">
+                      <span>{manualTest.message}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {editingProvider && (
             <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
@@ -2654,6 +2786,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 <option value="ulamadata">UlamaData</option>
                 <option value="vtpass">VTpass</option>
                 <option value="paystack">Paystack</option>
+                <option value="flutterwave">Flutterwave</option>
+                <option value="termii">Termii</option>
                 <option value="hambak_manual">HAMBAK MANUAL</option>
               </select>
               <select
@@ -2896,7 +3030,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       className="w-32 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
                     />
                     <span className="text-slate-600 dark:text-slate-400">
-                      Fallback markup for newly synced Ulamadata plans without fixed/rule overrides.
+                      Fallback markup for newly synced {activeTelecomProviderLabel} plans without fixed/rule overrides.
                     </span>
                   </div>
                 </div>
@@ -2948,7 +3082,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                 <div>
                   <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                     <Sliders className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-                    <span>Live Data Bundles Catalog &amp; Pricing Rules ({telecomPlans.length} plans)</span>
+                    <span>Live Data Bundles Catalog &amp; Pricing Rules ({telecomPlans.length} plans &bull; Active Gateway: {activeTelecomProviderLabel})</span>
                   </h3>
                   <p className="text-slate-600 dark:text-slate-400 mt-1">
                     Precedence: <strong className="text-slate-900 dark:text-white">1. Fixed Price Override (Locked)</strong> &rarr;{' '}
@@ -2993,7 +3127,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   className="px-4 py-2.5 bg-emerald-100/80 dark:bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 rounded-xl font-bold flex items-center gap-2 self-start sm:self-auto"
                 >
                   <RefreshCw className={`w-4 h-4 ${syncingDataPlans ? 'animate-spin' : ''}`} />
-                  <span>{syncingDataPlans ? 'Syncing Ulamadata...' : 'Sync Live Plans from Ulamadata'}</span>
+                  <span>{syncingDataPlans ? `Syncing ${activeTelecomProviderLabel}...` : `Sync Live Plans from ${activeTelecomProviderLabel}`}</span>
                 </button>
               </div>
 

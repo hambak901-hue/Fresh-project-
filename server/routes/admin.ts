@@ -1429,6 +1429,27 @@ adminRouter.put('/services/providers', requireAdmin, requirePermission('services
 // -------------------------------------------------------------
 adminRouter.get('/providers', requireAdmin, requirePermission('services'), (req, res) => {
   const configs = db.data.provider_configs || [];
+  const manualStaffCount = (db.data.users || []).filter(
+    (u: any) =>
+      u.status === 'active' &&
+      (u.role === 'staff' ||
+        (Array.isArray(u.permissions) &&
+          ['manual_fulfilment', 'modifications', 'enrolments', 'printing'].some((perm) => u.permissions.includes(perm))))
+  ).length;
+  const manualServicesCount = (db.data.identity_services || []).filter(
+    (s: any) => s.is_active !== false && (s.provider === 'hambak_manual' || s.fulfilment_mode === 'internal_manual')
+  ).length;
+  const openManualOrdersCount = (db.data.modification_requests || []).filter(
+    (r: any) =>
+      ['pending', 'under_review', 'assigned', 'processing', 'query_required'].includes(String(r.status || '')) &&
+      (r.provider_id === 'hambak_manual' || r.fulfilment_mode === 'internal_manual')
+  ).length;
+  const deskStats = {
+    active_staff_count: manualStaffCount,
+    manual_services_count: manualServicesCount,
+    open_manual_orders: openManualOrdersCount,
+  };
+
   const safeConfigs = configs.map((c: any) => {
     const rawKey = String(c.api_key || '').trim();
     const maskedKey = rawKey
@@ -1442,6 +1463,7 @@ adminRouter.get('/providers', requireAdmin, requirePermission('services'), (req,
       has_api_key: Boolean(rawKey),
       secret_key_masked: secret_key ? '••••••••' : '',
       is_configured: c.id === 'hambak_manual' ? true : Boolean(rawKey),
+      ...(c.id === 'hambak_manual' ? { desk_stats: deskStats } : {}),
     };
   });
   const settings: any = db.data.settings || {};
