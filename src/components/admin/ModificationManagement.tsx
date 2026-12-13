@@ -126,6 +126,7 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
   const [syncingCatalog, setSyncingCatalog] = useState<boolean>(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [providerMappings, setProviderMappings] = useState<Array<{ provider_id: string; service_key: string; provider_endpoint: string; wholesale_cost: number }>>([]);
 
   // Request Detail Modal State
   const [selectedRequest, setSelectedRequest] = useState<ModificationRequestItem | null>(null);
@@ -296,6 +297,11 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
           setBvnServices(res.bvn_modification || []);
         }
       }
+      api.getAdminProviders().then(pRes => {
+        if (Array.isArray(pRes?.provider_service_mappings)) {
+          setProviderMappings(pRes.provider_service_mappings);
+        }
+      }).catch(() => {});
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to load services catalog.');
     } finally {
@@ -2465,7 +2471,41 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                         ) : (
                           <select
                             value={editingService.provider_id || '2sureverify'}
-                            onChange={e => setEditingService({ ...editingService, provider_id: e.target.value })}
+                            onChange={e => {
+                              const nextProv = e.target.value;
+                              const sk = String(editingService.service_key || editingService.key || '').toLowerCase();
+                              const mapped = providerMappings.find(
+                                m =>
+                                  String(m.provider_id || '').toLowerCase() === nextProv.toLowerCase() &&
+                                  String(m.service_key || '').toLowerCase() === sk
+                              );
+                              const greenDefaults: Record<string, { endpoint: string; wholesale_cost: number }> = {
+                                ipe_clearance: { endpoint: '/ipe/', wholesale_cost: 295 },
+                                nin_validation: { endpoint: '/validation/', wholesale_cost: 350 },
+                                validation: { endpoint: '/validation/', wholesale_cost: 350 },
+                                nin_personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
+                                nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
+                                personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
+                                personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
+                              };
+                              const fallbackTwoSureEndpoint = `/api/v1/${sk}.php`;
+                              const nextEndpoint =
+                                mapped?.provider_endpoint ||
+                                (nextProv === 'thegreendome' ? greenDefaults[sk]?.endpoint : fallbackTwoSureEndpoint) ||
+                                editingService.endpoint;
+                              const nextCost =
+                                mapped && mapped.wholesale_cost >= 0
+                                  ? mapped.wholesale_cost
+                                  : nextProv === 'thegreendome' && greenDefaults[sk]
+                                    ? greenDefaults[sk].wholesale_cost
+                                    : editingService.wholesale_cost;
+                              setEditingService({
+                                ...editingService,
+                                provider_id: nextProv,
+                                endpoint: nextEndpoint,
+                                wholesale_cost: nextCost,
+                              });
+                            }}
                             className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
                           >
                             <option value="2sureverify">2SureVerify</option>
@@ -2474,8 +2514,11 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                               disabled={![
                                 'ipe_clearance',
                                 'nin_validation',
+                                'validation',
                                 'nin_personalization',
                                 'nin_personalization_2',
+                                'personalization',
+                                'personalization_2',
                               ].includes(String(editingService.service_key || editingService.key || '').toLowerCase())}
                             >
                               TheGreenDome

@@ -135,7 +135,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 'firstname' => trim((string)($payload['firstname'] ?? $payload['first_name'] ?? '')),
                 'lastname' => trim((string)($payload['lastname'] ?? $payload['surname'] ?? $payload['last_name'] ?? '')),
                 'dob' => trim((string)($payload['dob'] ?? $payload['birthdate'] ?? '')),
-                'gender' => strtoupper($shortGender),
+                'gender' => $shortGender,
                 'slip_type' => $safeNinSlip,
             ];
         }
@@ -772,12 +772,14 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'nin_mod_address' => [
                 'endpoint' => '/api/v1/nin_mod_address.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
                     'nin' => 'nin',
-                    'address' => 'address',
                     'state' => 'state',
-                    'lga' => 'lga',
+                    'town' => 'town',
+                    'lga' => 'town',
+                    'address' => 'address',
+                    'postal_code' => 'postal_code',
                     'reason' => 'reason',
                 ],
                 'files' => [
@@ -788,14 +790,14 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'nin_mod_dob' => [
                 'endpoint' => '/api/v1/nin_mod_dob.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
                     'nin' => 'nin',
-                    'new_dob' => 'dob',
-                    'dob' => 'dob',
+                    'new_dob' => 'new_dob',
+                    'dob' => 'new_dob',
                     'current_dob' => 'current_dob',
-                    'phone_number' => 'phone',
-                    'phone' => 'phone',
+                    'phone_number' => 'phone_number',
+                    'phone' => 'phone_number',
                     'state_of_origin' => 'state_of_origin',
                     'lga_origin' => 'lga_origin',
                     'village_origin' => 'village_origin',
@@ -821,28 +823,33 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'nin_mod_dob_name' => [
                 'endpoint' => '/api/v1/nin_mod_dob_name.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
                     'nin' => 'nin',
-                    'first_name' => 'first_name',
-                    'middle_name' => 'middle_name',
-                    'last_name' => 'last_name',
-                    'new_dob' => 'dob',
-                    'dob' => 'dob',
+                    'new_first_name' => 'new_first_name',
+                    'first_name' => 'new_first_name',
+                    'new_middle_name' => 'new_middle_name',
+                    'middle_name' => 'new_middle_name',
+                    'new_last_name' => 'new_last_name',
+                    'last_name' => 'new_last_name',
+                    'new_dob' => 'new_dob',
+                    'dob' => 'new_dob',
                     'current_dob' => 'current_dob',
-                    'phone_number' => 'phone',
-                    'phone' => 'phone',
+                    'phone_number' => 'phone_number',
+                    'phone' => 'phone_number',
                     'state_of_origin' => 'state_of_origin',
-                    'lga_origin' => 'lga_origin',
-                    'village_origin' => 'village_origin',
+                    'lga' => 'lga',
+                    'lga_origin' => 'lga',
+                    'village_town' => 'village_town',
+                    'village_origin' => 'village_town',
                     'resident_state' => 'resident_state',
-                    'lga_resident' => 'lga_resident',
+                    'resident_lga' => 'resident_lga',
+                    'lga_resident' => 'resident_lga',
                     'village_resident' => 'village_resident',
                     'resident_address' => 'resident_address',
                     'place_of_birth' => 'place_of_birth',
                     'state_of_birth' => 'state_of_birth',
                     'lga_of_birth' => 'lga_of_birth',
-                    'village_of_birth' => 'village_of_birth',
                     'reason' => 'reason',
                 ],
                 'files' => [
@@ -855,13 +862,18 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'nin_mod_name_phone' => [
                 'endpoint' => '/api/v1/nin_mod_name_phone.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
                     'nin' => 'nin',
-                    'first_name' => 'first_name',
-                    'middle_name' => 'middle_name',
-                    'last_name' => 'last_name',
-                    'phone' => 'phone',
+                    'new_first_name' => 'new_first_name',
+                    'first_name' => 'new_first_name',
+                    'new_middle_name' => 'new_middle_name',
+                    'middle_name' => 'new_middle_name',
+                    'new_last_name' => 'new_last_name',
+                    'last_name' => 'new_last_name',
+                    'new_phone_number' => 'new_phone_number',
+                    'phone_number' => 'new_phone_number',
+                    'phone' => 'new_phone_number',
                     'reason' => 'reason',
                 ],
                 'files' => [
@@ -873,7 +885,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'gender_modification' => [
                 'endpoint' => '/api/v1/gender_modification.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
                     'nin' => 'nin',
                     'gender' => 'gender',
@@ -888,38 +900,45 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'suspended_modification' => [
                 'endpoint' => '/api/v1/suspended_modification.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
                     'nin' => 'nin',
                     'tracking_id' => 'tracking_id',
                     'first_name' => 'first_name',
-                    'last_name' => 'last_name',
+                    'middle_name' => 'middle_name',
+                    'surname' => 'surname',
+                    'last_name' => 'surname',
                     'phone' => 'phone',
                     'dob' => 'dob',
                     'new_dob' => 'dob',
                     'reason' => 'reason',
                 ],
                 'files' => [
+                    'picture' => 'picture',
+                    'passport_photo' => 'picture',
                     'nin_slip' => 'nin_slip',
                     'affidavit' => 'affidavit',
-                    'passport_photo' => 'passport_photo',
                 ],
             ],
             'bvn_generated_modification' => [
                 'endpoint' => '/api/v1/bvn_generated_modification.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
                     'nin' => 'nin',
                     'bvn' => 'bvn',
                     'first_name' => 'first_name',
-                    'last_name' => 'last_name',
+                    'middle_name' => 'middle_name',
+                    'surname' => 'surname',
+                    'last_name' => 'surname',
                     'phone' => 'phone',
                     'dob' => 'dob',
                     'new_dob' => 'dob',
                     'reason' => 'reason',
                 ],
                 'files' => [
+                    'picture' => 'picture',
+                    'passport_photo' => 'picture',
                     'nin_slip' => 'nin_slip',
                     'bvn_slip' => 'bvn_slip',
                     'affidavit' => 'affidavit',
@@ -928,10 +947,16 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'child_modification' => [
                 'endpoint' => '/api/v1/child_modification.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
-                    'nin' => 'nin',
-                    'parent_nin' => 'parent_nin',
+                    'child_nin' => 'child_nin',
+                    'nin' => 'child_nin',
+                    'guardian_nin' => 'guardian_nin',
+                    'parent_nin' => 'guardian_nin',
+                    'sub_type' => 'sub_type',
+                    'new_name' => 'new_name',
+                    'new_phone' => 'new_phone',
+                    'new_address' => 'new_address',
                     'first_name' => 'first_name',
                     'last_name' => 'last_name',
                     'dob' => 'dob',
@@ -949,18 +974,22 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'nin_over_age' => [
                 'endpoint' => '/api/v1/nin_over_age.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
                     'nin' => 'nin',
                     'age_range' => 'age_range',
                     'first_name' => 'first_name',
-                    'last_name' => 'last_name',
+                    'middle_name' => 'middle_name',
+                    'surname' => 'surname',
+                    'last_name' => 'surname',
                     'phone' => 'phone',
                     'dob' => 'dob',
                     'new_dob' => 'dob',
                     'reason' => 'reason',
                 ],
                 'files' => [
+                    'picture' => 'picture',
+                    'passport_photo' => 'picture',
                     'nin_slip' => 'nin_slip',
                     'birth_certificate' => 'birth_certificate',
                     'affidavit' => 'affidavit',
@@ -969,12 +998,13 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'second_nin_mod_name' => [
                 'endpoint' => '/api/v1/second_nin_mod_name.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
                     'nin' => 'nin',
                     'first_name' => 'first_name',
                     'middle_name' => 'middle_name',
-                    'last_name' => 'last_name',
+                    'surname' => 'surname',
+                    'last_name' => 'surname',
                     'reason' => 'reason',
                 ],
                 'files' => [
@@ -986,7 +1016,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'second_nin_mod_phone' => [
                 'endpoint' => '/api/v1/second_nin_mod_phone.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
                     'nin' => 'nin',
                     'phone' => 'phone',
@@ -1000,12 +1030,13 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'second_nin_mod_name_auth' => [
                 'endpoint' => '/api/v1/second_nin_mod_name_auth.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
                     'nin' => 'nin',
                     'first_name' => 'first_name',
                     'middle_name' => 'middle_name',
-                    'last_name' => 'last_name',
+                    'surname' => 'surname',
+                    'last_name' => 'surname',
                     'email' => 'email',
                     'password' => 'password',
                     'address' => 'address',
@@ -1020,7 +1051,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'second_nin_mod_phone_auth' => [
                 'endpoint' => '/api/v1/second_nin_mod_phone_auth.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
                     'nin' => 'nin',
                     'phone' => 'phone',
@@ -1037,17 +1068,29 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'bvn_modification' => [
                 'endpoint' => '/api/v1/bvn_modification.php',
                 'method' => 'POST',
-                'provider_schema_verified' => false,
+                'provider_schema_verified' => true,
                 'fields' => [
+                    'method' => 'method',
                     'bvn' => 'bvn',
+                    'nin' => 'nin',
                     'enrollment_type' => 'enrollment_type',
                     'field_to_modify' => 'field_to_modify',
+                    'first_name' => 'first_name',
+                    'middle_name' => 'middle_name',
+                    'last_name' => 'last_name',
+                    'date_of_birth' => 'date_of_birth',
+                    'new_dob' => 'date_of_birth',
+                    'dob' => 'date_of_birth',
+                    'phone' => 'phone',
+                    'address_line1' => 'address_line1',
+                    'address_line2' => 'address_line2',
+                    'town' => 'town',
+                    'lga' => 'lga',
+                    'state' => 'state',
+                    'postal_code' => 'postal_code',
                     'old_value' => 'old_value',
                     'new_value' => 'new_value',
-                    'new_dob' => 'dob',
-                    'dob' => 'dob',
                     'email' => 'email',
-                    'phone' => 'phone',
                     'reason' => 'reason',
                 ],
                 'files' => [
@@ -1195,6 +1238,36 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
 
         if ($serviceKey === 'bvn_modification' && !empty($mappedFields['field_to_modify']) && empty($mappedFields['method'])) {
             $mappedFields['method'] = $mappedFields['field_to_modify'];
+        }
+        if ($serviceKey === 'child_modification') {
+            if (empty($mappedFields['child_nin']) && !empty($fields['nin'])) {
+                $mappedFields['child_nin'] = trim((string)$fields['nin']);
+            }
+            if (empty($mappedFields['guardian_nin']) && !empty($fields['parent_nin'])) {
+                $mappedFields['guardian_nin'] = trim((string)$fields['parent_nin']);
+            }
+            if (empty($mappedFields['sub_type'])) {
+                if (!empty($fields['new_phone']) || (!empty($fields['phone']) && empty($fields['first_name']) && empty($fields['last_name']))) {
+                    $mappedFields['sub_type'] = 'phone';
+                    if (empty($mappedFields['new_phone'])) {
+                        $mappedFields['new_phone'] = trim((string)($fields['new_phone'] ?? $fields['phone'] ?? ''));
+                    }
+                } elseif (!empty($fields['new_address']) || (!empty($fields['address']) && empty($fields['first_name']) && empty($fields['last_name']))) {
+                    $mappedFields['sub_type'] = 'address';
+                    if (empty($mappedFields['new_address'])) {
+                        $mappedFields['new_address'] = trim((string)($fields['new_address'] ?? $fields['address'] ?? ''));
+                    }
+                } else {
+                    $mappedFields['sub_type'] = 'name';
+                    if (empty($mappedFields['new_name'])) {
+                        $mappedFields['new_name'] = trim(implode(' ', array_filter([
+                            trim((string)($fields['first_name'] ?? '')),
+                            trim((string)($fields['middle_name'] ?? '')),
+                            trim((string)($fields['last_name'] ?? $fields['surname'] ?? '')),
+                        ])));
+                    }
+                }
+            }
         }
 
         $mappedFiles = [];
@@ -2008,6 +2081,12 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         }
 
         $ref = trim((string)($fields['reference'] ?? ('HBK-ADD-' . strtoupper(bin2hex(random_bytes(5))))));
+        if ($serviceKey === 'nin_validation' && empty($mappedFields['sub_type'])) {
+            $mappedFields['sub_type'] = 'fast';
+        }
+        if ($serviceKey === 'ipe_clearance' && empty($mappedFields['ticket_id']) && !empty($fields['tracking_id'])) {
+            $mappedFields['ticket_id'] = trim((string)$fields['tracking_id']);
+        }
         $cleanFields = array_filter($mappedFields, static fn($v) => $v !== null && $v !== '');
         $cleanFields['reference'] = $ref;
 

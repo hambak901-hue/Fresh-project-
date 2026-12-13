@@ -3512,6 +3512,9 @@ class AdminController
 
         $bvnPrimary = strtolower(trim((string)($b['bvn_primary_provider'] ?? '')));
         if (in_array($bvnPrimary, ['2sureverify', 'veripine', 'thegreendome'], true)) {
+            if ($bvnPrimary === 'thegreendome') {
+                SchemaSync::syncTheGreenDomeMappings($this->db);
+            }
             $this->db->execute(
                 'UPDATE service_catalogue s
                  LEFT JOIN provider_service_mappings psm
@@ -3519,11 +3522,11 @@ class AdminController
                  SET s.provider_id = :pid,
                      s.endpoint = CASE WHEN psm.provider_endpoint IS NOT NULL AND psm.provider_endpoint <> "" THEN psm.provider_endpoint ELSE s.endpoint END,
                      s.wholesale_cost = CASE WHEN psm.wholesale_cost IS NOT NULL AND psm.wholesale_cost >= 0 THEN psm.wholesale_cost ELSE s.wholesale_cost END,
+                     s.provider_schema_verified = CASE WHEN psm.provider_endpoint IS NOT NULL AND psm.provider_endpoint <> "" THEN 1 ELSE s.provider_schema_verified END,
                      s.updated_at = NOW()
                  WHERE s.service_key IN ("bvn_v1", "bvn_v2", "bvn_v3")
                    AND COALESCE(s.fulfilment_mode, "provider_instant") = "provider_instant"
-                   AND COALESCE(s.provider_id, "") <> "hambak_manual"
-                   AND s.routing_updated_at IS NULL',
+                   AND COALESCE(s.provider_id, "") <> "hambak_manual"',
                 ['pid' => $bvnPrimary, 'pid_psm' => $bvnPrimary]
             );
         }
@@ -3546,6 +3549,7 @@ class AdminController
             ['id1' => $primaryId, 'id2' => $primaryId]
         );
         if ($primaryId === 'thegreendome') {
+            SchemaSync::syncTheGreenDomeMappings($this->db);
             $this->db->execute(
                 'UPDATE service_catalogue s
                  LEFT JOIN provider_service_mappings psm
@@ -3553,11 +3557,11 @@ class AdminController
                  SET s.provider_id = "thegreendome",
                      s.endpoint = CASE WHEN psm.provider_endpoint IS NOT NULL AND psm.provider_endpoint <> "" THEN psm.provider_endpoint ELSE s.endpoint END,
                      s.wholesale_cost = CASE WHEN psm.wholesale_cost IS NOT NULL AND psm.wholesale_cost >= 0 THEN psm.wholesale_cost ELSE s.wholesale_cost END,
+                     s.provider_schema_verified = CASE WHEN psm.provider_endpoint IS NOT NULL AND psm.provider_endpoint <> "" THEN 1 ELSE s.provider_schema_verified END,
                      s.updated_at = NOW()
                  WHERE (s.processing_type = "instant" OR s.processing_type IS NULL)
                    AND COALESCE(s.fulfilment_mode, "provider_instant") = "provider_instant"
                    AND COALESCE(s.provider_id, "") <> "hambak_manual"
-                   AND s.routing_updated_at IS NULL
                    AND s.service_key IN ("nin_v1", "nin_v2", "nin_v3", "vnin_verification", "phone_v1", "phone_v2", "phone_v3", "demo_v1", "demo_v2", "demo_v3", "bvn_v1", "bvn_v2", "bvn_v3")'
             );
         } else {
@@ -3568,11 +3572,11 @@ class AdminController
                  SET s.provider_id = :pid,
                      s.endpoint = CASE WHEN psm.provider_endpoint IS NOT NULL AND psm.provider_endpoint <> "" THEN psm.provider_endpoint ELSE s.endpoint END,
                      s.wholesale_cost = CASE WHEN psm.wholesale_cost IS NOT NULL AND psm.wholesale_cost >= 0 THEN psm.wholesale_cost ELSE s.wholesale_cost END,
+                     s.provider_schema_verified = CASE WHEN psm.provider_endpoint IS NOT NULL AND psm.provider_endpoint <> "" THEN 1 ELSE s.provider_schema_verified END,
                      s.updated_at = NOW()
                  WHERE (s.processing_type = "instant" OR s.processing_type IS NULL)
                    AND COALESCE(s.fulfilment_mode, "provider_instant") = "provider_instant"
                    AND COALESCE(s.provider_id, "") <> "hambak_manual"
-                   AND s.routing_updated_at IS NULL
                    AND (s.service_key LIKE "nin\_%" OR s.service_key LIKE "phone\_%" OR s.service_key LIKE "demo\_%" OR s.service_key LIKE "bvn\_%" OR s.service_key = "vnin_verification")
                    AND s.service_key NOT IN ("bvn_modification", "bvn_enroll_adult", "bvn_enroll_child", "bvn_retrieval")',
                 ['pid' => $primaryId, 'pid_psm' => $primaryId]
@@ -3719,6 +3723,16 @@ class AdminController
                 $canonicalProvLower = strtolower(trim($canonicalProvId));
                 $targetIsManual = ($canonicalProvLower === 'hambak_manual');
 
+                if ($canonicalProvLower === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome($key, $catCodeForChk)) {
+                    Response::error("TheGreenDome does not support service '{$key}'.", 422);
+                }
+                if ($canonicalProvLower === 'veripine' && !in_array($key, FulfilmentRouterService::INSTANT_REGISTRY_KEYS, true)) {
+                    Response::error("Veripine only supports instant NIN, BVN, Phone, and Demographic verification services.", 422);
+                }
+                if ($canonicalProvLower === 'thegreendome') {
+                    SchemaSync::syncTheGreenDomeMappings($this->db);
+                }
+
                 if ($canonicalProvLower !== strtolower(trim((string)($existingRow['provider_id'] ?? '')))) {
                     $providerChanged = true;
                     $updates[] = 'provider_id = :prov';
@@ -3750,21 +3764,33 @@ class AdminController
         $existingEp = trim((string)($existingRow['endpoint'] ?? ''));
         $submittedEp = isset($body['endpoint']) ? trim((string)$body['endpoint']) : '';
         $epExplicitlyChanged = $submittedEp !== '' && $submittedEp !== $existingEp;
+        $wholesaleExplicitlyChanged = array_key_exists('wholesale_cost', $body)
+            && abs((float)$body['wholesale_cost'] - (float)($existingRow['wholesale_cost'] ?? 0)) >= 0.01;
+        $autoMappedWholesale = false;
+
         if ($epExplicitlyChanged) {
             if ($targetIsManual) {
                 Response::error('External provider endpoint cannot be modified on an internal_manual service.', 422);
             }
             $updates[] = 'endpoint = :ep';
             $paramsDb['ep'] = $submittedEp;
-        } elseif ($providerChanged && !$targetIsManual && ($existingEp === '' || str_starts_with(strtolower($existingEp), 'internal://'))) {
+        } elseif ($providerChanged && !$targetIsManual) {
             try {
                 $mapRow = $this->db->fetchOne(
-                    'SELECT provider_endpoint FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
+                    'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
                     ['pid' => $canonicalProvLower, 'sk' => $key]
                 );
-                if ($mapRow && !empty($mapRow['provider_endpoint'])) {
-                    $updates[] = 'endpoint = :ep';
-                    $paramsDb['ep'] = (string)$mapRow['provider_endpoint'];
+                if ($mapRow) {
+                    if (!empty($mapRow['provider_endpoint'])) {
+                        $updates[] = 'endpoint = :ep';
+                        $paramsDb['ep'] = (string)$mapRow['provider_endpoint'];
+                        $updates[] = 'provider_schema_verified = 1';
+                    }
+                    if (!$wholesaleExplicitlyChanged && isset($mapRow['wholesale_cost']) && (float)$mapRow['wholesale_cost'] >= 0) {
+                        $updates[] = 'wholesale_cost = :wc';
+                        $paramsDb['wc'] = (float)$mapRow['wholesale_cost'];
+                        $autoMappedWholesale = true;
+                    }
                 }
             } catch (Throwable) {
             }
@@ -3805,7 +3831,7 @@ class AdminController
             $updates[] = 'selling_price = :spr';
             $paramsDb['spr'] = (float)$body['selling_price'];
         }
-        if (isset($body['wholesale_cost'])) {
+        if (isset($body['wholesale_cost']) && !$autoMappedWholesale) {
             $reqWholesale = max(0.0, (float)$body['wholesale_cost']);
             if ($targetIsManual) {
                 if (abs($reqWholesale - (float)$existingRow['wholesale_cost']) >= 0.01) {
@@ -4252,6 +4278,17 @@ class AdminController
                 $canonicalProvId = (string)$provRow['id'];
                 $canonicalProvLower = strtolower(trim($canonicalProvId));
                 $targetIsManual = ($canonicalProvLower === 'hambak_manual');
+                $skExisting = (string)$existing['service_key'];
+
+                if ($canonicalProvLower === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome($skExisting, $catCodeForChk)) {
+                    Response::error("TheGreenDome does not support service '{$skExisting}'.", 422);
+                }
+                if ($canonicalProvLower === 'veripine' && !in_array($skExisting, FulfilmentRouterService::INSTANT_REGISTRY_KEYS, true)) {
+                    Response::error("Veripine only supports instant NIN, BVN, Phone, and Demographic verification services.", 422);
+                }
+                if ($canonicalProvLower === 'thegreendome') {
+                    SchemaSync::syncTheGreenDomeMappings($this->db);
+                }
 
                 if ($canonicalProvLower !== strtolower(trim((string)($existing['provider_id'] ?? '')))) {
                     $providerChanged = true;
@@ -4266,7 +4303,7 @@ class AdminController
                         $updates[] = 'internal_manual_eligible = 1';
                         $updates[] = 'sla_hours = COALESCE(NULLIF(sla_hours, 0), 48)';
                     } else {
-                        $nextMode = in_array((string)$existing['service_key'], FulfilmentRouterService::INSTANT_REGISTRY_KEYS, true) ? 'provider_instant' : 'provider_async';
+                        $nextMode = in_array($skExisting, FulfilmentRouterService::INSTANT_REGISTRY_KEYS, true) ? 'provider_instant' : 'provider_async';
                         $updates[] = 'fulfilment_mode = :fmode';
                         $dbParams['fmode'] = $nextMode;
                         if (!isset($b['processing_type'])) {
@@ -4284,6 +4321,9 @@ class AdminController
         $existingEp = trim((string)($existing['endpoint'] ?? ''));
         $submittedEp = isset($b['endpoint']) ? trim((string)$b['endpoint']) : '';
         $epExplicitlyChanged = $submittedEp !== '' && $submittedEp !== $existingEp;
+        $wholesaleExplicitlyChanged = array_key_exists('wholesale_cost', $b)
+            && abs((float)$b['wholesale_cost'] - (float)($existing['wholesale_cost'] ?? 0)) >= 0.01;
+        $autoMappedWholesale = false;
 
         if ($epExplicitlyChanged) {
             if ($targetIsManual) {
@@ -4291,20 +4331,28 @@ class AdminController
             }
             $updates[] = 'endpoint = :ep';
             $dbParams['ep'] = $submittedEp;
-        } elseif ($providerChanged && !$targetIsManual && ($existingEp === '' || str_starts_with(strtolower($existingEp), 'internal://'))) {
+        } elseif ($providerChanged && !$targetIsManual) {
             try {
                 $mapRow = $this->db->fetchOne(
-                    'SELECT provider_endpoint FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
+                    'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
                     ['pid' => $canonicalProvLower, 'sk' => (string)$existing['service_key']]
                 );
-                if ($mapRow && !empty($mapRow['provider_endpoint'])) {
-                    $updates[] = 'endpoint = :ep';
-                    $dbParams['ep'] = (string)$mapRow['provider_endpoint'];
+                if ($mapRow) {
+                    if (!empty($mapRow['provider_endpoint'])) {
+                        $updates[] = 'endpoint = :ep';
+                        $dbParams['ep'] = (string)$mapRow['provider_endpoint'];
+                        $updates[] = 'provider_schema_verified = 1';
+                    }
+                    if (!$wholesaleExplicitlyChanged && isset($mapRow['wholesale_cost']) && (float)$mapRow['wholesale_cost'] >= 0) {
+                        $updates[] = 'wholesale_cost = :wc';
+                        $dbParams['wc'] = (float)$mapRow['wholesale_cost'];
+                        $autoMappedWholesale = true;
+                    }
                 }
             } catch (Throwable) {
             }
         }
-        if (isset($b['wholesale_cost'])) {
+        if (isset($b['wholesale_cost']) && !$autoMappedWholesale) {
             $reqWholesale = max(0.0, (float)$b['wholesale_cost']);
             if ($targetIsManual) {
                 if (abs($reqWholesale - (float)$existing['wholesale_cost']) >= 0.01) {

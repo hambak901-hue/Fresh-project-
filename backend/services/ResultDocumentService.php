@@ -665,6 +665,30 @@ class ResultDocumentService
         if ($trackingId !== '' && empty($resultDetails['tracking_id'])) {
             $resultDetails['tracking_id'] = $trackingId;
         }
+        if (empty($resultDetails['name'])) {
+            $fullName = trim((string)($resultDetails['full_name'] ?? $resultDetails['fullname'] ?? ''));
+            if ($fullName === '') {
+                $fn = trim((string)($resultDetails['firstname'] ?? $resultDetails['first_name'] ?? ''));
+                $mn = trim((string)($resultDetails['middlename'] ?? $resultDetails['middle_name'] ?? ''));
+                $sn = trim((string)($resultDetails['surname'] ?? $resultDetails['last_name'] ?? ''));
+                $fullName = trim(implode(' ', array_filter([$fn, $mn, $sn], static fn ($part) => $part !== '')));
+            }
+            if ($fullName !== '') {
+                $resultDetails['name'] = $fullName;
+            }
+        }
+        if (empty($resultDetails['dob'])) {
+            $dobVal = trim((string)($merged['dob'] ?? $merged['birthdate'] ?? $merged['date_of_birth'] ?? ''));
+            if ($dobVal !== '') {
+                $resultDetails['dob'] = $dobVal;
+            }
+        }
+        if (empty($resultDetails['reply'])) {
+            $replyVal = trim((string)($resultDetails['remarks'] ?? $resultDetails['remark'] ?? $resultDetails['admin_note'] ?? $resultDetails['message'] ?? $providerRes['message'] ?? ''));
+            if ($replyVal !== '') {
+                $resultDetails['reply'] = $replyVal;
+            }
+        }
 
         return [
             'tracking_id' => $trackingId !== '' ? $trackingId : null,

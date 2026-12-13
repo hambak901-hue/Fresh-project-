@@ -236,6 +236,8 @@ $router->post('/api/additional-services/upload', [AdditionalServicesController::
 $router->get('/api/additional-services/document/:id', [AdditionalServicesController::class, 'getDocument']);
 $router->get('/api/additional-services/:id/result-document', [AdditionalServicesController::class, 'downloadResultDocument']);
 $router->post('/api/additional-services/submit', [AdditionalServicesController::class, 'submit']);
+$router->post('/api/additional-services/validation/batch', [AdditionalServicesController::class, 'submitBatchValidation']);
+$router->post('/api/additional-services/validation/check-nin', [AdditionalServicesController::class, 'manualCheckNinValidation']);
 $router->get('/api/additional-services/history', [AdditionalServicesController::class, 'history']);
 $router->get('/api/additional-services/:id/status', [AdditionalServicesController::class, 'requestStatus']);
 $router->post('/api/additional-services/:id/poll', [AdditionalServicesController::class, 'pollStatus']);

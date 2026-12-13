@@ -28,7 +28,7 @@ export interface VerificationProviderInterface {
   getBaseUrl(): string;
   testConnection(): Promise<{ success: boolean; message: string; latency_ms: number; services_count?: number }>;
   executeService(serviceKey: string, endpoint: string, payload: any, testMode?: boolean): Promise<VerificationResponse>;
-  checkStatus(reference: string): Promise<VerificationResponse>;
+  checkStatus(reference: string, serviceKey?: string, transactionId?: string): Promise<VerificationResponse>;
 }
 
 /**
@@ -101,23 +101,165 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
     }
   }
 
-  async checkStatus(reference: string): Promise<VerificationResponse> {
+  private getStatusEndpointForService(serviceKey?: string): string {
+    const sk = String(serviceKey || '').trim().toLowerCase();
+    const map: Record<string, string> = {
+      ipe_clearance: '/api/v1/ipe_status.php',
+      nin_validation: '/api/v1/validation_status.php',
+      validation: '/api/v1/validation_status.php',
+      modification_clearance: '/api/v1/modification_clearance_status.php',
+      nin_personalization: '/api/v1/personalization_status.php',
+      nin_personalization_2: '/api/v1/personalization_status.php',
+      personalization: '/api/v1/personalization_status.php',
+      personalization_2: '/api/v1/personalization_status.php',
+      npc_attestation: '/api/v1/npc_attestation_status.php',
+      nin_delinking: '/api/v1/delinking_status.php',
+      bvn_modification: '/api/v1/bvn_modification_status.php',
+      bvn_retrieval: '/api/v1/bvn_retrieval_status.php',
+      bvn_generated_modification: '/api/v1/bvn_generated_modification_status.php',
+      bvn_crm: '/api/v1/bvn_crm_status.php',
+      bvn_user_creation: '/api/v1/bvn_user_creation_status.php',
+    };
+    if (map[sk]) return map[sk];
+    if (sk.startsWith('nin_mod') || sk.includes('modification') || sk === 'nin_over_age') {
+      return '/api/v1/nin_modification_status.php';
+    }
+    if (sk.startsWith('bvn_enroll')) {
+      return '/api/v1/bvn_enrollment_status.php';
+    }
+    return '/api/v1/status.php';
+  }
+
+  private buildRequestPayload(endpoint: string, payload: any): Record<string, any> {
+    const ep = endpoint.toLowerCase();
+    const cleanDigits = (v: any) => String(v || '').replace(/\D/g, '');
+    const nin = cleanDigits(payload.nin || payload.vnin || payload.value || payload.search_value);
+    const bvn = cleanDigits(payload.bvn || payload.value || payload.search_value);
+    const phone = cleanDigits(payload.phone || payload.phone_number || payload.telephoneno || payload.value || payload.search_value);
+    const rawGender = String(payload.gender || '').trim().toLowerCase();
+    const shortGender = rawGender === 'f' || rawGender === 'female' ? 'f' : (rawGender === 'm' || rawGender === 'male' ? 'm' : '');
+    const slipType = String(payload.slip_type || 'ninStandard').trim();
+    const bvnSlip = String(payload.slip_type || 'bvnStandard').trim();
+
+    if (ep.includes('nin_v1.php')) return { nin, slip_type: slipType };
+    if (ep.includes('phone_v1.php')) return { phone, slip_type: slipType };
+    if (ep.includes('nin_v2.php')) return { nin, tier: payload.tier || 'standard' };
+    if (ep.includes('phone_v2.php')) return { phone, tier: payload.tier || 'standard' };
+    if (ep.includes('nin_v3.php')) return { nin, tier: payload.tier || 'v1', slip_type: slipType };
+    if (ep.includes('phone_v3.php')) return { phone, tier: payload.tier || 'v1', slip_type: slipType };
+    if (ep.includes('demo_v1.php')) {
+      return {
+        firstname: String(payload.firstname || payload.first_name || '').trim(),
+        lastname: String(payload.lastname || payload.surname || payload.last_name || '').trim(),
+        dob: String(payload.dob || payload.birthdate || '').trim(),
+        gender: shortGender,
+        slip_type: slipType,
+      };
+    }
+    if (ep.includes('demo_v2.php')) {
+      return {
+        firstname: String(payload.firstname || payload.first_name || '').trim(),
+        lastname: String(payload.lastname || payload.surname || payload.last_name || '').trim(),
+        dob: String(payload.dob || payload.birthdate || '').trim(),
+        gender: shortGender,
+      };
+    }
+    if (ep.includes('demo_v3.php')) {
+      return {
+        firstname: String(payload.firstname || payload.first_name || '').trim(),
+        lastname: String(payload.lastname || payload.surname || payload.last_name || '').trim(),
+        dob: String(payload.dob || payload.birthdate || '').trim(),
+        gender: shortGender,
+        tier: payload.tier || 'v1',
+        slip_type: slipType,
+      };
+    }
+    if (ep.includes('bvn_v1.php')) return { bvn, slip_type: bvnSlip };
+    if (ep.includes('bvn_v2.php')) return { bvn, tier: payload.tier || (bvnSlip === 'bvnBasic' ? 'standard' : 'premium') };
+    if (ep.includes('bvn_v3.php')) return { bvn, tier: payload.tier || 'v1', slip_type: bvnSlip };
+    if (ep.includes('bvn_retrieval.php')) {
+      return {
+        first_name: String(payload.first_name || payload.firstname || '').trim(),
+        last_name: String(payload.last_name || payload.lastname || payload.surname || '').trim(),
+        phone_number: phone,
+      };
+    }
+    if (ep.includes('validation.php')) {
+      return {
+        nin,
+        sub_type: String(payload.sub_type || 'fast').trim() || 'fast',
+      };
+    }
+    if (ep.includes('ipe_clearance.php')) {
+      return {
+        ticket_id: String(payload.ticket_id || payload.tracking_id || payload.value || '').trim(),
+        sub_type: String(payload.sub_type || 'normal').trim() || 'normal',
+      };
+    }
+    if (ep.includes('modification_clearance.php')) {
+      return {
+        tracking_id: String(payload.tracking_id || payload.ticket_id || payload.value || '').trim(),
+        modification_type: String(payload.modification_type || 'name').trim(),
+      };
+    }
+    if (ep.includes('personalization_2.php')) {
+      return {
+        tracking_id: String(payload.tracking_id || payload.value || '').trim(),
+        type: String(payload.type || 'standard').trim(),
+      };
+    }
+    if (ep.includes('personalization.php')) {
+      return { tracking_id: String(payload.tracking_id || payload.value || '').trim() };
+    }
+    if (ep.includes('delinking.php')) {
+      return {
+        nin,
+        sub_type: String(payload.sub_type || 'delinking').trim(),
+        ...(payload.email ? { email: String(payload.email).trim() } : {}),
+      };
+    }
+
+    const clean = { ...(payload || {}) };
+    delete clean.service_key;
+    delete clean.search_value;
+    delete clean.consent;
+    delete clean.idempotency_key;
+    delete clean.slip_template_id;
+    delete clean.value;
+    return clean;
+  }
+
+  async checkStatus(reference: string, serviceKey?: string, transactionId?: string): Promise<VerificationResponse> {
     const start = Date.now();
-    try {
-      const response = await fetch(`${this.baseUrl}/api/v1/status.php?reference=${encodeURIComponent(reference)}`, {
+    const primaryEp = this.getStatusEndpointForService(serviceKey);
+    const qsParts: string[] = [];
+    if (reference) qsParts.push(`reference=${encodeURIComponent(reference)}`);
+    if (transactionId) qsParts.push(`transaction_id=${encodeURIComponent(transactionId)}`);
+    const qs = qsParts.join('&') || `reference=${encodeURIComponent(reference)}`;
+
+    const fetchJson = async (epPath: string) => {
+      const response = await fetch(`${this.baseUrl}${epPath}?${qs}`, {
         method: 'GET',
         headers: {
+          'Authorization': `Bearer ${this.apiKey}`,
           'X-Api-Key': this.apiKey,
           'Accept': 'application/json',
         },
       });
+      const json: any = await response.json().catch(() => null);
+      return { response, json };
+    };
+
+    try {
+      let { response, json } = await fetchJson(primaryEp);
+      if (response.status === 404 && primaryEp !== '/api/v1/status.php') {
+        ({ response, json } = await fetchJson('/api/v1/status.php'));
+      }
 
       const latency = Date.now() - start;
-      const json = await response.json();
-
       this.logTransaction(
         'GET',
-        `/api/v1/status.php?reference=${reference}`,
+        `${primaryEp}?${qs}`,
         null,
         json,
         response.status,
@@ -125,23 +267,30 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
         reference
       );
 
+      const nested = json?.data && typeof json.data === 'object' ? json.data : {};
+      const st = String(nested.status || json?.status || '').toLowerCase();
+      const isPending = Boolean(json?.pending || nested?.pending || ['pending', 'processing', 'queued', 'submitted', 'in_progress'].includes(st));
+      const isFailed = !isPending && ['failed', 'error', 'rejected', 'declined', 'refunded', 'cancelled'].includes(st);
+      const isDone = !isPending && !isFailed && (st === 'success' || st === 'completed' || st === 'complete' || (Boolean(json?.success) && !isPending && st !== ''));
+
       return {
-        success: Boolean(json.success),
-        pending: Boolean(json.pending),
-        message: json.message || (json.success ? 'Request completed' : 'Status check failed'),
-        reference: json.reference || reference,
-        transaction_id: json.transaction_id || reference,
+        success: isDone,
+        pending: isPending,
+        message: nested.remarks || json?.remarks || json?.message || (isDone ? 'Request completed' : isPending ? 'Request still in progress' : 'Status check completed'),
+        reference: json?.reference || reference,
+        transaction_id: json?.transaction_id || transactionId || reference,
         provider: this.getName(),
-        data: json.data || null,
+        data: json?.data || null,
         raw_response: json,
       };
     } catch (err: any) {
       return {
         success: false,
         pending: false,
+        upstream_unavailable: true,
         message: err.message || 'Status check request failed',
         reference,
-        transaction_id: reference,
+        transaction_id: transactionId || reference,
         provider: this.getName(),
         data: null,
       };
@@ -150,7 +299,10 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
 
   async executeService(serviceKey: string, endpoint: string, payload: any, testMode: boolean = false): Promise<VerificationResponse> {
     const start = Date.now();
-    const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+    let cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+    if (!cleanEndpoint.startsWith('/api/')) {
+      cleanEndpoint = `/api/v1${cleanEndpoint}`;
+    }
     const url = `${this.baseUrl}${cleanEndpoint}`;
 
     // If sandbox testMode is active, return rich simulated response directly
@@ -158,15 +310,18 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
       return this.generateSimulatedResponse(serviceKey, payload);
     }
 
+    const requestBody = this.buildRequestPayload(cleanEndpoint, payload);
+
     try {
       const response = await fetch(url, {
         method: 'POST',
         headers: {
+          'Authorization': `Bearer ${this.apiKey}`,
           'X-Api-Key': this.apiKey,
           'Content-Type': 'application/json',
           'Accept': 'application/json',
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(requestBody),
       });
 
       const latency = Date.now() - start;
@@ -175,7 +330,7 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
       this.logTransaction(
         'POST',
         cleanEndpoint,
-        payload,
+        requestBody,
         json,
         response.status,
         latency,
@@ -216,6 +371,7 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
       }
       return {
         success: false,
+        upstream_unavailable: true,
         message: `Provider network failure: ${err.message || 'Gateway unreachable'}`,
         provider: this.getName(),
       };
@@ -276,11 +432,10 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
     const gender = payload.gender ? (payload.gender === 'F' || payload.gender === 'Female' ? 'Female' : 'Male') : 'Female';
     const dob = payload.dob || payload.birthdate || '1995-08-14';
 
-    // Sample official avatars
     const samplePhotos = [
-      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80',
-      'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=300&auto=format&fit=crop&q=80',
-      'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=300&auto=format&fit=crop&q=80',
+      '/assets/aistudio/IMG_0486_66e12609.jpeg',
+      '/assets/aistudio/IMG_0485_9e5b9616.png',
+      '/assets/aistudio/IMG_0484_0fb633df.png',
     ];
 
     const data: any = {
@@ -627,11 +782,34 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
           provider: this.getName(),
         };
       }
-      const st = String(json.status || '').toLowerCase();
+      const nested = json.data && typeof json.data === 'object' ? json.data : {};
+      const st = String(nested.status || json.status || '').toLowerCase();
+      const msg = String(json.message || nested.message || json.remarks || nested.remarks || '');
+      const msgLower = msg.toLowerCase();
+      const isPending = Boolean(
+        json.pending ||
+        nested.pending ||
+        ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'waiting', 'in_review'].includes(st) ||
+        msgLower.includes('pending') ||
+        msgLower.includes('processing') ||
+        msgLower.includes('queued') ||
+        msgLower.includes('in progress') ||
+        msgLower.includes('try again') ||
+        msgLower.includes('not ready')
+      );
+      const isFailed = !isPending && (
+        json.success === false ||
+        ['failed', 'error', 'rejected', 'declined', 'cancelled', 'canceled', 'not_found'].includes(st)
+      );
+      const isCompleted = !isPending && !isFailed && (
+        ['completed', 'complete', 'cleared', 'validated', 'ready', 'done', 'delivered', 'approved'].includes(st) ||
+        (st === 'success' && (Object.keys(nested).length > 0 || /cleared|completed|verified|validated|retrieved/.test(msgLower)))
+      );
+
       return {
-        success: st === 'success' || st === 'completed',
-        pending: ['pending', 'processing', 'queued'].includes(st),
-        message: json.message || 'Status retrieved',
+        success: isCompleted,
+        pending: isPending || (!isCompleted && !isFailed && res.ok),
+        message: msg || (isCompleted ? 'Status retrieved' : 'Verification in progress.'),
         reference: json.reportID || reference,
         provider: this.getName(),
         data: json.data ?? json,
@@ -728,17 +906,44 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
         };
       }
       const st = String(json.status || '').toLowerCase();
-      if (targetEp === '/personalization/' && res.ok && (st === 'success' || /accepted/i.test(String(json.message || '')))) {
+      const nested = json.data && typeof json.data === 'object' && !Array.isArray(json.data) ? json.data : {};
+      const innerStatus = String(nested.status || '').toLowerCase();
+      const msgLower = String(json.message || '').toLowerCase();
+
+      if (targetEp === '/personalization/' && res.ok && (st === 'success' || /accepted|queued|pending/i.test(String(json.message || '')))) {
         return {
           success: true,
           pending: true,
           message: json.message || 'Personalization accepted',
-          reference: json.reportID || `TGD_${Date.now()}`,
+          reference: String(bodyObj.tracking_id || json.reportID || `TGD_${Date.now()}`),
+          transaction_id: json.reportID || undefined,
           provider: this.getName(),
-          data: json.data ?? json,
+          data: { ...(nested || {}), tracking_id: bodyObj.tracking_id, status: 'pending', pending: true },
           raw_response: json,
         };
       }
+
+      if ((targetEp === '/ipe/' || targetEp === '/validation/') && res.ok && (
+        Boolean(json.pending) ||
+        Boolean(nested.pending) ||
+        ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'accepted'].includes(st) ||
+        ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'accepted'].includes(innerStatus) ||
+        (st === 'success' && !nested.firstname && !nested.first_name && !nested.surname && !nested.nin) ||
+        /accepted|queued|pending|in progress/.test(msgLower)
+      )) {
+        const lookupKey = String(bodyObj.tracking_id || bodyObj.nin || json.reportID || `TGD_${Date.now()}`);
+        return {
+          success: true,
+          pending: true,
+          message: json.message || 'Request accepted and queued for processing.',
+          reference: lookupKey,
+          transaction_id: json.reportID || undefined,
+          provider: this.getName(),
+          data: { ...(nested || {}), status: 'pending', pending: true },
+          raw_response: json,
+        };
+      }
+
       if (res.ok && st === 'success') {
         const recData = Array.isArray(json.data) ? (json.data[0] || {}) : (json.data || {});
         return {
@@ -746,6 +951,7 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
           pending: false,
           message: json.message || 'Verified successfully',
           reference: json.reportID || `TGD_${Date.now()}`,
+          transaction_id: json.reportID || undefined,
           provider: this.getName(),
           data: recData,
           raw_response: json,

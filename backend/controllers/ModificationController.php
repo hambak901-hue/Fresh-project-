@@ -224,6 +224,32 @@ class ModificationController
                     'field_trace' => [],
                     'file_trace' => [],
                 ];
+            } elseif ($provLower === 'thegreendome') {
+                if (FulfilmentRouterService::isSupportedByTheGreenDome($serviceKey, $catCode)) {
+                    $mappingSpec = [
+                        'service_key' => $serviceKey,
+                        'endpoint' => (string)($row['endpoint'] ?? ''),
+                        'method' => 'POST',
+                        'provider_schema_verified' => true,
+                        'verification_note' => 'Verified TheGreenDome Bearer API mapping active for this service.',
+                        'fields' => [],
+                        'files' => [],
+                        'field_trace' => [],
+                        'file_trace' => [],
+                    ];
+                } else {
+                    $mappingSpec = [
+                        'service_key' => $serviceKey,
+                        'endpoint' => (string)($row['endpoint'] ?? ''),
+                        'method' => 'UNSUPPORTED',
+                        'provider_schema_verified' => false,
+                        'verification_note' => 'TheGreenDome does not support NIN or BVN modification services.',
+                        'fields' => [],
+                        'files' => [],
+                        'field_trace' => [],
+                        'file_trace' => [],
+                    ];
+                }
             } else {
                 $mappingSpec = TwoSureVerifyAdapter::getModificationMappingSpec($serviceKey, $rawSchema, $rawDocs);
             }

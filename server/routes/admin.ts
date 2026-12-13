@@ -13,7 +13,13 @@ import { parseToken, hasUserPermission, hasAnyUserPermission, sanitizeUser, clea
 import { sendEmail, testSmtpConnection, reloadTransporter } from '../services/mailer.js';
 import { verificationManager } from '../adapters/verification/VerificationAdapter.js';
 import { telecomManager } from '../adapters/telecom/TelecomAdapter.js';
-import { mapCategoryToCode, isInstantKey } from '../services/commercialDefaults.js';
+import {
+  mapCategoryToCode,
+  isInstantKey,
+  ensureCommercialDefaults,
+  isSupportedByTheGreenDome,
+  isSupportedByVeripine,
+} from '../services/commercialDefaults.js';
 import {
   getAdminDvaStatus,
   getAdminDvaCustomerDetail,
@@ -1540,6 +1546,7 @@ adminRouter.put('/providers/:id', requireAdmin, requireSuperAdmin, (req: any, re
   if (timeout_seconds !== undefined) configs[idx].timeout_seconds = Number(timeout_seconds);
 
   if (is_default) {
+    ensureCommercialDefaults(db.data);
     const pType = (configs[idx] as any).provider_type || 'identity_verification';
     configs.forEach((c: any) => {
       if ((c.provider_type || 'identity_verification') === pType) {
@@ -1547,8 +1554,34 @@ adminRouter.put('/providers/:id', requireAdmin, requireSuperAdmin, (req: any, re
       }
     });
     if (['2sureverify', 'veripine', 'thegreendome'].includes(req.params.id)) {
-      verificationManager.setPrimaryId(req.params.id);
-      (db.data.settings as any).active_verification_provider = req.params.id;
+      const targetPid = req.params.id;
+      verificationManager.setPrimaryId(targetPid);
+      (db.data.settings as any).active_verification_provider = targetPid;
+      (db.data.settings as any).bvn_primary_provider = targetPid;
+      const instantKeys = new Set([
+        'nin_v1', 'nin_v2', 'nin_v3',
+        'phone_v1', 'phone_v2', 'phone_v3',
+        'demo_v1', 'demo_v2', 'demo_v3',
+        'vnin_verification',
+        'bvn_v1', 'bvn_v2', 'bvn_v3',
+      ]);
+      for (const srv of db.data.identity_services || []) {
+        const sk = String(srv.key || '');
+        if (!instantKeys.has(sk)) continue;
+        if (String(srv.provider || '').toLowerCase() === 'hambak_manual') continue;
+        if (targetPid === 'thegreendome' && !isSupportedByTheGreenDome(sk, (srv as any).category_code || '')) continue;
+        if (targetPid === 'veripine' && !isSupportedByVeripine(sk, srv.category || '')) continue;
+        srv.provider = targetPid;
+        (srv as any).provider_id = targetPid;
+        const mapRow = (db.data.provider_service_mappings || []).find(
+          (m: any) => m.service_key === sk && String(m.provider_id || '').toLowerCase() === targetPid
+        );
+        if (mapRow) {
+          if (mapRow.provider_endpoint) srv.endpoint = mapRow.provider_endpoint;
+          if (mapRow.wholesale_cost !== undefined) srv.wholesale_cost = Number(mapRow.wholesale_cost);
+        }
+        (srv as any).provider_schema_verified = true;
+      }
     } else if (['ulamadata', 'vtpass'].includes(req.params.id)) {
       (db.data.settings as any).active_telecom_provider = req.params.id;
     }
@@ -1816,46 +1849,70 @@ adminRouter.put('/services/verification/:key', requireAdmin, requirePermission('
     estimated_turnaround,
   } = req.body;
 
+  const prevProvider = String(services[idx].provider || '').toLowerCase();
+  const prevWholesale = Number(services[idx].wholesale_cost ?? 0);
   const requestedProvider = provider_id !== undefined ? provider_id : provider;
+  let providerChanged = false;
+  let usedMappedCost = false;
+
   if (requestedProvider !== undefined) {
     const resolved = resolveIdentityProviderForCatalog(requestedProvider);
     if (!resolved.ok) {
       return res.status(422).json({ error: resolved.error });
     }
-    if (isEducationExamService(services[idx]) && resolved.providerId.toLowerCase() !== 'hambak_manual') {
+    const nextLower = resolved.providerId.toLowerCase();
+    const catCode = String((services[idx] as any).category_code || mapCategoryToCode(services[idx].category) || '').toLowerCase();
+    if (isEducationExamService(services[idx]) && nextLower !== 'hambak_manual') {
       return res.status(422).json({
         error: 'Education & Examination Registrations must remain assigned exclusively to HAMBAK Manual Desk.',
       });
     }
+    if (nextLower === 'thegreendome' && !isSupportedByTheGreenDome(services[idx].key, catCode)) {
+      return res.status(422).json({
+        error: `Provider "thegreendome" does not support service "${services[idx].key}" (${catCode}).`,
+      });
+    }
+    if (nextLower === 'veripine' && !isSupportedByVeripine(services[idx].key, services[idx].category || catCode)) {
+      return res.status(422).json({
+        error: `Provider "veripine" only supports instant registry verification services.`,
+      });
+    }
+    providerChanged = nextLower !== prevProvider;
     services[idx].provider = resolved.providerId;
     (services[idx] as any).provider_id = resolved.providerId;
-    if (resolved.providerId.toLowerCase() === 'hambak_manual') {
+    if (nextLower === 'hambak_manual') {
       services[idx].fulfilment_mode = 'internal_manual';
       services[idx].processing_type = 'manual';
+      services[idx].endpoint = 'internal://hambak-manual-desk';
       (services[idx] as any).internal_manual_eligible = true;
       (services[idx] as any).sla_hours = (services[idx] as any).sla_hours || 48;
       services[idx].manual_label = services[idx].manual_label || 'HAMBAK Manual Desk';
     } else {
-      const instant = isInstantKey(services[idx].key, services[idx].category_code || services[idx].category);
+      const instant = isInstantKey(services[idx].key, (services[idx] as any).category_code || services[idx].category);
       services[idx].fulfilment_mode = instant ? 'provider_instant' : 'provider_async';
       if (processing_type === undefined) {
         services[idx].processing_type = instant ? 'instant' : 'manual';
       }
-      if (endpoint === undefined && (!services[idx].endpoint || String(services[idx].endpoint).startsWith('internal://'))) {
-        const mapRow = (db.data.provider_service_mappings || []).find(
-          (m: any) => m.service_key === services[idx].key && String(m.provider_id || '').toLowerCase() === resolved.providerId.toLowerCase()
-        );
-        if (mapRow?.provider_endpoint) {
+      const mapRow = (db.data.provider_service_mappings || []).find(
+        (m: any) => m.service_key === services[idx].key && String(m.provider_id || '').toLowerCase() === nextLower
+      );
+      if (providerChanged && mapRow) {
+        if (mapRow.provider_endpoint && (endpoint === undefined || String(endpoint) === String(services[idx].endpoint || ''))) {
           services[idx].endpoint = mapRow.provider_endpoint;
         }
+        if (mapRow.wholesale_cost !== undefined && (wholesale_cost === undefined || Number(wholesale_cost) === prevWholesale)) {
+          services[idx].wholesale_cost = Number(mapRow.wholesale_cost);
+          usedMappedCost = true;
+        }
       }
+      (services[idx] as any).provider_schema_verified = true;
     }
     (services[idx] as any).routing_updated_at = new Date().toISOString();
     (services[idx] as any).routing_updated_by = req.user.id;
   }
 
   if (selling_price !== undefined) services[idx].selling_price = Number(selling_price);
-  if (wholesale_cost !== undefined) services[idx].wholesale_cost = Number(wholesale_cost);
+  if (wholesale_cost !== undefined && !usedMappedCost) services[idx].wholesale_cost = Number(wholesale_cost);
   if (internal_fulfilment_cost !== undefined) services[idx].internal_fulfilment_cost = Number(internal_fulfilment_cost);
   if (enabled !== undefined || is_active !== undefined) {
     const nextEn = enabled !== undefined ? Boolean(enabled) : Boolean(is_active);
@@ -1864,12 +1921,26 @@ adminRouter.put('/services/verification/:key', requireAdmin, requirePermission('
   }
   if (name !== undefined) services[idx].name = String(name);
   if (description !== undefined) services[idx].description = String(description);
-  if (endpoint !== undefined) services[idx].endpoint = String(endpoint);
+  if (endpoint !== undefined && (!providerChanged || String(services[idx].provider).toLowerCase() !== 'hambak_manual')) {
+    if (!providerChanged || String(endpoint) !== String(req.body._previous_endpoint || '')) {
+      services[idx].endpoint = String(endpoint);
+    }
+  }
   if (Array.isArray(required_fields)) services[idx].required_fields = required_fields;
   if (slip_type_supported !== undefined) services[idx].slip_type_supported = Boolean(slip_type_supported);
   if (processing_type !== undefined) services[idx].processing_type = processing_type;
   if (manual_label !== undefined) services[idx].manual_label = manual_label;
   if (estimated_turnaround !== undefined) services[idx].estimated_turnaround = estimated_turnaround;
+
+  // Keep provider_service_mappings in sync
+  const activeProvLower = String(services[idx].provider || '').toLowerCase();
+  const activeMap = (db.data.provider_service_mappings || []).find(
+    (m: any) => m.service_key === services[idx].key && String(m.provider_id || '').toLowerCase() === activeProvLower
+  );
+  if (activeMap) {
+    if (services[idx].endpoint) activeMap.provider_endpoint = services[idx].endpoint;
+    if (services[idx].wholesale_cost !== undefined) activeMap.wholesale_cost = Number(services[idx].wholesale_cost);
+  }
 
   db.saveDatabase();
 
@@ -2007,35 +2078,71 @@ adminRouter.put('/services/catalog/:key', requireAdmin, requirePermission('servi
   if (idx === -1) return res.status(404).json({ error: 'Service not found' });
 
   const b = req.body || {};
+  const prevProv = String(services[idx].provider || '').toLowerCase();
+  const prevEp = String(services[idx].endpoint || '');
+  const prevCost = Number(services[idx].wholesale_cost ?? 0);
   const requestedProv = b.provider_id !== undefined ? b.provider_id : b.provider;
+  let provChanged = false;
+  let usedMappedCost = false;
+  let usedMappedEndpoint = false;
+
   if (requestedProv !== undefined) {
     const resolved = resolveIdentityProviderForCatalog(requestedProv);
     if (!resolved.ok) {
       return res.status(422).json({ error: resolved.error });
     }
+    const nextLower = resolved.providerId.toLowerCase();
+    const catCode = String(b.category_code !== undefined ? b.category_code : (services[idx].category_code || mapCategoryToCode(services[idx].category) || '')).toLowerCase();
     const candidateCheck = {
       ...services[idx],
-      category_code: b.category_code !== undefined ? String(b.category_code) : services[idx].category_code,
+      category_code: catCode,
     };
-    if (isEducationExamService(candidateCheck) && resolved.providerId.toLowerCase() !== 'hambak_manual') {
+    if (isEducationExamService(candidateCheck) && nextLower !== 'hambak_manual') {
       return res.status(422).json({
         error: 'Education & Examination Registrations must remain assigned exclusively to HAMBAK Manual Desk.',
       });
     }
+    if (nextLower === 'thegreendome' && !isSupportedByTheGreenDome(services[idx].key, catCode)) {
+      return res.status(422).json({
+        error: `Provider "thegreendome" does not support service "${services[idx].key}" (${catCode}).`,
+      });
+    }
+    if (nextLower === 'veripine' && !isSupportedByVeripine(services[idx].key, services[idx].category || catCode)) {
+      return res.status(422).json({
+        error: `Provider "veripine" only supports instant registry verification services.`,
+      });
+    }
+    provChanged = nextLower !== prevProv;
     services[idx].provider = resolved.providerId;
     (services[idx] as any).provider_id = resolved.providerId;
-    if (resolved.providerId.toLowerCase() === 'hambak_manual') {
+    if (nextLower === 'hambak_manual') {
       services[idx].fulfilment_mode = 'internal_manual';
       services[idx].processing_type = 'manual';
+      services[idx].endpoint = 'internal://hambak-manual-desk';
       (services[idx] as any).internal_manual_eligible = true;
       (services[idx] as any).sla_hours = (services[idx] as any).sla_hours || 48;
       services[idx].manual_label = services[idx].manual_label || 'HAMBAK Manual Desk';
+      usedMappedEndpoint = true;
     } else {
-      const instant = isInstantKey(services[idx].key, services[idx].category_code || services[idx].category);
+      const instant = isInstantKey(services[idx].key, catCode || services[idx].category);
       services[idx].fulfilment_mode = instant ? 'provider_instant' : 'provider_async';
       if (b.processing_type === undefined) {
         services[idx].processing_type = instant ? 'instant' : 'manual';
       }
+      const mapRow = (db.data.provider_service_mappings || []).find(
+        (m: any) => m.service_key === services[idx].key && String(m.provider_id || '').toLowerCase() === nextLower
+      );
+      if (provChanged && mapRow) {
+        if (mapRow.provider_endpoint && (b.endpoint === undefined || String(b.endpoint) === prevEp)) {
+          services[idx].endpoint = mapRow.provider_endpoint;
+          usedMappedEndpoint = true;
+        }
+        if (mapRow.wholesale_cost !== undefined && (b.wholesale_cost === undefined || Number(b.wholesale_cost) === prevCost)) {
+          services[idx].wholesale_cost = Number(mapRow.wholesale_cost);
+          usedMappedCost = true;
+        }
+      }
+      (services[idx] as any).provider_schema_verified = true;
     }
     (services[idx] as any).routing_updated_at = new Date().toISOString();
     (services[idx] as any).routing_updated_by = req.user.id;
@@ -2051,8 +2158,8 @@ adminRouter.put('/services/catalog/:key', requireAdmin, requirePermission('servi
       services[idx].category_name = catObj.name;
     }
   }
-  if (b.endpoint !== undefined) services[idx].endpoint = String(b.endpoint);
-  if (b.wholesale_cost !== undefined) services[idx].wholesale_cost = Number(b.wholesale_cost);
+  if (b.endpoint !== undefined && !usedMappedEndpoint) services[idx].endpoint = String(b.endpoint);
+  if (b.wholesale_cost !== undefined && !usedMappedCost) services[idx].wholesale_cost = Number(b.wholesale_cost);
   if (b.internal_fulfilment_cost !== undefined) services[idx].internal_fulfilment_cost = Number(b.internal_fulfilment_cost);
   if (b.selling_price !== undefined) services[idx].selling_price = Number(b.selling_price);
   if (b.processing_type !== undefined) services[idx].processing_type = b.processing_type;
@@ -2064,6 +2171,15 @@ adminRouter.put('/services/catalog/:key', requireAdmin, requirePermission('servi
     services[idx].is_active = Boolean(b.is_active);
   }
   if (Array.isArray(b.required_fields)) services[idx].required_fields = b.required_fields;
+
+  const activeProvLower = String(services[idx].provider || '').toLowerCase();
+  const activeMap = (db.data.provider_service_mappings || []).find(
+    (m: any) => m.service_key === services[idx].key && String(m.provider_id || '').toLowerCase() === activeProvLower
+  );
+  if (activeMap) {
+    if (services[idx].endpoint) activeMap.provider_endpoint = services[idx].endpoint;
+    if (services[idx].wholesale_cost !== undefined) activeMap.wholesale_cost = Number(services[idx].wholesale_cost);
+  }
 
   db.saveDatabase();
   db.logAudit('CATALOG_SERVICE_UPDATED', { serviceKey: req.params.key, provider: services[idx].provider }, req.user.id, req.user.email);

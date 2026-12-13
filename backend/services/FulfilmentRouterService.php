@@ -924,11 +924,11 @@ class FulfilmentRouterService
         }
         if ($targetMode !== 'internal_manual') {
             $catLower = strtolower(trim((string)($current['category_code'] ?? '')));
-            if (strtolower($targetProvider) === 'veripine' && in_array($catLower, ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'additional_services'], true)) {
+            if (strtolower($targetProvider) === 'veripine' && !in_array($sk, self::INSTANT_REGISTRY_KEYS, true)) {
                 return [
                     'ok' => false,
                     'code' => 422,
-                    'message' => 'Veripine does not support verified modification, enrolment, or multipart document schemas. Route this SKU to HAMBAK MANUAL or a verified provider.',
+                    'message' => 'Veripine only supports instant NIN, BVN, Phone, and Demographic lookups. Route this SKU to 2SureVerify, TheGreenDome, or HAMBAK MANUAL.',
                 ];
             }
             if (strtolower($targetProvider) === 'thegreendome' && !self::isSupportedByTheGreenDome($sk, $catLower)) {
@@ -962,6 +962,9 @@ class FulfilmentRouterService
         $mappedWholesale = null;
 
         if (isset($payload['provider_id']) && $targetProvider !== $current['provider_id'] && $targetMode !== 'internal_manual') {
+            if (strtolower($targetProvider) === 'thegreendome') {
+                SchemaSync::syncTheGreenDomeMappings($this->db);
+            }
             // Re-check mapping endpoint, wholesale tariff, and schema verification for the newly selected external provider
             try {
                 $psmRow = $this->db->fetchOne(

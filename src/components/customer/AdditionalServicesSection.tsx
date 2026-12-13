@@ -35,6 +35,7 @@ import {
 } from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
 import { ServiceSubmissionCallout } from './nin/ServiceSubmissionCallout';
+import { NinValidationWorkspace } from './nin/NinValidationWorkspace';
 import {
   AdditionalServiceCatalogItem,
   AdditionalServiceRequest,
@@ -257,7 +258,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   const loadHistory = useCallback(async () => {
     setLoadingHistory(true);
     try {
-      const res = await api.getAdditionalServiceHistory({ limit: 50 });
+      const res = await api.getAdditionalServiceHistory({ limit: 250 });
       setRequests(Array.isArray(res.requests) ? res.requests : []);
     } catch {
       // Keep quiet on passive refresh
@@ -749,10 +750,44 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     );
   };
 
+  const isValidationWorkspace = !loadingCatalog && selectedService?.service_key === 'nin_validation';
+
   return (
     <div className="space-y-6">
-      {/* Main Grid: Service Catalog + Form | Tracker */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {isValidationWorkspace && selectedService ? (
+        <NinValidationWorkspace
+          service={selectedService}
+          visibleCatalogServices={visibleCatalogServices}
+          isDedicatedMode={isDedicatedMode}
+          serviceTitleOverride={serviceTitleOverride}
+          onSelectService={setSelectedKey}
+          walletBalance={walletBalance}
+          requests={requests}
+          loadingHistory={loadingHistory}
+          pollingId={pollingId}
+          onPollRow={handlePollStatus}
+          onRefreshHistory={loadHistory}
+          onOpenDetail={req => {
+            setDetailReq(req);
+            setInfoNote('');
+            setInfoDocs({});
+          }}
+          onOpenHistoryTab={onOpenHistoryTab}
+          onBatchSubmitted={async () => {
+            await Promise.all([loadHistory(), refreshUser()]);
+            if (onRequestUpdated) onRequestUpdated();
+          }}
+          onUpsertRequest={updated => {
+            setRequests(prev => {
+              const exists = prev.some(r => r.id === updated.id);
+              if (exists) return prev.map(r => (r.id === updated.id ? updated : r));
+              return [updated, ...prev];
+            });
+          }}
+        />
+      ) : (
+        /* Main Grid: Service Catalog + Form | Tracker */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Service Selection & Dynamic Submission Form */}
         <div className={`${useWideFormColumn ? 'lg:col-span-7' : 'lg:col-span-6'} space-y-5`}>
           <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5 shadow-sm">
@@ -1408,6 +1443,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
           )}
         </div>
       </div>
+      )}
 
       {/* Transaction PIN Modal */}
       {pinModalOpen && selectedService && (

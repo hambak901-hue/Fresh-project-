@@ -6,11 +6,17 @@
  */
 
 import { Router } from 'express';
-import { db, VerificationRecord, IdentityServiceConfig } from '../db/database.js';
+import { db, verifyPin, VerificationRecord, IdentityServiceConfig } from '../db/database.js';
 import { CREDENTIALS } from '../config/credentials.js';
 import { parseToken, requireVerifiedEmail } from './auth.js';
+import { isConsoleRole } from '../services/dashboardConfig.js';
 import { verificationManager } from '../adapters/verification/VerificationAdapter.js';
 import { sanitizeCustomerError } from '../services/errorSanitizer.js';
+import {
+  ensureCommercialDefaults,
+  isSupportedByTheGreenDome,
+  isSupportedByVeripine,
+} from '../services/commercialDefaults.js';
 
 export const verificationRouter = Router();
 
@@ -31,6 +37,7 @@ function requireAuth(req: any, res: any, next: any) {
 // 1. SERVICES CATALOGUE & PUBLIC PRICES (Never exposes wholesale costs)
 // -------------------------------------------------------------
 verificationRouter.get('/services', (req, res) => {
+  ensureCommercialDefaults(db.data);
   const services: IdentityServiceConfig[] = (db.data.identity_services || []).filter((s: IdentityServiceConfig) => s.enabled);
 
   // Safe client list without wholesale_cost or provider endpoint internals
@@ -43,6 +50,7 @@ verificationRouter.get('/services', (req, res) => {
     required_fields: s.required_fields,
     description: s.description,
     slip_type_supported: s.slip_type_supported,
+    fulfilment_mode: (s as any).fulfilment_mode,
   }));
 
   // Group by category for customer navigation
@@ -55,19 +63,18 @@ verificationRouter.get('/services', (req, res) => {
     additional_services: safeServices.filter(s => s.category === 'Additional Services'),
   };
 
+  const activeTemplates = db.getSlipTemplates(true);
   res.json({
     success: true,
     services: safeServices,
     categories,
-    slipTypes: [
-      { id: 'ninStandard', name: 'NIMC Standard Slip (Recommended)', description: 'Full colored official NIMC verifiable slip with QR code' },
-      { id: 'ninPremium', name: 'NIMC Premium Digital ID Slip', description: 'Plastic-style card layout with security seal and watermark' },
-      { id: 'ninBasic', name: 'NIMC Basic Slip', description: 'Lightweight summary verification slip' },
-      { id: 'ninVnin', name: 'NIMC Virtual NIN Slip', description: 'Enterprise masked identity certificate' },
-      { id: 'bvnStandard', name: 'CBN BVN Official Certificate', description: 'Central Bank of Nigeria biometric validation certificate' },
-      { id: 'plasticBvn', name: 'Plastic BVN Digital Card Layout', description: 'Wallet-sized photo card design' },
-    ],
-    slipTemplates: db.getSlipTemplates(true).map(t => ({
+    slipTypes: activeTemplates.map(t => ({
+      id: (t as any).slip_code || t.id,
+      name: t.name,
+      price: Number(t.price || 0),
+      description: t.description,
+    })),
+    slipTemplates: activeTemplates.map(t => ({
       ...t,
       is_demo_preview: true,
       watermark_notice: 'SAMPLE PREVIEW ONLY - Not actual identity record',
@@ -76,6 +83,7 @@ verificationRouter.get('/services', (req, res) => {
 });
 
 verificationRouter.get('/slip-templates', (req, res) => {
+  ensureCommercialDefaults(db.data);
   const { category } = req.query;
   let templates = db.getSlipTemplates(true);
   if (category && category !== 'ALL') {
@@ -186,18 +194,65 @@ verificationRouter.get('/banks/enrollment', async (req, res) => {
 // -------------------------------------------------------------
 verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
   if (!requireVerifiedEmail(req, res)) return;
+  ensureCommercialDefaults(db.data);
   try {
     const serviceKey = req.body.serviceKey || req.body.service_key;
     const consent = Boolean(req.body.consent || req.body.ndpr_consent);
-    const payload = req.body.payload || { ...req.body };
+    const payload = req.body.payload ? { ...req.body.payload } : { ...req.body };
+    const idempKey = String(
+      req.headers['x-idempotency-key'] || req.body.idempotency_key || payload.idempotency_key || ''
+    ).trim();
+    const submittedPin = String(req.body.pin || req.body.transaction_pin || payload.pin || '').trim();
     delete payload.serviceKey;
     delete payload.service_key;
     delete payload.consent;
     delete payload.ndpr_consent;
     delete payload.testSandbox;
+    delete payload.pin;
+    delete payload.transaction_pin;
 
     if (!serviceKey) {
       return res.status(400).json({ error: 'Service key is required' });
+    }
+
+    // Idempotent replay check before PIN/debit so retries never double-charge
+    if (idempKey) {
+      const existing: any = (db.data.verifications || []).find(
+        (v: any) => v.user_id === req.user.id && v.idempotency_key === idempKey
+      );
+      if (existing) {
+        return res.json({
+          success: true,
+          idempotent_replay: true,
+          pending: existing.status === 'pending',
+          status: existing.status,
+          fulfilment_mode: existing.fulfilment_mode || 'provider_instant',
+          reference: existing.reference,
+          recordId: existing.id,
+          slip_type: existing.slip_type,
+          slip_name: existing.slip_name || null,
+          newBalance: req.user.wallet_balance,
+          record: existing,
+          result: existing.result,
+          message: 'Verification request retrieved safely (idempotent replay).',
+        });
+      }
+    }
+
+    // Enforce Transaction PIN when configured on user account
+    if (req.user.transaction_pin_hash) {
+      if (!submittedPin) {
+        return res.status(400).json({
+          error: 'Transaction PIN is required to authorize verification.',
+          requires_pin: true,
+        });
+      }
+      if (!verifyPin(submittedPin, req.user.transaction_pin_hash)) {
+        return res.status(400).json({
+          error: 'Invalid transaction PIN.',
+          requires_pin: true,
+        });
+      }
     }
 
     // Enforce consent per regulatory compliance
@@ -208,7 +263,7 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
     }
 
     // Lookup service configuration
-    const service = (db.data.identity_services || []).find(s => s.key === serviceKey);
+    const service: any = (db.data.identity_services || []).find(s => s.key === serviceKey);
     if (!service) {
       return res.status(404).json({ error: `Service "${serviceKey}" is not recognized` });
     }
@@ -218,14 +273,29 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
     }
 
     // Validate required fields
-    for (const field of service.required_fields) {
+    for (const field of service.required_fields || []) {
       if (payload[field] === undefined || String(payload[field]).trim() === '') {
         return res.status(400).json({ error: `Missing required field: ${field}` });
       }
     }
 
-    // Customer selling price & active route
-    const customerPrice = Number(service.selling_price || 0);
+    // Slip template pricing override when slip selection is supported
+    const activeSlips = db.getSlipTemplates(true);
+    const requestedSlipIdOrCode = String(payload.slip_template_id || payload.slip_type || '').trim();
+    const matchedSlip: any = requestedSlipIdOrCode
+      ? activeSlips.find(
+          (t: any) => t.id === requestedSlipIdOrCode || t.slip_code === requestedSlipIdOrCode
+        )
+      : null;
+    const baseServicePrice = Number(service.selling_price || 0);
+    const slipPrice = matchedSlip && Number(matchedSlip.price || 0) > 0 ? Number(matchedSlip.price) : 0;
+    const customerPrice =
+      service.slip_type_supported !== false && slipPrice > 0
+        ? (service.key === 'bvn_retrieval' ? Math.max(baseServicePrice, slipPrice) : slipPrice)
+        : baseServicePrice;
+    const resolvedSlipType = matchedSlip?.slip_code || payload.slip_type || (service.key.startsWith('bvn_') ? 'bvnBasic' : 'ninStandard');
+    const resolvedSlipName = matchedSlip?.name || null;
+
     const searchValue = String(
       payload.nin || payload.bvn || payload.phone || payload.firstname || payload.identifier || 'Request'
     ).trim();
@@ -252,7 +322,7 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
         String(service.category || '').includes('BVN') ? 'bvn_verification' : 'nin_verification',
         `${service.name}: ${searchValue}`,
         'internal',
-        { serviceKey, payload, reference: txnRef }
+        { serviceKey, payload, reference: txnRef, slip_type: resolvedSlipType }
       );
     } catch (err: any) {
       return res.status(400).json({ error: err.message });
@@ -278,7 +348,9 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
         status: 'pending',
         reference: txnRef,
         payment_reference: txnRef,
-        slip_type: payload.slip_type || 'ninStandard',
+        idempotency_key: idempKey || null,
+        slip_type: resolvedSlipType,
+        slip_name: resolvedSlipName,
         has_slip: false,
         submitted_fields: payload,
         supporting_documents: [],
@@ -325,6 +397,8 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
         fulfilment_mode: 'internal_manual',
         message: `${service.name} queued with our internal fulfilment desk.`,
         reference: record.reference,
+        slip_type: resolvedSlipType,
+        slip_name: resolvedSlipName,
         newBalance: debitResult.user.wallet_balance,
         recordId: record.id,
         record,
@@ -332,19 +406,29 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
       });
     }
 
-    // Build provider failover chain (primary first, then active mapped providers)
+    // Build provider failover chain (primary first, then active compatible mapped/failover providers)
     const primaryProvId = String(service.provider || '2sureverify').toLowerCase();
     const mappedProviders = (db.data.provider_service_mappings || [])
       .filter((m: any) => m.service_key === service.key && m.is_active && m.provider_id !== 'hambak_manual')
       .map((m: any) => String(m.provider_id).toLowerCase());
-    const chain = Array.from(new Set([primaryProvId, ...mappedProviders, '2sureverify', 'veripine']));
+    const chainCandidates = [
+      primaryProvId,
+      ...mappedProviders,
+      '2sureverify',
+      ...(isSupportedByTheGreenDome(service.key, service.category_code || '') ? ['thegreendome'] : []),
+      ...(isSupportedByVeripine(service.key, service.category || '') ? ['veripine'] : []),
+    ];
+    const chain = Array.from(new Set(chainCandidates)).filter(pid => {
+      if (pid === 'thegreendome') return isSupportedByTheGreenDome(service.key, service.category_code || '');
+      if (pid === 'veripine') return isSupportedByVeripine(service.key, service.category || '');
+      return pid === '2sureverify';
+    });
 
     let usedProviderId = primaryProvId;
     let providerResult: any = { success: false, message: 'No active identity provider available' };
     const failoverTrace: any[] = [];
 
     for (const pid of chain) {
-      if (!['2sureverify', 'veripine', 'thegreendome'].includes(pid)) continue;
       const cfg = (db.data.provider_configs || []).find((p: any) => p.id === pid);
       if (cfg && cfg.is_active === false && pid !== primaryProvId) continue;
 
@@ -372,13 +456,14 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
     // If all compatible providers rejected / failed pre-acceptance -> single atomic refund
     if (!providerResult.success && !providerResult.pending) {
       const safeError = sanitizeCustomerError(providerResult.message);
+      const rfdRef = `REFUND_${txnRef}`;
       db.adjustBalance(
         req.user.id,
         customerPrice,
         'manual_adjustment',
         `REFUND: Failed ${service.name}`,
         'internal',
-        { serviceKey, failedRef: txnRef, providerMessage: providerResult.message, failoverTrace }
+        { serviceKey, failedRef: txnRef, reference: rfdRef, providerMessage: providerResult.message, failoverTrace }
       );
 
       db.addNotification(
@@ -400,11 +485,12 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
     const usedMap = (db.data.provider_service_mappings || []).find(
       (m: any) => m.service_key === service.key && String(m.provider_id).toLowerCase() === usedProviderId
     );
-    const record: VerificationRecord = {
+    const record: any = {
       id: `vrf_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       user_id: req.user.id,
       type: service.category,
       service_key: service.key,
+      service_name: service.name,
       search_value: searchValue,
       provider: usedProviderId,
       fulfilment_mode: fulfilmentMode,
@@ -412,7 +498,9 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
       provider_cost: Number(usedMap?.wholesale_cost ?? service.wholesale_cost ?? 0),
       status: providerResult.pending ? 'pending' : 'completed',
       reference: providerResult.reference || txnRef,
-      slip_type: payload.slip_type || 'ninStandard',
+      idempotency_key: idempKey || null,
+      slip_type: resolvedSlipType,
+      slip_name: resolvedSlipName,
       has_slip: Boolean(providerResult.data?.pdf_base64 || providerResult.data?.has_pdf_slip),
       result: {
         ...(providerResult.data && typeof providerResult.data === 'object' ? providerResult.data : { raw: providerResult.data }),
@@ -451,8 +539,12 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
     res.json({
       success: true,
       pending: Boolean(providerResult.pending),
+      status: record.status,
+      fulfilment_mode: fulfilmentMode,
       message: providerResult.message || `${service.name} completed successfully`,
       reference: record.reference,
+      slip_type: resolvedSlipType,
+      slip_name: resolvedSlipName,
       newBalance: debitResult.user.wallet_balance,
       recordId: record.id,
       result: providerResult.data,
@@ -465,6 +557,84 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
   } catch (error: any) {
     res.status(500).json({ error: sanitizeCustomerError(error?.message) });
   }
+});
+
+// -------------------------------------------------------------
+// 3B. VERIFICATION RECOVERY (?idempotency_key=...&reference=...)
+// -------------------------------------------------------------
+verificationRouter.get('/recover', requireAuth, (req: any, res) => {
+  const isAdmin = isConsoleRole(req.user.role);
+  const ikey = String(req.query.idempotency_key || '').trim();
+  const ref = String(req.query.reference || '').trim();
+  if (!ikey && !ref) {
+    return res.status(422).json({ success: false, error: 'Please provide an idempotency_key or reference to check recovery.' });
+  }
+
+  let record: any = null;
+  if (ikey) {
+    record = (db.data.verifications || []).find(
+      (v: any) => v.user_id === req.user.id && v.idempotency_key === ikey
+    );
+  }
+  if (!record && ref) {
+    record = (db.data.verifications || []).find((v: any) =>
+      isAdmin ? (v.reference === ref || v.id === ref) : (v.user_id === req.user.id && (v.reference === ref || v.id === ref))
+    );
+  }
+
+  const targetUser = record ? db.findUserById(record.user_id) : req.user;
+  const bal = Number(targetUser?.wallet_balance ?? req.user.wallet_balance ?? 0);
+
+  if (!record) {
+    return res.json({
+      success: true,
+      found: false,
+      status: 'not_found',
+      record_status: 'not_found',
+      balance_after: bal,
+      newBalance: bal,
+      record: null,
+      result: null,
+      message: 'No matching verification transaction was recorded for this attempt.',
+    });
+  }
+
+  const { provider_cost, provider, ...safeRecord } = record;
+  const templates = db.getSlipTemplates(false);
+  const tpl: any = record.slip_type
+    ? templates.find((t: any) => t.slip_code === record.slip_type || t.id === record.slip_type)
+    : null;
+  const ledgerTx = (db.data.transactions || []).filter(
+    (t: any) =>
+      t.user_id === record.user_id &&
+      (t.metadata?.reference === record.reference ||
+        t.metadata?.reference === `REFUND_${record.reference}` ||
+        t.reference === record.reference)
+  );
+
+  res.json({
+    success: true,
+    found: true,
+    status: record.status,
+    record_status: record.status,
+    fulfilment_mode: record.fulfilment_mode || 'provider_instant',
+    sla_due_at: record.sla_due_at || null,
+    recordId: record.id,
+    reference: record.reference,
+    slip_type: record.slip_type,
+    slip_name: tpl?.name || record.slip_name || null,
+    has_original_pdf: Boolean(record.result?.pdf_base64 || record.result?.pdf_url || record.has_slip),
+    has_result_document: Boolean(record.result_document?.file_url),
+    result_document: record.result_document || null,
+    balance_after: bal,
+    newBalance: bal,
+    record: {
+      ...safeRecord,
+      gateway: 'Sovereign NIMC Identity Gateway',
+    },
+    result: record.result || null,
+    ledger_transactions: ledgerTx,
+  });
 });
 
 // -------------------------------------------------------------

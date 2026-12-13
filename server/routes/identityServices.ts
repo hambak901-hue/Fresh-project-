@@ -16,7 +16,13 @@ import path from 'path';
 import { db, verifyPin } from '../db/database.js';
 import { parseToken } from './auth.js';
 import { isConsoleRole } from '../services/dashboardConfig.js';
-import { ensureCommercialDefaults } from '../services/commercialDefaults.js';
+import {
+  ensureCommercialDefaults,
+  isInstantKey,
+  isSupportedByTheGreenDome,
+  isSupportedByVeripine,
+  mapCategoryToCode,
+} from '../services/commercialDefaults.js';
 import { verificationManager } from '../adapters/verification/VerificationAdapter.js';
 import { sanitizeCustomerError } from '../services/errorSanitizer.js';
 import { parseRawMultipart, performSingleAtomicManualRefund } from './routingAndManual.js';
@@ -264,23 +270,35 @@ async function dispatchServiceOrder(
     };
   }
 
-  // External multi-provider chain
+  // External multi-provider chain (only compatible providers)
   const mappedProviders = (db.data.provider_service_mappings || [])
     .filter((m: any) => m.service_key === sk && m.is_active && m.provider_id !== 'hambak_manual')
-    .map((m: any) => m.provider_id);
+    .map((m: any) => String(m.provider_id).toLowerCase());
 
-  const primary = service.provider || '2sureverify';
-  const chain = Array.from(new Set([primary, ...mappedProviders, '2sureverify', 'veripine']))
-    .filter(pid => pid && pid !== 'hambak_manual');
+  const primary = String(service.provider || '2sureverify').toLowerCase();
+  const catCode = String(service.category_code || mapCategoryToCode(service.category) || '').toLowerCase();
+  const candidates = [
+    primary,
+    ...mappedProviders,
+    '2sureverify',
+    ...(isSupportedByTheGreenDome(sk, catCode) ? ['thegreendome'] : []),
+    ...(isSupportedByVeripine(sk, service.category || catCode) ? ['veripine'] : []),
+  ];
+  const chain = Array.from(new Set(candidates)).filter(pid => {
+    if (!pid || pid === 'hambak_manual') return false;
+    if (pid === 'thegreendome') return isSupportedByTheGreenDome(sk, catCode);
+    if (pid === 'veripine') return isSupportedByVeripine(sk, service.category || catCode);
+    return pid === '2sureverify';
+  });
 
   let lastError = 'Gateway upstream service unavailable. Please try again later.';
   for (const pid of chain) {
     const provCfg = (db.data.provider_configs || []).find((p: any) => p.id === pid);
-    if (provCfg && !provCfg.is_active) continue;
+    if (provCfg && !provCfg.is_active && pid !== primary) continue;
     const adapter = verificationManager.getProvider(pid);
     try {
       const mapping = (db.data.provider_service_mappings || []).find(
-        (m: any) => m.provider_id === pid && m.service_key === sk
+        (m: any) => String(m.provider_id).toLowerCase() === pid && m.service_key === sk
       );
       const endpoint = mapping?.provider_endpoint || service.endpoint || '';
       const execPayload = {
@@ -317,6 +335,156 @@ async function dispatchServiceOrder(
     status: 'pending',
     error: sanitizeCustomerError(lastError),
   };
+}
+
+async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
+  if (!rec || rec.provider_id === 'hambak_manual' || rec.fulfilment_mode === 'internal_manual') {
+    return {
+      updated: false,
+      message: `Current status: ${rec?.status || 'pending'} (HAMBAK MANUAL desk).`,
+      refund: null,
+    };
+  }
+  const sk = String(rec.service_key || '').toLowerCase();
+  const isValidationTgd = rec.provider_id === 'thegreendome' && (sk === 'nin_validation' || sk === 'validation');
+  const refToCheck = isValidationTgd
+    ? String(rec.submitted_fields?.nin || rec.provider_tracking_id || rec.provider_reference || rec.reference || '').trim()
+    : String(rec.provider_tracking_id || rec.provider_reference || rec.reference || '').trim();
+  if (!refToCheck) {
+    return { updated: false, message: `Current status: ${rec.status}`, refund: null };
+  }
+  const adapter = verificationManager.getProvider(rec.provider_id || '2sureverify') as any;
+  try {
+    const statusRes = await adapter.checkStatus(refToCheck, rec.service_key, rec.provider_transaction_id);
+    const now = new Date().toISOString();
+    let updated = false;
+    let refund: any = null;
+
+    const nested = (statusRes.data && typeof statusRes.data === 'object') ? statusRes.data : {};
+    const rawNested = (statusRes.raw_response?.data && typeof statusRes.raw_response.data === 'object') ? statusRes.raw_response.data : {};
+    const merged: Record<string, any> = { ...(statusRes.raw_response || {}), ...rawNested, ...nested };
+    const fullName = String(
+      merged.name ||
+      merged.full_name ||
+      merged.fullname ||
+      [merged.firstname || merged.first_name || '', merged.middlename || merged.middle_name || '', merged.surname || merged.last_name || '']
+        .map((s: any) => String(s || '').trim())
+        .filter(Boolean)
+        .join(' ')
+    ).trim();
+    const dobVal = String(merged.dob || merged.birthdate || merged.date_of_birth || '').trim();
+    const trkVal = String(merged.tracking_id || merged.trackingId || merged.nimc_tracking_id || rec.provider_tracking_id || '').trim();
+    const replyVal = String(merged.reply || merged.remarks || merged.remark || merged.admin_note || statusRes.message || '').trim();
+
+    if (fullName || dobVal || trkVal || replyVal) {
+      rec.result_details = {
+        ...(rec.result_details || {}),
+        ...(fullName ? { name: fullName } : {}),
+        ...(dobVal ? { dob: dobVal } : {}),
+        ...(trkVal ? { tracking_id: trkVal } : {}),
+        ...(replyVal ? { reply: sanitizeCustomerError(replyVal) } : {}),
+      };
+      if (trkVal) rec.provider_tracking_id = trkVal;
+      if (replyVal) rec.provider_remarks = sanitizeCustomerError(replyVal);
+      updated = true;
+    }
+
+    if (statusRes.success && !statusRes.pending) {
+      if (rec.status !== 'completed') {
+        rec.status = 'completed';
+        rec.provider_status = 'completed';
+        rec.result_availability_state = 'ready';
+        updated = true;
+      }
+      if (statusRes.data) {
+        rec.provider_response = statusRes.data;
+      }
+      rec.provider_remarks = statusRes.message ? sanitizeCustomerError(statusRes.message) : rec.provider_remarks;
+    } else if (statusRes.pending) {
+      if (rec.status === 'pending') {
+        rec.status = 'processing';
+        rec.provider_status = 'processing';
+        updated = true;
+      }
+    } else if (
+      !statusRes.upstream_unavailable &&
+      ['failed', 'rejected', 'refunded'].includes(String(statusRes.raw_response?.status || '').toLowerCase())
+    ) {
+      if (!rec.refund_reference && rec.is_refundable !== false) {
+        refund = performSingleAtomicManualRefund(rec, actorEmail, statusRes.message || 'Upstream provider rejected request');
+        updated = true;
+      }
+    }
+    if (updated) {
+      rec.updated_at = now;
+      db.saveDatabase();
+    }
+    return {
+      updated,
+      message: statusRes.message ? sanitizeCustomerError(statusRes.message) : `Current status: ${rec.status}`,
+      refund,
+    };
+  } catch (err: any) {
+    return {
+      updated: false,
+      message: sanitizeCustomerError(err?.message || `Current status: ${rec.status}`),
+      refund: null,
+    };
+  }
+}
+
+function applyIdentitySubRouterServiceUpdate(srv: any, rawBody: Record<string, any>) {
+  const b = rawBody || {};
+  const prevProv = String(srv.provider || '2sureverify');
+  const prevCost = Number(srv.wholesale_cost ?? 0);
+  const requestedProv = b.provider_id !== undefined ? b.provider_id : b.provider;
+  if (requestedProv !== undefined) {
+    const nextProv = String(requestedProv).trim().toLowerCase() === 'internal_manual'
+      ? 'hambak_manual'
+      : String(requestedProv).trim();
+    const sk = String(srv.key || srv.service_key || '');
+    const catCode = String(srv.category_code || mapCategoryToCode(srv.category) || '').toLowerCase();
+    if (nextProv.toLowerCase() === 'thegreendome' && !isSupportedByTheGreenDome(sk, catCode)) {
+      return { ok: false as const, error: `Provider 'thegreendome' does not support service '${sk}' (${catCode}).` };
+    }
+    if (nextProv.toLowerCase() === 'veripine' && !isSupportedByVeripine(sk, srv.category || catCode)) {
+      return { ok: false as const, error: `Provider 'veripine' only supports instant registry verification services.` };
+    }
+    srv.provider = nextProv;
+    srv.provider_id = nextProv;
+    const provChanged = nextProv.toLowerCase() !== prevProv.toLowerCase();
+    if (nextProv.toLowerCase() === 'hambak_manual') {
+      srv.fulfilment_mode = 'internal_manual';
+      srv.processing_type = 'manual';
+      srv.endpoint = 'internal://hambak-manual-desk';
+    } else {
+      const instant = isInstantKey(sk, srv.category_code || srv.category);
+      srv.fulfilment_mode = instant ? 'provider_instant' : 'provider_async';
+      srv.processing_type = b.processing_type || (instant ? 'instant' : 'manual');
+      const mapRow = (db.data.provider_service_mappings || []).find(
+        (m: any) => m.service_key === sk && String(m.provider_id || '').toLowerCase() === nextProv.toLowerCase()
+      );
+      if (mapRow && provChanged) {
+        if (mapRow.provider_endpoint && b.endpoint === undefined) {
+          srv.endpoint = mapRow.provider_endpoint;
+        }
+        if (mapRow.wholesale_cost !== undefined && (b.wholesale_cost === undefined || Number(b.wholesale_cost) === prevCost)) {
+          srv.wholesale_cost = Number(mapRow.wholesale_cost);
+        }
+      }
+    }
+    srv.routing_updated_at = new Date().toISOString();
+  }
+
+  for (const [k, v] of Object.entries(b)) {
+    if (k === 'provider' || k === 'provider_id') continue;
+    if (k === 'wholesale_cost' && srv.provider !== prevProv && Number(v) === prevCost) continue;
+    srv[k] = v;
+  }
+  if (b.is_active !== undefined) srv.enabled = Boolean(b.is_active);
+  if (b.enabled !== undefined) srv.is_active = Boolean(b.enabled);
+  db.saveDatabase();
+  return { ok: true as const, service: srv };
 }
 
 function buildModificationServiceList(filterCat?: 'NIN' | 'BVN') {
@@ -377,10 +545,10 @@ function buildEnrolmentServiceList() {
   if (list.length === 0) {
     const defaults: any[] = [
       {
-        id: 'srv_nin_enrolment_adult',
-        key: 'nin_enrolment_adult',
-        service_key: 'nin_enrolment_adult',
-        name: 'NIN Adult Enrolment (16+ Years)',
+        id: 'srv_bvn_enroll_adult',
+        key: 'bvn_enroll_adult',
+        service_key: 'bvn_enroll_adult',
+        name: 'NIN Enrolment (Adult 16+ Years)',
         category: 'Enrolment',
         category_code: 'enrolment',
         enrolment_type: 'NIN_ADULT',
@@ -388,15 +556,16 @@ function buildEnrolmentServiceList() {
         internal_fulfilment_cost: 4500,
         selling_price: 8500,
         provider: 'hambak_manual',
+        endpoint: 'internal://hambak-manual-desk',
         fulfilment_mode: 'internal_manual',
         enabled: true,
         required_fields: ['surname', 'first_name', 'date_of_birth', 'phone_number', 'state'],
       },
       {
-        id: 'srv_nin_enrolment_child',
-        key: 'nin_enrolment_child',
-        service_key: 'nin_enrolment_child',
-        name: 'NIN Child Enrolment (Under 16 Years)',
+        id: 'srv_bvn_enroll_child',
+        key: 'bvn_enroll_child',
+        service_key: 'bvn_enroll_child',
+        name: 'NIN Enrolment (Child Under 16)',
         category: 'Enrolment',
         category_code: 'enrolment',
         enrolment_type: 'NIN_CHILD',
@@ -404,6 +573,7 @@ function buildEnrolmentServiceList() {
         internal_fulfilment_cost: 4000,
         selling_price: 7500,
         provider: 'hambak_manual',
+        endpoint: 'internal://hambak-manual-desk',
         fulfilment_mode: 'internal_manual',
         enabled: true,
         required_fields: ['surname', 'first_name', 'date_of_birth', 'parent_nin', 'state'],
@@ -636,20 +806,37 @@ modificationsRouter.get('/history', (req: any, res) => {
   res.json({ success: true, count: list.length, requests: list.slice(0, Number(req.query.limit || 50)) });
 });
 
-modificationsRouter.post('/:id/poll', (req: any, res) => {
+modificationsRouter.post('/:id/poll', async (req: any, res) => {
   const rec = (db.data.modification_requests || []).find((r: any) => r.id === req.params.id && r.user_id === req.user.id);
   if (!rec) return res.status(404).json({ success: false, message: 'Request not found' });
-  res.json({ success: true, message: `Current status: ${rec.status}`, updated: false, request: rec });
+  const outcome = await pollUpstreamOrderRecord(rec, req.user.email);
+  res.json({ success: true, message: outcome.message, updated: outcome.updated, request: rec, refund: outcome.refund });
 });
 
 modificationsRouter.post('/:id/submit-info', (req: any, res) => {
   const rec = (db.data.modification_requests || []).find((r: any) => r.id === req.params.id && r.user_id === req.user.id);
   if (!rec) return res.status(404).json({ success: false, message: 'Request not found' });
   const note = String(req.body?.note || '').trim();
+  const docIdsMap = req.body?.document_ids && typeof req.body.document_ids === 'object' ? req.body.document_ids : {};
+  const attachedDocs = Object.entries(docIdsMap)
+    .map(([docKey, docId]) => {
+      const found = (db.data.identity_documents || []).find((d: any) => d.id === docId);
+      return found ? { ...found, doc_key: docKey } : null;
+    })
+    .filter(Boolean);
   const now = new Date().toISOString();
   if (!Array.isArray(rec.additional_info_history)) rec.additional_info_history = [];
-  rec.additional_info_history.unshift({ id: `info_${Date.now()}`, note, submitted_at: now, submitted_by: req.user.full_name });
-  rec.query_review_status = 'submitted';
+  rec.additional_info_history.unshift({
+    id: `info_${Date.now()}`,
+    note,
+    documents: attachedDocs,
+    submitted_at: now,
+    submitted_by: req.user.full_name,
+  });
+  if (attachedDocs.length > 0) {
+    rec.supporting_documents = [...(rec.supporting_documents || []), ...attachedDocs];
+  }
+  rec.query_review_status = 'submitted_for_admin_review';
   rec.status = 'under_review';
   rec.updated_at = now;
   db.saveDatabase();
@@ -668,9 +855,9 @@ adminModificationsRouter.get('/services', (_req, res) => {
 adminModificationsRouter.put('/services/:key', (req, res) => {
   const srv = (db.data.identity_services || []).find((s: any) => s.key === req.params.key);
   if (!srv) return res.status(404).json({ success: false, message: 'Service not found' });
-  Object.assign(srv, req.body || {});
-  db.saveDatabase();
-  res.json({ success: true, message: 'Modification service updated.', service: srv });
+  const result = applyIdentitySubRouterServiceUpdate(srv, req.body || {});
+  if (!result.ok) return res.status(422).json({ success: false, message: result.error });
+  res.json({ success: true, message: 'Modification service updated.', service: result.service });
 });
 
 adminModificationsRouter.get('/bvn-types', (_req, res) => {
@@ -758,10 +945,11 @@ adminModificationsRouter.get('/:id', (req, res) => {
   res.json({ success: true, request: r });
 });
 
-adminModificationsRouter.post('/:id/poll', (req, res) => {
+adminModificationsRouter.post('/:id/poll', async (req: any, res) => {
   const r = (db.data.modification_requests || []).find((x: any) => x.id === req.params.id);
   if (!r) return res.status(404).json({ success: false, message: 'Not found' });
-  res.json({ success: true, message: `Current status: ${r.status}`, updated: false, request: r });
+  const outcome = await pollUpstreamOrderRecord(r, req.user?.email || 'admin');
+  res.json({ success: true, message: outcome.message, updated: outcome.updated, request: r, refund: outcome.refund });
 });
 
 adminModificationsRouter.post('/:id/update', (req: any, res) => {
@@ -860,7 +1048,7 @@ enrolmentsRouter.get('/files/:id', (req, res) => serveProtectedIdentityFile(req,
 enrolmentsRouter.post('/upload-document', (req: any, res) => {
   const file = resolveFileAttachment(req);
   if (!file) return res.status(400).json({ success: false, message: 'No file received' });
-  const meta = saveIdentityUpload(req.user.id, file.fields.doc_key || 'enrolment_doc', file.fields.service_key || 'nin_enrolment_adult', file, 'enrolments');
+  const meta = saveIdentityUpload(req.user.id, file.fields.doc_key || 'enrolment_doc', file.fields.service_key || 'bvn_enroll_adult', file, 'enrolments');
   res.json({ success: true, message: 'Enrolment document uploaded.', document: meta });
 });
 
@@ -878,7 +1066,12 @@ enrolmentsRouter.post('/submit', async (req: any, res) => {
   if (pinErr) return res.status(400).json({ success: false, message: pinErr });
 
   const srvList = buildEnrolmentServiceList();
-  const srv = srvList.find((s: any) => s.service_key === b.service_key) || srvList[0];
+  const aliasMap: Record<string, string> = {
+    nin_enrolment_adult: 'bvn_enroll_adult',
+    nin_enrolment_child: 'bvn_enroll_child',
+  };
+  const requestedKey = aliasMap[String(b.service_key || '').trim()] || String(b.service_key || '').trim();
+  const srv = srvList.find((s: any) => s.service_key === requestedKey) || srvList[0];
   const amount = Number(srv.selling_price || 0);
   if (req.user.wallet_balance < amount) {
     return res.status(400).json({ success: false, message: `Insufficient wallet balance. Need ₦${amount.toLocaleString()}.` });
@@ -949,21 +1142,38 @@ enrolmentsRouter.get('/:id/status', (req: any, res) => {
   res.json({ success: true, order });
 });
 
-enrolmentsRouter.post('/:id/poll', (req: any, res) => {
+enrolmentsRouter.post('/:id/poll', async (req: any, res) => {
   const order = (db.data.enrolment_orders || []).find((o: any) => o.id === req.params.id && o.user_id === req.user.id);
   if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-  res.json({ success: true, message: `Current status: ${order.status}`, updated: false, order });
+  const outcome = await pollUpstreamOrderRecord(order, req.user.email);
+  res.json({ success: true, message: outcome.message, updated: outcome.updated, order, refund: outcome.refund });
 });
 
 enrolmentsRouter.post('/:id/submit-additional-info', (req: any, res) => {
   const order = (db.data.enrolment_orders || []).find((o: any) => o.id === req.params.id && o.user_id === req.user.id);
   if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+  const docIdsMap = req.body?.document_ids && typeof req.body.document_ids === 'object' ? req.body.document_ids : {};
+  const attachedDocs = Object.entries(docIdsMap)
+    .map(([docKey, docId]) => {
+      const found = (db.data.identity_documents || []).find((d: any) => d.id === docId);
+      return found ? { ...found, doc_key: docKey } : null;
+    })
+    .filter(Boolean);
   if (!Array.isArray(order.additional_info_history)) order.additional_info_history = [];
-  order.additional_info_history.unshift({ id: `info_${Date.now()}`, note: req.body?.note || '', submitted_at: new Date().toISOString() });
-  order.query_review_status = 'submitted';
+  order.additional_info_history.unshift({
+    id: `info_${Date.now()}`,
+    note: req.body?.note || '',
+    documents: attachedDocs,
+    submitted_at: new Date().toISOString(),
+  });
+  if (attachedDocs.length > 0) {
+    order.supporting_documents = [...(order.supporting_documents || []), ...attachedDocs];
+  }
+  order.query_review_status = 'submitted_for_admin_review';
   order.status = 'under_review';
+  order.updated_at = new Date().toISOString();
   db.saveDatabase();
-  res.json({ success: true, message: 'Additional information submitted.', review_state: 'submitted', order });
+  res.json({ success: true, message: 'Additional information submitted.', review_state: 'submitted_for_admin_review', order });
 });
 
 // Admin Enrolments
@@ -976,9 +1186,9 @@ adminEnrolmentsRouter.get('/services', (_req, res) => {
 adminEnrolmentsRouter.put('/services/:key', (req, res) => {
   const srv = (db.data.identity_services || []).find((s: any) => s.key === req.params.key || s.service_key === req.params.key);
   if (!srv) return res.status(404).json({ success: false, message: 'Enrolment service not found' });
-  Object.assign(srv, req.body || {});
-  db.saveDatabase();
-  res.json({ success: true, message: 'Enrolment service updated.', service: srv });
+  const result = applyIdentitySubRouterServiceUpdate(srv, req.body || {});
+  if (!result.ok) return res.status(422).json({ success: false, message: result.error });
+  res.json({ success: true, message: 'Enrolment service updated.', service: result.service });
 });
 
 adminEnrolmentsRouter.post('/services/:key/sample', (req: any, res) => {
@@ -1051,10 +1261,11 @@ adminEnrolmentsRouter.get('/:id', (req, res) => {
   res.json({ success: true, order });
 });
 
-adminEnrolmentsRouter.post('/:id/poll', (req, res) => {
+adminEnrolmentsRouter.post('/:id/poll', async (req: any, res) => {
   const order = (db.data.enrolment_orders || []).find((o: any) => o.id === req.params.id);
   if (!order) return res.status(404).json({ success: false, message: 'Not found' });
-  res.json({ success: true, message: `Current status: ${order.status}`, updated: false, order });
+  const outcome = await pollUpstreamOrderRecord(order, req.user?.email || 'admin');
+  res.json({ success: true, message: outcome.message, updated: outcome.updated, order, refund: outcome.refund });
 });
 
 adminEnrolmentsRouter.post('/:id/update', (req: any, res) => {
@@ -1228,11 +1439,257 @@ additionalServicesRouter.post('/submit', async (req: any, res) => {
   });
 });
 
+additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
+  ensureCommercialDefaults(db.data);
+  const b = req.body || {};
+  if (!b.consent) {
+    return res.status(422).json({ success: false, message: 'Customer authorization consent is required.' });
+  }
+  const pinErr = checkTransactionPinIfRequired(req.user, b.pin || b.transaction_pin);
+  if (pinErr) return res.status(400).json({ success: false, message: pinErr });
+
+  const srv = (db.data.identity_services || []).find((s: any) => s.key === 'nin_validation' || s.service_key === 'nin_validation');
+  if (!srv || srv.enabled === false) {
+    return res.status(404).json({ success: false, message: 'NIN Validation service is currently unavailable.' });
+  }
+
+  const rawTokens: string[] = [];
+  if (Array.isArray(b.nins)) rawTokens.push(...b.nins.map((x: any) => String(x || '').trim()));
+  const textInput = String(b.nins_text || b.nin_numbers || '').trim();
+  if (textInput) rawTokens.push(...textInput.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean));
+
+  const seen = new Set<string>();
+  const validNins: string[] = [];
+  let duplicatesIgnored = 0;
+  const invalidTokens: string[] = [];
+  for (const tok of rawTokens) {
+    const digits = tok.replace(/\D/g, '');
+    if (digits.length === 11 && /^[0-9\-\s]+$/.test(tok)) {
+      if (seen.has(digits)) duplicatesIgnored++;
+      else {
+        seen.add(digits);
+        validNins.push(digits);
+      }
+    } else if (invalidTokens.length < 25) {
+      invalidTokens.push(tok.slice(0, 24));
+    }
+  }
+
+  if (validNins.length === 0) {
+    return res.status(422).json({ success: false, message: 'Please enter at least one valid 11-digit NIN.', invalid_tokens: invalidTokens });
+  }
+  if (validNins.length > 100) {
+    return res.status(422).json({ success: false, message: 'Maximum of 100 unique 11-digit NINs allowed per batch.' });
+  }
+
+  const subType = String(b.sub_type || 'fast').trim().toLowerCase() || 'fast';
+  const unitPrice = Number(srv.selling_price || 0);
+  const totalAmount = Number((unitPrice * validNins.length).toFixed(2));
+  if (req.user.wallet_balance < totalAmount) {
+    return res.status(400).json({ success: false, message: `Insufficient wallet balance. Need ₦${totalAmount.toLocaleString()}.` });
+  }
+
+  const idempKey = String(req.headers['x-idempotency-key'] || b.idempotency_key || b.batch_idempotency_key || '').trim();
+  if (idempKey) {
+    const existingBatch = (db.data.additional_service_orders || []).filter(
+      (r: any) => r.user_id === req.user.id && r.service_key === 'nin_validation' && r.submitted_fields?.batch_idempotency_key === idempKey
+    );
+    if (existingBatch.length > 0) {
+      return res.json({
+        success: true,
+        idempotent_replay: true,
+        batch_id: existingBatch[0].submitted_fields?.batch_id || idempKey,
+        submitted_count: existingBatch.length,
+        duplicates_ignored: duplicatesIgnored,
+        invalid_count: invalidTokens.length,
+        unit_price: unitPrice,
+        total_charged: Number((existingBatch.length * unitPrice).toFixed(2)),
+        requests: existingBatch,
+        balance_after: req.user.wallet_balance,
+        newBalance: req.user.wallet_balance,
+      });
+    }
+  }
+
+  const batchId = `VALBATCH_${Date.now()}_${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const batchPayRef = `ADDBATCH_${Date.now()}`;
+  let debit = db.adjustBalance(
+    req.user.id,
+    -totalAmount,
+    'additional_service',
+    `${srv.name} Batch (${validNins.length} NINs) [${batchId}]`,
+    'internal',
+    { reference: batchPayRef, batch_id: batchId, service_key: 'nin_validation' }
+  );
+
+  let completedCount = 0;
+  let pendingCount = 0;
+  let failedRefundedCount = 0;
+  let refundedAmount = 0;
+  const createdRecords: any[] = [];
+  const now = new Date().toISOString();
+
+  for (let i = 0; i < validNins.length; i++) {
+    const nin = validNins[i];
+    const ref = `ADD-VALB-${Date.now().toString().slice(-6)}-${String(i + 1).padStart(3, '0')}`;
+    const dispatch = await dispatchServiceOrder(srv, 'NIN', nin, {
+      nin,
+      sub_type: subType,
+      batch_id: batchId,
+      batch_idempotency_key: idempKey || undefined,
+    });
+
+    if (!dispatch.accepted) {
+      const rfdRef = `RFD_${ref}`;
+      debit = db.adjustBalance(req.user.id, unitPrice, 'service_refund', `Refund for failed NIN Validation (${maskIdValue(nin)})`, 'internal', { reference: rfdRef });
+      failedRefundedCount++;
+      refundedAmount += unitPrice;
+      const failedRec = {
+        id: `add_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 5)}`,
+        request_number: ref,
+        reference: ref,
+        user_id: req.user.id,
+        service_key: 'nin_validation',
+        service_name: srv.name,
+        masked_identifier: maskIdValue(nin),
+        submitted_fields: { nin, sub_type: subType, batch_id: batchId, batch_idempotency_key: idempKey || null },
+        customer_price: unitPrice,
+        provider_id: dispatch.provider_id,
+        provider_remarks: dispatch.error || 'Gateway submission failed; refunded automatically.',
+        result_details: { reply: dispatch.error || 'Gateway submission failed; refunded automatically.' },
+        refund_reference: rfdRef,
+        status: 'refunded',
+        created_at: now,
+        updated_at: now,
+      };
+      db.data.additional_service_orders!.unshift(failedRec);
+      createdRecords.push(failedRec);
+      continue;
+    }
+
+    const respData = (dispatch.provider_response && typeof dispatch.provider_response === 'object') ? dispatch.provider_response : {};
+    const fullName = String(
+      respData.name ||
+      respData.full_name ||
+      [respData.firstname || respData.first_name || '', respData.middlename || respData.middle_name || '', respData.surname || respData.last_name || '']
+        .filter(Boolean)
+        .join(' ')
+    ).trim();
+
+    const record = {
+      id: `add_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 5)}`,
+      request_number: ref,
+      reference: ref,
+      idempotency_key: idempKey ? `${idempKey}:${i + 1}` : null,
+      user_id: req.user.id,
+      service_key: 'nin_validation',
+      service_name: srv.name,
+      applicant_name: req.user.full_name,
+      masked_identifier: maskIdValue(nin),
+      nin_bvn_masked: maskIdValue(nin),
+      submitted_fields: { nin, sub_type: subType, batch_id: batchId, batch_idempotency_key: idempKey || null },
+      supporting_documents: [],
+      customer_price: unitPrice,
+      wholesale_cost: Number(srv.wholesale_cost || 0),
+      payment_reference: `${batchPayRef}_${i + 1}`,
+      provider_id: dispatch.provider_id,
+      provider_reference: dispatch.provider_reference || nin,
+      provider_tracking_id: dispatch.provider_tracking_id || respData.tracking_id || null,
+      provider_remarks: dispatch.provider_remarks || 'Submitted cleanly to upstream provider.',
+      result_details: {
+        ...(fullName ? { name: fullName } : {}),
+        ...(respData.dob || respData.birthdate ? { dob: String(respData.dob || respData.birthdate) } : {}),
+        ...(dispatch.provider_tracking_id ? { tracking_id: dispatch.provider_tracking_id } : {}),
+        ...(dispatch.provider_remarks ? { reply: sanitizeCustomerError(dispatch.provider_remarks) } : {}),
+      },
+      fulfilment_mode: dispatch.mode,
+      estimated_completion_text: srv.estimated_turnaround || '24 – 72 Hours',
+      status: dispatch.status,
+      created_at: now,
+      updated_at: now,
+    };
+    db.data.additional_service_orders!.unshift(record);
+    createdRecords.push(record);
+    if (record.status === 'completed') completedCount++;
+    else pendingCount++;
+  }
+  db.saveDatabase();
+
+  res.status(201).json({
+    success: true,
+    message: (completedCount + pendingCount) > 0
+      ? `Submitted ${completedCount + pendingCount} of ${validNins.length} NIN validation request(s).`
+      : 'All submitted validation requests failed and were refunded.',
+    batch_id: batchId,
+    submitted_count: validNins.length,
+    accepted_count: completedCount + pendingCount,
+    completed_count: completedCount,
+    pending_count: pendingCount,
+    failed_refunded_count: failedRefundedCount,
+    duplicates_ignored: duplicatesIgnored,
+    invalid_count: invalidTokens.length,
+    invalid_tokens: invalidTokens,
+    unit_price: unitPrice,
+    total_charged: totalAmount,
+    refunded_amount: Number(refundedAmount.toFixed(2)),
+    requests: createdRecords,
+    balance_after: debit.user.wallet_balance,
+    newBalance: debit.user.wallet_balance,
+  });
+});
+
+additionalServicesRouter.post('/validation/check-nin', async (req: any, res) => {
+  const ninDigits = String(req.body?.nin || '').replace(/\D/g, '');
+  if (ninDigits.length !== 11) {
+    return res.status(422).json({ success: false, message: 'Please enter a valid 11-digit NIN to check result.' });
+  }
+  const existing = (db.data.additional_service_orders || []).find(
+    (r: any) =>
+      r.user_id === req.user.id &&
+      r.service_key === 'nin_validation' &&
+      (String(r.submitted_fields?.nin || '') === ninDigits || r.masked_identifier === maskIdValue(ninDigits))
+  );
+  if (existing) {
+    const outcome = await pollUpstreamOrderRecord(existing, req.user.email);
+    return res.json({
+      success: true,
+      found: true,
+      message: outcome.message,
+      request: existing,
+      lookup: {
+        nin: ninDigits,
+        status: existing.status,
+        sent_at: existing.created_at,
+        name: existing.result_details?.name || null,
+        dob: existing.result_details?.dob || null,
+        tracking_id: existing.provider_tracking_id || existing.result_details?.tracking_id || null,
+        reply: existing.result_details?.reply || existing.provider_remarks || null,
+      },
+    });
+  }
+  return res.json({
+    success: true,
+    found: false,
+    message: 'No previous validation submission found for this NIN in your ledger.',
+    request: null,
+    lookup: {
+      nin: ninDigits,
+      status: 'not_found',
+      sent_at: null,
+      name: null,
+      dob: null,
+      tracking_id: null,
+      reply: 'No previous validation submission found for this NIN in your history.',
+    },
+  });
+});
+
 additionalServicesRouter.get('/history', (req: any, res) => {
   let list = (db.data.additional_service_orders || []).filter((r: any) => r.user_id === req.user.id);
   if (req.query.status && req.query.status !== 'all') list = list.filter((r: any) => r.status === req.query.status);
   if (req.query.service_key && req.query.service_key !== 'all') list = list.filter((r: any) => r.service_key === req.query.service_key);
-  res.json({ success: true, count: list.length, requests: list.slice(0, Number(req.query.limit || 50)) });
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit || 200)));
+  res.json({ success: true, count: list.length, requests: list.slice(0, limit) });
 });
 
 additionalServicesRouter.get('/:id/status', (req: any, res) => {
@@ -1241,21 +1698,38 @@ additionalServicesRouter.get('/:id/status', (req: any, res) => {
   res.json({ success: true, request: r });
 });
 
-additionalServicesRouter.post('/:id/poll', (req: any, res) => {
+additionalServicesRouter.post('/:id/poll', async (req: any, res) => {
   const r = (db.data.additional_service_orders || []).find((x: any) => x.id === req.params.id && x.user_id === req.user.id);
   if (!r) return res.status(404).json({ success: false, message: 'Request not found' });
-  res.json({ success: true, message: `Status: ${r.status}`, updated: false, request: r });
+  const outcome = await pollUpstreamOrderRecord(r, req.user.email);
+  res.json({ success: true, message: outcome.message, updated: outcome.updated, request: r, refund: outcome.refund });
 });
 
 additionalServicesRouter.post('/:id/submit-info', (req: any, res) => {
   const r = (db.data.additional_service_orders || []).find((x: any) => x.id === req.params.id && x.user_id === req.user.id);
   if (!r) return res.status(404).json({ success: false, message: 'Request not found' });
+  const docIdsMap = req.body?.document_ids && typeof req.body.document_ids === 'object' ? req.body.document_ids : {};
+  const attachedDocs = Object.entries(docIdsMap)
+    .map(([docKey, docId]) => {
+      const found = (db.data.identity_documents || []).find((d: any) => d.id === docId);
+      return found ? { ...found, doc_key: docKey } : null;
+    })
+    .filter(Boolean);
   if (!Array.isArray(r.additional_info_history)) r.additional_info_history = [];
-  r.additional_info_history.unshift({ id: `info_${Date.now()}`, note: req.body?.note || '', submitted_at: new Date().toISOString() });
-  r.query_review_status = 'submitted';
+  r.additional_info_history.unshift({
+    id: `info_${Date.now()}`,
+    note: req.body?.note || '',
+    documents: attachedDocs,
+    submitted_at: new Date().toISOString(),
+  });
+  if (attachedDocs.length > 0) {
+    r.supporting_documents = [...(r.supporting_documents || []), ...attachedDocs];
+  }
+  r.query_review_status = 'submitted_for_admin_review';
   r.status = 'under_review';
+  r.updated_at = new Date().toISOString();
   db.saveDatabase();
-  res.json({ success: true, message: 'Additional info submitted.', review_state: 'submitted', request: r });
+  res.json({ success: true, message: 'Additional info submitted.', review_state: 'submitted_for_admin_review', request: r });
 });
 
 // Admin Additional Services
@@ -1269,9 +1743,9 @@ adminAdditionalServicesRouter.get('/services', (_req, res) => {
 adminAdditionalServicesRouter.put('/services/:key', (req, res) => {
   const srv = (db.data.identity_services || []).find((s: any) => s.key === req.params.key || s.service_key === req.params.key);
   if (!srv) return res.status(404).json({ success: false, message: 'Service not found' });
-  Object.assign(srv, req.body || {});
-  db.saveDatabase();
-  res.json({ success: true, message: 'Additional service config updated.', service: srv });
+  const result = applyIdentitySubRouterServiceUpdate(srv, req.body || {});
+  if (!result.ok) return res.status(422).json({ success: false, message: result.error });
+  res.json({ success: true, message: 'Additional service config updated.', service: result.service });
 });
 
 adminAdditionalServicesRouter.post('/sync-catalog', (_req, res) => {
@@ -1314,10 +1788,11 @@ adminAdditionalServicesRouter.get('/:id', (req, res) => {
   res.json({ success: true, request: r });
 });
 
-adminAdditionalServicesRouter.post('/:id/poll', (req, res) => {
+adminAdditionalServicesRouter.post('/:id/poll', async (req: any, res) => {
   const r = (db.data.additional_service_orders || []).find((x: any) => x.id === req.params.id);
   if (!r) return res.status(404).json({ success: false, message: 'Not found' });
-  res.json({ success: true, message: `Status: ${r.status}`, updated: false, request: r });
+  const outcome = await pollUpstreamOrderRecord(r, req.user?.email || 'admin');
+  res.json({ success: true, message: outcome.message, updated: outcome.updated, request: r, refund: outcome.refund });
 });
 
 adminAdditionalServicesRouter.post('/:id/update', (req: any, res) => {

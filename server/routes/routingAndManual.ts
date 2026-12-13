@@ -11,7 +11,13 @@ import path from 'path';
 import { db } from '../db/database.js';
 import { parseToken } from './auth.js';
 import { isConsoleRole } from '../services/dashboardConfig.js';
-import { ensureCommercialDefaults, mapCategoryToCode, isInstantKey } from '../services/commercialDefaults.js';
+import {
+  ensureCommercialDefaults,
+  mapCategoryToCode,
+  isInstantKey,
+  isSupportedByTheGreenDome,
+  isSupportedByVeripine,
+} from '../services/commercialDefaults.js';
 import { verificationManager } from '../adapters/verification/VerificationAdapter.js';
 import { telecomManager } from '../adapters/telecom/TelecomAdapter.js';
 
@@ -188,7 +194,7 @@ function buildServiceApplicationCounts() {
     pushRecord(r.service_key || 'nin_mod_name', r.fulfilment_mode || 'internal_manual', r.status);
   }
   for (const r of db.data.enrolment_orders || []) {
-    pushRecord(r.service_key || 'nin_enrolment_adult', r.fulfilment_mode || 'internal_manual', r.status);
+    pushRecord(r.service_key || 'bvn_enroll_adult', r.fulfilment_mode || 'internal_manual', r.status);
   }
   for (const r of db.data.additional_service_orders || []) {
     pushRecord(r.service_key || 'ipe_clearance', r.fulfilment_mode || 'provider_async', r.status);
@@ -378,14 +384,35 @@ routingRouter.put('/services/:serviceKey', (req: any, res) => {
     updates.is_active = Boolean(body.is_active);
   }
 
-  // Match endpoint to selected provider mapping if available
+  if (newMode !== 'internal_manual') {
+    const pidLower = newProvider.toLowerCase();
+    const catCode = String(current.category_code || mapCategoryToCode(current.category) || '').toLowerCase();
+    if (pidLower === 'thegreendome' && !isSupportedByTheGreenDome(serviceKey, catCode)) {
+      return res.status(422).json({
+        success: false,
+        message: `Provider 'thegreendome' does not support service '${serviceKey}' (${catCode}).`,
+      });
+    }
+    if (pidLower === 'veripine' && !isSupportedByVeripine(serviceKey, current.category || catCode)) {
+      return res.status(422).json({
+        success: false,
+        message: `Provider 'veripine' only supports instant registry verification services.`,
+      });
+    }
+  }
+
+  // Match endpoint & wholesale_cost to selected provider mapping when provider switches
   const targetMap = (db.data.provider_service_mappings || []).find(
     (m: any) => m.service_key === serviceKey && m.provider_id === newProvider
   );
-  if (targetMap && targetMap.provider_endpoint) {
-    updates.endpoint = targetMap.provider_endpoint;
+  if (targetMap) {
+    if (targetMap.provider_endpoint) {
+      updates.endpoint = targetMap.provider_endpoint;
+    }
     if (body.wholesale_cost !== undefined) {
       targetMap.wholesale_cost = Number(body.wholesale_cost);
+    } else if (newProvider !== prevProvider && targetMap.wholesale_cost !== undefined) {
+      updates.wholesale_cost = Number(targetMap.wholesale_cost);
     }
   }
 

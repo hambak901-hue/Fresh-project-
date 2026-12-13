@@ -4829,6 +4829,64 @@ export const api = {
     });
   },
 
+  async submitBatchNinValidation(payload: {
+    nins_text?: string;
+    nins?: string[];
+    sub_type?: string;
+    consent: boolean;
+    pin?: string;
+    idempotency_key: string;
+  }): Promise<{
+    success: boolean;
+    message: string;
+    batch_id: string;
+    submitted_count: number;
+    accepted_count: number;
+    completed_count: number;
+    pending_count: number;
+    failed_refunded_count: number;
+    duplicates_ignored: number;
+    invalid_count: number;
+    invalid_tokens?: string[];
+    unit_price: number;
+    total_charged: number;
+    refunded_amount?: number;
+    requests: import('../types').AdditionalServiceRequest[];
+    balance_after?: number | null;
+    newBalance?: number | null;
+    idempotent_replay?: boolean;
+  }> {
+    const idemp = withIdempotency(payload.idempotency_key);
+    return request('/api/additional-services/validation/batch', {
+      method: 'POST',
+      headers: idemp.headers,
+      body: JSON.stringify(payload),
+      timeoutMs: 120000,
+    });
+  },
+
+  async manualCheckNinValidation(nin: string): Promise<{
+    success: boolean;
+    found: boolean;
+    message: string;
+    request: import('../types').AdditionalServiceRequest | null;
+    lookup: {
+      nin: string;
+      status: string;
+      sent_at?: string | null;
+      name?: string | null;
+      dob?: string | null;
+      tracking_id?: string | null;
+      reply?: string | null;
+    };
+  }> {
+    return request('/api/additional-services/validation/check-nin', {
+      method: 'POST',
+      body: JSON.stringify({ nin }),
+      timeoutMs: 45000,
+    });
+  },
+
   // Phase 4 Admin Additional & Clearance Services Endpoints
   async getAdminAdditionalServices(params: {
     status?: string;

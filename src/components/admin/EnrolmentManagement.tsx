@@ -2121,6 +2121,23 @@ export const EnrolmentManagement: React.FC = () => {
                 <form id="service-config-form" onSubmit={handleSaveServiceConfig} className="space-y-4">
                   {serviceModalTab === 'general' && (
                     <div className="space-y-4">
+                      <div>
+                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Assigned Fulfilment Provider
+                        </label>
+                        {editingService.fulfilment_mode === 'internal_manual' || editingService.provider_id === 'hambak_manual' ? (
+                          <div className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-semibold">
+                            HAMBAK MANUAL (Internal Desk — change via Service Routing)
+                          </div>
+                        ) : (
+                          <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center justify-between">
+                            <span>{editingService.provider_id === 'thegreendome' ? 'TheGreenDome' : '2SureVerify'}</span>
+                            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                              {editingService.endpoint || 'Default endpoint'}
+                            </span>
+                          </div>
+                        )}
+                      </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">

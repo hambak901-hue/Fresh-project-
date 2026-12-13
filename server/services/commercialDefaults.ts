@@ -143,6 +143,114 @@ export const THEGREENDOME_SUPPORTED_ENDPOINTS: Record<string, string> = {
   nin_validation: '/validation/',
   personalization: '/personalization/',
   personalization_2: '/personalization/',
+  nin_personalization: '/personalization/',
+  nin_personalization_2: '/personalization/',
+};
+
+export const THEGREENDOME_COSTS: Record<string, number> = {
+  bvn_v1: 55,
+  bvn_v2: 55,
+  bvn_v3: 55,
+  nin_v1: 90,
+  nin_v2: 90,
+  nin_v3: 90,
+  vnin_verification: 90,
+  phone_v1: 80,
+  phone_v2: 80,
+  phone_v3: 80,
+  demo_v1: 90,
+  demo_v2: 90,
+  demo_v3: 90,
+  ipe_clearance: 295,
+  validation: 350,
+  nin_validation: 350,
+  personalization: 140,
+  personalization_2: 140,
+  nin_personalization: 140,
+  nin_personalization_2: 140,
+};
+
+export function isSupportedByTheGreenDome(serviceKey: string, categoryCode = ''): boolean {
+  const sk = String(serviceKey || '').toLowerCase().trim();
+  const cat = String(categoryCode || '').toLowerCase().trim();
+  const blockedCats = new Set([
+    'nin_modification',
+    'bvn_modification',
+    'enrolment',
+    'nin_enrolment',
+    'bvn_enrolment',
+    'personalisation',
+    'printing',
+  ]);
+  if (blockedCats.has(cat)) return false;
+  return Boolean(THEGREENDOME_SUPPORTED_ENDPOINTS[sk]);
+}
+
+export function isSupportedByVeripine(serviceKey: string, category = ''): boolean {
+  const sk = String(serviceKey || '').toLowerCase().trim();
+  if (!sk) return false;
+  return isInstantKey(sk, category) && sk !== 'bvn_retrieval';
+}
+
+const DEFAULT_MODIFICATION_SCHEMAS: Record<string, Array<Record<string, any>>> = {
+  nin_mod_name: [
+    { key: 'nin', label: '11-Digit NIN', type: 'text', required: true, placeholder: '11-digit NIN', max_length: 11 },
+    { key: 'old_first_name', label: 'First Name', type: 'text', required: true },
+    { key: 'old_middle_name', label: 'Middle Name', type: 'text', required: false },
+    { key: 'old_surname', label: 'Surname', type: 'text', required: true },
+    { key: 'new_first_name', label: 'First Name', type: 'text', required: true },
+    { key: 'new_middle_name', label: 'Middle Name', type: 'text', required: false },
+    { key: 'new_surname', label: 'Surname', type: 'text', required: true },
+    { key: 'reason', label: 'Reason for Modification', type: 'textarea', required: false },
+  ],
+  nin_mod_dob: [
+    { key: 'nin', label: '11-Digit NIN', type: 'text', required: true, placeholder: '11-digit NIN', max_length: 11 },
+    { key: 'old_dob', label: 'Old DOB', type: 'date', required: true },
+    { key: 'new_dob', label: 'New DOB', type: 'date', required: true },
+    { key: 'reason', label: 'Attestation / Affidavit Note', type: 'textarea', required: false },
+  ],
+  nin_mod_phone: [
+    { key: 'nin', label: '11-Digit NIN', type: 'text', required: true, placeholder: '11-digit NIN', max_length: 11 },
+    { key: 'old_phone', label: 'Old Phone Number', type: 'tel', required: true, placeholder: '11-digit phone number' },
+    { key: 'new_phone', label: 'New Phone Number', type: 'tel', required: true, placeholder: '11-digit phone number' },
+  ],
+  nin_mod_dob_name: [
+    { key: 'nin', label: '11-Digit NIN', type: 'text', required: true, placeholder: '11-digit NIN', max_length: 11 },
+    { key: 'old_dob', label: 'Old DOB', type: 'date', required: true },
+    { key: 'old_first_name', label: 'First Name', type: 'text', required: true },
+    { key: 'old_middle_name', label: 'Middle Name', type: 'text', required: false },
+    { key: 'old_surname', label: 'Surname', type: 'text', required: true },
+    { key: 'new_dob', label: 'New DOB', type: 'date', required: true },
+    { key: 'new_first_name', label: 'First Name', type: 'text', required: true },
+    { key: 'new_middle_name', label: 'Middle Name', type: 'text', required: false },
+    { key: 'new_surname', label: 'Surname', type: 'text', required: true },
+  ],
+  nin_mod_name_phone: [
+    { key: 'nin', label: '11-Digit NIN', type: 'text', required: true, placeholder: '11-digit NIN', max_length: 11 },
+    { key: 'old_phone', label: 'Old Phone', type: 'tel', required: true, placeholder: '11-digit phone number' },
+    { key: 'old_first_name', label: 'First Name', type: 'text', required: true },
+    { key: 'old_middle_name', label: 'Middle Name', type: 'text', required: false },
+    { key: 'old_surname', label: 'Surname', type: 'text', required: true },
+    { key: 'new_phone', label: 'New Phone', type: 'tel', required: true, placeholder: '11-digit phone number' },
+    { key: 'new_first_name', label: 'First Name', type: 'text', required: true },
+    { key: 'new_middle_name', label: 'Middle Name', type: 'text', required: false },
+    { key: 'new_surname', label: 'Surname', type: 'text', required: true },
+  ],
+  bvn_modification: [
+    { key: 'bvn', label: 'BVN', type: 'text', required: true, placeholder: '11-digit BVN', max_length: 11 },
+    { key: 'nin', label: 'NIN', type: 'text', required: true, placeholder: '11-digit NIN', max_length: 11 },
+    { key: 'old_first_name', label: 'First Name', type: 'text', required: false },
+    { key: 'old_middle_name', label: 'Middle Name', type: 'text', required: false },
+    { key: 'old_surname', label: 'Surname', type: 'text', required: false },
+    { key: 'old_dob', label: 'Old DOB', type: 'date', required: false },
+    { key: 'old_phone', label: 'Old Phone', type: 'tel', required: false, placeholder: '11-digit phone number' },
+    { key: 'new_first_name', label: 'First Name', type: 'text', required: false },
+    { key: 'new_middle_name', label: 'Middle Name', type: 'text', required: false },
+    { key: 'new_surname', label: 'Surname', type: 'text', required: false },
+    { key: 'new_dob', label: 'New DOB', type: 'date', required: false },
+    { key: 'new_phone', label: 'New Phone', type: 'tel', required: false, placeholder: '11-digit phone number' },
+    { key: 'modification_details', label: 'Additional Details', type: 'textarea', required: false },
+  ],
 };
 
 export function ensureCommercialDefaults(dbData: any): void {
@@ -242,20 +350,138 @@ export function ensureCommercialDefaults(dbData: any): void {
     });
   }
 
+  // Enrich modification form schemas & canonical additional/enrolment SKUs non-destructively
+  for (const srv of dbData.identity_services) {
+    const sk = String(srv.key || srv.service_key || '').toLowerCase();
+    if (DEFAULT_MODIFICATION_SCHEMAS[sk] && (!Array.isArray(srv.form_schema) || srv.form_schema.length === 0)) {
+      srv.form_schema = DEFAULT_MODIFICATION_SCHEMAS[sk];
+    }
+    if (sk === 'nin_personalization' || sk === 'nin_personalization_2' || sk === 'personalization' || sk === 'personalization_2') {
+      srv.required_fields = ['tracking_id'];
+      if (!Array.isArray(srv.form_schema) || srv.form_schema.length === 0) {
+        srv.form_schema = [
+          { key: 'tracking_id', label: 'Tracking ID', type: 'text', required: true, placeholder: 'Enter NIMC Tracking ID' },
+        ];
+      }
+    }
+    if (sk === 'ipe_clearance' && (!Array.isArray(srv.form_schema) || srv.form_schema.length === 0)) {
+      srv.form_schema = [
+        { key: 'tracking_id', label: 'Tracking ID', type: 'text', required: true, placeholder: 'Enter NIMC Tracking ID' },
+      ];
+    }
+    if ((sk === 'nin_validation' || sk === 'validation') && (!Array.isArray(srv.form_schema) || srv.form_schema.length === 0)) {
+      srv.form_schema = [
+        { key: 'nin', label: '11-Digit NIN', type: 'text', required: true, placeholder: '11-digit NIN', max_length: 11 },
+      ];
+    }
+  }
+
+  // Ensure canonical enrolment services (bvn_enroll_adult / bvn_enroll_child) exist
+  if (!dbData.identity_services.some((s: any) => s.key === 'bvn_enroll_adult')) {
+    dbData.identity_services.push({
+      id: 'srv_bvn_enroll_adult',
+      key: 'bvn_enroll_adult',
+      service_key: 'bvn_enroll_adult',
+      name: 'NIN Enrolment (Adult 16+ Years)',
+      category: 'Enrolment',
+      category_code: 'enrolment',
+      category_name: 'Enrolment',
+      wholesale_cost: 6000,
+      internal_fulfilment_cost: 4500,
+      selling_price: 8500,
+      provider: 'hambak_manual',
+      endpoint: 'internal://hambak-manual-desk',
+      enabled: true,
+      is_active: true,
+      processing_type: 'manual',
+      fulfilment_mode: 'internal_manual',
+      manual_label: 'HAMBAK MANUAL Enrolment Desk',
+      estimated_turnaround: '2 – 5 Business Days',
+      sla_hours: 96,
+      internal_manual_eligible: true,
+      provider_schema_verified: true,
+      is_refundable: true,
+      required_fields: ['surname', 'first_name', 'date_of_birth', 'phone_number', 'state'],
+      description: 'Official biometric NIN enrolment registration for adults 16 years and above.',
+    });
+  }
+  if (!dbData.identity_services.some((s: any) => s.key === 'bvn_enroll_child')) {
+    dbData.identity_services.push({
+      id: 'srv_bvn_enroll_child',
+      key: 'bvn_enroll_child',
+      service_key: 'bvn_enroll_child',
+      name: 'NIN Enrolment (Child Under 16)',
+      category: 'Enrolment',
+      category_code: 'enrolment',
+      category_name: 'Enrolment',
+      wholesale_cost: 5500,
+      internal_fulfilment_cost: 4000,
+      selling_price: 7500,
+      provider: 'hambak_manual',
+      endpoint: 'internal://hambak-manual-desk',
+      enabled: true,
+      is_active: true,
+      processing_type: 'manual',
+      fulfilment_mode: 'internal_manual',
+      manual_label: 'HAMBAK MANUAL Enrolment Desk',
+      estimated_turnaround: '2 – 5 Business Days',
+      sla_hours: 96,
+      internal_manual_eligible: true,
+      provider_schema_verified: true,
+      is_refundable: true,
+      required_fields: ['surname', 'first_name', 'date_of_birth', 'parent_nin', 'state'],
+      description: 'Official biometric NIN enrolment registration for children under 16 years.',
+    });
+  }
+
+  // Upgrade legacy Express slip_templates cleanly if missing canonical slip_code, price, or BVN formats
+  if (!Array.isArray(dbData.slip_templates)) dbData.slip_templates = [];
+  const canonicalTemplates = [
+    { id: 'tpl_nin_basic', slip_code: 'ninBasic', name: 'Basic Slip', category: 'NIN', price: 200, demo_image_url: '/assets/aistudio/IMG_0486_66e12609.jpeg', description: 'Essential NIN verification layout showing core biodata details, verified photograph, and transaction reference.', supported_service: 'all_nin', is_active: true, is_recommended: false, display_order: 1, badge: 'Basic', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
+    { id: 'tpl_nin_regular', slip_code: 'ninRegular', name: 'Regular Slip', category: 'NIN', price: 200, demo_image_url: '/assets/aistudio/IMG_0485_9e5b9616.png', description: 'Standard full-page verification report displaying complete citizen details, photograph, and tracking details.', supported_service: 'all_nin', is_active: true, is_recommended: false, display_order: 2, badge: 'Regular', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
+    { id: 'tpl_nin_standard', slip_code: 'ninStandard', name: 'Standard Slip', category: 'NIN', price: 200, demo_image_url: '/assets/aistudio/IMG_0483_23e1a1e1.png', description: 'Long-form standard verification layout with full demographic attributes, residential info, and QR reference.', supported_service: 'all_nin', is_active: true, is_recommended: true, display_order: 3, badge: 'Recommended', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
+    { id: 'tpl_nin_premium', slip_code: 'ninPremium', name: 'Premium Slip', category: 'NIN', price: 250, demo_image_url: '/assets/aistudio/IMG_0484_0fb633df.png', description: 'High-clarity compact card layout with verified photograph, structured biodata, and QR verification tag.', supported_service: 'all_nin', is_active: true, is_recommended: false, display_order: 4, badge: 'Premium Card', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
+    { id: 'tpl_nin_vnin', slip_code: 'ninVnin', name: 'VNIN Slip', category: 'NIN', price: 250, demo_image_url: '/assets/aistudio/IMG_0483_23e1a1e1.png', description: 'Virtual NIN verification slip format tailored for institutional onboarding and third-party KYC compliance.', supported_service: 'all_nin', is_active: true, is_recommended: false, display_order: 5, badge: 'Virtual NIN', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
+    { id: 'tpl_nin_special', slip_code: 'ninSpecial', name: 'Special Slip', category: 'NIN', price: 550, demo_image_url: '/assets/aistudio/IMG_0603_1ff5c6a0.jpeg', description: 'Official Special NIN Slip PDF issued via verified NIMC gateway.', supported_service: 'all_nin', is_active: true, is_recommended: false, display_order: 6, badge: 'Special Slip', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
+    { id: 'tpl_bvn_basic', slip_code: 'bvnBasic', name: 'BVN Basic', category: 'BVN', price: 250, demo_image_url: '/assets/aistudio/IMG_0486_66e12609.jpeg', description: 'Essential CBN BVN verification slip showing verified full name, 11-digit BVN, portrait photograph, phone number, and date of birth.', supported_service: 'all_bvn', is_active: true, is_recommended: false, display_order: 7, badge: 'BVN Basic', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
+    { id: 'tpl_bvn_advanced', slip_code: 'bvnAdvanced', name: 'Advanced Stamp', category: 'BVN', price: 300, demo_image_url: '/assets/aistudio/IMG_0483_23e1a1e1.png', description: 'Stamped NIBSS BVN verification report featuring QR authentication badge, full demographic records, enrollment details, and compliance seal.', supported_service: 'all_bvn', is_active: true, is_recommended: true, display_order: 8, badge: 'Recommended', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
+    { id: 'tpl_bvn_plastic_card', slip_code: 'plasticBvn', name: 'Plastic BVN', category: 'BVN', price: 350, demo_image_url: '/assets/aistudio/IMG_0484_0fb633df.png', description: 'Compact biometric plastic BVN card layout with portrait photo, CBN security pattern, and scannable verification QR code.', supported_service: 'all_bvn', is_active: true, is_recommended: false, display_order: 9, badge: 'Plastic Card', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
+    { id: 'tpl_bvn_bank', slip_code: 'bankBvn', name: 'Bank BVN', category: 'BVN', price: 300, demo_image_url: '/assets/aistudio/IMG_0485_9e5b9616.png', description: 'Formal institutional Bank BVN verification certificate formatted for commercial bank onboarding, corporate KYC, and audit compliance.', supported_service: 'all_bvn', is_active: true, is_recommended: false, display_order: 10, badge: 'Bank Format', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
+  ];
+  dbData.slip_templates = dbData.slip_templates.filter(
+    (t: any) => !['tpl_nin_long', 'tpl_nin_plastic', 'tpl_bvn_standard', 'tpl_bvn_plastic'].includes(t.id) || Boolean(t.slip_code)
+  );
+  for (const ct of canonicalTemplates) {
+    const existingTpl = dbData.slip_templates.find((t: any) => t.id === ct.id || t.slip_code === ct.slip_code);
+    if (!existingTpl) {
+      dbData.slip_templates.push(ct);
+    } else {
+      if (!existingTpl.slip_code) existingTpl.slip_code = ct.slip_code;
+      if (existingTpl.price === undefined || existingTpl.price === null) existingTpl.price = ct.price;
+      if (!existingTpl.badge) existingTpl.badge = ct.badge;
+      if (existingTpl.is_recommended === undefined) existingTpl.is_recommended = ct.is_recommended;
+      if (!existingTpl.demo_image_url || String(existingTpl.demo_image_url).includes('unsplash.com')) {
+        existingTpl.demo_image_url = ct.demo_image_url;
+      }
+    }
+  }
+
   // 4. Provider service mappings (for 2sureverify, veripine, thegreendome, hambak_manual)
   if (!Array.isArray(dbData.provider_service_mappings)) {
     dbData.provider_service_mappings = [];
   }
-  if (dbData.provider_service_mappings.length === 0) {
-    for (const srv of dbData.identity_services) {
-      const sk = srv.key;
-      const baseCost = Number(srv.wholesale_cost || 0);
-      // 2SureVerify mapping
+  const existingMapKeys = new Set(
+    dbData.provider_service_mappings.map((m: any) => `${String(m.provider_id || '').toLowerCase()}::${String(m.service_key || '').toLowerCase()}`)
+  );
+  for (const srv of dbData.identity_services) {
+    const sk = srv.key;
+    const baseCost = Number(srv.wholesale_cost || 0);
+    if (!existingMapKeys.has(`2sureverify::${sk.toLowerCase()}`)) {
       dbData.provider_service_mappings.push({
         id: `map_2sv_${sk}`,
         provider_id: '2sureverify',
         service_key: sk,
-        provider_endpoint: srv.endpoint || `/api/v1/${sk}.php`,
+        provider_endpoint: (srv.provider !== 'thegreendome' && srv.provider !== 'hambak_manual' && srv.endpoint) ? srv.endpoint : `/api/v1/${sk}.php`,
         provider_plan_code: sk,
         wholesale_cost: baseCost,
         is_active: true,
@@ -263,37 +489,48 @@ export function ensureCommercialDefaults(dbData: any): void {
         schema_verified_at: now,
         schema_verification_notes: 'Verified 2SureVerify REST contract',
       });
-      // Veripine mapping for NIN/BVN verification SKUs
-      if (isInstantKey(sk, srv.category) && sk !== 'bvn_retrieval') {
-        dbData.provider_service_mappings.push({
-          id: `map_vp_${sk}`,
-          provider_id: 'veripine',
-          service_key: sk,
-          provider_endpoint: sk.startsWith('bvn') ? '/verify/bvn' : '/verify/nin',
-          provider_plan_code: sk,
-          wholesale_cost: Math.max(50, baseCost + 5),
-          is_active: true,
-          schema_verified: true,
-          schema_verified_at: now,
-          schema_verification_notes: 'Verified Veripine failover endpoint',
-        });
-      }
-      // TheGreenDome mapping for officially documented endpoints
-      if (THEGREENDOME_SUPPORTED_ENDPOINTS[sk]) {
+      existingMapKeys.add(`2sureverify::${sk.toLowerCase()}`);
+    }
+    if (isSupportedByVeripine(sk, srv.category) && !existingMapKeys.has(`veripine::${sk.toLowerCase()}`)) {
+      dbData.provider_service_mappings.push({
+        id: `map_vp_${sk}`,
+        provider_id: 'veripine',
+        service_key: sk,
+        provider_endpoint: sk.startsWith('bvn') ? '/verify/bvn' : '/verify/nin',
+        provider_plan_code: sk,
+        wholesale_cost: Math.max(50, baseCost + 5),
+        is_active: true,
+        schema_verified: true,
+        schema_verified_at: now,
+        schema_verification_notes: 'Verified Veripine failover endpoint',
+      });
+      existingMapKeys.add(`veripine::${sk.toLowerCase()}`);
+    }
+    if (THEGREENDOME_SUPPORTED_ENDPOINTS[sk]) {
+      const exactCost = THEGREENDOME_COSTS[sk] ?? Math.max(50, Math.round(baseCost * 0.95));
+      const existingTgd = dbData.provider_service_mappings.find(
+        (m: any) => String(m.provider_id || '').toLowerCase() === 'thegreendome' && String(m.service_key || '').toLowerCase() === sk.toLowerCase()
+      );
+      if (!existingTgd) {
         dbData.provider_service_mappings.push({
           id: `map_tgd_${sk}`,
           provider_id: 'thegreendome',
           service_key: sk,
           provider_endpoint: THEGREENDOME_SUPPORTED_ENDPOINTS[sk],
           provider_plan_code: sk,
-          wholesale_cost: Math.max(50, Math.round(baseCost * 0.95)),
+          wholesale_cost: exactCost,
           is_active: true,
           schema_verified: true,
           schema_verified_at: now,
           schema_verification_notes: 'Verified TheGreenDome Bearer JSON endpoint',
         });
+        existingMapKeys.add(`thegreendome::${sk.toLowerCase()}`);
+      } else {
+        existingTgd.provider_endpoint = THEGREENDOME_SUPPORTED_ENDPOINTS[sk];
+        existingTgd.wholesale_cost = exactCost;
       }
-      // HAMBAK MANUAL mapping
+    }
+    if (!existingMapKeys.has(`hambak_manual::${sk.toLowerCase()}`)) {
       dbData.provider_service_mappings.push({
         id: `map_manual_${sk}`,
         provider_id: 'hambak_manual',
@@ -306,6 +543,7 @@ export function ensureCommercialDefaults(dbData: any): void {
         schema_verified_at: now,
         schema_verification_notes: 'Internal HAMBAK MANUAL desk workflow',
       });
+      existingMapKeys.add(`hambak_manual::${sk.toLowerCase()}`);
     }
   }
 
