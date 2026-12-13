@@ -21,6 +21,7 @@ use HambakTech\Core\Database;
 use HambakTech\Core\Request;
 use HambakTech\Core\Response;
 use HambakTech\Core\Security;
+use HambakTech\Services\AdminAuditService;
 use Throwable;
 
 class HacosSecurityComplianceService
@@ -338,7 +339,8 @@ class HacosSecurityComplianceService
         $piiFields = is_array($payload['pii_fields'] ?? null) ? array_values($payload['pii_fields']) : ['email', 'phone'];
         $retentionDays = max(1, min(3650, (int)($payload['retention_days'] ?? 365)));
         $lawfulBasis = trim((string)($payload['lawful_basis'] ?? 'NDPA Art. 25 Contract & Legal Obligation'));
-        $status = in_array(($payload['status'] ?? 'active'), ['active', 'paused', 'archived'], true) ? (string)$payload['status'] : 'active';
+        $rawStatus = strtolower(trim((string)($payload['status'] ?? 'active')));
+        $status = in_array($rawStatus, ['active', 'paused', 'archived'], true) ? $rawStatus : 'active';
 
         if ($id) {
             $existing = $db->fetchOne('SELECT * FROM hacos_privacy_data_flows WHERE id = :id LIMIT 1', ['id' => $id]);
@@ -428,9 +430,8 @@ class HacosSecurityComplianceService
             Response::error('Invalid compliance framework.', 422, [], 'VALIDATION_ERROR');
         }
 
-        $status = in_array(($payload['verification_status'] ?? 'in_review'), ['verified', 'in_review', 'gap_flagged', 'expired'], true)
-            ? (string)$payload['verification_status']
-            : 'in_review';
+        $rawStatus = strtolower(trim((string)($payload['verification_status'] ?? 'in_review')));
+        $status = in_array($rawStatus, ['verified', 'in_review', 'gap_flagged', 'expired'], true) ? $rawStatus : 'in_review';
         $ownerRole = trim((string)($payload['owner_role'] ?? 'compliance_officer'));
         $artifactRef = isset($payload['artifact_ref']) ? trim((string)$payload['artifact_ref']) : null;
 
@@ -512,14 +513,12 @@ class HacosSecurityComplianceService
         $country = self::cleanCountry($payload['country_code'] ?? ($ctx['country_scope'] ?? 'NG'));
         HacosPermissionService::requirePermission($ctx, 'hacos.security.manage', $db, $request, $dept, $country);
 
-        $targetType = in_array(($payload['target_type'] ?? 'human_user'), ['human_user', 'ai_employee', 'api_account', 'service_role'], true)
-            ? (string)$payload['target_type']
-            : 'human_user';
+        $rawTargetType = strtolower(trim((string)($payload['target_type'] ?? 'human_user')));
+        $targetType = in_array($rawTargetType, ['human_user', 'ai_employee', 'api_account', 'service_role'], true) ? $rawTargetType : 'human_user';
         $targetId = trim((string)($payload['target_id'] ?? ''));
         $targetLabel = trim((string)($payload['target_label'] ?? ''));
-        $decision = in_array(($payload['decision'] ?? 'certified'), ['pending', 'certified', 'revoke_recommended', 'remediate'], true)
-            ? (string)$payload['decision']
-            : 'certified';
+        $rawDecision = strtolower(trim((string)($payload['decision'] ?? 'certified')));
+        $decision = in_array($rawDecision, ['pending', 'certified', 'revoke_recommended', 'remediate'], true) ? $rawDecision : 'certified';
         $findings = trim((string)($payload['findings_summary'] ?? ''));
 
         if ($targetId === '' || $targetLabel === '' || $findings === '') {
@@ -556,7 +555,7 @@ class HacosSecurityComplianceService
                 'dept' => $dept,
                 'ctr' => $country,
                 'ruid' => $ctx['user_id'],
-                'rname' => $ctx['full_name'] ?? 'Security Reviewer',
+                'rname' => $ctx['user']['full_name'] ?? 'Security Reviewer',
                 'dec' => $decision,
                 'fs' => $findings,
             ]
@@ -594,8 +593,8 @@ class HacosSecurityComplianceService
         }
 
         $userRow = $subjectUserId !== ''
-            ? $db->fetchOne('SELECT id, full_name, email, phone, role, status, kyc_status, created_at FROM users WHERE id = :id LIMIT 1', ['id' => $subjectUserId])
-            : $db->fetchOne('SELECT id, full_name, email, phone, role, status, kyc_status, created_at FROM users WHERE email = :em LIMIT 1', ['em' => $subjectEmail]);
+            ? $db->fetchOne('SELECT id, full_name, email, phone_number AS phone, role, status, kyc_status, created_at FROM users WHERE id = :id LIMIT 1', ['id' => $subjectUserId])
+            : $db->fetchOne('SELECT id, full_name, email, phone_number AS phone, role, status, kyc_status, created_at FROM users WHERE email = :em LIMIT 1', ['em' => $subjectEmail]);
 
         if (!$userRow) {
             Response::error('Subject user not found in authoritative users table.', 404, [], 'SUBJECT_NOT_FOUND');
@@ -682,9 +681,8 @@ class HacosSecurityComplianceService
         $country = self::cleanCountry($payload['country_code'] ?? ($ctx['country_scope'] ?? 'NG'));
         HacosPermissionService::requirePermission($ctx, 'hacos.privacy.manage', $db, $request, $dept, $country);
 
-        $reqType = in_array(($payload['request_type'] ?? 'anonymize'), ['anonymize', 'retention_archive', 'legal_hold'], true)
-            ? (string)$payload['request_type']
-            : 'anonymize';
+        $rawReqType = strtolower(trim((string)($payload['request_type'] ?? 'anonymize')));
+        $reqType = in_array($rawReqType, ['anonymize', 'retention_archive', 'legal_hold'], true) ? $rawReqType : 'anonymize';
         $subjectUserId = trim((string)($payload['subject_user_id'] ?? ''));
         $lawfulBasis = trim((string)($payload['lawful_basis'] ?? ''));
         if ($subjectUserId === '' || $lawfulBasis === '') {
@@ -697,24 +695,41 @@ class HacosSecurityComplianceService
         }
         $maskedEmail = preg_replace('/(^.).*(@.*$)/', '$1***$2', (string)$userRow['email']) ?: '***';
 
-        $approvalId = self::newId('hap');
-        $payloadHash = hash('sha256', json_encode(['request_type' => $reqType, 'subject_user_id' => $subjectUserId, 'lawful_basis' => $lawfulBasis]));
+        $approvalId = Security::generateUuid();
+        $approvalCode = 'APR-RET-' . gmdate('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
+        $snapshotPayload = ['request_type' => $reqType, 'subject_user_id' => $subjectUserId, 'lawful_basis' => $lawfulBasis, 'preserve_financial_ledger' => true];
+        $payloadJson = json_encode($snapshotPayload, JSON_UNESCAPED_SLASHES) ?: '{}';
+        $payloadHash = hash('sha256', $payloadJson);
+        $auditRef = AdminAuditService::resolveRequestReference($request);
+        $expiresAt = gmdate('Y-m-d H:i:s', time() + (72 * 3600));
         $db->execute(
             'INSERT INTO hacos_approvals
-             (id, request_code, action_type, target_type, target_id, tier, department_code, country_code, requested_by_user_id, requested_by_name, reason, payload_json, payload_sha256, status)
-             VALUES (:id, :rc, :at, "user_privacy_retention", :tid, 4, :dept, :ctr, :uid, :uname, :reason, :pj, :ph, "pending")',
+             (id, approval_code, tier, action_type, resource_type, resource_id, department_code, country_code, risk_level, reason, requested_by_type, requested_by_user_id, required_role, payload_snapshot_json, payload_sha256, status, expires_at, audit_ref)
+             VALUES (:id, :acode, 4, :at, "user_privacy_retention", :tid, :dept, :ctr, "high", :reason, "human", :uid, "ceo", :pj, :ph, "pending", :exp, :aref)',
             [
                 'id' => $approvalId,
-                'rc' => 'APR-RET-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6)),
+                'acode' => $approvalCode,
                 'at' => 'privacy_' . $reqType,
                 'tid' => $subjectUserId,
                 'dept' => $dept,
-                'ctr' => $country,
-                'uid' => $ctx['user_id'],
-                'uname' => $ctx['full_name'] ?? 'Privacy Admin',
-                'reason' => $lawfulBasis,
-                'pj' => json_encode(['request_type' => $reqType, 'subject_user_id' => $subjectUserId, 'preserve_financial_ledger' => true]),
+                'ctr' => substr($country, 0, 2),
+                'reason' => substr($lawfulBasis, 0, 500),
+                'uid' => $ctx['user_id'] ?? null,
+                'pj' => $payloadJson,
                 'ph' => $payloadHash,
+                'exp' => $expiresAt,
+                'aref' => $auditRef,
+            ]
+        );
+        $db->execute(
+            'INSERT INTO hacos_approval_history (id, approval_id, from_status, to_status, actor_type, actor_user_id, note, audit_ref)
+             VALUES (:id, :aid, NULL, "pending", "human", :auid, :note, :aref)',
+            [
+                'id' => Security::generateUuid(),
+                'aid' => $approvalId,
+                'auid' => $ctx['user_id'] ?? null,
+                'note' => substr($lawfulBasis, 0, 500),
+                'aref' => $auditRef,
             ]
         );
 
@@ -770,9 +785,8 @@ class HacosSecurityComplianceService
         $dept = self::cleanDept((string)($row['department_code'] ?? 'SEC'));
         HacosPermissionService::requirePermission($ctx, 'hacos.security.manage', $db, $request, $dept, (string)($row['country_code'] ?? 'NG'));
 
-        $nextStatus = in_array(($payload['status'] ?? 'resolved'), ['mitigated', 'resolved'], true)
-            ? (string)$payload['status']
-            : 'resolved';
+        $rawNextStatus = strtolower(trim((string)($payload['status'] ?? 'resolved')));
+        $nextStatus = in_array($rawNextStatus, ['mitigated', 'resolved'], true) ? $rawNextStatus : 'resolved';
 
         $db->execute(
             'UPDATE hacos_security_events SET status = :st, resolved_by_user_id = :uid, resolved_at = NOW() WHERE id = :id',

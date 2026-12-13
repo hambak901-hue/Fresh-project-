@@ -69,7 +69,16 @@ class HacosResilienceService
         $policies = self::getPolicies($db);
         $providers = [];
         try {
-            $providers = $db->fetchAll('SELECT id, provider_code, name, circuit_state, consecutive_failures, last_latency_ms, status FROM hacos_ai_providers ORDER BY name ASC LIMIT 50');
+            $providers = $db->fetchAll(
+                'SELECT p.id, p.provider_code, p.display_name AS name,
+                        COALESCE(c.circuit_state, "closed") AS circuit_state,
+                        COALESCE(c.consecutive_failures, 0) AS consecutive_failures,
+                        COALESCE(c.last_latency_ms, 0) AS last_latency_ms,
+                        p.status
+                 FROM hacos_ai_providers p
+                 LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id
+                 ORDER BY p.display_name ASC LIMIT 50'
+            );
         } catch (Throwable) {
             $providers = [];
         }
@@ -130,9 +139,10 @@ class HacosResilienceService
 
         $json = json_encode($next, JSON_UNESCAPED_SLASHES);
         $db->execute(
-            'INSERT INTO system_settings (setting_key, setting_value) VALUES (:k, :v)
+            'INSERT INTO system_settings (id, setting_key, setting_value, category, description)
+             VALUES (:id, :k, :v, "hacos_resilience", "HACOS Phase V resilience & backpressure policies")
              ON DUPLICATE KEY UPDATE setting_value = :v2, updated_at = NOW()',
-            ['k' => self::POLICY_SETTING_KEY, 'v' => $json, 'v2' => $json]
+            ['id' => Security::generateUuid(), 'k' => self::POLICY_SETTING_KEY, 'v' => $json, 'v2' => $json]
         );
 
         HacosFoundationService::appendAuditEvent(
@@ -162,7 +172,15 @@ class HacosResilienceService
             Response::error('Invalid target_state. Expected closed, open, or half_open.', 422, [], 'VALIDATION_ERROR');
         }
 
-        $prov = $db->fetchOne('SELECT * FROM hacos_ai_providers WHERE id = :id LIMIT 1', ['id' => $providerId]);
+        $prov = $db->fetchOne(
+            'SELECT p.id, p.provider_code, p.display_name,
+                    COALESCE(c.circuit_state, "closed") AS circuit_state,
+                    COALESCE(c.consecutive_failures, 0) AS consecutive_failures
+             FROM hacos_ai_providers p
+             LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id
+             WHERE p.id = :id LIMIT 1',
+            ['id' => $providerId]
+        );
         if (!$prov) {
             Response::error('Provider not found.', 404, [], 'NOT_FOUND');
         }
@@ -171,9 +189,12 @@ class HacosResilienceService
         if ($targetState === 'open' && $failures === 0) {
             $failures = 3;
         }
+        $openUntil = $targetState === 'open' ? gmdate('Y-m-d H:i:s', time() + 60) : null;
         $db->execute(
-            'UPDATE hacos_ai_providers SET circuit_state = :cs, consecutive_failures = :cf WHERE id = :id',
-            ['cs' => $targetState, 'cf' => $failures, 'id' => $providerId]
+            'INSERT INTO hacos_ai_provider_circuits (provider_id, circuit_state, consecutive_failures, open_until)
+             VALUES (:id, :cs, :cf, :ou)
+             ON DUPLICATE KEY UPDATE circuit_state = VALUES(circuit_state), consecutive_failures = VALUES(consecutive_failures), open_until = VALUES(open_until), updated_at = NOW()',
+            ['id' => $providerId, 'cs' => $targetState, 'cf' => $failures, 'ou' => $openUntil]
         );
 
         HacosFoundationService::appendAuditEvent(
@@ -188,7 +209,17 @@ class HacosResilienceService
             'TECH'
         );
 
-        return $db->fetchOne('SELECT id, provider_code, name, circuit_state, consecutive_failures, last_latency_ms, status FROM hacos_ai_providers WHERE id = :id LIMIT 1', ['id' => $providerId]) ?? [];
+        return $db->fetchOne(
+            'SELECT p.id, p.provider_code, p.display_name AS name,
+                    COALESCE(c.circuit_state, "closed") AS circuit_state,
+                    COALESCE(c.consecutive_failures, 0) AS consecutive_failures,
+                    COALESCE(c.last_latency_ms, 0) AS last_latency_ms,
+                    p.status
+             FROM hacos_ai_providers p
+             LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id
+             WHERE p.id = :id LIMIT 1',
+            ['id' => $providerId]
+        ) ?? [];
     }
 
     /**
@@ -277,7 +308,8 @@ class HacosResilienceService
 
         $id = self::newId('hpb');
         $code = 'BENCH-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8));
-        $env = in_array(($payload['environment'] ?? 'local'), ['local', 'ci', 'staging'], true) ? (string)$payload['environment'] : 'local';
+        $rawEnv = strtolower(trim((string)($payload['environment'] ?? 'local')));
+        $env = in_array($rawEnv, ['local', 'ci', 'staging'], true) ? $rawEnv : 'local';
 
         $db->execute(
             'INSERT INTO hacos_performance_benchmarks

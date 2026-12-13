@@ -8,7 +8,7 @@ Phase V hardens HACOS governance, audit ledger queries, approval queues, automat
   - `hacos_resilience_drills`: records circuit-breaker, backpressure load-shedding, graceful degradation, and queue recovery drills (`DRILL-*`).
   - `hacos_performance_benchmarks`: records measured p50/p95/p99 latency, throughput (`throughput_rps`), concurrency, shed counts, and memory usage (`BENCH-*`).
   - 4 guarded composite indexes (via `INFORMATION_SCHEMA.STATISTICS` + `PREPARE/EXECUTE`) on existing HACOS hot tables:
-    - `idx_hae_dept_created` on `hacos_audit_events (department_code, created_at)`
+    - `idx_hae_country_status_time` on `hacos_audit_events (country_code, result_status, created_at_utc)`
     - `idx_hap_status_tier_created` on `hacos_approvals (status, tier, created_at)`
     - `idx_har_dept_status_created` on `hacos_automation_runs (department_code, status, created_at)`
     - `idx_hse_dept_status_created` on `hacos_security_events (department_code, status, created_at)`

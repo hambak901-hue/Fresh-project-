@@ -23,9 +23,9 @@ PREPARE pv_stmt2 FROM @pv_sql2; EXECUTE pv_stmt2; DEALLOCATE PREPARE pv_stmt2;
 
 SET @pv_idx1 := (
   SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS
-  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hacos_audit_events' AND INDEX_NAME = 'idx_hae_dept_created'
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hacos_audit_events' AND INDEX_NAME = 'idx_hae_country_status_time'
 );
-SET @pv_sql1 := IF(@pv_idx1 > 0, 'ALTER TABLE hacos_audit_events DROP INDEX idx_hae_dept_created', 'SELECT 1');
+SET @pv_sql1 := IF(@pv_idx1 > 0, 'ALTER TABLE hacos_audit_events DROP INDEX idx_hae_country_status_time', 'SELECT 1');
 PREPARE pv_stmt1 FROM @pv_sql1; EXECUTE pv_stmt1; DEALLOCATE PREPARE pv_stmt1;
 
 DROP TABLE IF EXISTS `hacos_performance_benchmarks`;

@@ -11676,7 +11676,7 @@ class SchemaSync
 
         $res = self::applyHacosDdlMap($db, $ddls);
         $indexSpecs = [
-            ['hacos_audit_events', 'idx_hae_dept_created', 'ALTER TABLE hacos_audit_events ADD INDEX idx_hae_dept_created (department_code, created_at)'],
+            ['hacos_audit_events', 'idx_hae_country_status_time', 'ALTER TABLE hacos_audit_events ADD INDEX idx_hae_country_status_time (country_code, result_status, created_at_utc)'],
             ['hacos_approvals', 'idx_hap_status_tier_created', 'ALTER TABLE hacos_approvals ADD INDEX idx_hap_status_tier_created (status, tier, created_at)'],
             ['hacos_automation_runs', 'idx_har_dept_status_created', 'ALTER TABLE hacos_automation_runs ADD INDEX idx_har_dept_status_created (department_code, status, created_at)'],
             ['hacos_security_events', 'idx_hse_dept_status_created', 'ALTER TABLE hacos_security_events ADD INDEX idx_hse_dept_status_created (department_code, status, created_at)'],

@@ -63,7 +63,7 @@ class HacosReportingAutomationService
         };
 
         $activeUsers = $safeCount('SELECT COUNT(*) AS cnt FROM users WHERE status = "active"');
-        $settledRevenue = $safeSum('SELECT COALESCE(SUM(amount), 0) AS total_val FROM transactions WHERE type = "debit" AND status IN ("success", "completed")');
+        $settledRevenue = $safeSum('SELECT COALESCE(SUM(amount), 0) AS total_val FROM transactions WHERE type = "debit" AND status IN ("successful", "success", "completed")');
         $pendingFunding = $safeCount('SELECT COUNT(*) AS cnt FROM manual_funding_requests WHERE status = "pending"');
 
         $openAlerts = $deptCode
@@ -81,7 +81,7 @@ class HacosReportingAutomationService
         $openDiscrepancies = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_finance_discrepancies WHERE status = "open"');
         $commercialInvoices = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_commercial_invoices');
         $publishedKnowledge = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_knowledge_documents WHERE lifecycle_status = "published"');
-        $aiBudgetUsed = $safeSum('SELECT COALESCE(SUM(spent_usd), 0) AS total_val FROM hacos_budgets');
+        $aiBudgetUsed = $safeSum('SELECT COALESCE(SUM(GREATEST(spent_estimated_usd, COALESCE(spent_actual_usd, 0))), 0) AS total_val FROM hacos_budgets');
 
         $outboundHealthy = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_outbound_providers WHERE health_status = "healthy"');
         $outboundTotal = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_outbound_providers');
@@ -315,9 +315,8 @@ class HacosReportingAutomationService
             ? array_values(array_filter(array_map('strval', $payload['recipients'])))
             : ['ceo'];
         $formats = ['csv', 'pdf', 'json'];
-        $status = in_array(strtolower((string)($payload['status'] ?? 'active')), ['active', 'paused', 'archived'], true)
-            ? strtolower((string)$payload['status'])
-            : 'active';
+        $rawStatus = strtolower(trim((string)($payload['status'] ?? 'active')));
+        $status = in_array($rawStatus, ['active', 'paused', 'archived'], true) ? $rawStatus : 'active';
 
         $id = $defId ?: Security::generateUuid();
         $metricsJson = json_encode($metrics, JSON_UNESCAPED_SLASHES) ?: '[]';
@@ -584,9 +583,8 @@ class HacosReportingAutomationService
         if (!in_array($missedPolicy, self::ALLOWED_MISSED_POLICIES, true)) {
             $missedPolicy = 'run_once_catchup';
         }
-        $status = in_array(strtolower((string)($payload['status'] ?? 'active')), ['active', 'paused', 'archived'], true)
-            ? strtolower((string)$payload['status'])
-            : 'active';
+        $rawStatus = strtolower(trim((string)($payload['status'] ?? 'active')));
+        $status = in_array($rawStatus, ['active', 'paused', 'archived'], true) ? $rawStatus : 'active';
 
         if ($name === '' || $targetId === '') {
             Response::error('Schedule name and target_id are required.', 422);
@@ -810,9 +808,8 @@ class HacosReportingAutomationService
             $failureRoute = 'dead_letter';
         }
         $schema = is_array($payload['input_schema'] ?? null) ? $payload['input_schema'] : ['required' => [], 'properties' => []];
-        $status = in_array(strtolower((string)($payload['status'] ?? 'active')), ['active', 'paused', 'archived'], true)
-            ? strtolower((string)$payload['status'])
-            : 'active';
+        $rawStatus = strtolower(trim((string)($payload['status'] ?? 'active')));
+        $status = in_array($rawStatus, ['active', 'paused', 'archived'], true) ? $rawStatus : 'active';
 
         if ($name === '' || $actionType === '') {
             Response::error('Workflow name and action_type are required.', 422);

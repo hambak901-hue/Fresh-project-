@@ -303,6 +303,15 @@ class HacosPermissionService
             );
         }
 
+        if (!$isCeo && !empty($roleOverrides)) {
+            $roleDefaults = self::loadCanonicalRoleDefaultPermissions($db, $roleOverrides);
+            if (!empty($roleDefaults)) {
+                $effectivePerms = array_merge($effectivePerms, $roleDefaults);
+                $effectivePerms = array_values(array_diff($effectivePerms, self::CEO_LOCKED_PERMISSIONS));
+                $effectivePerms = array_values(array_diff(array_unique($effectivePerms), $deniedPerms));
+            }
+        }
+
         $hacosRole = $isCeo ? 'ceo' : self::resolveCanonicalHacosRole($role, $effectivePerms, $roleOverrides);
 
         // Enforce CEO country boundary if regional CEO appointment
@@ -897,5 +906,59 @@ class HacosPermissionService
             return 'manager';
         }
         return 'reviewer';
+    }
+
+    /**
+     * Load canonical non-CEO default permissions from hacos_employee_roles with safe built-in fallbacks.
+     * Never grants CEO-locked permissions or AI interactive access.
+     *
+     * @param array<int, string> $roleSlugs
+     * @return array<int, string>
+     */
+    private static function loadCanonicalRoleDefaultPermissions(Database $db, array $roleSlugs): array
+    {
+        $fallbackDefaults = [
+            'chief_of_staff' => ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.settings.view', 'hacos.audit.read', 'hacos.role.chief_of_staff', 'hacos.data.read'],
+            'dept_head' => ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.role.dept_head', 'hacos.data.read'],
+            'admin' => ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.settings.view', 'hacos.data.read'],
+            'manager' => ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.data.read'],
+            'auditor' => ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.settings.view', 'hacos.audit.read', 'hacos.role.auditor', 'hacos.data.read'],
+            'developer' => ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.settings.view', 'hacos.role.developer', 'hacos.data.read'],
+            'reviewer' => ['hacos', 'hacos.overview.view', 'hacos.organization.view', 'hacos.role.reviewer'],
+        ];
+
+        $perms = [];
+        foreach (array_values(array_unique($roleSlugs)) as $slug) {
+            $clean = strtolower(trim((string)$slug));
+            if ($clean === '' || $clean === 'ceo' || $clean === 'ai_employee') {
+                continue;
+            }
+            $loaded = false;
+            try {
+                $row = $db->fetchOne(
+                    'SELECT default_permissions_json FROM hacos_employee_roles WHERE role_slug = :slug LIMIT 1',
+                    ['slug' => $clean]
+                );
+                if ($row && !empty($row['default_permissions_json'])) {
+                    $decoded = json_decode((string)$row['default_permissions_json'], true);
+                    if (is_array($decoded) && !empty($decoded)) {
+                        foreach ($decoded as $p) {
+                            $ps = trim((string)$p);
+                            if ($ps !== '' && !in_array($ps, self::CEO_LOCKED_PERMISSIONS, true)) {
+                                $perms[] = $ps;
+                            }
+                        }
+                        $loaded = true;
+                    }
+                }
+            } catch (Throwable) {
+            }
+            if (!$loaded && isset($fallbackDefaults[$clean])) {
+                foreach ($fallbackDefaults[$clean] as $p) {
+                    $perms[] = $p;
+                }
+            }
+        }
+        return array_values(array_unique($perms));
     }
 }

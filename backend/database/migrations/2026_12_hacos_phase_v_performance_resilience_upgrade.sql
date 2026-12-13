@@ -45,12 +45,12 @@ CREATE TABLE IF NOT EXISTS `hacos_performance_benchmarks` (
   KEY `idx_hpb_dept` (`department_code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 1. hacos_audit_events(department_code, created_at)
+-- 1. hacos_audit_events(country_code, result_status, created_at_utc)
 SET @pv_idx1 := (
   SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS
-  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hacos_audit_events' AND INDEX_NAME = 'idx_hae_dept_created'
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hacos_audit_events' AND INDEX_NAME = 'idx_hae_country_status_time'
 );
-SET @pv_sql1 := IF(@pv_idx1 = 0, 'ALTER TABLE hacos_audit_events ADD INDEX idx_hae_dept_created (department_code, created_at)', 'SELECT 1');
+SET @pv_sql1 := IF(@pv_idx1 = 0, 'ALTER TABLE hacos_audit_events ADD INDEX idx_hae_country_status_time (country_code, result_status, created_at_utc)', 'SELECT 1');
 PREPARE pv_stmt1 FROM @pv_sql1; EXECUTE pv_stmt1; DEALLOCATE PREPARE pv_stmt1;
 
 -- 2. hacos_approvals(status, tier, created_at)

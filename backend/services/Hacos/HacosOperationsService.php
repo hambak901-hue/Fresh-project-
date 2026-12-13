@@ -18,6 +18,7 @@ use HambakTech\Core\Database;
 use HambakTech\Core\Request;
 use HambakTech\Core\Response;
 use HambakTech\Core\Security;
+use HambakTech\Services\AdminAuditService;
 use Throwable;
 
 class HacosOperationsService
@@ -294,21 +295,45 @@ class HacosOperationsService
 
         if ($requiresApproval) {
             $approvalId = Security::generateUuid();
-            $approvalCode = 'APR-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8));
+            $approvalCode = 'APR-CHG-' . gmdate('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
+            $snapshotPayload = ['change_id' => $changeId, 'change_code' => $changeCode, 'target_environment' => $env, 'change_type' => $changeType, 'title' => $title];
+            $payloadJson = json_encode($snapshotPayload, JSON_UNESCAPED_SLASHES) ?: '{}';
+            $payloadSha = hash('sha256', $payloadJson);
+            $auditRef = AdminAuditService::resolveRequestReference($request);
+            $expiresAt = gmdate('Y-m-d H:i:s', time() + (72 * 3600));
+            $reqRole = $tier >= 4 ? 'ceo' : 'chief_of_staff';
+            $reasonText = substr("Change Approval ({$env}): {$title} | Rollback: {$rollback}", 0, 500);
+
             $db->execute(
-                'INSERT INTO hacos_approvals (id, approval_code, department_code, country_code, request_type, tier, risk_level, title, summary, payload_json, requested_by_user_id, status)
-                 VALUES (:id, :acode, :dept, :cc, "ops_change_control", :tier, :risk, :title, :sum, :pjson, :uid, "pending")',
+                'INSERT INTO hacos_approvals
+                 (id, approval_code, tier, action_type, resource_type, resource_id, department_code, country_code, risk_level, reason, requested_by_type, requested_by_user_id, required_role, payload_snapshot_json, payload_sha256, status, expires_at, audit_ref)
+                 VALUES (:id, :acode, :tier, "ops_change_control", "ops_change_record", :rid, :dept, :cc, :risk, :reason, "human", :uid, :rrole, :pjson, :psha, "pending", :exp, :aref)',
                 [
                     'id' => $approvalId,
                     'acode' => $approvalCode,
+                    'tier' => $tier,
+                    'rid' => $changeId,
                     'dept' => $dept,
                     'cc' => substr((string)($ctx['country_scope'] ?? 'NG'), 0, 2),
-                    'tier' => $tier,
                     'risk' => $risk,
-                    'title' => "Change Approval ({$env}): {$title}",
-                    'sum' => "Rollback: {$rollback}",
-                    'pjson' => json_encode(['change_id' => $changeId, 'change_code' => $changeCode, 'target_environment' => $env, 'change_type' => $changeType]) ?: '{}',
-                    'uid' => $ctx['user_id'],
+                    'reason' => $reasonText,
+                    'uid' => $ctx['user_id'] ?? null,
+                    'rrole' => $reqRole,
+                    'pjson' => $payloadJson,
+                    'psha' => $payloadSha,
+                    'exp' => $expiresAt,
+                    'aref' => $auditRef,
+                ]
+            );
+            $db->execute(
+                'INSERT INTO hacos_approval_history (id, approval_id, from_status, to_status, actor_type, actor_user_id, note, audit_ref)
+                 VALUES (:id, :aid, NULL, "pending", "human", :auid, :note, :aref)',
+                [
+                    'id' => Security::generateUuid(),
+                    'aid' => $approvalId,
+                    'auid' => $ctx['user_id'] ?? null,
+                    'note' => $reasonText,
+                    'aref' => $auditRef,
                 ]
             );
             $approvalStatus = 'pending';
@@ -367,11 +392,25 @@ class HacosOperationsService
                 if ((int)$existing['approval_tier'] >= 4) {
                     HacosPermissionService::requireCeo($ctx, $db, $request, 'approve_tier4_ops_change');
                 }
-                $db->execute('UPDATE hacos_approvals SET status = "approved", decided_by_user_id = :uid, decided_at = :dt WHERE id = :id', [
+                $note = substr(trim((string)($payload['decision_note'] ?? 'Approved operational change record')), 0, 500);
+                $auditRef = AdminAuditService::resolveRequestReference($request);
+                $db->execute('UPDATE hacos_approvals SET status = "approved", decided_by_user_id = :uid, decision_note = :note, decided_at = :dt WHERE id = :id', [
                     'uid' => $ctx['user_id'],
+                    'note' => $note,
                     'dt' => gmdate('Y-m-d H:i:s'),
                     'id' => $existing['approval_id'],
                 ]);
+                $db->execute(
+                    'INSERT INTO hacos_approval_history (id, approval_id, from_status, to_status, actor_type, actor_user_id, note, audit_ref)
+                     VALUES (:id, :aid, "pending", "approved", "human", :auid, :note, :aref)',
+                    [
+                        'id' => Security::generateUuid(),
+                        'aid' => $existing['approval_id'],
+                        'auid' => $ctx['user_id'] ?? null,
+                        'note' => $note,
+                        'aref' => $auditRef,
+                    ]
+                );
             }
             $db->execute('UPDATE hacos_change_records SET approval_status = "approved", status = "approved" WHERE id = :id', ['id' => $changeId]);
         } elseif ($action === 'execute') {
