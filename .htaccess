@@ -62,15 +62,21 @@ Options -Indexes +FollowSymLinks
     RewriteCond %{REQUEST_FILENAME} -f
     RewriteRule ^ - [L]
 
-    # 3. Direct route mapping preserving query parameters BEFORE hash fragment for payment callbacks
+    # 3. Direct route mapping preserving query parameters BEFORE hash fragment for payment callbacks & auth links
     RewriteCond %{QUERY_STRING} .+
     RewriteRule ^admin/?$ /?%{QUERY_STRING}#admin [NE,R=302,L]
     RewriteCond %{QUERY_STRING} .+
     RewriteRule ^(portal|customer|dashboard)/?$ /?%{QUERY_STRING}#portal [NE,R=302,L]
+    RewriteCond %{QUERY_STRING} .+
+    RewriteRule ^login/?$ /?%{QUERY_STRING}#login [NE,R=302,L]
+    RewriteCond %{QUERY_STRING} .+
+    RewriteRule ^register/?$ /?%{QUERY_STRING}#register [NE,R=302,L]
     RewriteRule ^admin/?$ /#admin [NE,R=302,L]
     RewriteRule ^portal/?$ /#portal [NE,R=302,L]
     RewriteRule ^customer/?$ /#portal [NE,R=302,L]
     RewriteRule ^dashboard/?$ /#portal [NE,R=302,L]
+    RewriteRule ^login/?$ /#login [NE,R=302,L]
+    RewriteRule ^register/?$ /#register [NE,R=302,L]
 
     # 4. SPA Client Fallback: Any non-existing file or folder routes to index.html (never mask missing /assets/ or /downloads/)
     RewriteCond %{REQUEST_URI} !^/assets/

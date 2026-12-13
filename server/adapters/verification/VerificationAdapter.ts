@@ -15,6 +15,8 @@ export interface VerificationResponse {
   reference?: string;
   transaction_id?: string;
   provider: string;
+  upstream_unavailable?: boolean;
+  failover_recommended?: boolean;
   data?: any;
   raw_response?: any;
   is_simulated?: boolean;
@@ -471,40 +473,90 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
     return this.baseUrl;
   }
 
+  setApiKey(key: string): void {
+    this.apiKey = key;
+  }
+
+  setBaseUrl(url: string): void {
+    this.baseUrl = String(url || '').replace(/\/+$/, '');
+  }
+
+  static isUpstreamOutageText(raw: string, statusCode?: number): boolean {
+    const clean = String(raw || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) return true;
+    if (
+      /(connection failed|please try again later|sqlstate|mysqli_|pdo_|too many connections|server has gone away|service unavailable|bad gateway|gateway timeout|fatal error|unable to connect)/i.test(
+        clean
+      )
+    ) {
+      return true;
+    }
+    if (statusCode && statusCode >= 500) return true;
+    return false;
+  }
+
   private resolveEndpoint(serviceKey: string, endpoint: string): string {
     const sk = String(serviceKey || '').toLowerCase().trim();
     const ep = String(endpoint || '').trim();
-    if (ep && !ep.includes('/api/v1/')) {
+    if (ep && !ep.includes('/api/v1/') && ep !== 'internal://hambak-manual-desk') {
       return ep.startsWith('/') ? ep : `/${ep}`;
     }
     if (sk.startsWith('bvn_')) return '/bvn/';
     if (sk.startsWith('phone_')) return '/phone/';
     if (sk.startsWith('demo_')) return '/demographic/';
     if (sk === 'ipe_clearance') return '/ipe/';
-    if (sk === 'nin_validation') return '/validation/';
-    if (sk === 'nin_personalization' || sk === 'nin_personalization_2') return '/personalization/';
+    if (sk === 'nin_validation' || sk === 'validation') return '/validation/';
+    if (sk === 'personalization' || sk === 'personalization_2' || sk === 'nin_personalization' || sk === 'nin_personalization_2') {
+      return '/personalization/';
+    }
     return '/nin/';
   }
 
-  async testConnection(): Promise<{ success: boolean; message: string; latency_ms: number }> {
+  async testConnection(): Promise<{
+    success: boolean;
+    message: string;
+    latency_ms: number;
+    upstream_unavailable?: boolean;
+    failover_recommended?: boolean;
+  }> {
     const start = Date.now();
-    if (!this.apiKey) {
-      return { success: false, message: 'TheGreenDome API bearer token is not configured.', latency_ms: 0 };
+    const cfg = (db.data.provider_configs || []).find((p: any) => p.id === 'thegreendome');
+    const key = (cfg?.api_key || this.apiKey || '').trim();
+    const base = (cfg?.base_url || this.baseUrl || 'https://thegreendome.com.ng/api').replace(/\/+$/, '');
+    if (!key) {
+      return {
+        success: false,
+        message: 'TheGreenDome API bearer token is not configured.',
+        latency_ms: 0,
+        upstream_unavailable: false,
+        failover_recommended: true,
+      };
     }
     try {
-      const response = await fetch(`${this.baseUrl}/personalization/personalization_check.php`, {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 12000);
+      const response = await fetch(`${base}/personalization/personalization_check.php`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${this.apiKey}`,
+          'Authorization': `Bearer ${key}`,
           'Content-Type': 'application/json',
           'Accept': 'application/json',
         },
         body: JSON.stringify({ tracking_id: 'PING_HEALTH_CHECK' }),
+        signal: controller.signal,
       });
+      clearTimeout(t);
       const latency_ms = Date.now() - start;
       const raw = await response.text();
-      if (!raw || /connection failed/i.test(raw)) {
-        return { success: false, message: raw.trim() || 'TheGreenDome upstream connection failed.', latency_ms };
+      if (TheGreenDomeAdapter.isUpstreamOutageText(raw, response.status)) {
+        const snippet = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140) || 'Empty upstream response';
+        return {
+          success: false,
+          upstream_unavailable: true,
+          failover_recommended: true,
+          message: `TheGreenDome gateway upstream error: ${snippet}`,
+          latency_ms,
+        };
       }
       if (response.status === 401 || response.status === 403) {
         return { success: false, message: `TheGreenDome unauthorized (HTTP ${response.status})`, latency_ms };
@@ -517,34 +569,63 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
         latency_ms,
       };
     } catch (err: any) {
-      return { success: false, message: err.message || 'TheGreenDome connection failed', latency_ms: Date.now() - start };
+      return {
+        success: false,
+        upstream_unavailable: true,
+        failover_recommended: true,
+        message: `TheGreenDome gateway upstream error: ${err?.message || 'Connection failed'}`,
+        latency_ms: Date.now() - start,
+      };
     }
   }
 
   async checkStatus(reference: string, serviceKey: string = 'ipe_clearance'): Promise<VerificationResponse> {
-    const start = Date.now();
+    const cfg = (db.data.provider_configs || []).find((p: any) => p.id === 'thegreendome');
+    const key = (cfg?.api_key || this.apiKey || '').trim();
+    const base = (cfg?.base_url || this.baseUrl || 'https://thegreendome.com.ng/api').replace(/\/+$/, '');
     const sk = String(serviceKey || '').toLowerCase();
-    const ep = sk === 'nin_validation'
+    const ep = (sk === 'nin_validation' || sk === 'validation')
       ? '/validation/val-webhook.php'
-      : (sk.startsWith('nin_personalization') ? '/personalization/personalization_check.php' : '/ipe/ipe-webhook.php');
-    const bodyPayload = sk === 'nin_validation' ? { nin: reference } : { tracking_id: reference };
-    if (!this.apiKey) {
-      return { success: false, pending: false, message: 'TheGreenDome API bearer token is not configured.', reference, provider: this.getName() };
+      : (sk.includes('personaliz') ? '/personalization/personalization_check.php' : '/ipe/ipe-webhook.php');
+    const bodyPayload = (sk === 'nin_validation' || sk === 'validation') ? { nin: reference } : { tracking_id: reference };
+    if (!key) {
+      return {
+        success: false,
+        pending: false,
+        upstream_unavailable: true,
+        failover_recommended: true,
+        message: 'TheGreenDome API bearer token is not configured.',
+        reference,
+        provider: this.getName(),
+      };
     }
     try {
-      const res = await fetch(`${this.baseUrl}${ep}`, {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 15000);
+      const res = await fetch(`${base}${ep}`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${this.apiKey}`,
+          'Authorization': `Bearer ${key}`,
           'Content-Type': 'application/json',
           'Accept': 'application/json',
         },
         body: JSON.stringify(bodyPayload),
+        signal: controller.signal,
       });
+      clearTimeout(t);
       const raw = await res.text();
       const json: any = (() => { try { return JSON.parse(raw); } catch { return null; } })();
-      if (!json || /connection failed/i.test(raw)) {
-        return { success: false, pending: false, message: 'TheGreenDome upstream unavailable.', reference, provider: this.getName() };
+      if (!json || TheGreenDomeAdapter.isUpstreamOutageText(raw, res.status)) {
+        const snippet = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140) || 'Connection failed. Please try again later.';
+        return {
+          success: false,
+          pending: false,
+          upstream_unavailable: true,
+          failover_recommended: true,
+          message: `TheGreenDome gateway upstream error: ${snippet}`,
+          reference,
+          provider: this.getName(),
+        };
       }
       const st = String(json.status || '').toLowerCase();
       return {
@@ -557,13 +638,30 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
         raw_response: json,
       };
     } catch (err: any) {
-      return { success: false, pending: false, message: err.message || 'Status check failed', reference, provider: this.getName() };
+      return {
+        success: false,
+        pending: false,
+        upstream_unavailable: true,
+        failover_recommended: true,
+        message: `TheGreenDome gateway upstream error: ${err?.message || 'Status check failed'}`,
+        reference,
+        provider: this.getName(),
+      };
     }
   }
 
   async executeService(serviceKey: string, endpoint: string, payload: any): Promise<VerificationResponse> {
-    if (!this.apiKey) {
-      return { success: false, message: 'TheGreenDome API bearer token is not configured.', provider: this.getName() };
+    const cfg = (db.data.provider_configs || []).find((p: any) => p.id === 'thegreendome');
+    const key = (cfg?.api_key || this.apiKey || '').trim();
+    const base = (cfg?.base_url || this.baseUrl || 'https://thegreendome.com.ng/api').replace(/\/+$/, '');
+    if (!key) {
+      return {
+        success: false,
+        upstream_unavailable: true,
+        failover_recommended: true,
+        message: 'TheGreenDome API bearer token is not configured.',
+        provider: this.getName(),
+      };
     }
     const targetEp = this.resolveEndpoint(serviceKey, endpoint);
     let bodyObj: Record<string, any> = {};
@@ -584,20 +682,50 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
       bodyObj = { tracking_id: payload.tracking_id || payload.ticket_id || '' };
     }
 
+    const start = Date.now();
     try {
-      const res = await fetch(`${this.baseUrl}${targetEp}`, {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 20000);
+      const res = await fetch(`${base}${targetEp}`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${this.apiKey}`,
+          'Authorization': `Bearer ${key}`,
           'Content-Type': 'application/json',
           'Accept': 'application/json',
         },
         body: JSON.stringify(bodyObj),
+        signal: controller.signal,
       });
+      clearTimeout(t);
       const raw = await res.text();
       const json: any = (() => { try { return JSON.parse(raw); } catch { return null; } })();
-      if (!json || /connection failed/i.test(raw)) {
-        return { success: false, message: 'TheGreenDome upstream gateway temporarily unavailable.', provider: this.getName() };
+      const latency = Date.now() - start;
+
+      if (!db.data.provider_logs) db.data.provider_logs = [];
+      db.data.provider_logs.unshift({
+        id: `plog_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        provider: 'thegreendome',
+        endpoint: targetEp,
+        method: 'POST',
+        status_code: res.status,
+        request_body: JSON.stringify(bodyObj),
+        response_body: raw.slice(0, 600),
+        latency_ms: latency,
+        reference: json?.reportID || null,
+        created_at: new Date().toISOString(),
+      });
+      if (db.data.provider_logs.length > 200) db.data.provider_logs.pop();
+      db.saveDatabase();
+
+      if (!json || TheGreenDomeAdapter.isUpstreamOutageText(raw, res.status)) {
+        const snippet = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140) || 'Connection failed. Please try again later.';
+        return {
+          success: false,
+          upstream_unavailable: true,
+          failover_recommended: true,
+          message: `TheGreenDome gateway upstream error: ${snippet}`,
+          provider: this.getName(),
+        };
       }
       const st = String(json.status || '').toLowerCase();
       if (targetEp === '/personalization/' && res.ok && (st === 'success' || /accepted/i.test(String(json.message || '')))) {
@@ -630,7 +758,13 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
         raw_response: json,
       };
     } catch (err: any) {
-      return { success: false, message: `TheGreenDome request failed: ${err.message}`, provider: this.getName() };
+      return {
+        success: false,
+        upstream_unavailable: true,
+        failover_recommended: true,
+        message: `TheGreenDome gateway upstream error: ${err?.message || 'Connection failed'}`,
+        provider: this.getName(),
+      };
     }
   }
 }

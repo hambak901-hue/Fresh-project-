@@ -217,7 +217,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setSuccessMsg(
           err.challenge.method === 'totp'
             ? 'Enter the 6-digit code from your authenticator app (or a recovery code).'
-            : `We sent a 6-digit verification code to ${err.challenge.masked_email}.`
+            : `We sent a 6-digit verification code to ${err.challenge.masked_email || (err.challenge as any).masked_destination || email}.`
         );
       } else if (err?.payload?.code === 'EMAIL_VERIFICATION_REQUIRED' || err?.payload?.errors?.email_verification_required) {
         setPendingVerifyUser(null);
@@ -551,7 +551,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             {mode === 'mfa_challenge' && (
               mfaChallenge?.method === 'totp'
                 ? 'Open your authenticator app and enter the 6-digit code or a backup recovery code.'
-                : `Enter the 6-digit code sent to ${mfaChallenge?.masked_email || email}.`
+                : `Enter the 6-digit code sent to ${mfaChallenge?.masked_email || (mfaChallenge as any)?.masked_destination || email}.`
             )}
           </p>
         </div>

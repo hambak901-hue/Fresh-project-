@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+import { ensureCommercialDefaults } from '../services/commercialDefaults.js';
 
 export interface User {
   id: string;
@@ -208,7 +209,23 @@ export interface Transaction {
   amount: number;
   balance_before: number;
   balance_after: number;
-  category: 'funding' | 'nin_verification' | 'bvn_verification' | 'data_purchase' | 'airtime' | 'cable_tv' | 'store_purchase' | 'manual_adjustment' | 'printing' | 'printing_refund';
+  category:
+    | 'funding'
+    | 'nin_verification'
+    | 'bvn_verification'
+    | 'data_purchase'
+    | 'airtime'
+    | 'cable_tv'
+    | 'store_purchase'
+    | 'manual_adjustment'
+    | 'printing'
+    | 'printing_refund'
+    | 'modification'
+    | 'enrolment'
+    | 'additional_service'
+    | 'neco_ncee'
+    | 'referral_conversion'
+    | 'service_refund';
   reference: string;
   gateway: 'flutterwave' | 'paystack' | 'manual_transfer' | 'internal';
   status: 'successful' | 'pending' | 'failed';
@@ -223,7 +240,8 @@ export interface VerificationRecord {
   type: string;
   service_key?: string;
   search_value: string;
-  provider: '2sureverify' | 'veripine';
+  provider: '2sureverify' | 'veripine' | 'thegreendome' | 'hambak_manual' | string;
+  fulfilment_mode?: string;
   cost: number;
   provider_cost?: number;
   status: 'completed' | 'failed' | 'pending';
@@ -248,23 +266,45 @@ export interface ProviderLog {
 }
 
 export interface IdentityServiceConfig {
+  id?: string;
   key: string;
+  service_key?: string;
   name: string;
-  category: 'NIN Verification' | 'BVN Verification' | 'NIN Modification' | 'Personalisation' | 'Enrolment' | 'Additional Services';
+  category: 'NIN Verification' | 'BVN Verification' | 'NIN Modification' | 'Personalisation' | 'Enrolment' | 'Additional Services' | string;
+  category_id?: string;
+  category_code?: string;
+  category_name?: string;
   wholesale_cost: number;
+  internal_fulfilment_cost?: number;
   selling_price: number;
-  provider: '2sureverify' | 'veripine';
+  provider: '2sureverify' | 'veripine' | 'thegreendome' | 'hambak_manual' | string;
   endpoint: string;
   enabled: boolean;
+  is_active?: boolean;
   required_fields: string[];
   description: string;
   version?: string;
   slip_type_supported?: boolean;
+  processing_type?: 'instant' | 'manual' | string;
+  manual_label?: string;
+  estimated_turnaround?: string;
+  is_refundable?: boolean;
+  fulfilment_mode?: 'provider_instant' | 'provider_async' | 'internal_manual';
+  sla_hours?: number | null;
+  internal_manual_eligible?: boolean;
+  provider_schema_verified?: boolean;
+  eligibility_notes?: string;
+  routing_initialized_at?: string;
+  routing_updated_at?: string;
+  routing_updated_by?: string;
+  manual_cost_updated_at?: string;
+  manual_cost_updated_by?: string;
 }
 
 export interface ProviderConfigItem {
-  id: '2sureverify' | 'veripine' | 'thegreendome';
+  id: '2sureverify' | 'veripine' | 'thegreendome' | 'ulamadata' | 'vtpass' | 'paystack' | 'termii' | 'hambak_manual' | string;
   name: string;
+  provider_type?: string;
   base_url: string;
   api_key: string;
   is_active: boolean;
@@ -786,6 +826,47 @@ interface DatabaseSchema {
   hacos_service_provider_routes?: any[];
   hacos_outbound_provider_logs?: any[];
   hacos_outbound_provider_proposals?: any[];
+  service_categories?: any[];
+  provider_service_mappings?: any[];
+  routing_audit_logs?: any[];
+  manual_cost_tiers?: any[];
+  manual_cost_audit_logs?: any[];
+  provider_price_audit_snapshots?: any[];
+  manual_internal_notes?: any[];
+  manual_assignment_history?: any[];
+  pricing_safeguard_config?: any;
+  pricing_safeguard_exceptions?: any[];
+  service_availability_states?: any[];
+  service_availability_events?: any[];
+  service_availability_incidents?: any[];
+  service_availability_deliveries?: any[];
+  service_availability_notification_settings?: any;
+  modification_requests?: any[];
+  modification_bvn_types?: any[];
+  enrolment_orders?: any[];
+  enrolment_samples?: any[];
+  additional_service_orders?: any[];
+  identity_documents?: any[];
+  neco_sessions?: any[];
+  neco_unity_colleges?: any[];
+  neco_exam_centres?: any[];
+  neco_school_profiles?: any[];
+  neco_batches?: any[];
+  neco_candidates?: any[];
+  neco_payments?: any[];
+  neco_documents?: any[];
+  neco_status_history?: any[];
+  neco_notes?: any[];
+  neco_assignment_history?: any[];
+  neco_notifications?: any[];
+  referral_config?: any;
+  referral_campaigns?: any[];
+  referral_tiers?: any[];
+  referrals?: any[];
+  referral_rewards?: any[];
+  referral_withdrawals?: any[];
+  referral_audit_logs?: any[];
+  telecom_category_toggles?: Record<string, boolean>;
 }
 
 const DB_DIR = path.resolve(process.cwd(), 'server', 'db');
@@ -2592,14 +2673,17 @@ export function initDatabase(): void {
       if (!dbData.printing_payments) dbData.printing_payments = [];
       if (!dbData.printing_settings) dbData.printing_settings = pDefs.printing_settings;
 
+      ensureCommercialDefaults(dbData);
       saveDatabase();
     } else {
       dbData = { ...getDefaultData(), ...getDefaultPrintingData() };
+      ensureCommercialDefaults(dbData);
       saveDatabase();
     }
   } catch (err) {
     console.warn('Database initialization warning, resetting to defaults:', err);
     dbData = getDefaultData();
+    ensureCommercialDefaults(dbData);
     saveDatabase();
   }
 }

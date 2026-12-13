@@ -15,6 +15,7 @@ import {
   getDashboardLabel,
   getRoleLabel,
   isConsoleRole as checkConsoleRole,
+  shouldRouteToConsole,
 } from '../../lib/roles';
 import { DashboardKey, MfaChallengeResponse, RoleDashboardConfig } from '../../types';
 import { ThemeToggle } from '../ThemeToggle';
@@ -652,7 +653,7 @@ export function SuperAdminDashboard({
   );
   const lastAutoRoutedKeyRef = useRef<string>('');
   useEffect(() => {
-    if (!user || !isInternalConsoleRole(user.role)) {
+    if (!user || !shouldRouteToConsole(user)) {
       lastAutoRoutedKeyRef.current = '';
       return;
     }
@@ -716,7 +717,7 @@ export function SuperAdminDashboard({
     setAuthMode('login');
     logout();
     if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', '#admin');
+      window.history.replaceState(null, '', '/#admin');
     }
   };
 
@@ -727,7 +728,7 @@ export function SuperAdminDashboard({
     setRecoveryMsg(null);
     try {
       const logged = await login(adminEmail.trim().toLowerCase(), adminPassword);
-      if (logged && !isInternalConsoleRole(logged.role)) {
+      if (logged && !shouldRouteToConsole(logged)) {
         onSwitchToCustomerPortal();
       }
     } catch (err: any) {
@@ -754,7 +755,7 @@ export function SuperAdminDashboard({
       setMfaChallenge(null);
       setMfaCode('');
       setAuthMode('login');
-      if (logged && !isInternalConsoleRole(logged.role)) {
+      if (logged && !shouldRouteToConsole(logged)) {
         onSwitchToCustomerPortal();
       }
     } catch (err: any) {
@@ -874,7 +875,7 @@ export function SuperAdminDashboard({
     );
   }
 
-  if (!user || !isInternalConsoleRole(user.role)) {
+  if (!user || !shouldRouteToConsole(user)) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-4 sm:p-6 text-slate-900 dark:text-slate-100 font-sans selection:bg-blue-700 selection:text-white transition-colors">
         <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 shadow-xl space-y-6">

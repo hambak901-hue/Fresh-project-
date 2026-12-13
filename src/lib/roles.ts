@@ -98,6 +98,7 @@ export function resolveEffectiveDashboard(user?: Pick<User, 'role' | 'assigned_d
 
 export function shouldRouteToConsole(user?: Pick<User, 'role' | 'assigned_dashboard'> | null): boolean {
   if (!user) return false;
+  if (!isConsoleRole(user.role)) return false;
   const effectiveDash = resolveEffectiveDashboard(user);
   return isConsoleDashboard(effectiveDash);
 }

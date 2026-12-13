@@ -224,11 +224,15 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
       }
     }
 
-    // Customer selling price
-    const customerPrice = service.selling_price;
+    // Customer selling price & active route
+    const customerPrice = Number(service.selling_price || 0);
     const searchValue = String(
       payload.nin || payload.bvn || payload.phone || payload.firstname || payload.identifier || 'Request'
     ).trim();
+
+    if (customerPrice <= 0) {
+      return res.status(422).json({ error: 'Service selling price is not configured.' });
+    }
 
     // Check user wallet balance
     if (req.user.wallet_balance < customerPrice) {
@@ -245,7 +249,7 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
       debitResult = db.adjustBalance(
         req.user.id,
         -customerPrice,
-        service.category.includes('BVN') ? 'bvn_verification' : 'nin_verification',
+        String(service.category || '').includes('BVN') ? 'bvn_verification' : 'nin_verification',
         `${service.name}: ${searchValue}`,
         'internal',
         { serviceKey, payload, reference: txnRef }
@@ -254,26 +258,127 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
       return res.status(400).json({ error: err.message });
     }
 
-    // Execute through provider adapter
-    const provider = verificationManager.getProvider(service.provider);
-    const providerResult = await provider.executeService(
-      service.key,
-      service.endpoint,
-      payload,
-      false
-    );
+    const fulfilmentMode = (service as any).fulfilment_mode || (service.provider === 'hambak_manual' ? 'internal_manual' : 'provider_instant');
+    const isManualRoute = fulfilmentMode === 'internal_manual' || service.provider === 'hambak_manual';
 
-    // If provider rejected transaction (e.g. invalid NIN, format error, or upstream failure):
+    // Handle Internal HAMBAK MANUAL Desk routing cleanly without external API call
+    if (isManualRoute) {
+      const record: any = {
+        id: `vrf_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        user_id: req.user.id,
+        type: service.category,
+        service_key: service.key,
+        service_name: service.name,
+        search_value: searchValue,
+        provider: 'hambak_manual',
+        fulfilment_mode: 'internal_manual',
+        cost: customerPrice,
+        provider_cost: 0,
+        internal_fulfilment_cost: Number((service as any).internal_fulfilment_cost || 0),
+        status: 'pending',
+        reference: txnRef,
+        payment_reference: txnRef,
+        slip_type: payload.slip_type || 'ninStandard',
+        has_slip: false,
+        submitted_fields: payload,
+        supporting_documents: [],
+        document_review_checklist: {},
+        additional_info_history: [],
+        status_history: [
+          {
+            id: `vsh_${Date.now()}`,
+            previous_status: null,
+            new_status: 'pending',
+            actor_type: 'customer',
+            actor_id: req.user.id,
+            note: 'Queued for HAMBAK MANUAL fulfilment desk.',
+            customer_visible: true,
+            created_at: new Date().toISOString(),
+          },
+        ],
+        sla_due_at: new Date(Date.now() + Number((service as any).sla_hours || 24) * 3600000).toISOString(),
+        result: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      if (!db.data.verifications) db.data.verifications = [];
+      db.data.verifications.unshift(record);
+      db.saveDatabase();
+
+      db.logAudit(
+        'IDENTITY_MANUAL_QUEUED',
+        { serviceKey: service.key, reference: record.reference, cost: customerPrice },
+        req.user.id,
+        req.user.email
+      );
+      db.addNotification(
+        req.user.id,
+        `${service.name} Queued for Processing`,
+        `Your request (${record.reference}) has been queued with our fulfilment desk.`,
+        'info'
+      );
+
+      return res.json({
+        success: true,
+        pending: true,
+        status: 'pending',
+        fulfilment_mode: 'internal_manual',
+        message: `${service.name} queued with our internal fulfilment desk.`,
+        reference: record.reference,
+        newBalance: debitResult.user.wallet_balance,
+        recordId: record.id,
+        record,
+        service: { key: service.key, name: service.name, category: service.category },
+      });
+    }
+
+    // Build provider failover chain (primary first, then active mapped providers)
+    const primaryProvId = String(service.provider || '2sureverify').toLowerCase();
+    const mappedProviders = (db.data.provider_service_mappings || [])
+      .filter((m: any) => m.service_key === service.key && m.is_active && m.provider_id !== 'hambak_manual')
+      .map((m: any) => String(m.provider_id).toLowerCase());
+    const chain = Array.from(new Set([primaryProvId, ...mappedProviders, '2sureverify', 'veripine']));
+
+    let usedProviderId = primaryProvId;
+    let providerResult: any = { success: false, message: 'No active identity provider available' };
+    const failoverTrace: any[] = [];
+
+    for (const pid of chain) {
+      if (!['2sureverify', 'veripine', 'thegreendome'].includes(pid)) continue;
+      const cfg = (db.data.provider_configs || []).find((p: any) => p.id === pid);
+      if (cfg && cfg.is_active === false && pid !== primaryProvId) continue;
+
+      const adapter = verificationManager.getProvider(pid);
+      const mapRow = (db.data.provider_service_mappings || []).find(
+        (m: any) => m.service_key === service.key && String(m.provider_id).toLowerCase() === pid && m.is_active
+      );
+      const targetEndpoint = mapRow?.provider_endpoint || service.endpoint;
+      const attempt = await adapter.executeService(service.key, targetEndpoint, payload, false);
+
+      if (attempt.success || attempt.pending) {
+        usedProviderId = pid;
+        providerResult = attempt;
+        break;
+      }
+
+      failoverTrace.push({
+        from_provider: pid,
+        reason: attempt.message || 'Pre-acceptance upstream failure',
+        upstream_unavailable: Boolean(attempt.upstream_unavailable),
+      });
+      providerResult = attempt;
+    }
+
+    // If all compatible providers rejected / failed pre-acceptance -> single atomic refund
     if (!providerResult.success && !providerResult.pending) {
       const safeError = sanitizeCustomerError(providerResult.message);
-      // Execute automatic refund to preserve user trust!
       db.adjustBalance(
         req.user.id,
         customerPrice,
         'manual_adjustment',
         `REFUND: Failed ${service.name}`,
         'internal',
-        { serviceKey, failedRef: txnRef, providerMessage: providerResult.message }
+        { serviceKey, failedRef: txnRef, providerMessage: providerResult.message, failoverTrace }
       );
 
       db.addNotification(
@@ -283,7 +388,7 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
         'alert'
       );
 
-      return res.status(400).json({
+      return res.status(502).json({
         success: false,
         error: safeError,
         refunded: true,
@@ -292,21 +397,27 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
       });
     }
 
-    // Save successful / pending record to database
+    const usedMap = (db.data.provider_service_mappings || []).find(
+      (m: any) => m.service_key === service.key && String(m.provider_id).toLowerCase() === usedProviderId
+    );
     const record: VerificationRecord = {
-      id: `vrf_${Date.now()}`,
+      id: `vrf_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       user_id: req.user.id,
       type: service.category,
       service_key: service.key,
       search_value: searchValue,
-      provider: service.provider,
+      provider: usedProviderId,
+      fulfilment_mode: fulfilmentMode,
       cost: customerPrice,
-      provider_cost: service.wholesale_cost,
+      provider_cost: Number(usedMap?.wholesale_cost ?? service.wholesale_cost ?? 0),
       status: providerResult.pending ? 'pending' : 'completed',
       reference: providerResult.reference || txnRef,
       slip_type: payload.slip_type || 'ninStandard',
       has_slip: Boolean(providerResult.data?.pdf_base64 || providerResult.data?.has_pdf_slip),
-      result: providerResult.data,
+      result: {
+        ...(providerResult.data && typeof providerResult.data === 'object' ? providerResult.data : { raw: providerResult.data }),
+        ...(failoverTrace.length > 0 ? { _failover_trace: failoverTrace } : {}),
+      },
       created_at: new Date().toISOString(),
     };
 
@@ -316,7 +427,6 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
     db.data.verifications.unshift(record);
     db.saveDatabase();
 
-    // Log audit trail
     db.logAudit(
       'IDENTITY_SERVICE_EXECUTED',
       {
@@ -324,23 +434,23 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
         serviceName: service.name,
         reference: record.reference,
         cost: customerPrice,
-        provider: service.provider,
+        provider: usedProviderId,
+        failover_used: failoverTrace.length > 0,
       },
       req.user.id,
       req.user.email
     );
 
-    // Dispatch customer notification
     db.addNotification(
       req.user.id,
-      `${service.name} Successful`,
-      `Verification record for ${searchValue} was successfully completed. Reference: ${record.reference}`,
-      'success'
+      `${service.name} ${providerResult.pending ? 'Submitted' : 'Successful'}`,
+      `Verification record for ${searchValue} Reference: ${record.reference}`,
+      providerResult.pending ? 'info' : 'success'
     );
 
     res.json({
       success: true,
-      pending: providerResult.pending,
+      pending: Boolean(providerResult.pending),
       message: providerResult.message || `${service.name} completed successfully`,
       reference: record.reference,
       newBalance: debitResult.user.wallet_balance,
@@ -358,20 +468,35 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
 });
 
 // -------------------------------------------------------------
-// 4. POLL REFERENCE STATUS (GET /api/verification/status/:reference)
+// 4. POLL REFERENCE STATUS (GET /status/:reference & POST /:idOrRef/poll)
 // -------------------------------------------------------------
-verificationRouter.get('/status/:reference', requireAuth, async (req: any, res) => {
+async function handlePollVerification(req: any, res: any) {
   try {
-    const { reference } = req.params;
-    const record = (db.data.verifications || []).find(v => v.reference === reference);
+    const idOrRef = req.params.idOrRef || req.params.reference;
+    const record = (db.data.verifications || []).find(
+      (v: any) => v.reference === idOrRef || v.id === idOrRef
+    );
+    if (record && record.user_id !== req.user.id && req.user.role === 'customer') {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    if (record && (record.provider === 'hambak_manual' || record.fulfilment_mode === 'internal_manual')) {
+      return res.json({
+        success: true,
+        status: record.status,
+        pending: record.status === 'pending',
+        message: 'Order is handled by the internal fulfilment desk.',
+        record_id: record.id,
+        reference: record.reference,
+        record,
+      });
+    }
     const provider = verificationManager.getProvider(record?.provider || '2sureverify');
-    const result = await provider.checkStatus(reference);
+    const result = await (provider as any).checkStatus(record?.reference || idOrRef, record?.service_key);
 
-    // Update local record status if it exists
     if (record && result.success) {
       record.status = result.pending ? 'pending' : 'completed';
       if (result.data) {
-        record.result = { ...record.result, ...result.data };
+        record.result = { ...(record.result || {}), ...result.data };
       }
       db.saveDatabase();
     }
@@ -379,15 +504,25 @@ verificationRouter.get('/status/:reference', requireAuth, async (req: any, res) 
     if (!result.success && !result.pending) {
       return res.json({
         ...result,
+        status: record?.status || 'pending',
+        record_id: record?.id,
         message: sanitizeCustomerError(result.message),
       });
     }
 
-    res.json(result);
+    res.json({
+      ...result,
+      status: result.pending ? 'pending' : 'completed',
+      record_id: record?.id,
+      record,
+    });
   } catch (err: any) {
     res.status(500).json({ success: false, error: sanitizeCustomerError(err?.message) });
   }
-});
+}
+
+verificationRouter.get('/status/:reference', requireAuth, handlePollVerification);
+verificationRouter.post('/:idOrRef/poll', requireAuth, handlePollVerification);
 
 // -------------------------------------------------------------
 // 5. USER'S VERIFICATION HISTORY & RECORDS

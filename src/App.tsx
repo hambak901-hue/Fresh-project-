@@ -147,7 +147,7 @@ function MainAppContent() {
   const [previewLoading, setPreviewLoading] = useState<boolean>(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
-  // URL path / hash detection for direct deep-linking
+  // URL path / hash detection for direct deep-linking (explicit hashes always take priority over stale pathnames)
   const getInitialPhase = (): string => {
     if (typeof window !== 'undefined') {
       const p = window.location.pathname.toLowerCase();
@@ -158,26 +158,47 @@ function MainAppContent() {
         h.startsWith('#academy') ||
         h.startsWith('#how-it-works') ||
         h.startsWith('#refund-policy') ||
+        h.startsWith('#services') ||
+        h.startsWith('#about') ||
+        h.startsWith('#rates') ||
+        h.startsWith('#contact') ||
+        h.startsWith('#faq') ||
+        h.startsWith('#announcements') ||
+        h.startsWith('#terms') ||
+        h.startsWith('#privacy') ||
+        h === '#home' ||
+        h === '#public' ||
+        h === '#register' ||
         s.includes('academy_activate=')
       ) {
         return '02';
       }
-      if (p.includes('/admin') || h.includes('admin')) return '04';
-      if (parsePasswordResetLinkFromLocation() || p.includes('/login') || h === '#login') return '06';
-      if (p.includes('/identity') || h.includes('identity')) return '05';
+      if (h.includes('admin')) return '04';
+      if (h.includes('identity')) return '05';
+      if (
+        h.includes('portal') ||
+        h.includes('customer') ||
+        h.startsWith('#printing')
+      ) {
+        return '03';
+      }
+      if (parsePasswordResetLinkFromLocation() || h === '#login') return '06';
+
+      if (p.includes('/admin') || s.includes('admin')) return '04';
+      if (p.includes('/identity')) return '05';
       if (
         p.includes('/portal') ||
         p.includes('/customer') ||
         p.includes('/dashboard') ||
-        h.includes('portal') ||
-        h.includes('customer') ||
-        h.startsWith('#printing') ||
+        s.includes('printing_order') ||
         s.includes('payment=verify') ||
         s.includes('trxref=') ||
         s.includes('tx_ref=')
       ) {
         return '03';
       }
+      if (p.includes('/login')) return '06';
+      if (p.includes('/register')) return '02';
     }
     return '02';
   };
@@ -220,6 +241,7 @@ function MainAppContent() {
   const [initialResetParams, setInitialResetParams] = useState<{ email: string; token: string } | null>(
     parsePasswordResetLinkFromLocation
   );
+  const [loginVerifyPending, setLoginVerifyPending] = useState<boolean>(false);
   const manualPublicBrowseRef = useRef<boolean>(
     isExplicitPublicHash() || Boolean(getInitialAcademyActivationToken())
   );
@@ -228,6 +250,7 @@ function MainAppContent() {
     userRef.current = user;
     if (!user) {
       setPreviewSession(null);
+      setLoginVerifyPending(false);
     }
   }, [user]);
 
@@ -247,10 +270,36 @@ function MainAppContent() {
     }
   }, []);
 
+  // Modals (declared early so routing effects respect open auth flows)
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const h = (window.location.hash || '').toLowerCase();
+    const p = (window.location.pathname || '').toLowerCase();
+    return h === '#register' || p.includes('/register');
+  });
+  const [authMode, setAuthMode] = useState<'login' | 'register'>(() => {
+    if (typeof window === 'undefined') return 'login';
+    const h = (window.location.hash || '').toLowerCase();
+    const p = (window.location.pathname || '').toLowerCase();
+    return (h === '#register' || p.includes('/register')) ? 'register' : 'login';
+  });
+  const [cmsStudioOpen, setCmsStudioOpen] = useState<boolean>(false);
+  const [walletModalOpen, setWalletModalOpen] = useState<boolean>(false);
+
   // Auto-route authenticated users and strictly enforce Portal vs Console boundaries
   // across normal login, MFA login, refresh, direct URL navigation, and PWA reopening.
   useEffect(() => {
+    if (activePhase !== '06' && activePhase !== '03' && loginVerifyPending) {
+      setLoginVerifyPending(false);
+    }
+  }, [activePhase, loginVerifyPending]);
+
+  useEffect(() => {
     if (authLoading || !user) return;
+    // Do not tear down AuthModal or CustomerLoginScreen while an email-verification or modal step is active
+    if (authModalOpen) return;
+    if ((activePhase === '06' || activePhase === '03') && loginVerifyPending) return;
+
     const targetIsConsole = shouldRouteToConsole(user);
     const isPortalPreview = Boolean(
       previewSession &&
@@ -281,7 +330,7 @@ function MainAppContent() {
         setActivePhase('03');
       }
     }
-  }, [authLoading, user, activePhase, previewSession]);
+  }, [authLoading, user, activePhase, previewSession, authModalOpen, loginVerifyPending]);
 
   // Listen dynamically to window hash changes and history popstate
   useEffect(() => {
@@ -337,27 +386,81 @@ function MainAppContent() {
         }
       }
 
-      if (h.includes('admin') || p.includes('/admin') || s.includes('admin')) {
+      if (h === '#register') {
+        if (currentUser) {
+          manualPublicBrowseRef.current = false;
+          const targetPhase = shouldRouteToConsole(currentUser) ? '04' : '03';
+          setActivePhase(targetPhase);
+          window.history.replaceState(null, '', `/${window.location.search || ''}${targetPhase === '04' ? '#admin' : '#portal'}`);
+        } else {
+          setActivePublicPage('home');
+          setActivePhase('02');
+          setAuthMode('register');
+          setAuthModalOpen(true);
+        }
+        return;
+      }
+
+      if (h === '#home' || h === '#public') {
+        manualPublicBrowseRef.current = true;
+        setActivePublicPage('home');
+        setActivePhase('02');
+        return;
+      }
+
+      // Explicit destination hashes take priority over stale pathnames such as /login
+      if (h.includes('admin')) {
+        manualPublicBrowseRef.current = false;
+        if (currentUser && !shouldRouteToConsole(currentUser)) {
+          setActivePhase('03');
+          window.history.replaceState(null, '', `/${window.location.search || ''}#portal`);
+        } else {
+          setActivePhase('04');
+        }
+        return;
+      }
+
+      if (h.includes('identity')) {
+        manualPublicBrowseRef.current = false;
+        setActivePhase('05');
+        return;
+      }
+
+      if (h.includes('portal') || h.includes('customer') || h.startsWith('#printing')) {
+        manualPublicBrowseRef.current = false;
+        if (currentUser && shouldRouteToConsole(currentUser)) {
+          setActivePhase('04');
+          window.history.replaceState(null, '', `/${window.location.search || ''}#admin`);
+        } else {
+          setActivePhase('03');
+        }
+        return;
+      }
+
+      if (h === '#login' || h.startsWith('#reset-password')) {
+        manualPublicBrowseRef.current = false;
+        if (currentUser) {
+          const targetPhase = shouldRouteToConsole(currentUser) ? '04' : '03';
+          setActivePhase(targetPhase);
+          window.history.replaceState(null, '', `/${window.location.search || ''}${targetPhase === '04' ? '#admin' : '#portal'}`);
+        } else {
+          setActivePhase('06');
+        }
+        return;
+      }
+
+      // Pathname / query fallbacks when no explicit hash is set
+      if (p.includes('/admin') || s.includes('admin')) {
         manualPublicBrowseRef.current = false;
         if (currentUser && !shouldRouteToConsole(currentUser)) {
           setActivePhase('03');
         } else {
           setActivePhase('04');
         }
-      } else if (h === '#login' || p.includes('/login')) {
-        manualPublicBrowseRef.current = false;
-        if (currentUser) {
-          setActivePhase(shouldRouteToConsole(currentUser) ? '04' : '03');
-        } else {
-          setActivePhase('06');
-        }
-      } else if (h.includes('identity') || p.includes('/identity')) {
+      } else if (p.includes('/identity')) {
         manualPublicBrowseRef.current = false;
         setActivePhase('05');
       } else if (
-        h.includes('portal') ||
-        h.includes('customer') ||
-        h.startsWith('#printing') ||
         s.includes('printing_order') ||
         s.includes('payment=verify') ||
         s.includes('trxref=') ||
@@ -373,10 +476,23 @@ function MainAppContent() {
         } else {
           setActivePhase('03');
         }
-      } else if (h === '#home' || h === '#public') {
-        manualPublicBrowseRef.current = true;
-        setActivePublicPage('home');
-        setActivePhase('02');
+      } else if (p.includes('/login')) {
+        manualPublicBrowseRef.current = false;
+        if (currentUser) {
+          setActivePhase(shouldRouteToConsole(currentUser) ? '04' : '03');
+        } else {
+          setActivePhase('06');
+        }
+      } else if (p.includes('/register')) {
+        if (currentUser) {
+          manualPublicBrowseRef.current = false;
+          setActivePhase(shouldRouteToConsole(currentUser) ? '04' : '03');
+        } else {
+          setActivePublicPage('home');
+          setActivePhase('02');
+          setAuthMode('register');
+          setAuthModalOpen(true);
+        }
       }
     };
 
@@ -390,35 +506,57 @@ function MainAppContent() {
     };
   }, []);
 
-  // Keep URL hash in sync cleanly when switching phases
+  // Keep URL pathname & hash normalized cleanly when switching phases (never retain stale /login or /portal paths)
   useEffect(() => {
     if (typeof window !== 'undefined') {
+      const search = window.location.search || '';
+      const pathLower = (window.location.pathname || '/').toLowerCase();
+      const hasLegacySpaPath = pathLower !== '/' && (
+        pathLower.startsWith('/login') ||
+        pathLower.startsWith('/register') ||
+        pathLower.startsWith('/portal') ||
+        pathLower.startsWith('/customer') ||
+        pathLower.startsWith('/dashboard') ||
+        pathLower.startsWith('/admin') ||
+        pathLower.startsWith('/identity')
+      );
       if (activePhase === '04') {
-        if (!window.location.hash.includes('admin') && !window.location.hash.includes('printing') && !window.location.pathname.includes('/admin')) {
-          window.history.replaceState(null, '', '#admin');
+        const curHash = window.location.hash || '';
+        if (hasLegacySpaPath || (!curHash.toLowerCase().includes('admin') && !curHash.toLowerCase().includes('printing'))) {
+          window.history.replaceState(null, '', `/${search}#admin`);
         }
       } else if (activePhase === '03') {
-        if (!window.location.hash.includes('portal') && !window.location.hash.includes('printing') && !window.location.pathname.includes('/portal')) {
-          window.history.replaceState(null, '', '#portal');
+        const curHash = window.location.hash || '';
+        const hLower = curHash.toLowerCase();
+        const isValidPortalHash = hLower.includes('portal') || hLower.includes('printing') || hLower.startsWith('#nin') || hLower.includes('neco');
+        if (hasLegacySpaPath || !isValidPortalHash) {
+          const targetHash = isValidPortalHash ? curHash : '#portal';
+          window.history.replaceState(null, '', `/${search}${targetHash}`);
         }
       } else if (activePhase === '06') {
-        const isResetHash = window.location.hash.toLowerCase().startsWith('#reset-password');
-        if (!isResetHash && window.location.hash !== '#login') {
-          window.history.replaceState(null, '', '#login');
+        const curHash = window.location.hash || '';
+        const isResetHash = curHash.toLowerCase().startsWith('#reset-password');
+        if (hasLegacySpaPath || (!isResetHash && curHash !== '#login')) {
+          window.history.replaceState(null, '', `/${search}${isResetHash ? curHash : '#login'}`);
+        }
+      } else if (activePhase === '05') {
+        const curHash = window.location.hash || '';
+        if (hasLegacySpaPath || !curHash.toLowerCase().includes('identity')) {
+          window.history.replaceState(null, '', `/${search}#identity`);
         }
       } else if (activePhase === '02') {
-        if (window.location.hash === '#admin' || window.location.hash === '#portal' || window.location.hash === '#login') {
-          window.history.replaceState(null, '', window.location.pathname || '/');
+        const curHash = window.location.hash || '';
+        const hLower = curHash.toLowerCase();
+        const stripHash = hLower === '#admin' || hLower === '#portal' || hLower === '#login' || hLower === '#identity';
+        if (hasLegacySpaPath || stripHash) {
+          const nextHash = stripHash
+            ? ''
+            : (!curHash && pathLower.startsWith('/register') ? '#register' : curHash);
+          window.history.replaceState(null, '', `/${search}${nextHash}`);
         }
       }
     }
   }, [activePhase]);
-
-  // Modals
-  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
-  const [cmsStudioOpen, setCmsStudioOpen] = useState<boolean>(false);
-  const [walletModalOpen, setWalletModalOpen] = useState<boolean>(false);
 
   // Capture referral & campaign deep-link params (?ref=CODE&campaign=CAMP) and auto-open registration when unauthenticated
   useEffect(() => {
@@ -635,13 +773,15 @@ function MainAppContent() {
     setActivePhase('02');
 
     if (normalized === 'academy') {
-      window.history.replaceState(null, '', '#academy');
+      window.history.replaceState(null, '', '/#academy');
     } else if (normalized === 'howItWorks') {
-      window.history.replaceState(null, '', '#how-it-works');
+      window.history.replaceState(null, '', '/#how-it-works');
     } else if (normalized === 'refundPolicy') {
-      window.history.replaceState(null, '', '#refund-policy');
+      window.history.replaceState(null, '', '/#refund-policy');
     } else if (normalized === 'home') {
-      window.history.replaceState(null, '', window.location.pathname || '/');
+      window.history.replaceState(null, '', '/');
+    } else {
+      window.history.replaceState(null, '', `/#${normalized}`);
     }
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -651,7 +791,7 @@ function MainAppContent() {
     manualPublicBrowseRef.current = true;
     setActivePublicPage('home');
     setActivePhase('02');
-    window.history.replaceState(null, '', window.location.pathname || '/');
+    window.history.replaceState(null, '', '/');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -696,10 +836,11 @@ function MainAppContent() {
     setPreviewSession(null);
     setForcePinSetupOpen(false);
     setWalletModalOpen(false);
+    setLoginVerifyPending(false);
     void logout();
     manualPublicBrowseRef.current = false;
     setActivePhase('06');
-    window.history.replaceState(null, '', '#login');
+    window.history.replaceState(null, '', '/#login');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -985,14 +1126,16 @@ function MainAppContent() {
 
       {/* CUSTOMER LOGIN PAGE (#login / #reset-password) */}
       {activePhase === '06' && (
-        authLoading ? renderSessionLoader() : (
+        authLoading && !loginVerifyPending ? renderSessionLoader() : (
           <Suspense fallback={renderSessionLoader('Loading sign-in screen...')}>
             <CustomerLoginScreen
               initialMode={initialResetParams ? 'reset_password' : undefined}
               initialEmail={initialResetParams?.email}
               initialResetToken={initialResetParams?.token}
+              onVerifyPendingChange={setLoginVerifyPending}
               onSuccess={(loggedInUser) => {
                 setInitialResetParams(null);
+                setLoginVerifyPending(false);
                 manualPublicBrowseRef.current = false;
                 setActivePhase(shouldRouteToConsole(loggedInUser || user) ? '04' : '03');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1000,6 +1143,7 @@ function MainAppContent() {
               onOpenRegister={() => handleOpenAuth('register')}
               onSwitchToPublic={switchToPublicHome}
               onSwitchToAdmin={() => {
+                setLoginVerifyPending(false);
                 manualPublicBrowseRef.current = false;
                 setActivePhase('04');
               }}
@@ -1010,22 +1154,25 @@ function MainAppContent() {
 
       {/* CUSTOMER / STUDENT / AGENT PORTAL VIEW (STRICT AUTH GUARD) */}
       {activePhase === '03' && (
-        authLoading ? renderSessionLoader() : !user ? (
+        authLoading && !loginVerifyPending ? renderSessionLoader() : (!user || loginVerifyPending) ? (
           <Suspense fallback={renderSessionLoader('Loading sign-in screen...')}>
             <CustomerLoginScreen
+              onVerifyPendingChange={setLoginVerifyPending}
               notice={
-                token
+                token && !user
                   ? 'Saved session preserved while offline or reconnecting. Your portal will open automatically once connection resumes.'
                   : 'Please sign in with your portal credentials to access your dashboard.'
               }
               onSuccess={(loggedInUser) => {
+                setLoginVerifyPending(false);
                 manualPublicBrowseRef.current = false;
-                setActivePhase(shouldRouteToConsole(loggedInUser) ? '04' : '03');
+                setActivePhase(shouldRouteToConsole(loggedInUser || user) ? '04' : '03');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               onOpenRegister={() => handleOpenAuth('register')}
               onSwitchToPublic={switchToPublicHome}
               onSwitchToAdmin={() => {
+                setLoginVerifyPending(false);
                 manualPublicBrowseRef.current = false;
                 setActivePhase('04');
               }}
@@ -1191,7 +1338,12 @@ function MainAppContent() {
         <Suspense fallback={null}>
           <AuthModal
             isOpen={authModalOpen}
-            onClose={() => setAuthModalOpen(false)}
+            onClose={() => {
+              setAuthModalOpen(false);
+              if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#register') {
+                window.history.replaceState(null, '', '/');
+              }
+            }}
             initialMode={authMode}
             onSuccess={(loggedInUser) => {
               manualPublicBrowseRef.current = false;

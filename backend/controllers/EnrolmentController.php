@@ -36,6 +36,7 @@ use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Services\AdminAuditService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
+use HambakTech\Adapters\Verification\TheGreenDomeAdapter;
 
 class EnrolmentController
 {
@@ -54,6 +55,15 @@ class EnrolmentController
     {
         $this->db = Database::getInstance();
         $this->walletService = new WalletService();
+    }
+
+    private function resolveAdapter(?string $providerId): TwoSureVerifyAdapter|TheGreenDomeAdapter
+    {
+        $pid = strtolower(trim((string)$providerId));
+        if ($pid === 'thegreendome') {
+            return new TheGreenDomeAdapter();
+        }
+        return new TwoSureVerifyAdapter();
     }
 
     private function maskDigits(string $val): string
@@ -1407,7 +1417,7 @@ class EnrolmentController
             ], 'NIN Enrolment order recorded and awaiting upstream dispatch.');
             return;
         }
-        $adapter = new TwoSureVerifyAdapter();
+        $adapter = $this->resolveAdapter($providerId);
         $providerRes = $adapter->submitEnrolment(
             $endpoint,
             $submittedFields,
@@ -1417,6 +1427,71 @@ class EnrolmentController
             $formSchema,
             $requiredDocsSchema
         );
+
+        $failoverTrace = [];
+        $isPreAcceptanceFail = empty($providerRes['success'])
+            && empty($providerRes['pending'])
+            && empty($providerRes['accepted']);
+        if ($isPreAcceptanceFail && in_array(strtolower($providerId), ['thegreendome', '2sureverify'], true)) {
+            $altPid = strtolower($providerId) === 'thegreendome' ? '2sureverify' : 'thegreendome';
+            if ($altPid !== 'thegreendome' || FulfilmentRouterService::isSupportedByTheGreenDome($serviceKey, 'nin_enrolment')) {
+                try {
+                    $altProvRow = $this->db->fetchOne('SELECT * FROM providers WHERE id = :id LIMIT 1', ['id' => $altPid]);
+                    if ($altProvRow && !empty($altProvRow['is_active']) && $routerService->hasProviderCredentials($altPid, $altProvRow)) {
+                        $altMap = $this->db->fetchOne(
+                            'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk AND is_active = 1 LIMIT 1',
+                            ['pid' => $altPid, 'sk' => $serviceKey]
+                        );
+                        if ($altMap) {
+                            $altWholesale = is_numeric($altMap['wholesale_cost'] ?? null) && (float)$altMap['wholesale_cost'] > 0
+                                ? (float)$altMap['wholesale_cost']
+                                : $expectedWholesale;
+                            $altSg = $pricingSafeguard->evaluate([
+                                'service_domain' => 'service_catalogue',
+                                'service_key' => (string)$serviceKey,
+                                'service_name' => (string)($displayServiceName ?? $serviceKey),
+                                'provider_id' => $altPid,
+                                'fulfilment_mode' => (string)($orderMeta['fulfilment_mode'] ?? 'provider_async'),
+                                'is_active' => true,
+                                'customer_price' => (float)$customerPrice,
+                                'provider_cost' => $altWholesale,
+                                'internal_fulfilment_cost' => 0.0,
+                                'user_id' => (string)$user['id'],
+                                'include_referral_commission' => true,
+                            ]);
+                            if (!empty($altSg['allowed'])) {
+                                $failoverTrace[] = [
+                                    'from_provider' => $providerId,
+                                    'to_provider' => $altPid,
+                                    'reason' => (string)($providerRes['message'] ?? 'Pre-acceptance failure'),
+                                ];
+                                $altAdapter = $this->resolveAdapter($altPid);
+                                $altEndpoint = trim((string)($altMap['provider_endpoint'] ?? $endpoint)) ?: $endpoint;
+                                $altRes = $altAdapter->submitEnrolment(
+                                    $altEndpoint,
+                                    $submittedFields,
+                                    $attachedFiles,
+                                    $paymentRef . '_FB1',
+                                    $serviceKey,
+                                    $formSchema,
+                                    $requiredDocsSchema
+                                );
+                                if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted'])) {
+                                    $adapter = $altAdapter;
+                                    $providerId = $altPid;
+                                    $endpoint = $altEndpoint;
+                                    $expectedWholesale = $altWholesale;
+                                    $providerRes = $altRes;
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable $fbEx) {
+                    Security::logPrivateError('EnrolmentFailover', $fbEx, ['order_id' => $orderId, 'from' => $providerId]);
+                }
+            }
+        }
+
         $routerService->releaseDispatchLock(
             'enrolment_orders',
             $orderId,
@@ -1429,10 +1504,14 @@ class EnrolmentController
         $actualCost = (float)$costInfo['external_provider_cost'];
         $actualProfit = (float)$costInfo['hambak_margin'];
         $provMsg = (string)($providerRes['message'] ?? '');
+        $rawForSanitize = $providerRes['raw'] ?? $providerRes;
+        if (!empty($failoverTrace) && is_array($rawForSanitize)) {
+            $rawForSanitize['_failover_trace'] = $failoverTrace;
+        }
         $sanitizedInitResp = ProviderResponseSanitizer::appendEventHistory(
             null,
             'initial_submit',
-            $providerRes['raw'] ?? $providerRes,
+            $rawForSanitize,
             (string)($providerRes['provider_status'] ?? $providerRes['status'] ?? 'pending')
         );
 
@@ -1442,7 +1521,9 @@ class EnrolmentController
 
             $this->db->execute(
                 'UPDATE enrolment_orders
-                 SET provider_reference = :pr,
+                 SET provider_id = :pid,
+                     endpoint = :ep,
+                     provider_reference = :pr,
                      provider_transaction_id = COALESCE(:ptx, provider_transaction_id),
                      provider_status = :pst,
                      provider_remarks = :prem,
@@ -1453,6 +1534,8 @@ class EnrolmentController
                      updated_at = NOW()
                  WHERE id = :id',
                 [
+                    'pid' => $providerId,
+                    'ep' => $endpoint,
                     'pr' => $provRef,
                     'ptx' => $provTxId,
                     'pst' => $provStatus,
@@ -1672,10 +1755,12 @@ class EnrolmentController
             return ['updated' => false, 'message' => 'No provider reference attached to this order.', 'row' => $row];
         }
 
-        $adapter = new TwoSureVerifyAdapter();
+        $provId = strtolower(trim((string)($row['provider_id'] ?? '2sureverify')));
+        $adapter = $this->resolveAdapter($provId);
         if (!$adapter->hasCredentials()) {
             Security::logPrivateError('EnrolmentPollStatus', 'Live provider credentials not configured on host', [
                 'order_id' => $row['id'] ?? null,
+                'provider_id' => $provId,
             ]);
             return ['updated' => false, 'message' => Security::ERR_PROVIDER_AUTH, 'row' => $row];
         }
@@ -1690,7 +1775,7 @@ class EnrolmentController
             : null;
         $provRefundedAmt = (float)($res['provider_refunded_amount'] ?? 0);
 
-        $isLookupError = empty($res['success']) && (
+        $isLookupError = !empty($res['upstream_unavailable']) || (empty($res['success']) && (
             $rawStatus === ''
             || $rawStatus === 'error'
             || $rawStatus === 'unconfigured'
@@ -1698,11 +1783,12 @@ class EnrolmentController
             || stripos($remarks, 'not found') !== false
             || stripos($remarks, 'no record') !== false
             || stripos($remarks, 'invalid reference') !== false
-        );
+        ));
 
         if ($isLookupError || ($rawStatus === '' && empty($res['success']))) {
             Security::logPrivateError('EnrolmentPollStatus', $remarks ?: 'Invalid/empty status response', [
                 'order_id' => $row['id'] ?? null,
+                'provider_id' => $provId,
                 'raw_status' => $rawStatus,
             ]);
             return [

@@ -10,7 +10,7 @@ import { useAuth } from '../../context/AuthContext';
 import { ThemeToggle } from '../ThemeToggle';
 import { BrandLogo } from '../common/BrandLogo';
 import { InstallAppButton } from '../pwa/InstallPromptSystem';
-import { getRoleLabel, isConsoleRole as checkConsoleRole } from '../../lib/roles';
+import { getRoleLabel, shouldRouteToConsole } from '../../lib/roles';
 import { Menu, X, Settings, LogOut, Wallet, Shield, ShieldCheck } from 'lucide-react';
 
 interface PublicNavbarProps {
@@ -50,7 +50,7 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({
 
   const brandName = branding?.short_brand_name || 'HAMBAKTECH';
   const logoSrc = branding?.logo_url || '/logo.png';
-  const isConsoleRole = Boolean(user && checkConsoleRole(user.role));
+  const isConsoleRole = Boolean(user && shouldRouteToConsole(user));
   const userPerms = Array.isArray(user?.permissions) ? user.permissions : [];
   const canAccessCms = Boolean(
     user && (user.role === 'superadmin' || userPerms.includes('*') || userPerms.includes('cms'))

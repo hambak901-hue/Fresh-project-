@@ -17,8 +17,8 @@ import { api } from '../../lib/api';
 import {
   getDashboardLabel,
   getRoleLabel,
-  isConsoleRole,
   normalizeDashboardKey,
+  shouldRouteToConsole,
 } from '../../lib/roles';
 import {
   LayoutDashboard,
@@ -687,7 +687,7 @@ export function CustomerDashboard({
     } else {
       logout();
       if (typeof window !== 'undefined') {
-        window.location.hash = '#login';
+        window.history.replaceState(null, '', '/#login');
       }
     }
   };
@@ -944,8 +944,8 @@ export function CustomerDashboard({
           <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2 bg-slate-50 dark:bg-slate-900/60">
             <InstallAppButton variant="sidebar" onAfterClick={() => setMobileMenuOpen(false)} />
 
-            {/* Switch to Staff / Admin Console - Only for internal staff & admins */}
-            {onSwitchToAdmin && isConsoleRole(user.role) && (
+            {/* Switch to Staff / Admin Console - Only for internal console accounts */}
+            {onSwitchToAdmin && shouldRouteToConsole(user) && (
               <button
                 type="button"
                 onClick={onSwitchToAdmin}

@@ -1452,8 +1452,8 @@ class VerificationController
                 Response::error((string)($extCheck['customer_message'] ?? Security::ERR_PROVIDER_AUTH), (int)($extCheck['code'] ?? 503));
             }
 
-            if ($isAsyncRoute || $serviceKey === 'bvn_retrieval') {
-                // Async registry retrieval (e.g. 2SureVerify bvn_retrieval) is single-provider only — NEVER fallback to veripine
+            if ($serviceKey === 'bvn_retrieval') {
+                // Async phone-to-BVN retrieval is 2SureVerify-exclusive — NEVER fallback to veripine
                 $twoSure = new TwoSureVerifyAdapter();
                 if (!$twoSure->hasCredentials()) {
                     Response::error(Security::ERR_PROVIDER_AUTH, 503);

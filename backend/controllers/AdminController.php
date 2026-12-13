@@ -3679,6 +3679,7 @@ class AdminController
         }
         $isManual = strtolower((string)($existingRow['fulfilment_mode'] ?? '')) === 'internal_manual'
             || strtolower((string)($existingRow['provider_id'] ?? '')) === 'hambak_manual';
+        $catCodeForChk = strtolower(trim((string)($existingRow['category_code'] ?? '')));
 
         foreach (['fulfilment_mode', 'internal_manual_eligible', 'sla_hours', 'provider_schema_verified'] as $protectedField) {
             if (array_key_exists($protectedField, $body)) {
@@ -3690,16 +3691,85 @@ class AdminController
             }
         }
 
+        $targetIsManual = $isManual;
+        $providerChanged = false;
+        $canonicalProvId = (string)($existingRow['provider_id'] ?? '2sureverify');
+        $canonicalProvLower = strtolower(trim($canonicalProvId));
+
+        if (isset($body['provider']) || isset($body['provider_id'])) {
+            $reqProvRaw = trim((string)($body['provider_id'] ?? $body['provider']));
+            $reqProv = strtolower($reqProvRaw);
+            if ($reqProv === 'internal_manual') {
+                $reqProv = 'hambak_manual';
+                $reqProvRaw = 'hambak_manual';
+            }
+            if ($reqProv !== '') {
+                if (FulfilmentRouterService::isManualOnlyService($key, $catCodeForChk) && $reqProv !== 'hambak_manual') {
+                    Response::error('Education & Examination Registrations must remain assigned exclusively to HAMBAK Manual Desk.', 422);
+                }
+                $provRow = $this->db->fetchOne('SELECT id, provider_type FROM providers WHERE LOWER(id) = :pid LIMIT 1', ['pid' => $reqProv]);
+                if (!$provRow) {
+                    Response::error("Assigned provider '{$reqProvRaw}' does not exist.", 422);
+                }
+                $provType = strtolower(trim((string)($provRow['provider_type'] ?? '')));
+                if (!in_array($provType, ['identity', 'verification', 'identity_verification', 'internal', 'internal_manual'], true)) {
+                    Response::error("Provider '{$provRow['id']}' cannot be assigned to identity/verification services.", 422);
+                }
+                $canonicalProvId = (string)$provRow['id'];
+                $canonicalProvLower = strtolower(trim($canonicalProvId));
+                $targetIsManual = ($canonicalProvLower === 'hambak_manual');
+
+                if ($canonicalProvLower !== strtolower(trim((string)($existingRow['provider_id'] ?? '')))) {
+                    $providerChanged = true;
+                    $updates[] = 'provider_id = :prov';
+                    $paramsDb['prov'] = $canonicalProvId;
+
+                    if ($targetIsManual) {
+                        $updates[] = 'fulfilment_mode = "internal_manual"';
+                        if (!isset($body['processing_type'])) {
+                            $updates[] = 'processing_type = "manual"';
+                        }
+                        $updates[] = 'internal_manual_eligible = 1';
+                        $updates[] = 'sla_hours = COALESCE(NULLIF(sla_hours, 0), 48)';
+                    } else {
+                        $nextMode = in_array($key, FulfilmentRouterService::INSTANT_REGISTRY_KEYS, true) ? 'provider_instant' : 'provider_async';
+                        $updates[] = 'fulfilment_mode = :fmode';
+                        $paramsDb['fmode'] = $nextMode;
+                        if (!isset($body['processing_type'])) {
+                            $updates[] = 'processing_type = :pt_auto';
+                            $paramsDb['pt_auto'] = ($nextMode === 'provider_instant' ? 'instant' : 'manual');
+                        }
+                    }
+                    $updates[] = 'routing_updated_at = NOW()';
+                    $updates[] = 'routing_updated_by = :rub';
+                    $paramsDb['rub'] = $admin['id'] ?? null;
+                }
+            }
+        }
+
         $existingEp = trim((string)($existingRow['endpoint'] ?? ''));
         $submittedEp = isset($body['endpoint']) ? trim((string)$body['endpoint']) : '';
         $epExplicitlyChanged = $submittedEp !== '' && $submittedEp !== $existingEp;
         if ($epExplicitlyChanged) {
-            if ($isManual) {
+            if ($targetIsManual) {
                 Response::error('External provider endpoint cannot be modified on an internal_manual service.', 422);
             }
             $updates[] = 'endpoint = :ep';
             $paramsDb['ep'] = $submittedEp;
+        } elseif ($providerChanged && !$targetIsManual && ($existingEp === '' || str_starts_with(strtolower($existingEp), 'internal://'))) {
+            try {
+                $mapRow = $this->db->fetchOne(
+                    'SELECT provider_endpoint FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
+                    ['pid' => $canonicalProvLower, 'sk' => $key]
+                );
+                if ($mapRow && !empty($mapRow['provider_endpoint'])) {
+                    $updates[] = 'endpoint = :ep';
+                    $paramsDb['ep'] = (string)$mapRow['provider_endpoint'];
+                }
+            } catch (Throwable) {
+            }
         }
+
         if (isset($body['processing_type']) && in_array($body['processing_type'], ['instant', 'manual'], true)) {
             $updates[] = 'processing_type = :pt';
             $paramsDb['pt'] = $body['processing_type'];
@@ -3735,11 +3805,9 @@ class AdminController
             $updates[] = 'selling_price = :spr';
             $paramsDb['spr'] = (float)$body['selling_price'];
         }
-        $wholesaleExplicitlyChanged = isset($body['wholesale_cost'])
-            && abs((float)$body['wholesale_cost'] - (float)($existingRow['wholesale_cost'] ?? 0)) >= 0.01;
         if (isset($body['wholesale_cost'])) {
             $reqWholesale = max(0.0, (float)$body['wholesale_cost']);
-            if ($isManual) {
+            if ($targetIsManual) {
                 if (abs($reqWholesale - (float)$existingRow['wholesale_cost']) >= 0.01) {
                     Response::error('External wholesale_cost cannot be overwritten on an internal_manual service.', 422);
                 }
@@ -3752,44 +3820,6 @@ class AdminController
             $updates[] = 'internal_fulfilment_cost = :ifc';
             $paramsDb['ifc'] = max(0.0, (float)$body['internal_fulfilment_cost']);
         }
-        if (isset($body['provider']) || isset($body['provider_id'])) {
-            $reqProvRaw = trim((string)($body['provider_id'] ?? $body['provider']));
-            $reqProv = strtolower($reqProvRaw);
-            $existingProv = strtolower(trim((string)($existingRow['provider_id'] ?? '')));
-            if ($reqProv !== '' && $reqProv !== $existingProv) {
-                if ($isManual || in_array($reqProv, ['hambak_manual', 'internal_manual'], true)) {
-                    Response::error('Fulfilment mode and HAMBAK MANUAL routing must be configured through the Unified Service Routing panel.', 422);
-                }
-                $catCodeForChk = strtolower((string)($existingRow['category_code'] ?? ''));
-                if ($reqProv === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome($key, $catCodeForChk)) {
-                    Response::error("TheGreenDome does not support service '{$key}'.", 422);
-                }
-                if ($reqProv === 'veripine' && in_array($catCodeForChk, ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'bvn_enrolment', 'additional_services', 'education_exams'], true)) {
-                    Response::error("Veripine does not support service '{$key}'.", 422);
-                }
-                $updates[] = 'provider_id = :prov';
-                $paramsDb['prov'] = $reqProvRaw;
-                try {
-                    $mapRow = $this->db->fetchOne(
-                        'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
-                        ['pid' => $reqProv, 'sk' => $key]
-                    );
-                    if ($mapRow) {
-                        if (!$epExplicitlyChanged && !empty($mapRow['provider_endpoint'])) {
-                            $updates = array_values(array_filter($updates, static fn($u) => !str_starts_with($u, 'endpoint =')));
-                            $updates[] = 'endpoint = :ep';
-                            $paramsDb['ep'] = (string)$mapRow['provider_endpoint'];
-                        }
-                        if (!$wholesaleExplicitlyChanged && isset($mapRow['wholesale_cost']) && (float)$mapRow['wholesale_cost'] >= 0) {
-                            $updates = array_values(array_filter($updates, static fn($u) => !str_starts_with($u, 'wholesale_cost =')));
-                            $updates[] = 'wholesale_cost = :wc';
-                            $paramsDb['wc'] = (float)$mapRow['wholesale_cost'];
-                        }
-                    }
-                } catch (Throwable) {
-                }
-            }
-        }
         if (isset($body['is_active']) || isset($body['enabled'])) {
             $activeVal = isset($body['is_active']) ? (bool)$body['is_active'] : (bool)$body['enabled'];
             $updates[] = 'is_active = :act';
@@ -3799,10 +3829,11 @@ class AdminController
         $targetSelling = $paramsDb['spr'] ?? ($paramsDb['pr'] ?? (float)$existingRow['selling_price']);
         $targetWholesale = $paramsDb['wc'] ?? (float)$existingRow['wholesale_cost'];
         $targetInternalCost = $paramsDb['ifc'] ?? (float)($existingRow['internal_fulfilment_cost'] ?? 0);
-        $costFloor = $isManual ? $targetInternalCost : $targetWholesale;
-        $costLabel = $isManual ? 'internal fulfilment cost' : 'wholesale cost';
+        $priceOrCostModified = isset($body['price']) || isset($body['selling_price']) || isset($body['wholesale_cost']) || isset($body['internal_fulfilment_cost']);
+        $costFloor = $targetIsManual ? $targetInternalCost : $targetWholesale;
+        $costLabel = $targetIsManual ? 'internal fulfilment cost' : 'wholesale cost';
 
-        if ((float)$targetSelling < (float)$costFloor) {
+        if ($priceOrCostModified && (float)$targetSelling < (float)$costFloor) {
             Response::error(
                 'Customer selling price (₦' . number_format((float)$targetSelling, 2) . ') cannot be lower than ' . $costLabel . ' (₦' . number_format((float)$costFloor, 2) . ').',
                 422
@@ -3858,6 +3889,7 @@ class AdminController
                 'wholesale_cost' => (float)$existingRow['wholesale_cost'],
                 'internal_fulfilment_cost' => (float)($existingRow['internal_fulfilment_cost'] ?? 0),
                 'provider_id' => $existingRow['provider_id'] ?? null,
+                'fulfilment_mode' => $existingRow['fulfilment_mode'] ?? null,
                 'endpoint' => $existingRow['endpoint'] ?? null,
                 'is_active' => (bool)$existingRow['is_active'],
             ],
@@ -3866,6 +3898,7 @@ class AdminController
                 'wholesale_cost' => (float)$targetWholesale,
                 'internal_fulfilment_cost' => (float)$targetInternalCost,
                 'provider_id' => $srv['provider'] ?? null,
+                'fulfilment_mode' => $srv['fulfilment_mode'] ?? null,
                 'endpoint' => $srv['endpoint'] ?? null,
                 'is_active' => $srv['is_active'] ?? null,
             ],
@@ -4010,16 +4043,21 @@ class AdminController
         $name = trim((string)($b['name'] ?? ''));
         $description = trim((string)($b['description'] ?? ''));
         $providerId = trim((string)($b['provider_id'] ?? $b['provider'] ?? '2sureverify')) ?: '2sureverify';
-        if (
-            in_array(strtolower($providerId), ['hambak_manual', 'internal_manual'], true)
-            || strtolower(trim((string)($b['fulfilment_mode'] ?? ''))) === 'internal_manual'
-        ) {
-            Response::error('Internal manual fulfilment routing must be configured through the Unified Service Routing panel.', 422);
+        if (strtolower($providerId) === 'internal_manual') {
+            $providerId = 'hambak_manual';
         }
+        $categoryCodeForCheck = strtolower(trim((string)($b['category_code'] ?? $b['category'] ?? 'nin_verification')));
+        if (FulfilmentRouterService::isManualOnlyService($serviceKey, $categoryCodeForCheck) && strtolower($providerId) !== 'hambak_manual') {
+            Response::error('Education & Examination Registrations must remain assigned exclusively to HAMBAK Manual Desk.', 422);
+        }
+        $isManualNew = strtolower($providerId) === 'hambak_manual';
         $endpoint = trim((string)($b['endpoint'] ?? ''));
+        if ($isManualNew && $endpoint === '') {
+            $endpoint = 'internal://hambak-manual/' . $serviceKey;
+        }
         $wholesale = max(0.0, (float)($b['wholesale_cost'] ?? 0));
         $selling = max(0.0, (float)($b['selling_price'] ?? $b['price'] ?? 0));
-        $processingType = ($b['processing_type'] ?? 'instant') === 'manual' ? 'manual' : 'instant';
+        $processingType = $isManualNew ? 'manual' : (($b['processing_type'] ?? 'instant') === 'manual' ? 'manual' : 'instant');
         $manualLabel = trim((string)($b['manual_label'] ?? 'Manual Processing')) ?: 'Manual Processing';
         $estimatedTurnaround = trim((string)($b['estimated_turnaround'] ?? ''));
         $slipTypeSupported = !empty($b['slip_type_supported']) ? 1 : 0;
@@ -4028,7 +4066,7 @@ class AdminController
         if ($serviceKey === '' || strlen($serviceKey) < 2) {
             Response::error('Valid service_key (letters, numbers, underscores) is required.', 422);
         }
-        if ($name === '' || $endpoint === '') {
+        if ($name === '' || (!$isManualNew && $endpoint === '')) {
             Response::error('Service name and provider endpoint are required.', 422);
         }
         if ($selling <= 0) {
@@ -4182,70 +4220,99 @@ class AdminController
             }
         }
 
+        $catCodeForChk = strtolower(trim((string)($b['category_code'] ?? $b['category'] ?? '')));
+        if ($catCodeForChk === '' && !empty($existing['category_id'])) {
+            $cRow = $this->db->fetchOne('SELECT code FROM service_categories WHERE id = :id LIMIT 1', ['id' => $existing['category_id']]);
+            $catCodeForChk = strtolower((string)($cRow['code'] ?? ''));
+        }
+
+        $targetIsManual = $isManual;
+        $providerChanged = false;
+        $canonicalProvLower = strtolower(trim((string)($existing['provider_id'] ?? '')));
+
+        if (isset($b['provider_id']) || isset($b['provider'])) {
+            $reqProvRaw = trim((string)($b['provider_id'] ?? $b['provider']));
+            $reqProv = strtolower($reqProvRaw);
+            if ($reqProv === 'internal_manual') {
+                $reqProv = 'hambak_manual';
+                $reqProvRaw = 'hambak_manual';
+            }
+            if ($reqProv !== '') {
+                if (FulfilmentRouterService::isManualOnlyService((string)$existing['service_key'], $catCodeForChk) && $reqProv !== 'hambak_manual') {
+                    Response::error('Education & Examination Registrations must remain assigned exclusively to HAMBAK Manual Desk.', 422);
+                }
+                $provRow = $this->db->fetchOne('SELECT id, provider_type FROM providers WHERE LOWER(id) = :pid LIMIT 1', ['pid' => $reqProv]);
+                if (!$provRow) {
+                    Response::error("Assigned provider '{$reqProvRaw}' does not exist.", 422);
+                }
+                $provType = strtolower(trim((string)($provRow['provider_type'] ?? '')));
+                if (!in_array($provType, ['identity', 'verification', 'identity_verification', 'internal', 'internal_manual'], true)) {
+                    Response::error("Provider '{$provRow['id']}' cannot be assigned to identity/verification services.", 422);
+                }
+                $canonicalProvId = (string)$provRow['id'];
+                $canonicalProvLower = strtolower(trim($canonicalProvId));
+                $targetIsManual = ($canonicalProvLower === 'hambak_manual');
+
+                if ($canonicalProvLower !== strtolower(trim((string)($existing['provider_id'] ?? '')))) {
+                    $providerChanged = true;
+                    $updates[] = 'provider_id = :pid';
+                    $dbParams['pid'] = $canonicalProvId;
+
+                    if ($targetIsManual) {
+                        $updates[] = 'fulfilment_mode = "internal_manual"';
+                        if (!isset($b['processing_type'])) {
+                            $updates[] = 'processing_type = "manual"';
+                        }
+                        $updates[] = 'internal_manual_eligible = 1';
+                        $updates[] = 'sla_hours = COALESCE(NULLIF(sla_hours, 0), 48)';
+                    } else {
+                        $nextMode = in_array((string)$existing['service_key'], FulfilmentRouterService::INSTANT_REGISTRY_KEYS, true) ? 'provider_instant' : 'provider_async';
+                        $updates[] = 'fulfilment_mode = :fmode';
+                        $dbParams['fmode'] = $nextMode;
+                        if (!isset($b['processing_type'])) {
+                            $updates[] = 'processing_type = :pt_auto';
+                            $dbParams['pt_auto'] = ($nextMode === 'provider_instant' ? 'instant' : 'manual');
+                        }
+                    }
+                    $updates[] = 'routing_updated_at = NOW()';
+                    $updates[] = 'routing_updated_by = :rub';
+                    $dbParams['rub'] = $admin['id'] ?? null;
+                }
+            }
+        }
+
         $existingEp = trim((string)($existing['endpoint'] ?? ''));
         $submittedEp = isset($b['endpoint']) ? trim((string)$b['endpoint']) : '';
         $epExplicitlyChanged = $submittedEp !== '' && $submittedEp !== $existingEp;
-        $wholesaleExplicitlyChanged = isset($b['wholesale_cost'])
-            && abs((float)$b['wholesale_cost'] - (float)($existing['wholesale_cost'] ?? 0)) >= 0.01;
 
         if ($epExplicitlyChanged) {
-            if ($isManual) {
+            if ($targetIsManual) {
                 Response::error('External provider endpoint cannot be modified on an internal_manual service.', 422);
             }
             $updates[] = 'endpoint = :ep';
             $dbParams['ep'] = $submittedEp;
+        } elseif ($providerChanged && !$targetIsManual && ($existingEp === '' || str_starts_with(strtolower($existingEp), 'internal://'))) {
+            try {
+                $mapRow = $this->db->fetchOne(
+                    'SELECT provider_endpoint FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
+                    ['pid' => $canonicalProvLower, 'sk' => (string)$existing['service_key']]
+                );
+                if ($mapRow && !empty($mapRow['provider_endpoint'])) {
+                    $updates[] = 'endpoint = :ep';
+                    $dbParams['ep'] = (string)$mapRow['provider_endpoint'];
+                }
+            } catch (Throwable) {
+            }
         }
         if (isset($b['wholesale_cost'])) {
             $reqWholesale = max(0.0, (float)$b['wholesale_cost']);
-            if ($isManual) {
+            if ($targetIsManual) {
                 if (abs($reqWholesale - (float)$existing['wholesale_cost']) >= 0.01) {
                     Response::error('External wholesale_cost cannot be overwritten on an internal_manual service.', 422);
                 }
             } else {
                 $updates[] = 'wholesale_cost = :wc';
                 $dbParams['wc'] = $reqWholesale;
-            }
-        }
-        if (isset($b['provider_id']) || isset($b['provider'])) {
-            $reqProvRaw = trim((string)($b['provider_id'] ?? $b['provider']));
-            $reqProv = strtolower($reqProvRaw);
-            $existingProv = strtolower(trim((string)($existing['provider_id'] ?? '')));
-            if ($reqProv !== '' && $reqProv !== $existingProv) {
-                if ($isManual || in_array($reqProv, ['hambak_manual', 'internal_manual'], true)) {
-                    Response::error('Fulfilment mode and HAMBAK MANUAL routing must be configured through the Unified Service Routing panel.', 422);
-                }
-                $catCodeForChk = strtolower(trim((string)($b['category_code'] ?? $b['category'] ?? '')));
-                if ($catCodeForChk === '' && !empty($existing['category_id'])) {
-                    $cRow = $this->db->fetchOne('SELECT code FROM service_categories WHERE id = :id LIMIT 1', ['id' => $existing['category_id']]);
-                    $catCodeForChk = strtolower((string)($cRow['code'] ?? ''));
-                }
-                if ($reqProv === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome((string)$existing['service_key'], $catCodeForChk)) {
-                    Response::error("TheGreenDome does not support service '{$existing['service_key']}'.", 422);
-                }
-                if ($reqProv === 'veripine' && in_array($catCodeForChk, ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'bvn_enrolment', 'additional_services', 'education_exams'], true)) {
-                    Response::error("Veripine does not support service '{$existing['service_key']}'.", 422);
-                }
-                $updates[] = 'provider_id = :pid';
-                $dbParams['pid'] = $reqProvRaw;
-                try {
-                    $mapRow = $this->db->fetchOne(
-                        'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
-                        ['pid' => $reqProv, 'sk' => (string)$existing['service_key']]
-                    );
-                    if ($mapRow) {
-                        if (!$epExplicitlyChanged && !empty($mapRow['provider_endpoint'])) {
-                            $updates = array_values(array_filter($updates, static fn($u) => !str_starts_with($u, 'endpoint =')));
-                            $updates[] = 'endpoint = :ep';
-                            $dbParams['ep'] = (string)$mapRow['provider_endpoint'];
-                        }
-                        if (!$wholesaleExplicitlyChanged && isset($mapRow['wholesale_cost']) && (float)$mapRow['wholesale_cost'] >= 0) {
-                            $updates = array_values(array_filter($updates, static fn($u) => !str_starts_with($u, 'wholesale_cost =')));
-                            $updates[] = 'wholesale_cost = :wc';
-                            $dbParams['wc'] = (float)$mapRow['wholesale_cost'];
-                        }
-                    }
-                } catch (Throwable) {
-                }
             }
         }
         if (isset($b['internal_fulfilment_cost'])) {
@@ -4292,10 +4359,11 @@ class AdminController
         $targetSelling = $dbParams['sp'] ?? (float)$existing['selling_price'];
         $targetWholesale = $dbParams['wc'] ?? (float)$existing['wholesale_cost'];
         $targetInternalCost = $dbParams['ifc'] ?? (float)($existing['internal_fulfilment_cost'] ?? 0);
-        $costFloor = $isManual ? $targetInternalCost : $targetWholesale;
-        $costLabel = $isManual ? 'internal fulfilment cost' : 'wholesale cost';
+        $priceOrCostModified = isset($b['price']) || isset($b['selling_price']) || isset($b['wholesale_cost']) || isset($b['internal_fulfilment_cost']);
+        $costFloor = $targetIsManual ? $targetInternalCost : $targetWholesale;
+        $costLabel = $targetIsManual ? 'internal fulfilment cost' : 'wholesale cost';
 
-        if ((float)$targetSelling < (float)$costFloor) {
+        if ($priceOrCostModified && (float)$targetSelling < (float)$costFloor) {
             Response::error(
                 'Customer selling price (₦' . number_format((float)$targetSelling, 2) . ') cannot be lower than ' . $costLabel . ' (₦' . number_format((float)$costFloor, 2) . ').',
                 422

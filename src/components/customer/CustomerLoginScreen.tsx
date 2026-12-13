@@ -35,6 +35,7 @@ interface CustomerLoginScreenProps {
   onOpenRegister: () => void;
   onSwitchToPublic: () => void;
   onSwitchToAdmin: () => void;
+  onVerifyPendingChange?: (pending: boolean) => void;
   notice?: string | null;
   initialMode?: 'login' | 'forgot' | 'verify_otp' | 'reset_password' | 'verify_email';
   initialEmail?: string;
@@ -46,6 +47,7 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
   onOpenRegister,
   onSwitchToPublic,
   onSwitchToAdmin,
+  onVerifyPendingChange,
   notice,
   initialMode,
   initialEmail,
@@ -93,6 +95,10 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
     return () => clearInterval(timer);
   }, [resendCooldown]);
 
+  useEffect(() => {
+    onVerifyPendingChange?.(mode === 'verify_email');
+  }, [mode, onVerifyPendingChange]);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -103,6 +109,7 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
     }
     try {
       setLoading(true);
+      onVerifyPendingChange?.(true);
       const loggedUser = await login(email.trim().toLowerCase(), password);
       if (loggedUser?.email_verification_required && !loggedUser?.email_verified) {
         setPendingVerifyUser(loggedUser);
@@ -113,8 +120,10 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
         setSuccessMsg(`Signed in! Enter the 6-digit verification code sent to ${loggedUser.email || email} to unlock full portal features.`);
         return;
       }
+      onVerifyPendingChange?.(false);
       onSuccess(loggedUser);
     } catch (err: any) {
+      onVerifyPendingChange?.(false);
       if (err instanceof MfaChallengeRequiredError) {
         setMfaChallenge(err.challenge);
         setMfaCode('');
@@ -122,7 +131,7 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
         setSuccessMsg(
           err.challenge.method === 'totp'
             ? 'Enter the 6-digit code from your authenticator app or a recovery code.'
-            : `We dispatched a 6-digit verification code to ${err.challenge.masked_email}.`
+            : `We dispatched a 6-digit verification code to ${err.challenge.masked_email || (err.challenge as any).masked_destination || email}.`
         );
       } else if (err?.payload?.code === 'EMAIL_VERIFICATION_REQUIRED' || err?.payload?.errors?.email_verification_required) {
         setPendingVerifyUser(null);
@@ -155,6 +164,7 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
         otp_code: emailVerifyCode.trim(),
       });
       await refreshUser();
+      onVerifyPendingChange?.(false);
       onSuccess(res.user || pendingVerifyUser, {
         verifiedMessage: res.message || 'Email verified successfully! Full portal access is now active.',
       });
@@ -311,7 +321,7 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
       if (typeof window !== 'undefined') {
         const hLower = (window.location.hash || '').toLowerCase();
         if (hLower.startsWith('#reset-password') || window.location.search.toLowerCase().includes('reset_password=')) {
-          window.history.replaceState(null, '', window.location.pathname || '/');
+          window.history.replaceState(null, '', '/');
         }
       }
       await refreshUser();
@@ -353,7 +363,7 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
             {mode === 'mfa_challenge' && (
               mfaChallenge?.method === 'totp'
                 ? 'Enter the 6-digit authenticator code or a backup recovery code.'
-                : `Enter the 6-digit code sent to ${mfaChallenge?.masked_email || email}.`
+                : `Enter the 6-digit code sent to ${mfaChallenge?.masked_email || (mfaChallenge as any)?.masked_destination || email}.`
             )}
           </p>
         </div>
@@ -676,7 +686,10 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
               <div className="space-y-2">
                 <button
                   type="button"
-                  onClick={() => onSuccess(pendingVerifyUser, { limitedAccess: true })}
+                  onClick={() => {
+                    onVerifyPendingChange?.(false);
+                    onSuccess(pendingVerifyUser, { limitedAccess: true });
+                  }}
                   className="w-full py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-xl transition"
                 >
                   Continue to Portal (Limited Access)
@@ -685,6 +698,7 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
                   type="button"
                   onClick={async () => {
                     await logout();
+                    onVerifyPendingChange?.(false);
                     setPendingVerifyUser(null);
                     setEmailVerifyCode('');
                     setError(null);

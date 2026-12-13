@@ -12,10 +12,10 @@ const SAFE_CUSTOMER_WALLET_RE = /^insufficient\s+(?:wallet\s+)?balance\s*(?:\.\s
 
 const SENSITIVE_OR_UPSTREAM_PATTERNS: RegExp[] = [
   /https?:\/\/\S+/i,
-  /\b(?:ulamadata|vtpass|2sureverify|twosureverify|veripine|randa|flutterwave|rave|paystack|monnify)\b/i,
+  /\b(?:ulamadata|vtpass|2sureverify|twosureverify|veripine|thegreendome|green\s*dome|termii|randa|flutterwave|rave|paystack|monnify)\b/i,
   /\b(?:api[_\s-]?key|secret[_\s-]?key|public[_\s-]?key|client[_\s-]?secret|client[_\s-]?id|bearer|authorization|webhook[_\s-]?hash|encryption[_\s-]?key|smtp|phpmailer)\b/i,
-  /\b(?:curl|guzzle|pdoexception|sqlstate|syntax error|stack trace|uncaught|econnrefused|etimedout|enotfound|fetch failed|network error|socket hang up|ssl|tls)\b/i,
-  /\b(?:upstream|merchant\s+wallet|provider\s+(?:error|timeout|balance|wallet|rejected|failed|unavailable)|gateway\s+(?:credentials|error|timeout))\b/i,
+  /\b(?:curl|guzzle|pdoexception|sqlstate|syntax error|stack trace|uncaught|econnrefused|etimedout|enotfound|fetch failed|network error|socket hang up|ssl|tls|connection failed|mysqli_|server has gone away)\b/i,
+  /\b(?:upstream|merchant\s+wallet|provider\s+(?:error|timeout|balance|wallet|rejected|failed|unavailable)|gateway\s+(?:credentials|error|timeout|upstream))\b/i,
   /\b(?:fund\s+(?:your\s+)?(?:merchant|api|provider|vendor)?\s*wallet|low\s+balance|credit\s+limit|exceeded\s+quota|not\s+configured|credentials?\s+missing)\b/i,
   /\bhttp\s*(?:4\d\d|5\d\d|status\s*\d+)\b/i,
   /(?:\.php|\.ts|\.js):\d+/i,

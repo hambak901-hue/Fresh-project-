@@ -968,11 +968,12 @@ class ServiceAvailabilityService
         $providers = [];
 
         try {
+            // 1. Telecom: UlamaData
             $prov = $this->db->fetchOne("SELECT id, base_url, api_key, is_active FROM providers WHERE id = 'ulamadata' LIMIT 1");
             $key = trim((string)($prov['api_key'] ?? ''));
             $base = preg_replace('#/api/?$#i', '', rtrim((string)($prov['base_url'] ?? 'https://www.ulamadata.ng'), '/')) ?: 'https://www.ulamadata.ng';
             if ($key === '') {
-                $providers['ulamadata'] = ['online' => false, 'reason' => 'API key not configured'];
+                $providers['ulamadata'] = ['online' => false, 'configured' => false, 'reason' => 'API key not configured'];
             } else {
                 $t0 = microtime(true);
                 $ch = curl_init($base . '/api/user');
@@ -995,6 +996,7 @@ class ServiceAvailabilityService
 
                 $providers['ulamadata'] = [
                     'online' => $online,
+                    'configured' => true,
                     'http_status' => $code,
                     'latency_ms' => $ms,
                     'wallet_balance' => $bal,
@@ -1012,11 +1014,130 @@ class ServiceAvailabilityService
                 }
             }
 
+            // 2. Telecom / Digital Utilities: VTpass
             $vtp = $this->db->fetchOne("SELECT id, is_active, (CASE WHEN api_key IS NOT NULL AND TRIM(api_key) != '' THEN 1 ELSE 0 END) AS has_key FROM providers WHERE id = 'vtpass' LIMIT 1");
-            $providers['vtpass'] = [
-                'online' => false,
-                'configured' => !empty($vtp['has_key']),
-                'reason' => !empty($vtp['has_key']) ? 'Configured standby failover' : 'API key not configured',
+            if (empty($vtp['has_key'])) {
+                $providers['vtpass'] = [
+                    'online' => false,
+                    'configured' => false,
+                    'reason' => 'API key not configured',
+                ];
+            } else {
+                try {
+                    $vtAdapter = new \HambakTech\Adapters\Telecom\VtpassAdapter($this->db);
+                    $vtPing = $vtAdapter->ping();
+                    $vtOnline = ($vtPing['status'] ?? '') === 'operational';
+                    $providers['vtpass'] = [
+                        'online' => $vtOnline,
+                        'configured' => true,
+                        'is_active' => !empty($vtp['is_active']),
+                        'latency_ms' => $vtPing['latency_ms'] ?? null,
+                        'wallet_balance' => $vtPing['balance'] ?? null,
+                        'reason' => $vtPing['message'] ?? null,
+                        'error' => $vtOnline ? null : ($vtPing['message'] ?? 'VTpass probe failed'),
+                    ];
+                    $this->db->execute("UPDATE service_availability_states SET last_health_check_at = NOW() WHERE provider_id = 'vtpass'");
+                } catch (Throwable $e) {
+                    $providers['vtpass'] = ['online' => false, 'configured' => true, 'error' => $e->getMessage()];
+                }
+            }
+
+            // 3. Identity Providers: 2SureVerify, Veripine, TheGreenDome
+            $idProbes = [
+                '2sureverify' => \HambakTech\Adapters\Verification\TwoSureVerifyAdapter::class,
+                'veripine' => \HambakTech\Adapters\Verification\VeripineAdapter::class,
+                'thegreendome' => \HambakTech\Adapters\Verification\TheGreenDomeAdapter::class,
+            ];
+            foreach ($idProbes as $pid => $cls) {
+                try {
+                    $row = $this->db->fetchOne('SELECT id, is_active, api_key FROM providers WHERE id = :id LIMIT 1', ['id' => $pid]);
+                    $hasKey = trim((string)($row['api_key'] ?? '')) !== '';
+                    if (!class_exists($cls)) {
+                        $providers[$pid] = ['online' => false, 'configured' => $hasKey, 'reason' => 'Adapter not loaded'];
+                        continue;
+                    }
+                    $ad = new $cls($this->db);
+                    $ping = $ad->ping();
+                    $status = (string)($ping['status'] ?? 'error');
+                    $isOnline = in_array($status, ['operational', 'online', 'healthy'], true);
+                    $providers[$pid] = [
+                        'online' => $isOnline,
+                        'configured' => $status !== 'unconfigured',
+                        'is_active' => !empty($row['is_active']),
+                        'http_status' => $ping['http_code'] ?? ($ping['code'] ?? null),
+                        'latency_ms' => $ping['latency_ms'] ?? null,
+                        'wallet_balance' => $ping['balance'] ?? null,
+                        'upstream_unavailable' => !empty($ping['upstream_unavailable']),
+                        'failover_recommended' => !empty($ping['failover_recommended']),
+                        'reason' => $ping['message'] ?? null,
+                        'error' => $isOnline ? null : ($ping['message'] ?? 'Probe failed'),
+                    ];
+                    $this->db->execute('UPDATE service_availability_states SET last_health_check_at = NOW() WHERE provider_id = :pid', ['pid' => $pid]);
+                    try {
+                        (new AvailabilityNotificationService($this->db))->handleHealthCheckResult($pid, $providers[$pid]);
+                    } catch (Throwable) {
+                    }
+                } catch (Throwable $e) {
+                    $providers[$pid] = ['online' => false, 'configured' => false, 'error' => $e->getMessage()];
+                }
+            }
+
+            // 4. Payment & SMS: Paystack, Termii
+            $payRow = $this->db->fetchOne("SELECT id, is_active, api_key, base_url FROM providers WHERE id = 'paystack' LIMIT 1");
+            $payKey = trim((string)($payRow['api_key'] ?? ''));
+            if ($payKey === '') {
+                $providers['paystack'] = ['online' => false, 'configured' => false, 'reason' => 'Secret key not configured'];
+            } else {
+                $t0 = microtime(true);
+                $ch = curl_init('https://api.paystack.co/balance');
+                curl_setopt_array($ch, [
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_TIMEOUT => 10,
+                    CURLOPT_CONNECTTIMEOUT => 5,
+                    CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $payKey, 'Accept: application/json'],
+                    CURLOPT_SSL_VERIFYPEER => true,
+                ]);
+                $raw = curl_exec($ch);
+                $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $err = curl_error($ch);
+                curl_close($ch);
+                $ms = (int)round((microtime(true) - $t0) * 1000);
+                $json = is_string($raw) ? json_decode($raw, true) : null;
+                $online = ($code === 200 && is_array($json) && !empty($json['status']));
+                $providers['paystack'] = [
+                    'online' => $online,
+                    'configured' => true,
+                    'http_status' => $code,
+                    'latency_ms' => $ms,
+                    'error' => $online ? null : ($err ?: "HTTP {$code}"),
+                ];
+            }
+
+            $termRow = $this->db->fetchOne("SELECT id, is_active, api_key FROM providers WHERE id = 'termii' LIMIT 1");
+            $termKey = trim((string)($termRow['api_key'] ?? ''));
+            $providers['termii'] = [
+                'online' => $termKey !== '' && !empty($termRow['is_active']),
+                'configured' => $termKey !== '',
+                'is_active' => !empty($termRow['is_active']),
+                'reason' => $termKey !== '' ? 'Configured SMS gateway' : 'API key not configured',
+            ];
+
+            // 5. Internal Manual Fulfilment Desk
+            $pendingManualCount = 0;
+            foreach (['printing_orders', 'modification_requests', 'enrolment_orders', 'additional_service_orders'] as $tbl) {
+                try {
+                    $c = $this->db->fetchOne("SELECT COUNT(*) AS c FROM {$tbl} WHERE fulfilment_mode = 'internal_manual' AND status IN ('pending','processing','in_review')");
+                    $pendingManualCount += (int)($c['c'] ?? 0);
+                } catch (Throwable) {
+                }
+            }
+            $providers['hambak_manual'] = [
+                'online' => true,
+                'configured' => true,
+                'is_active' => true,
+                'latency_ms' => 1,
+                'active_queue_count' => $pendingManualCount,
+                'reason' => 'HAMBAK MANUAL internal desk is operational.',
             ];
         } catch (Throwable $e) {
             $providers['error'] = $e->getMessage();
@@ -1028,9 +1149,9 @@ class ServiceAvailabilityService
             'HEALTH_CHECK',
             null,
             null,
-            'ulamadata',
+            'all_providers',
             null,
-            'Manual/scheduled read-only provider health check executed.',
+            'Manual/scheduled read-only provider health check executed across all providers and manual desk.',
             $admin ? (string)($admin['id'] ?? '') : null,
             $admin ? (string)($admin['full_name'] ?? 'Admin') : 'System',
             $providers

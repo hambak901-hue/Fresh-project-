@@ -53,7 +53,7 @@ const RAW_CREDENTIAL_KEYS = new Set([
  * Recursively sanitizes request body fields and blocks prototype pollution
  */
 export function sanitizeBody(obj: any): any {
-  if (!obj || typeof obj !== 'object') return obj;
+  if (!obj || typeof obj !== 'object' || Buffer.isBuffer(obj)) return obj;
   if (Array.isArray(obj)) return obj.map(sanitizeBody);
 
   const clean: any = {};

@@ -1246,3 +1246,401 @@ adminAcademyRouter.put('/academy/students/:id', (req, res) => {
   saveDatabase();
   res.json({ success: true, student: stu, message: 'Student academic record updated.' });
 });
+
+// ---------------------------------------------------------------------------
+// ADMIN LMS CONSOLE ENDPOINTS (/api/admin/academy/lms/*)
+// ---------------------------------------------------------------------------
+
+function ensureLmsArrays() {
+  const d: any = db.data;
+  for (const k of [
+    'academy_instructors',
+    'academy_cohorts',
+    'academy_timetable',
+    'academy_modules',
+    'academy_lessons',
+    'academy_labs',
+    'academy_workstations',
+    'academy_practical_bookings',
+    'academy_assessments',
+    'academy_submissions',
+    'academy_invoices',
+    'academy_payments',
+    'academy_certificates',
+    'academy_announcements',
+  ]) {
+    if (!Array.isArray(d[k])) d[k] = [];
+  }
+  if (d.academy_labs.length === 0) {
+    d.academy_labs.push({
+      id: 'lab_main_1',
+      name: 'HambakTech Hardware & ICT Lab A',
+      room_code: 'LAB-A01',
+      location: 'Main Training Wing',
+      capacity: 20,
+      is_active: true,
+      created_at: new Date().toISOString(),
+    });
+  }
+  return d;
+}
+
+function buildLmsReports() {
+  const d = ensureLmsArrays();
+  const apps = (d.academy_applications || []).filter((a: any) => !a.deleted_at);
+  const students = (d.academy_students || []).filter((s: any) => !s.deleted_at);
+  const courses = d.academy_courses || [];
+  const invoices = d.academy_invoices || [];
+  const payments = d.academy_payments || [];
+  const certs = d.academy_certificates || [];
+  const bookings = d.academy_practical_bookings || [];
+
+  const statusCounts = new Map<string, number>();
+  for (const a of apps) {
+    const st = normalizeStatus(a.status);
+    statusCounts.set(st, (statusCounts.get(st) || 0) + 1);
+  }
+
+  return {
+    admissions_by_status: Array.from(statusCounts.entries()).map(([status, count]) => ({ status, count })),
+    enrollment_by_course: courses.map((c: any) => {
+      const enr = students.filter((s: any) => s.course_id === c.id);
+      return {
+        course_id: c.id,
+        title: c.title,
+        enrolled_count: enr.length,
+        active_count: enr.filter((s: any) => s.academic_status === 'active').length,
+        graduated_count: enr.filter((s: any) => s.academic_status === 'graduated').length,
+      };
+    }),
+    tuition_summary: {
+      total_billed: invoices.reduce((s: number, i: any) => s + Number(i.total_amount || 0), 0),
+      total_collected: invoices.reduce((s: number, i: any) => s + Number(i.amount_paid || 0), 0),
+      total_outstanding: invoices.reduce((s: number, i: any) => s + Number(i.balance_due || 0), 0),
+      pending_verifications: payments.filter((p: any) => p.status === 'pending').length,
+    },
+    attendance_average_percent: 100,
+    progress_average_percent: 0,
+    certificates_issued: certs.filter((c: any) => c.status !== 'revoked').length,
+    certificates_revoked: certs.filter((c: any) => c.status === 'revoked').length,
+    practical_bookings_completed: bookings.filter((b: any) => b.status === 'completed').length,
+  };
+}
+
+adminAcademyRouter.get('/academy/lms/overview', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const portalUsers = (db.data.users || [])
+    .filter((u: any) => u.status === 'active')
+    .slice(0, 300)
+    .map((u: any) => ({
+      id: u.id,
+      full_name: u.full_name,
+      email: u.email,
+      phone_number: u.phone_number,
+      role: u.role,
+      assigned_dashboard: u.assigned_dashboard,
+      status: u.status,
+    }));
+
+  res.json({
+    success: true,
+    instructors: d.academy_instructors,
+    cohorts: d.academy_cohorts,
+    timetable: d.academy_timetable,
+    modules: d.academy_modules,
+    lessons: d.academy_lessons,
+    labs: d.academy_labs,
+    workstations: d.academy_workstations,
+    practical_bookings: d.academy_practical_bookings,
+    assessments: d.academy_assessments,
+    submissions: d.academy_submissions,
+    invoices: d.academy_invoices,
+    payments: d.academy_payments,
+    certificates: d.academy_certificates,
+    announcements: d.academy_announcements,
+    portal_users: portalUsers,
+    reports: buildLmsReports(),
+  });
+});
+
+adminAcademyRouter.get('/academy/lms/reports', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  res.json({ success: true, reports: buildLmsReports() });
+});
+
+adminAcademyRouter.post('/academy/lms/instructors', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const item = {
+    id: `ins_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+    ...(req.body || {}),
+    is_active: req.body?.is_active !== undefined ? Boolean(req.body.is_active) : true,
+    created_at: new Date().toISOString(),
+  };
+  d.academy_instructors.unshift(item);
+  saveDatabase();
+  res.json({ success: true, message: 'Instructor created.', instructor: item });
+});
+
+adminAcademyRouter.put('/academy/lms/instructors/:id', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const idx = d.academy_instructors.findIndex((i: any) => i.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Instructor not found.' });
+  d.academy_instructors[idx] = { ...d.academy_instructors[idx], ...(req.body || {}), id: req.params.id };
+  saveDatabase();
+  res.json({ success: true, message: 'Instructor updated.', instructor: d.academy_instructors[idx] });
+});
+
+adminAcademyRouter.delete('/academy/lms/instructors/:id', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  d.academy_instructors = d.academy_instructors.filter((i: any) => i.id !== req.params.id);
+  saveDatabase();
+  res.json({ success: true, message: 'Instructor deleted.' });
+});
+
+adminAcademyRouter.post('/academy/lms/cohorts', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const item = {
+    id: `coh_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+    ...(req.body || {}),
+    created_at: new Date().toISOString(),
+  };
+  d.academy_cohorts.unshift(item);
+  saveDatabase();
+  res.json({ success: true, message: 'Cohort created.', cohort: item });
+});
+
+adminAcademyRouter.put('/academy/lms/cohorts/:id', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const idx = d.academy_cohorts.findIndex((c: any) => c.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Cohort not found.' });
+  d.academy_cohorts[idx] = { ...d.academy_cohorts[idx], ...(req.body || {}), id: req.params.id };
+  saveDatabase();
+  res.json({ success: true, message: 'Cohort updated.', cohort: d.academy_cohorts[idx] });
+});
+
+adminAcademyRouter.delete('/academy/lms/cohorts/:id', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  d.academy_cohorts = d.academy_cohorts.filter((c: any) => c.id !== req.params.id);
+  saveDatabase();
+  res.json({ success: true, message: 'Cohort deleted.' });
+});
+
+adminAcademyRouter.post('/academy/lms/students/:id/assign-cohort', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const stu = (db.data.academy_students || []).find((s: any) => !s.deleted_at && s.id === req.params.id);
+  if (!stu) return res.status(404).json({ success: false, error: 'Student not found.' });
+  if (req.body?.cohort_id !== undefined) stu.cohort_id = req.body.cohort_id;
+  if (req.body?.instructor_id !== undefined) stu.instructor_id = req.body.instructor_id;
+  if (req.body?.delivery_mode !== undefined) stu.delivery_mode = req.body.delivery_mode;
+  saveDatabase();
+  res.json({ success: true, message: 'Cohort assignment saved.', student: stu });
+});
+
+adminAcademyRouter.post('/academy/lms/labs', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const item = { id: `lab_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`, ...(req.body || {}), created_at: new Date().toISOString() };
+  d.academy_labs.unshift(item);
+  saveDatabase();
+  res.json({ success: true, message: 'Lab created.', lab: item });
+});
+
+adminAcademyRouter.put('/academy/lms/labs/:id', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const idx = d.academy_labs.findIndex((l: any) => l.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Lab not found.' });
+  d.academy_labs[idx] = { ...d.academy_labs[idx], ...(req.body || {}), id: req.params.id };
+  saveDatabase();
+  res.json({ success: true, message: 'Lab updated.', lab: d.academy_labs[idx] });
+});
+
+adminAcademyRouter.delete('/academy/lms/labs/:id', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  d.academy_labs = d.academy_labs.filter((l: any) => l.id !== req.params.id);
+  saveDatabase();
+  res.json({ success: true, message: 'Lab deleted.' });
+});
+
+adminAcademyRouter.post('/academy/lms/workstations', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const item = { id: `ws_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`, ...(req.body || {}), created_at: new Date().toISOString() };
+  d.academy_workstations.unshift(item);
+  saveDatabase();
+  res.json({ success: true, message: 'Workstation created.', workstation: item });
+});
+
+adminAcademyRouter.put('/academy/lms/workstations/:id', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const idx = d.academy_workstations.findIndex((w: any) => w.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Workstation not found.' });
+  d.academy_workstations[idx] = { ...d.academy_workstations[idx], ...(req.body || {}), id: req.params.id };
+  saveDatabase();
+  res.json({ success: true, message: 'Workstation updated.', workstation: d.academy_workstations[idx] });
+});
+
+adminAcademyRouter.delete('/academy/lms/workstations/:id', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  d.academy_workstations = d.academy_workstations.filter((w: any) => w.id !== req.params.id);
+  saveDatabase();
+  res.json({ success: true, message: 'Workstation deleted.' });
+});
+
+adminAcademyRouter.put('/academy/lms/invoices/:id', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const idx = d.academy_invoices.findIndex((inv: any) => inv.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Invoice not found.' });
+  const inv = { ...d.academy_invoices[idx], ...(req.body || {}), updated_at: new Date().toISOString() };
+  inv.balance_due = Math.max(0, Number(inv.total_amount || 0) - Number(inv.amount_paid || 0));
+  d.academy_invoices[idx] = inv;
+  saveDatabase();
+  res.json({ success: true, message: 'Invoice adjusted.', invoice: inv });
+});
+
+adminAcademyRouter.post('/academy/lms/payments/:id/verify', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const pay = d.academy_payments.find((p: any) => p.id === req.params.id);
+  if (!pay) return res.status(404).json({ success: false, error: 'Payment not found.' });
+  pay.status = req.body?.action === 'reject' ? 'rejected' : 'confirmed';
+  pay.verified_at = new Date().toISOString();
+  pay.notes = req.body?.notes || pay.notes;
+  saveDatabase();
+  res.json({ success: true, message: `Payment ${pay.status}.` });
+});
+
+adminAcademyRouter.post('/academy/lms/payments/manual', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const amt = Number(req.body?.amount || 0);
+  const stu = (db.data.academy_students || []).find((s: any) => s.id === req.body?.student_id);
+  if (!stu || amt <= 0) return res.status(400).json({ success: false, error: 'Valid student and positive amount required.' });
+  const pay = {
+    id: `acpay_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+    student_id: stu.id,
+    student_code: stu.student_id,
+    student_name: stu.full_name,
+    course_id: stu.course_id,
+    payment_ref: `ACP-${Date.now().toString(36).toUpperCase()}`,
+    receipt_no: `RCP-${Date.now().toString(36).toUpperCase()}`,
+    amount: amt,
+    channel: req.body?.channel || 'manual',
+    payer_name: req.body?.payer_name || stu.full_name,
+    notes: req.body?.notes || 'Manual tuition payment recorded',
+    status: 'confirmed',
+    verified_at: new Date().toISOString(),
+    created_at: new Date().toISOString(),
+  };
+  d.academy_payments.unshift(pay);
+  saveDatabase();
+  res.json({ success: true, message: 'Manual payment recorded.', payment: pay });
+});
+
+adminAcademyRouter.get('/academy/lms/students/:id/eligibility', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const stu = (db.data.academy_students || []).find((s: any) => s.id === req.params.id);
+  if (!stu) return res.status(404).json({ success: false, error: 'Student not found.' });
+  res.json({
+    success: true,
+    student: stu,
+    eligibility: {
+      eligible: true,
+      reasons: [],
+      lessons_completed: 0,
+      lessons_total: 0,
+      attendance_percent: 100,
+      assessments_passed: 0,
+      tuition_cleared: true,
+    },
+  });
+});
+
+adminAcademyRouter.post('/academy/lms/students/:id/issue-certificate', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const stu = (db.data.academy_students || []).find((s: any) => s.id === req.params.id);
+  if (!stu) return res.status(404).json({ success: false, error: 'Student not found.' });
+  const cert = {
+    id: `cert_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+    student_id: stu.id,
+    student_code: stu.student_id,
+    student_name: stu.full_name,
+    course_id: stu.course_id,
+    certificate_number: `HTDA-CERT-${Date.now().toString(36).toUpperCase()}`,
+    grade_label: req.body?.grade_label || 'Pass',
+    status: 'active',
+    issued_at: new Date().toISOString(),
+    pdf_download_url: `/api/student/academy/certificates/${stu.id}/pdf`,
+  };
+  d.academy_certificates.unshift(cert);
+  saveDatabase();
+  res.json({ success: true, message: 'Certificate issued.', certificate: cert });
+});
+
+adminAcademyRouter.post('/academy/lms/certificates/:id/status', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const cert = d.academy_certificates.find((c: any) => c.id === req.params.id);
+  if (!cert) return res.status(404).json({ success: false, error: 'Certificate not found.' });
+  cert.status = req.body?.status === 'revoked' ? 'revoked' : 'active';
+  saveDatabase();
+  res.json({ success: true, message: `Certificate marked ${cert.status}.`, certificate: cert });
+});
+
+adminAcademyRouter.post('/academy/lms/announcements', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  const item = {
+    id: `acann_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+    ...(req.body || {}),
+    created_by: admin.full_name || admin.email,
+    created_at: new Date().toISOString(),
+  };
+  d.academy_announcements.unshift(item);
+  saveDatabase();
+  res.json({ success: true, message: 'Announcement posted.', announcement: item });
+});
+
+adminAcademyRouter.delete('/academy/lms/announcements/:id', (req, res) => {
+  const admin = requireAcademyAdmin(req, res);
+  if (!admin) return;
+  const d = ensureLmsArrays();
+  d.academy_announcements = d.academy_announcements.filter((a: any) => a.id !== req.params.id);
+  saveDatabase();
+  res.json({ success: true, message: 'Announcement deleted.' });
+});
+

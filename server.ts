@@ -24,6 +24,31 @@ import { academyRouter, customerAcademyRouter, adminAcademyRouter } from './serv
 import { hacosRouter, mobileV1Router } from './server/routes/hacos.js';
 import { publicApiRouter } from './server/routes/publicApi.js';
 import { devPortalRouter } from './server/routes/devPortal.js';
+import {
+  routingRouter,
+  manualCostsRouter,
+  manualFulfilmentRouter,
+  handleManualCancel,
+  pricingSafeguardRouter,
+  availabilityPublicRouter,
+  adminAvailabilityRouter,
+} from './server/routes/routingAndManual.js';
+import {
+  modificationsRouter,
+  adminModificationsRouter,
+  enrolmentsRouter,
+  adminEnrolmentsRouter,
+  additionalServicesRouter,
+  adminAdditionalServicesRouter,
+  necoRouter,
+  adminNecoRouter,
+} from './server/routes/identityServices.js';
+import {
+  referralsRouter,
+  adminReferralsRouter,
+  adminWithdrawalsRouter,
+  handleReferralGrowthReport,
+} from './server/routes/referralsAndWithdrawals.js';
 import { listCustomerApprovedKnowledge } from './server/services/hacosKnowledgeService.js';
 import { parseToken } from './server/routes/auth.js';
 import { getDashboardConfig, normalizeDashboardKey } from './server/services/dashboardConfig.js';
@@ -98,6 +123,16 @@ async function startServer() {
     },
   }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+  const multipartRaw = express.raw({ type: 'multipart/form-data', limit: '25mb' });
+  app.use('/api/admin/manual-fulfilment', multipartRaw);
+  app.use('/api/modifications', multipartRaw);
+  app.use('/api/admin/modifications', multipartRaw);
+  app.use('/api/enrolments', multipartRaw);
+  app.use('/api/admin/enrolments', multipartRaw);
+  app.use('/api/additional-services', multipartRaw);
+  app.use('/api/admin/additional-services', multipartRaw);
+  app.use('/api/neco', multipartRaw);
+  app.use('/api/admin/neco', multipartRaw);
 
   // Security Headers & XSS Prevention
   app.use((req, res, next) => {
@@ -105,7 +140,7 @@ async function startServer() {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-XSS-Protection', '1; mode=block');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    if (req.body && typeof req.body === 'object') {
+    if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
       req.body = sanitizeBody(req.body);
     }
     next();
@@ -147,6 +182,25 @@ async function startServer() {
   app.use('/api/kyc', kycRouter);
   app.use('/api/printing', printingRouter);
   app.use('/api/admin/printing', adminPrintingRouter);
+  app.use('/api/admin/routing', routingRouter);
+  app.use('/api/admin', manualCostsRouter);
+  app.use('/api/admin/manual-fulfilment', manualFulfilmentRouter);
+  app.post('/api/manual-orders/:domain/:id/cancel', handleManualCancel);
+  app.use('/api/admin/pricing/safeguard', pricingSafeguardRouter);
+  app.use('/api/availability', availabilityPublicRouter);
+  app.use('/api/admin/availability', adminAvailabilityRouter);
+  app.use('/api/modifications', modificationsRouter);
+  app.use('/api/admin/modifications', adminModificationsRouter);
+  app.use('/api/enrolments', enrolmentsRouter);
+  app.use('/api/admin/enrolments', adminEnrolmentsRouter);
+  app.use('/api/additional-services', additionalServicesRouter);
+  app.use('/api/admin/additional-services', adminAdditionalServicesRouter);
+  app.use('/api/neco', necoRouter);
+  app.use('/api/admin/neco', adminNecoRouter);
+  app.use('/api/referrals', referralsRouter);
+  app.use('/api/admin/referrals', adminReferralsRouter);
+  app.use('/api/admin/withdrawals', adminWithdrawalsRouter);
+  app.get('/api/admin/reports/referral-growth', handleReferralGrowthReport);
   app.use('/api/v1/hacos', hacosRouter);
   app.use('/api/v1/mobile/v1', mobileV1Router);
   app.use('/api/v1/public', publicApiRouter);
@@ -169,35 +223,6 @@ async function startServer() {
       success: true,
       dashboard_key: dashKey,
       config: getDashboardConfig(dashKey, 'published'),
-    });
-  });
-
-  // Public Referral Program config for AuthModal signup preview
-  app.get('/api/referrals/public-config', (_req, res) => {
-    res.json({
-      success: true,
-      program: {
-        enabled: true,
-        program_name: 'HambakTech Partner Referral Program',
-        welcome_bonus_enabled: false,
-        welcome_bonus_amount: 0,
-      },
-    });
-  });
-
-  app.get('/api/referrals/validate-code', (req, res) => {
-    const code = String(req.query.code || '').trim().toUpperCase();
-    if (!code) {
-      return res.status(400).json({ valid: false, error: 'Referral code is required' });
-    }
-    const owner = (db.data.users || []).find(u => String(u.referral_code || '').toUpperCase() === code);
-    if (!owner) {
-      return res.json({ valid: false, message: 'Referral code not found.' });
-    }
-    return res.json({
-      valid: true,
-      referrer_name: owner.full_name,
-      message: `Valid referral code from ${owner.full_name}`,
     });
   });
 

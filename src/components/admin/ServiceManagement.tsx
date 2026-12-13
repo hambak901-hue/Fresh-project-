@@ -84,6 +84,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
   const [syncingWholesale, setSyncingWholesale] = useState(false);
   const [editingPriceMap, setEditingPriceMap] = useState<Record<string, number>>({});
   const [savingPriceKey, setSavingPriceKey] = useState<string | null>(null);
+  const [savingProviderKey, setSavingProviderKey] = useState<string | null>(null);
 
   // Phase 3 Service & Category Catalog CRUD Modals
   const [catalogModalMode, setCatalogModalMode] = useState<'create' | 'edit' | null>(null);
@@ -866,30 +867,135 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     }
   };
 
+  const isEducationExamService = (srv: { key?: string; service_key?: string; category?: string; category_code?: string; category_name?: string }) => {
+    const sk = String(srv.key || srv.service_key || '').trim().toLowerCase();
+    const catCode = String(srv.category_code || srv.category || '').trim().toLowerCase();
+    const catName = String(srv.category_name || '').trim().toLowerCase();
+    if (sk.startsWith('neco_ncee') || sk === 'neco_ncee_registration') return true;
+    if (catCode === 'education_exams' || catCode === 'neco_ncee') return true;
+    return catName.includes('education') || catName.includes('examination') || catName.includes('neco');
+  };
+
+  const isDropdownEligibleCategory = (srv: { key?: string; service_key?: string; category?: string; category_code?: string; category_name?: string }) => {
+    if (isEducationExamService(srv)) return false;
+    const catCode = String(srv.category_code || srv.category || '').trim().toLowerCase();
+    const catName = String(srv.category_name || '').trim().toLowerCase();
+    const eligibleCodes = new Set([
+      'nin_verification',
+      'bvn_verification',
+      'nin_modification',
+      'bvn_modification',
+      'enrolment',
+      'nin_enrolment',
+      'bvn_enrolment',
+      'additional_services',
+      'personalisation',
+      'personalization',
+      'additional_personalisation',
+      'nin',
+      'bvn',
+    ]);
+    if (eligibleCodes.has(catCode)) return true;
+    return (
+      catName === 'nin' ||
+      catName === 'bvn' ||
+      catName.includes('nin verification') ||
+      catName.includes('bvn verification') ||
+      catName.includes('nin modification') ||
+      catName.includes('bvn modification') ||
+      catName.includes('enrolment') ||
+      catName.includes('personalisation') ||
+      catName.includes('personalization') ||
+      catName.includes('additional')
+    );
+  };
+
+  const getAvailableIdentityProviders = (currentProviderId?: string) => {
+    const excludedTypes = new Set(['telecom', 'telecom_vtu', 'utilities_vtu', 'payment', 'payment_gateway', 'sms', 'sms_messaging']);
+    const fallbackProviders: Array<{ id: string; label: string }> = [
+      { id: '2sureverify', label: '2SureVerify' },
+      { id: 'veripine', label: 'Veripine' },
+      { id: 'thegreendome', label: 'TheGreenDome' },
+      { id: 'hambak_manual', label: 'HAMBAK Manual Desk' },
+    ];
+    const formatProviderOptionLabel = (id: string, name?: string, isDefault?: boolean) => {
+      const lower = id.toLowerCase();
+      if (lower === 'hambak_manual') return 'HAMBAK Manual Desk';
+      if (lower === '2sureverify') return `2SureVerify${isDefault ? ' (Primary)' : ''}`;
+      if (lower === 'veripine') return `Veripine${isDefault ? ' (Primary)' : ''}`;
+      if (lower === 'thegreendome') return `TheGreenDome${isDefault ? ' (Primary)' : ''}`;
+      const cleanName = String(name || id).trim();
+      return isDefault ? `${cleanName} (Primary)` : cleanName;
+    };
+
+    const optionsMap = new Map<string, { id: string; label: string }>();
+    for (const p of providerConfigs) {
+      const pid = String(p.id || '').trim();
+      if (!pid) continue;
+      const pType = String(p.provider_type || '').trim().toLowerCase();
+      if (pType && excludedTypes.has(pType)) continue;
+      if (!optionsMap.has(pid.toLowerCase())) {
+        optionsMap.set(pid.toLowerCase(), {
+          id: pid,
+          label: formatProviderOptionLabel(pid, p.name, Boolean(p.is_default)),
+        });
+      }
+    }
+    for (const fb of fallbackProviders) {
+      if (!optionsMap.has(fb.id.toLowerCase())) {
+        optionsMap.set(fb.id.toLowerCase(), fb);
+      }
+    }
+    const cur = String(currentProviderId || '').trim();
+    if (cur && !optionsMap.has(cur.toLowerCase())) {
+      optionsMap.set(cur.toLowerCase(), {
+        id: cur,
+        label: formatProviderOptionLabel(cur),
+      });
+    }
+    const list = Array.from(optionsMap.values());
+    list.sort((a, b) => {
+      if (a.id.toLowerCase() === 'hambak_manual') return 1;
+      if (b.id.toLowerCase() === 'hambak_manual') return -1;
+      return 0;
+    });
+    return list;
+  };
+
   const handleChangeServiceProvider = async (serviceKey: string, provider: string) => {
     setErrorMsg(null);
+    setSavingProviderKey(serviceKey);
     try {
       const res = await api.updateAdminVerificationPricing(serviceKey, {
         provider,
       });
+      const updated = res?.service;
       setIdentityServices(prev =>
         prev.map(s =>
           s.key === serviceKey
             ? {
                 ...s,
-                provider: res?.service?.provider ?? provider,
-                provider_id: res?.service?.provider_id ?? provider,
-                fulfilment_mode: res?.service?.fulfilment_mode ?? s.fulfilment_mode,
-                endpoint: res?.service?.endpoint ?? s.endpoint,
-                wholesale_cost: res?.service?.wholesale_cost ?? s.wholesale_cost,
-                profit_per_transaction: res?.service?.profit_per_transaction ?? s.profit_per_transaction,
-                margin_percent: res?.service?.margin_percent ?? s.margin_percent,
+                provider: updated?.provider ?? provider,
+                provider_id: updated?.provider_id ?? provider,
+                fulfilment_mode: updated?.fulfilment_mode ?? (provider === 'hambak_manual' ? 'internal_manual' : s.fulfilment_mode),
+                processing_type: updated?.processing_type ?? (provider === 'hambak_manual' ? 'manual' : s.processing_type),
+                manual_label: updated?.manual_label ?? s.manual_label,
+                endpoint: updated?.endpoint ?? s.endpoint,
+                wholesale_cost: updated?.wholesale_cost ?? s.wholesale_cost,
+                internal_fulfilment_cost: updated?.internal_fulfilment_cost ?? s.internal_fulfilment_cost,
+                profit_per_transaction: updated?.profit_per_transaction ?? s.profit_per_transaction,
+                margin_percent: updated?.margin_percent ?? s.margin_percent,
               }
             : s
         )
       );
+      const label = getAvailableIdentityProviders(provider).find(p => p.id.toLowerCase() === provider.toLowerCase())?.label || provider;
+      setSuccessMsg(`Assigned provider for ${serviceKey} updated to ${label}.`);
+      setTimeout(() => setSuccessMsg(null), 3000);
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to assign provider');
+    } finally {
+      setSavingProviderKey(null);
     }
   };
 
@@ -935,7 +1041,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
   };
 
   const handleOpenEditService = (srv: IdentityService) => {
-    const isManual = srv.fulfilment_mode === 'internal_manual' || srv.provider === 'hambak_manual' || srv.provider_id === 'hambak_manual';
+    const isEduExam = isEducationExamService(srv);
+    const isManual = isEduExam || srv.fulfilment_mode === 'internal_manual' || srv.provider === 'hambak_manual' || srv.provider_id === 'hambak_manual';
     setCatalogModalMode('edit');
     setEditingCatalogKey(srv.key);
     setCatalogForm({
@@ -943,12 +1050,12 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       name: srv.name || '',
       description: srv.description || '',
       category_code: srv.category || 'nin_verification',
-      provider_id: isManual ? 'hambak_manual' : (srv.provider || srv.provider_id || '2sureverify'),
+      provider_id: isEduExam ? 'hambak_manual' : (isManual ? 'hambak_manual' : (srv.provider_id || srv.provider || '2sureverify')),
       endpoint: srv.endpoint || '',
       wholesale_cost: Number(srv.wholesale_cost ?? 0),
       internal_fulfilment_cost: Number(srv.internal_fulfilment_cost ?? 0),
       selling_price: Number(srv.price ?? srv.selling_price ?? 0),
-      fulfilment_mode: srv.fulfilment_mode || (isManual ? 'internal_manual' : 'provider_instant'),
+      fulfilment_mode: isEduExam ? 'internal_manual' : (srv.fulfilment_mode || (isManual ? 'internal_manual' : 'provider_instant')),
       processing_type: srv.processing_type === 'manual' ? 'manual' : 'instant',
       manual_label: srv.manual_label || '',
       estimated_turnaround: srv.estimated_turnaround || '',
@@ -960,15 +1067,16 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
   const handleSaveCatalogService = async (e: React.FormEvent) => {
     e.preventDefault();
-    const isEditingInternalManual =
-      catalogModalMode === 'edit' &&
-      (catalogForm.fulfilment_mode === 'internal_manual' || catalogForm.provider_id === 'hambak_manual');
+    const isEduExam = isEducationExamService({ key: catalogForm.service_key, category: catalogForm.category_code });
+    const effectiveProviderId = isEduExam ? 'hambak_manual' : catalogForm.provider_id;
+    const isManualProvider = effectiveProviderId === 'hambak_manual';
     const wholesale = Number(catalogForm.wholesale_cost || 0);
     const internalCost = Number(catalogForm.internal_fulfilment_cost || 0);
     const selling = Number(catalogForm.selling_price || 0);
-    if (!catalogForm.name.trim() || (!isEditingInternalManual && !catalogForm.endpoint.trim())) {
+    const fallbackEndpoint = catalogForm.endpoint.trim() || (isManualProvider ? `internal://hambak-manual/${catalogForm.service_key || 'service'}` : '');
+    if (!catalogForm.name.trim() || (!isManualProvider && !fallbackEndpoint)) {
       setErrorMsg(
-        isEditingInternalManual
+        isManualProvider
           ? 'Service name is required.'
           : 'Service name and provider endpoint are required.'
       );
@@ -978,10 +1086,10 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       setErrorMsg('Prices cannot be negative.');
       return;
     }
-    const costFloor = isEditingInternalManual ? internalCost : wholesale;
+    const costFloor = isManualProvider ? internalCost : wholesale;
     if (selling < costFloor) {
       setErrorMsg(
-        isEditingInternalManual
+        isManualProvider
           ? 'Selling price cannot be lower than internal fulfilment cost.'
           : 'Selling price cannot be lower than wholesale cost.'
       );
@@ -1006,8 +1114,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
           name: catalogForm.name.trim(),
           description: catalogForm.description.trim(),
           category_code: catalogForm.category_code,
-          provider_id: catalogForm.provider_id,
-          endpoint: catalogForm.endpoint.trim(),
+          provider_id: effectiveProviderId,
+          endpoint: fallbackEndpoint,
           wholesale_cost: wholesale,
           selling_price: selling,
           processing_type: catalogForm.processing_type,
@@ -1023,6 +1131,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
           name: catalogForm.name.trim(),
           description: catalogForm.description.trim(),
           category_code: catalogForm.category_code,
+          provider_id: effectiveProviderId,
           selling_price: selling,
           processing_type: catalogForm.processing_type,
           manual_label: catalogForm.manual_label.trim(),
@@ -1031,11 +1140,10 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
           is_active: catalogForm.is_active,
           required_fields: reqFields,
         };
-        if (isEditingInternalManual) {
+        if (isManualProvider) {
           updatePayload.internal_fulfilment_cost = internalCost;
         } else {
-          updatePayload.provider_id = catalogForm.provider_id;
-          updatePayload.endpoint = catalogForm.endpoint.trim();
+          updatePayload.endpoint = fallbackEndpoint;
           updatePayload.wholesale_cost = wholesale;
         }
         const res = await api.updateAdminCatalogService(editingCatalogKey, updatePayload);
@@ -1542,58 +1650,49 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                             </span>
                           </td>
                           <td className="py-3.5 px-3">
-                            {isManualRow ? (
-                              <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-[11px] font-semibold inline-block whitespace-nowrap">
-                                HAMBAK MANUAL
-                              </span>
-                            ) : (
+                            {isEducationExamService(srv) ? (
                               <div className="space-y-1">
-                                <select
-                                  value={srv.provider || '2sureverify'}
-                                  onChange={e => handleChangeServiceProvider(srv.key, e.target.value)}
-                                  className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1 text-slate-700 dark:text-slate-300 text-xs focus:outline-none focus:border-indigo-500"
-                                >
-                                  {(() => {
-                                    const twoSureDef = providerConfigs.find(p => p.id === '2sureverify')?.is_default;
-                                    const veripineDef = providerConfigs.find(p => p.id === 'veripine')?.is_default;
-                                    const tgdDef = providerConfigs.find(p => p.id === 'thegreendome')?.is_default;
-                                    const skLower = String(srv.key || '').toLowerCase();
-                                    const catLower = String(srv.category || '').toLowerCase();
-                                    const veripineSupported = ![
-                                      'nin_modification',
-                                      'bvn_modification',
-                                      'enrolment',
-                                      'nin_enrolment',
-                                      'bvn_enrolment',
-                                      'additional_services',
-                                      'education_exams',
-                                    ].includes(catLower);
-                                    const tgdSupported = [
-                                      'bvn_v1', 'bvn_v2', 'bvn_v3',
-                                      'nin_v1', 'nin_v2', 'nin_v3', 'vnin_verification',
-                                      'phone_v1', 'phone_v2', 'phone_v3',
-                                      'demo_v1', 'demo_v2', 'demo_v3',
-                                      'ipe_clearance', 'nin_validation', 'nin_personalization', 'nin_personalization_2',
-                                    ].includes(skLower);
-                                    return (
-                                      <>
-                                        <option value="2sureverify">2SureVerify ({twoSureDef || (!veripineDef && !tgdDef) ? 'Primary' : 'Failover'})</option>
-                                        <option value="veripine" disabled={!veripineSupported}>
-                                          {veripineSupported ? `Veripine (${veripineDef ? 'Primary' : 'Failover'})` : 'Veripine (Unsupported)'}
-                                        </option>
-                                        <option value="thegreendome" disabled={!tgdSupported}>
-                                          {tgdSupported ? `TheGreenDome (${tgdDef ? 'Primary' : 'Independent'})` : 'TheGreenDome (Unsupported)'}
-                                        </option>
-                                      </>
-                                    );
-                                  })()}
-                                </select>
-                                {srv.fulfilment_mode && (
-                                  <div className="text-[10px] font-mono text-slate-600 dark:text-slate-400">
-                                    {srv.fulfilment_mode === 'provider_instant' ? 'Provider Instant' : 'Provider Async'}
-                                  </div>
-                                )}
+                                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-[11px] font-semibold whitespace-nowrap">
+                                  <Lock className="w-3 h-3 shrink-0" />
+                                  <span>HAMBAK Manual Desk</span>
+                                </div>
+                                <div className="text-[10px] text-amber-700/80 dark:text-amber-400/80">
+                                  Exclusive (Education &amp; Exams)
+                                </div>
                               </div>
+                            ) : isDropdownEligibleCategory(srv) ? (
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-1.5">
+                                  <select
+                                    aria-label={`Assigned provider for ${srv.name}`}
+                                    data-service-key={srv.key}
+                                    disabled={savingProviderKey === srv.key}
+                                    value={isManualRow ? 'hambak_manual' : (srv.provider_id || srv.provider || '2sureverify')}
+                                    onChange={e => handleChangeServiceProvider(srv.key, e.target.value)}
+                                    className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1 text-slate-700 dark:text-slate-300 text-xs focus:outline-none focus:border-indigo-500 disabled:opacity-60"
+                                  >
+                                    {getAvailableIdentityProviders(isManualRow ? 'hambak_manual' : (srv.provider_id || srv.provider)).map(opt => (
+                                      <option key={opt.id} value={opt.id}>
+                                        {opt.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  {savingProviderKey === srv.key && (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500 shrink-0" />
+                                  )}
+                                </div>
+                                <div className="text-[10px] font-mono text-slate-600 dark:text-slate-400">
+                                  {isManualRow
+                                    ? 'HAMBAK Manual Desk'
+                                    : srv.fulfilment_mode === 'provider_instant'
+                                      ? 'Provider Instant'
+                                      : 'Provider Async'}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-semibold inline-block whitespace-nowrap">
+                                {isManualRow ? 'HAMBAK Manual Desk' : (srv.provider_id || srv.provider || '2sureverify')}
+                              </span>
                             )}
                           </td>
                           <td className="py-3.5 px-3 text-right font-mono text-slate-600 dark:text-slate-400">
@@ -4406,14 +4505,15 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       ))}
                   </select>
                 </div>
-                {catalogModalMode === 'edit' && (catalogForm.fulfilment_mode === 'internal_manual' || catalogForm.provider_id === 'hambak_manual') ? (
+                {isEducationExamService({ key: catalogForm.service_key, category: catalogForm.category_code }) ? (
                   <>
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        Assigned Fulfilment Mode
+                        Assigned Provider
                       </label>
-                      <div className="w-full px-3 py-2 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-xl text-amber-800 dark:text-amber-300 font-semibold">
-                        HAMBAK MANUAL (Internal · Managed via Unified Routing)
+                      <div className="w-full px-3 py-2 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-xl text-amber-800 dark:text-amber-300 font-semibold flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        <span>HAMBAK Manual Desk (Exclusive — Education &amp; Examinations)</span>
                       </div>
                     </div>
                     <div>
@@ -4438,64 +4538,72 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       </label>
                       <select
                         value={catalogForm.provider_id}
-                        onChange={e => setCatalogForm(prev => ({ ...prev, provider_id: e.target.value }))}
+                        onChange={e => {
+                          const nextProv = e.target.value;
+                          const nextIsManual = nextProv === 'hambak_manual';
+                          setCatalogForm(prev => ({
+                            ...prev,
+                            provider_id: nextProv,
+                            fulfilment_mode: nextIsManual ? 'internal_manual' : (prev.fulfilment_mode === 'internal_manual' ? 'provider_async' : prev.fulfilment_mode),
+                            processing_type: nextIsManual ? 'manual' : prev.processing_type,
+                            endpoint: !nextIsManual && (!prev.endpoint || prev.endpoint.startsWith('internal://'))
+                              ? `/api/v1/${prev.service_key || 'service'}.php`
+                              : prev.endpoint,
+                          }));
+                        }}
                         className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                       >
-                        <option value="2sureverify">2SureVerify</option>
-                        <option
-                          value="veripine"
-                          disabled={[
-                            'nin_modification',
-                            'bvn_modification',
-                            'enrolment',
-                            'nin_enrolment',
-                            'bvn_enrolment',
-                            'additional_services',
-                            'education_exams',
-                          ].includes(String(catalogForm.category_code || '').toLowerCase())}
-                        >
-                          Veripine
-                        </option>
-                        <option
-                          value="thegreendome"
-                          disabled={![
-                            'bvn_v1', 'bvn_v2', 'bvn_v3',
-                            'nin_v1', 'nin_v2', 'nin_v3', 'vnin_verification',
-                            'phone_v1', 'phone_v2', 'phone_v3',
-                            'demo_v1', 'demo_v2', 'demo_v3',
-                            'ipe_clearance', 'nin_validation', 'nin_personalization', 'nin_personalization_2',
-                          ].includes(String(catalogForm.service_key || '').toLowerCase())}
-                        >
-                          TheGreenDome
-                        </option>
+                        {getAvailableIdentityProviders(catalogForm.provider_id).map(opt => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
                       </select>
                     </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        Provider API Endpoint *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={catalogForm.endpoint}
-                        onChange={e => setCatalogForm(prev => ({ ...prev, endpoint: e.target.value }))}
-                        placeholder="e.g. api/v1/nin_verify.php"
-                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-indigo-700 dark:text-indigo-300 font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        Wholesale Cost (₦)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step={10}
-                        value={catalogForm.wholesale_cost}
-                        onChange={e => setCatalogForm(prev => ({ ...prev, wholesale_cost: Number(e.target.value) }))}
-                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono"
-                      />
-                    </div>
+                    {catalogForm.provider_id === 'hambak_manual' ? (
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Internal Fulfilment Cost (₦)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={10}
+                          value={catalogForm.internal_fulfilment_cost}
+                          onChange={e => setCatalogForm(prev => ({ ...prev, internal_fulfilment_cost: Number(e.target.value) }))}
+                          className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono"
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            Provider API Endpoint *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={catalogForm.endpoint}
+                            onChange={e => setCatalogForm(prev => ({ ...prev, endpoint: e.target.value }))}
+                            placeholder="e.g. api/v1/nin_verify.php"
+                            className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-indigo-700 dark:text-indigo-300 font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            Wholesale Cost (₦)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            step={10}
+                            value={catalogForm.wholesale_cost}
+                            onChange={e => setCatalogForm(prev => ({ ...prev, wholesale_cost: Number(e.target.value) }))}
+                            className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white font-mono"
+                          />
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
                 <div>

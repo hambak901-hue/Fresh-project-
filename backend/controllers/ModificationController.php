@@ -34,6 +34,7 @@ use HambakTech\Services\AdminAuditService;
 use HambakTech\Services\ManualCostAndAuditService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\VeripineAdapter;
+use HambakTech\Adapters\Verification\TheGreenDomeAdapter;
 
 class ModificationController
 {
@@ -44,6 +45,18 @@ class ModificationController
     {
         $this->db = Database::getInstance();
         $this->walletService = new WalletService();
+    }
+
+    private function resolveAdapter(?string $providerId): TwoSureVerifyAdapter|VeripineAdapter|TheGreenDomeAdapter
+    {
+        $pid = strtolower(trim((string)$providerId));
+        if ($pid === 'veripine') {
+            return new VeripineAdapter();
+        }
+        if ($pid === 'thegreendome') {
+            return new TheGreenDomeAdapter();
+        }
+        return new TwoSureVerifyAdapter();
     }
 
     private function maskIdentifier(string $val): string
@@ -1776,7 +1789,7 @@ class ModificationController
             return;
         }
         $providerPayload = array_merge($submittedFields, $plaintextSecrets);
-        $adapter = strtolower($providerId) === 'veripine' ? new VeripineAdapter() : new TwoSureVerifyAdapter();
+        $adapter = $this->resolveAdapter($providerId);
         $providerRes = $adapter->submitModification(
             $endpoint,
             $providerPayload,
@@ -1786,6 +1799,72 @@ class ModificationController
             $formSchema,
             $requiredDocsSchema
         );
+
+        $failoverTrace = [];
+        $isPreAcceptanceFail = empty($providerRes['success'])
+            && empty($providerRes['pending'])
+            && empty($providerRes['accepted']);
+        if ($isPreAcceptanceFail && in_array(strtolower($providerId), ['thegreendome', '2sureverify'], true)) {
+            $altPid = strtolower($providerId) === 'thegreendome' ? '2sureverify' : 'thegreendome';
+            $modCat = $serviceDomain === 'BVN' ? 'bvn_modification' : 'nin_modification';
+            if ($altPid !== 'thegreendome' || FulfilmentRouterService::isSupportedByTheGreenDome($serviceKey, $modCat)) {
+                try {
+                    $altProvRow = $this->db->fetchOne('SELECT * FROM providers WHERE id = :id LIMIT 1', ['id' => $altPid]);
+                    if ($altProvRow && !empty($altProvRow['is_active']) && $routerService->hasProviderCredentials($altPid, $altProvRow)) {
+                        $altMap = $this->db->fetchOne(
+                            'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk AND is_active = 1 LIMIT 1',
+                            ['pid' => $altPid, 'sk' => $serviceKey]
+                        );
+                        if ($altMap) {
+                            $altWholesale = is_numeric($altMap['wholesale_cost'] ?? null) && (float)$altMap['wholesale_cost'] > 0
+                                ? (float)$altMap['wholesale_cost']
+                                : $expectedWholesale;
+                            $altSg = $pricingSafeguard->evaluate([
+                                'service_domain' => 'service_catalogue',
+                                'service_key' => (string)$serviceKey,
+                                'service_name' => (string)($serviceRow['name'] ?? $serviceKey),
+                                'provider_id' => $altPid,
+                                'fulfilment_mode' => (string)($orderMeta['fulfilment_mode'] ?? 'provider_async'),
+                                'is_active' => true,
+                                'customer_price' => (float)$customerPrice,
+                                'provider_cost' => $altWholesale,
+                                'internal_fulfilment_cost' => 0.0,
+                                'user_id' => (string)$user['id'],
+                                'include_referral_commission' => true,
+                            ]);
+                            if (!empty($altSg['allowed'])) {
+                                $failoverTrace[] = [
+                                    'from_provider' => $providerId,
+                                    'to_provider' => $altPid,
+                                    'reason' => (string)($providerRes['message'] ?? 'Pre-acceptance failure'),
+                                ];
+                                $altAdapter = $this->resolveAdapter($altPid);
+                                $altEndpoint = trim((string)($altMap['provider_endpoint'] ?? $endpoint)) ?: $endpoint;
+                                $altRes = $altAdapter->submitModification(
+                                    $altEndpoint,
+                                    $providerPayload,
+                                    $attachedFiles,
+                                    $paymentRef . '_FB1',
+                                    $serviceKey,
+                                    $formSchema,
+                                    $requiredDocsSchema
+                                );
+                                if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted'])) {
+                                    $adapter = $altAdapter;
+                                    $providerId = $altPid;
+                                    $endpoint = $altEndpoint;
+                                    $expectedWholesale = $altWholesale;
+                                    $providerRes = $altRes;
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable $fbEx) {
+                    Security::logPrivateError('ModificationFailover', $fbEx, ['request_id' => $requestId, 'from' => $providerId]);
+                }
+            }
+        }
+
         $routerService->releaseDispatchLock(
             'modification_requests',
             $requestId,
@@ -1799,10 +1878,14 @@ class ModificationController
         $actualCost = (float)$costInfo['external_provider_cost'];
         $actualProfit = (float)$costInfo['hambak_margin'];
         $provMsg = (string)($providerRes['message'] ?? '');
+        $rawHistPayload = $providerRes['raw'] ?? $providerRes;
+        if (!empty($failoverTrace) && is_array($rawHistPayload)) {
+            $rawHistPayload['_failover_trace'] = $failoverTrace;
+        }
         $sanitizedInitResp = ProviderResponseSanitizer::appendEventHistory(
             null,
             'initial_submit',
-            $providerRes['raw'] ?? $providerRes,
+            $rawHistPayload,
             (string)($providerRes['provider_status'] ?? $providerRes['status'] ?? 'pending')
         );
 
@@ -1816,7 +1899,9 @@ class ModificationController
 
             $this->db->execute(
                 'UPDATE modification_requests
-                 SET provider_reference = :pr,
+                 SET provider_id = :pid,
+                     endpoint = :ep,
+                     provider_reference = :pr,
                      provider_transaction_id = COALESCE(:ptx, provider_transaction_id),
                      provider_status = :pst,
                      provider_remarks = :prem,
@@ -1828,6 +1913,8 @@ class ModificationController
                      updated_at = NOW()
                  WHERE id = :id',
                 [
+                    'pid' => $providerId,
+                    'ep' => $endpoint,
                     'pr' => $provRef,
                     'ptx' => $provTxId,
                     'pst' => $provStatus,
@@ -2107,7 +2194,7 @@ class ModificationController
         if ($provId === 'veripine') {
             return ['updated' => false, 'message' => 'Automated provider status polling is not supported for Veripine modification orders.', 'row' => $row];
         }
-        $adapter = new TwoSureVerifyAdapter();
+        $adapter = $this->resolveAdapter($provId);
         if (!$adapter->hasCredentials()) {
             Security::logPrivateError('ModificationPollStatus', 'Live provider credentials not configured on host', [
                 'request_id' => $row['id'] ?? null,
@@ -2116,7 +2203,12 @@ class ModificationController
             return ['updated' => false, 'message' => Security::ERR_PROVIDER_AUTH, 'row' => $row];
         }
 
-        $res = $adapter->checkStatus($lookupRef, (string)($row['service_key'] ?? ''), $lookupTxId !== '' ? $lookupTxId : null);
+        if ($adapter instanceof TheGreenDomeAdapter) {
+            $submittedFields = $this->decodeJsonColumn($row['submitted_fields'] ?? null, []);
+            $res = $adapter->checkStatus($lookupRef, (string)($row['service_key'] ?? ''), $lookupTxId !== '' ? $lookupTxId : null, $submittedFields);
+        } else {
+            $res = $adapter->checkStatus($lookupRef, (string)($row['service_key'] ?? ''), $lookupTxId !== '' ? $lookupTxId : null);
+        }
         $rawStatus = strtolower(trim((string)($res['status'] ?? $res['data']['status'] ?? '')));
         $remarks = trim((string)($res['message'] ?? $res['remarks'] ?? $res['data']['remarks'] ?? $res['data']['admin_note'] ?? $res['data']['message'] ?? ''));
         $resolvedTxId = trim((string)($res['provider_transaction_id'] ?? $res['transaction_id'] ?? $res['data']['transaction_id'] ?? $lookupTxId));
@@ -2125,9 +2217,10 @@ class ModificationController
             : null;
         $provRefundedAmt = (float)($res['provider_refunded_amount'] ?? 0);
 
-        if ($rawStatus === '' && empty($res['success'])) {
+        if (!empty($res['upstream_unavailable']) || ($rawStatus === '' && empty($res['success']))) {
             Security::logPrivateError('ModificationPollStatus', $remarks ?: 'Empty status response', [
                 'request_id' => $row['id'] ?? null,
+                'provider_id' => $provId,
             ]);
             return ['updated' => false, 'message' => Security::ERR_PROVIDER_UNAVAILABLE, 'row' => $row];
         }
