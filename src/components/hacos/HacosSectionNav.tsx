@@ -28,6 +28,7 @@ import {
   ShieldCheck,
   Activity,
   ClipboardCheck,
+  Globe2,
 } from 'lucide-react';
 import type { HacosActorContext, HacosCapabilities, HacosFeatureFlags, HacosSectionKey } from '../../types/hacos';
 
@@ -56,6 +57,7 @@ const NAV_ITEMS: Array<{
   { key: 'security_compliance', label: 'Security & Compliance', icon: ShieldCheck, capKey: 'can_view_security' },
   { key: 'performance_resilience', label: 'Perf & Resilience', icon: Activity, capKey: 'can_view_resilience' },
   { key: 'operations_ops', label: 'Production Operations', icon: ClipboardCheck, capKey: 'can_view_ops' },
+  { key: 'scale_multitenancy', label: 'Scale & Multi-Tenant', icon: Globe2, capKey: 'can_view_platform_scale' },
   { key: 'organization', label: 'Organization & Roles', icon: Building2, capKey: 'can_view_organization' },
   { key: 'identity', label: 'Identity & Access', icon: KeyRound, capKey: 'can_view_identity' },
   { key: 'ai_employees', label: 'AI Employees', icon: Bot, capKey: 'can_view_ai_employees' },

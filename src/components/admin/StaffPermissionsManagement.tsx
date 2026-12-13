@@ -16,6 +16,8 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { useAuth } from '../../context/AuthContext';
+import { SuperAdminPasswordResetModal } from './SuperAdminPasswordResetModal';
 import {
   DASHBOARD_CATALOG_FALLBACK,
   getDashboardLabel,
@@ -202,6 +204,8 @@ const ROLE_APPOINTMENTS: Array<{
 ];
 
 export function StaffPermissionsManagement() {
+  const { user: currentAdmin } = useAuth();
+  const isCurrentSuperAdmin = currentAdmin?.role === 'superadmin';
   const [staff, setStaff] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -215,6 +219,7 @@ export function StaffPermissionsManagement() {
   const [role, setRole] = useState<UserRole>('staff');
   const [assignedDashboard, setAssignedDashboard] = useState<DashboardKey>('staff');
   const [selectedPermissions, setSelectedPermissions] = useState<string[]>(['printing']);
+  const [requirePasswordChange, setRequirePasswordChange] = useState(true);
 
   // Edit staff modal
   const [editingStaff, setEditingStaff] = useState<User | null>(null);
@@ -222,6 +227,7 @@ export function StaffPermissionsManagement() {
   const [editRole, setEditRole] = useState<string>('admin');
   const [editDashboard, setEditDashboard] = useState<DashboardKey>('admin');
   const [editSaving, setEditSaving] = useState(false);
+  const [passwordResetTarget, setPasswordResetTarget] = useState<User | null>(null);
 
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -254,6 +260,7 @@ export function StaffPermissionsManagement() {
         role,
         assigned_dashboard: assignedDashboard,
         permissions: selectedPermissions,
+        require_password_change: requirePasswordChange,
       });
       setMessage({ type: 'success', text: res.message });
       setCreateModalOpen(false);
@@ -261,6 +268,7 @@ export function StaffPermissionsManagement() {
       setEmail('');
       setPhone('');
       setPassword('');
+      setRequirePasswordChange(true);
       await fetchStaff();
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message || 'Failed to create staff account' });
@@ -388,11 +396,16 @@ export function StaffPermissionsManagement() {
                           {s.full_name?.charAt(0) || 'S'}
                         </div>
                         <div>
-                          <p className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                          <p className="font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
                             <span>{s.full_name}</span>
                             {isSuperAdmin && (
                               <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-amber-100/80 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
                                 OWNER
+                              </span>
+                            )}
+                            {s.must_change_password && (
+                              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
+                                PASSWORD RESET PENDING
                               </span>
                             )}
                           </p>
@@ -436,6 +449,26 @@ export function StaffPermissionsManagement() {
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                          {isCurrentSuperAdmin && !isSuperAdmin && s.id !== currentAdmin?.id && !isSuspended && (
+                            <button
+                              type="button"
+                              onClick={() => setPasswordResetTarget(s)}
+                              className="px-2.5 py-1 rounded-lg bg-amber-100/80 dark:bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 font-semibold inline-flex items-center gap-1"
+                              title="Reset Password (Super Admin)"
+                            >
+                              <Key className="w-3.5 h-3.5" />
+                              <span>Reset Password</span>
+                            </button>
+                          )}
+                          {isSuperAdmin && (
+                            <span
+                              className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-[10px] font-medium inline-flex items-center gap-1"
+                              title="Super Admin accounts are protected from remote password reset"
+                            >
+                              <Lock className="w-3 h-3" />
+                              <span>Protected</span>
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -607,6 +640,16 @@ export function StaffPermissionsManagement() {
               </div>
             )}
 
+            <label className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/60 cursor-pointer text-amber-900 dark:text-amber-200">
+              <input
+                type="checkbox"
+                checked={requirePasswordChange}
+                onChange={e => setRequirePasswordChange(e.target.checked)}
+                className="accent-amber-600 rounded"
+              />
+              <span>Require user to choose a permanent password on first login</span>
+            </label>
+
             <div className="flex items-center gap-3 pt-2">
               <button
                 type="submit"
@@ -741,6 +784,12 @@ export function StaffPermissionsManagement() {
           </form>
         </div>
       )}
+      <SuperAdminPasswordResetModal
+        isOpen={Boolean(passwordResetTarget)}
+        targetUser={passwordResetTarget}
+        onClose={() => setPasswordResetTarget(null)}
+        onCompleted={fetchStaff}
+      />
     </div>
   );
 }

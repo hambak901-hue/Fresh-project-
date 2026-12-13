@@ -44,6 +44,7 @@ import { HacosReportsAutomationPage } from './HacosReportsAutomationPage';
 import { HacosSecurityCompliancePage } from './HacosSecurityCompliancePage';
 import { HacosPerformanceResiliencePage } from './HacosPerformanceResiliencePage';
 import { HacosOperationsPage } from './HacosOperationsPage';
+import { HacosScaleMultiTenantPage } from './HacosScaleMultiTenantPage';
 
 interface HacosWorkspaceProps {
   section?: HacosSectionKey;
@@ -62,6 +63,7 @@ const SECTION_LABELS: Record<HacosSectionKey, string> = {
   security_compliance: 'Security, Privacy & Compliance',
   performance_resilience: 'Performance, Reliability & Resilience',
   operations_ops: 'Production Operations & Runbooks',
+  scale_multitenancy: 'Scale, Multi-Tenant & Multi-Country Readiness',
   organization: 'Organization & Roles',
   identity: 'Identity & Access',
   ai_employees: 'AI Employees',
@@ -255,6 +257,13 @@ export function HacosWorkspace({
           )}
           {activeSection === 'operations_ops' && (
             <HacosOperationsPage
+              actor={actor}
+              capabilities={capabilities}
+              refreshSignal={refreshSignal}
+            />
+          )}
+          {activeSection === 'scale_multitenancy' && (
+            <HacosScaleMultiTenantPage
               actor={actor}
               capabilities={capabilities}
               refreshSignal={refreshSignal}

@@ -347,6 +347,8 @@ class HacosSecurityComplianceService
             if (!$existing) {
                 Response::error('Privacy data flow not found.', 404, [], 'NOT_FOUND');
             }
+            HacosPermissionService::assertDepartmentScope($ctx, (string)($existing['department_code'] ?? ''), $db, $request);
+            HacosPermissionService::assertCountryScope($ctx, (string)($existing['country_code'] ?? ''), $db, $request);
             $db->execute(
                 'UPDATE hacos_privacy_data_flows
                  SET name = :name, source_table = :src, destination_type = :dest, pii_fields_json = :pii,
@@ -440,6 +442,8 @@ class HacosSecurityComplianceService
             if (!$existing) {
                 Response::error('Compliance evidence record not found.', 404, [], 'NOT_FOUND');
             }
+            HacosPermissionService::assertDepartmentScope($ctx, (string)($existing['department_code'] ?? ''), $db, $request);
+            HacosPermissionService::assertCountryScope($ctx, (string)($existing['country_code'] ?? ''), $db, $request);
             $db->execute(
                 'UPDATE hacos_compliance_evidence
                  SET framework = :fw, control_ref = :cref, title = :title, owner_role = :owner,
@@ -693,12 +697,15 @@ class HacosSecurityComplianceService
         if (!$userRow) {
             Response::error('Subject user not found.', 404, [], 'SUBJECT_NOT_FOUND');
         }
+        if (strtolower((string)($userRow['role'] ?? '')) === 'superadmin' && empty($ctx['is_ceo'])) {
+            Response::error('Non-CEO actors cannot initiate retention or anonymization requests for Primary CEO accounts.', 403, [], 'RETENTION_CEO_TARGET_FORBIDDEN');
+        }
         $maskedEmail = preg_replace('/(^.).*(@.*$)/', '$1***$2', (string)$userRow['email']) ?: '***';
 
         $approvalId = Security::generateUuid();
         $approvalCode = 'APR-RET-' . gmdate('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
         $snapshotPayload = ['request_type' => $reqType, 'subject_user_id' => $subjectUserId, 'lawful_basis' => $lawfulBasis, 'preserve_financial_ledger' => true];
-        $payloadJson = json_encode($snapshotPayload, JSON_UNESCAPED_SLASHES) ?: '{}';
+        $payloadJson = HacosApprovalService::canonicalJson($snapshotPayload);
         $payloadHash = hash('sha256', $payloadJson);
         $auditRef = AdminAuditService::resolveRequestReference($request);
         $expiresAt = gmdate('Y-m-d H:i:s', time() + (72 * 3600));

@@ -46,6 +46,7 @@ const CustomerLoginScreen = lazyRetry(() => import('./components/customer/Custom
 const SuperAdminDashboard = lazyRetry(() => import('./components/admin/SuperAdminDashboard'), 'SuperAdminDashboard');
 const NinServicesPage = lazyRetry(() => import('./components/customer/NinServicesPage'), 'NinServicesPage');
 const MandatoryPinSetupModal = lazyRetry(() => import('./components/customer/MandatoryPinSetupModal'), 'MandatoryPinSetupModal');
+const MandatoryPasswordResetModal = lazyRetry(() => import('./components/customer/MandatoryPasswordResetModal'), 'MandatoryPasswordResetModal');
 
 function normalizePublicPageKey(raw: string): string {
   const clean = raw.replace(/^#/, '').trim();
@@ -100,6 +101,26 @@ function isExplicitPublicHash(): boolean {
   );
 }
 
+function parsePasswordResetLinkFromLocation(): { email: string; token: string } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const h = window.location.hash || '';
+    const hLower = h.toLowerCase();
+    const sp = new URLSearchParams(window.location.search || '');
+    const qIdx = h.indexOf('?');
+    const hp = qIdx !== -1 ? new URLSearchParams(h.slice(qIdx + 1)) : new URLSearchParams('');
+    const isResetHash = hLower.startsWith('#reset-password');
+    const isResetQuery = sp.get('reset_password') === '1';
+    if (!isResetHash && !isResetQuery) return null;
+    const token = (hp.get('token') || sp.get('token') || '').trim();
+    const email = (hp.get('email') || sp.get('email') || '').trim().toLowerCase();
+    if (!token) return null;
+    return { email, token };
+  } catch {
+    return null;
+  }
+}
+
 function MainAppContent() {
   const { user, token, loading: authLoading, logout, pinPolicy, refreshUser } = useAuth();
   const [forcePinSetupOpen, setForcePinSetupOpen] = useState<boolean>(false);
@@ -142,7 +163,7 @@ function MainAppContent() {
         return '02';
       }
       if (p.includes('/admin') || h.includes('admin')) return '04';
-      if (p.includes('/login') || h === '#login') return '06';
+      if (parsePasswordResetLinkFromLocation() || p.includes('/login') || h === '#login') return '06';
       if (p.includes('/identity') || h.includes('identity')) return '05';
       if (
         p.includes('/portal') ||
@@ -195,6 +216,9 @@ function MainAppContent() {
   const [verifyStudentId, setVerifyStudentId] = useState<string>(parseVerifyStudentIdFromHash);
   const [academyActivationToken, setAcademyActivationToken] = useState<string | null>(
     getInitialAcademyActivationToken
+  );
+  const [initialResetParams, setInitialResetParams] = useState<{ email: string; token: string } | null>(
+    parsePasswordResetLinkFromLocation
   );
   const manualPublicBrowseRef = useRef<boolean>(
     isExplicitPublicHash() || Boolean(getInitialAcademyActivationToken())
@@ -303,6 +327,16 @@ function MainAppContent() {
         return;
       }
 
+      const resetLinkParams = parsePasswordResetLinkFromLocation();
+      if (resetLinkParams) {
+        manualPublicBrowseRef.current = false;
+        setInitialResetParams(resetLinkParams);
+        if (!currentUser) {
+          setActivePhase('06');
+          return;
+        }
+      }
+
       if (h.includes('admin') || p.includes('/admin') || s.includes('admin')) {
         manualPublicBrowseRef.current = false;
         if (currentUser && !shouldRouteToConsole(currentUser)) {
@@ -368,7 +402,8 @@ function MainAppContent() {
           window.history.replaceState(null, '', '#portal');
         }
       } else if (activePhase === '06') {
-        if (window.location.hash !== '#login') {
+        const isResetHash = window.location.hash.toLowerCase().startsWith('#reset-password');
+        if (!isResetHash && window.location.hash !== '#login') {
           window.history.replaceState(null, '', '#login');
         }
       } else if (activePhase === '02') {
@@ -913,6 +948,7 @@ function MainAppContent() {
 
       {/* SUPER ADMIN DASHBOARD VIEW (PROTECTED) */}
       {activePhase === '04' && (
+        user?.must_change_password ? renderSessionLoader('Password update required before opening console...') : (
         <Suspense fallback={renderSessionLoader('Loading Admin Console...')}>
           <SuperAdminDashboard
             onSwitchToCustomerPortal={() => {
@@ -944,14 +980,19 @@ function MainAppContent() {
             )}
           />
         </Suspense>
+        )
       )}
 
-      {/* CUSTOMER LOGIN PAGE (#login) */}
+      {/* CUSTOMER LOGIN PAGE (#login / #reset-password) */}
       {activePhase === '06' && (
         authLoading ? renderSessionLoader() : (
           <Suspense fallback={renderSessionLoader('Loading sign-in screen...')}>
             <CustomerLoginScreen
+              initialMode={initialResetParams ? 'reset_password' : undefined}
+              initialEmail={initialResetParams?.email}
+              initialResetToken={initialResetParams?.token}
               onSuccess={(loggedInUser) => {
+                setInitialResetParams(null);
                 manualPublicBrowseRef.current = false;
                 setActivePhase(shouldRouteToConsole(loggedInUser || user) ? '04' : '03');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -990,6 +1031,8 @@ function MainAppContent() {
               }}
             />
           </Suspense>
+        ) : user.must_change_password ? (
+          renderSessionLoader('Password update required before opening portal...')
         ) : (
           <RootErrorBoundary scopeLabel="Customer Portal">
             <Suspense fallback={renderSessionLoader('Loading Customer Portal...')}>
@@ -1177,10 +1220,21 @@ function MainAppContent() {
         </Suspense>
       )}
 
-      {/* Compulsory Transaction PIN Activation Overlay (gated until email verified for new accounts) */}
+      {/* Compulsory Permanent Password Change Overlay (after Super Admin temporary password reset) */}
+      {Boolean(user && !previewSession && user.must_change_password) && (
+        <Suspense fallback={null}>
+          <MandatoryPasswordResetModal
+            isOpen={true}
+            onLogout={handleCustomerLogout}
+          />
+        </Suspense>
+      )}
+
+      {/* Compulsory Transaction PIN Activation Overlay (gated until password rotation & email verified) */}
       {Boolean(
         user &&
         !previewSession &&
+        !user.must_change_password &&
         (user.role === 'customer' || user.role === 'student' || user.role === 'agent') &&
         (!user.email_verification_required || Boolean(user.email_verified)) &&
         !user.has_transaction_pin &&

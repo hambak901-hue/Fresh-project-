@@ -49,7 +49,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
         $envUrl = getenv('THEGREENDOME_BASE_URL') ?: '';
         $envKey = getenv('THEGREENDOME_API_KEY') ?: '';
-        $dbUrl = !empty($dbRow['base_url']) ? trim((string)$dbRow['base_url']) : '';
+        $rawDbUrl = !empty($dbRow['base_url']) ? trim((string)$dbRow['base_url']) : '';
+        $dbUrl = ($rawDbUrl !== '' && !str_contains(strtolower($rawDbUrl), 'example.com')) ? $rawDbUrl : '';
         $dbKey = !empty($dbRow['api_key']) ? trim((string)$dbRow['api_key']) : '';
 
         $resolvedUrl = trim((string)($baseUrl ?: ($dbUrl ?: ($envUrl ?: ($cfg['base_url'] ?? 'https://thegreendome.com.ng/api')))));
@@ -174,6 +175,14 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         $reqBody = ['tracking_id' => 'PING_HEALTH_CHECK'];
         $res = $this->executeJsonPost($endpoint, $reqBody, 'TGD_PING_' . time(), min($this->timeout, 15), true);
 
+        $diagnostics = [
+            'endpoint' => $endpoint,
+            'http_code' => (int)($res['code'] ?? 0),
+            'curl_errno' => (int)($res['curl_errno'] ?? 0),
+            'failure_stage' => (string)($res['failure_stage'] ?? ''),
+            'latency_ms' => (int)($res['latency_ms'] ?? 0),
+        ];
+
         if (!empty($res['upstream_failed_text'])) {
             return [
                 'provider' => 'thegreendome',
@@ -181,7 +190,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'upstream_unavailable' => true,
                 'http_code' => $res['code'],
                 'latency_ms' => $res['latency_ms'],
-                'message' => $res['error_message'] . ' — upstream thegreendome.com.ng server/database is currently down; automatic failover to 2SureVerify protects customer traffic when configured.',
+                'diagnostics' => $diagnostics,
+                'message' => $res['error_message'] . ' — upstream thegreendome.com.ng PHP/database layer returned an HTTP ' . (int)$res['code'] . ' failure; automatic failover to 2SureVerify protects customer traffic when configured.',
                 'timestamp' => date('c'),
             ];
         }
@@ -193,6 +203,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'upstream_unavailable' => true,
                 'http_code' => $res['code'],
                 'latency_ms' => $res['latency_ms'],
+                'diagnostics' => $diagnostics,
                 'message' => $res['error_message'],
                 'timestamp' => date('c'),
             ];
@@ -205,6 +216,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'status' => 'error',
                 'http_code' => $code,
                 'latency_ms' => $res['latency_ms'],
+                'diagnostics' => $diagnostics,
                 'message' => 'TheGreenDome authentication failed (HTTP ' . $code . '): Invalid Bearer token.',
                 'timestamp' => date('c'),
             ];
@@ -216,6 +228,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'status' => 'error',
                 'http_code' => $code,
                 'latency_ms' => $res['latency_ms'],
+                'diagnostics' => $diagnostics,
                 'message' => $res['error_message'] ?: ("TheGreenDome gateway error (HTTP {$code})."),
                 'timestamp' => date('c'),
             ];
@@ -226,6 +239,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             'status' => 'operational',
             'http_code' => $code,
             'latency_ms' => $res['latency_ms'],
+            'diagnostics' => $diagnostics,
             'message' => "TheGreenDome gateway reachable & authenticated (HTTP {$code}).",
             'timestamp' => date('c'),
         ];
@@ -647,8 +661,15 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         $statusEndpoint = self::getStatusEndpointForService($sk);
 
         if ($statusEndpoint === '/validation/val-webhook.php') {
-            $nin = preg_replace('/\D/', '', (string)($submittedFields['nin'] ?? (preg_match('/^\d{11}$/', trim($providerReference)) ? $providerReference : '')));
-            if ($nin === '') {
+            $rawNinCandidate = trim((string)($submittedFields['nin'] ?? ''));
+            if ($rawNinCandidate === '') {
+                $rawNinCandidate = trim((string)($submittedFields['search_value'] ?? ''));
+            }
+            if ($rawNinCandidate === '' && preg_match('/^\d{11}$/', trim($providerReference)) === 1) {
+                $rawNinCandidate = trim($providerReference);
+            }
+            $nin = preg_replace('/\D/', '', $rawNinCandidate) ?? '';
+            if (strlen($nin) !== 11) {
                 return [
                     'success' => false,
                     'code' => 422,
@@ -659,7 +680,16 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             }
             $reqBody = ['nin' => $nin];
         } else {
-            $trackingId = trim((string)($submittedFields['tracking_id'] ?? $submittedFields['ticket_id'] ?? $providerReference));
+            $trackingId = trim((string)($submittedFields['tracking_id'] ?? ''));
+            if ($trackingId === '') {
+                $trackingId = trim((string)($submittedFields['ticket_id'] ?? ''));
+            }
+            if ($trackingId === '') {
+                $trackingId = trim((string)($submittedFields['search_value'] ?? ''));
+            }
+            if ($trackingId === '') {
+                $trackingId = trim($providerReference);
+            }
             if ($trackingId === '') {
                 return [
                     'success' => false,
@@ -925,10 +955,13 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 CURLOPT_CONNECTTIMEOUT => min(10, max(3, (int)floor($timeout / 2))),
                 CURLOPT_TIMEOUT => $timeout,
                 CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_FOLLOWLOCATION => false,
             ]);
 
             $raw = curl_exec($ch);
             $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $errno = curl_errno($ch);
             $err = curl_error($ch);
             curl_close($ch);
             $latencyMs = (int)round((microtime(true) - $start) * 1000);
@@ -937,7 +970,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 $ep,
                 'POST',
                 $body,
-                $raw === false ? $err : (string)$raw,
+                $raw === false ? "cURL errno {$errno}: {$err}" : (string)$raw,
                 $code,
                 $latencyMs,
                 $reference
@@ -953,9 +986,11 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                     'upstream_failed_text' => false,
                     'invalid_json' => false,
                     'upstream_unavailable' => true,
+                    'failure_stage' => 'transport_curl',
+                    'curl_errno' => $errno,
                     'code' => 502,
                     'latency_ms' => $latencyMs,
-                    'error_message' => 'TheGreenDome connection error: ' . $err,
+                    'error_message' => "TheGreenDome connection error (cURL {$errno}): " . $err,
                     'raw_body' => $err,
                     'decoded' => null,
                 ];
@@ -975,6 +1010,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                     'upstream_failed_text' => true,
                     'invalid_json' => false,
                     'upstream_unavailable' => true,
+                    'failure_stage' => 'upstream_application_db',
+                    'curl_errno' => $errno,
                     'code' => $code >= 400 ? $code : 503,
                     'latency_ms' => $latencyMs,
                     'error_message' => 'TheGreenDome gateway upstream error: ' . mb_substr($rawStr, 0, 180),
@@ -994,6 +1031,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                     'upstream_failed_text' => false,
                     'invalid_json' => true,
                     'upstream_unavailable' => true,
+                    'failure_stage' => 'invalid_json',
+                    'curl_errno' => $errno,
                     'code' => $code >= 400 ? $code : 502,
                     'latency_ms' => $latencyMs,
                     'error_message' => 'Invalid non-JSON response received from TheGreenDome gateway.',
@@ -1014,6 +1053,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                     'upstream_failed_text' => true,
                     'invalid_json' => false,
                     'upstream_unavailable' => true,
+                    'failure_stage' => 'upstream_application_db',
+                    'curl_errno' => $errno,
                     'code' => $code >= 400 ? $code : 503,
                     'latency_ms' => $latencyMs,
                     'error_message' => $decodedErrText !== '' ? $decodedErrText : 'TheGreenDome upstream connection failure.',
@@ -1032,6 +1073,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'upstream_failed_text' => false,
                 'invalid_json' => false,
                 'upstream_unavailable' => $code >= 500,
+                'failure_stage' => $code >= 400 ? 'http_error' : 'ok',
+                'curl_errno' => $errno,
                 'code' => $code,
                 'latency_ms' => $latencyMs,
                 'error_message' => '',
@@ -1045,6 +1088,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             'upstream_failed_text' => false,
             'invalid_json' => false,
             'upstream_unavailable' => true,
+            'failure_stage' => 'transport_exhausted',
+            'curl_errno' => 0,
             'code' => 503,
             'latency_ms' => 0,
             'error_message' => 'TheGreenDome gateway request exhausted retries.',

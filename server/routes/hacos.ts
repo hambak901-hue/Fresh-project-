@@ -184,8 +184,20 @@ import {
   saveReleaseRecord,
   transitionChangeRecord,
 } from '../services/hacosOperationsService.js';
+import {
+  assignTenantMembership,
+  getMobileBootstrap,
+  getPlatformScaleOverview,
+  registerMobileDevice,
+  revokeMobileDevice,
+  saveCountryConfig,
+  saveIntegrationContract,
+  saveTenant,
+  saveTenantCountryPricing,
+} from '../services/hacosScaleMultiTenantService.js';
 
 export const hacosRouter = Router();
+export const mobileV1Router = Router();
 
 const CONSOLE_ROLES = new Set(['admin', 'superadmin', 'manager', 'staff', 'support']);
 
@@ -202,6 +214,15 @@ function requireHacosConsole(req: any, res: any) {
   }
   if (!CONSOLE_ROLES.has(String(user.role || '').toLowerCase())) {
     res.status(403).json({ success: false, error: 'HACOS console access restricted to authorized staff/admins.' });
+    return null;
+  }
+  if ((user as any).must_change_password) {
+    res.status(403).json({
+      success: false,
+      code: 'PASSWORD_CHANGE_REQUIRED',
+      error: 'You must set a new permanent password before accessing HACOS governance endpoints.',
+      must_change_password: true,
+    });
     return null;
   }
   return { user, session };
@@ -275,6 +296,7 @@ function getExpressFeatureFlags() {
       security_compliance: savedSub.security_compliance !== undefined ? Boolean(savedSub.security_compliance) : true,
       performance_resilience: savedSub.performance_resilience !== undefined ? Boolean(savedSub.performance_resilience) : true,
       operations_ops: savedSub.operations_ops !== undefined ? Boolean(savedSub.operations_ops) : true,
+      scale_multitenancy: savedSub.scale_multitenancy !== undefined ? Boolean(savedSub.scale_multitenancy) : true,
       commercial_admin: true,
       developer_workforce: true,
       settings: true,
@@ -349,6 +371,9 @@ const EXPRESS_READ_ONLY_BLOCKED = new Set([
   'hacos.ops.manage',
   'hacos.incidents.manage',
   'hacos.changes.manage',
+  'hacos.platform.tenants.manage',
+  'hacos.countries.manage',
+  'hacos.mobile_api.manage',
 ]);
 
 export interface ExpressHacosCtx extends ExpressKnowledgeCtx {
@@ -432,6 +457,9 @@ export function buildExpressCtx(user: any): ExpressHacosCtx {
       'hacos.ops.manage',
       'hacos.incidents.manage',
       'hacos.changes.manage',
+      'hacos.platform.tenants.view',
+      'hacos.countries.manage',
+      'hacos.mobile_api.manage',
       'hacos.audit.read',
     ];
   } else {
@@ -459,6 +487,7 @@ export function buildExpressCtx(user: any): ExpressHacosCtx {
       'hacos.security.view',
       'hacos.resilience.view',
       'hacos.ops.view',
+      'hacos.platform.tenants.view',
       'hacos.audit.read',
     ];
   }
@@ -523,6 +552,7 @@ export function hasExpressPermission(ctx: ExpressHacosCtx, permission: string): 
     'hacos.security.view': ['hacos.security.manage', 'hacos.compliance.manage', 'hacos.privacy.manage', 'hacos.audit.read'],
     'hacos.resilience.view': ['hacos.resilience.manage', 'hacos.audit.read'],
     'hacos.ops.view': ['hacos.ops.manage', 'hacos.incidents.manage', 'hacos.changes.manage', 'hacos.audit.read'],
+    'hacos.platform.tenants.view': ['hacos.platform.tenants.manage', 'hacos.countries.manage', 'hacos.mobile_api.manage', 'hacos.audit.read'],
     'hacos.settings.view': ['hacos.audit.read'],
     'hacos.audit.read': [],
   };
@@ -629,6 +659,10 @@ hacosRouter.get('/access-context', (req, res) => {
       can_manage_ops: hasExpressPermission(ctxInfo, 'hacos.ops.manage'),
       can_manage_incidents: hasExpressPermission(ctxInfo, 'hacos.incidents.manage'),
       can_manage_changes: hasExpressPermission(ctxInfo, 'hacos.changes.manage'),
+      can_view_platform_scale: hasExpressPermission(ctxInfo, 'hacos.platform.tenants.view'),
+      can_manage_tenants: hasExpressPermission(ctxInfo, 'hacos.platform.tenants.manage'),
+      can_manage_countries: hasExpressPermission(ctxInfo, 'hacos.countries.manage'),
+      can_manage_mobile_api: hasExpressPermission(ctxInfo, 'hacos.mobile_api.manage'),
       can_view_settings: hasExpressPermission(ctxInfo, 'hacos.settings.view'),
       can_read_audit: hasExpressPermission(ctxInfo, 'hacos.audit.read'),
       can_manage_ceo_governance: ctxInfo.is_ceo,
@@ -811,6 +845,11 @@ hacosRouter.put('/settings/flags', (req, res) => {
       'business_integrations',
       'customer_service',
       'finance_recon',
+      'reports_automation',
+      'security_compliance',
+      'performance_resilience',
+      'operations_ops',
+      'scale_multitenancy',
     ] as const) {
       if (subKey in body.subsections) {
         (flags.subsections as any)[subKey] = Boolean(body.subsections[subKey]);
@@ -2665,9 +2704,13 @@ function getExpressCommercialGate() {
 function requireCommercialManage(req: any, res: any) {
   const auth = requireHacosConsole(req, res);
   if (!auth) return null;
-  const roleLower = String(auth.user.role || '').toLowerCase();
-  if (roleLower !== 'superadmin' && roleLower !== 'admin') {
-    res.status(403).json({ success: false, error: 'Missing hacos.commercial.manage permission.' });
+  const ctx = buildExpressCtx(auth.user);
+  if (!hasExpressPermission(ctx, 'hacos.commercial.manage')) {
+    res.status(403).json({
+      success: false,
+      code: 'HACOS_PERMISSION_DENIED',
+      error: 'Missing hacos.commercial.manage permission.',
+    });
     return null;
   }
   return auth;
@@ -4257,6 +4300,101 @@ hacosRouter.post('/operations/reviews/:id/complete', (req, res) => {
   if (!auth) return;
   return sendOkResult(res, saveOrCompletePeriodicReview(auth.ctx, req.body || {}, req.params.id));
 });
+
+// Phase Y — Scale, Multi-Tenant Isolation, Multi-Country, Multi-Currency & Mobile Readiness
+hacosRouter.get('/platform/overview', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'scale_multitenancy', 'hacos.platform.tenants.view');
+  if (!auth) return;
+  return sendOkResult(res, getPlatformScaleOverview(auth.ctx, req));
+});
+
+hacosRouter.post('/platform/tenants', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'scale_multitenancy', 'hacos.platform.tenants.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveTenant(auth.ctx, req, req.body || {}), 201);
+});
+
+hacosRouter.put('/platform/tenants/:id', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'scale_multitenancy', 'hacos.platform.tenants.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveTenant(auth.ctx, req, req.body || {}, req.params.id));
+});
+
+hacosRouter.post('/platform/memberships', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'scale_multitenancy', 'hacos.platform.tenants.manage');
+  if (!auth) return;
+  return sendOkResult(res, assignTenantMembership(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/platform/countries', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'scale_multitenancy', 'hacos.countries.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveCountryConfig(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.put('/platform/countries/:code', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'scale_multitenancy', 'hacos.countries.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveCountryConfig(auth.ctx, req.body || {}, req.params.code));
+});
+
+hacosRouter.post('/platform/pricing', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'scale_multitenancy', 'hacos.commercial.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveTenantCountryPricing(auth.ctx, req, req.body || {}), 201);
+});
+
+hacosRouter.post('/platform/contracts', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'scale_multitenancy', 'hacos.integrations.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveIntegrationContract(auth.ctx, req, req.body || {}), 201);
+});
+
+hacosRouter.put('/platform/contracts/:id', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'scale_multitenancy', 'hacos.integrations.manage');
+  if (!auth) return;
+  return sendOkResult(res, saveIntegrationContract(auth.ctx, req, req.body || {}, req.params.id));
+});
+
+hacosRouter.post('/platform/mobile-devices/:id/revoke', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'scale_multitenancy', 'hacos.mobile_api.manage');
+  if (!auth) return;
+  return sendOkResult(res, revokeMobileDevice(auth.user, auth.ctx, req, req.params.id));
+});
+
+function requireAuthenticatedMobileUser(req: any, res: any) {
+  const session = parseToken(req.headers?.authorization);
+  if (!session) {
+    res.status(401).json({ success: false, error: 'Authentication required.' });
+    return null;
+  }
+  const user = db.findUserById(session.userId);
+  if (!user || user.status !== 'active') {
+    res.status(401).json({ success: false, error: 'User account not found or inactive.' });
+    return null;
+  }
+  return { user, session };
+}
+
+mobileV1Router.get('/bootstrap', (req, res) => {
+  const auth = requireAuthenticatedMobileUser(req, res);
+  if (!auth) return;
+  return sendOkResult(res, getMobileBootstrap(auth.user, req, res));
+});
+
+mobileV1Router.post('/devices/register', (req, res) => {
+  const auth = requireAuthenticatedMobileUser(req, res);
+  if (!auth) return;
+  return sendOkResult(res, registerMobileDevice(auth.user, req, req.body || {}), 201);
+});
+
+mobileV1Router.post('/devices/:id/revoke', (req, res) => {
+  const auth = requireAuthenticatedMobileUser(req, res);
+  if (!auth) return;
+  const ctx = CONSOLE_ROLES.has(String(auth.user.role || '').toLowerCase()) ? buildExpressCtx(auth.user) : null;
+  return sendOkResult(res, revokeMobileDevice(auth.user, ctx, req, req.params.id));
+});
+
 
 
 

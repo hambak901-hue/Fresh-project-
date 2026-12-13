@@ -308,6 +308,12 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
         token: resetToken,
         new_password: password,
       });
+      if (typeof window !== 'undefined') {
+        const hLower = (window.location.hash || '').toLowerCase();
+        if (hLower.startsWith('#reset-password') || window.location.search.toLowerCase().includes('reset_password=')) {
+          window.history.replaceState(null, '', window.location.pathname || '/');
+        }
+      }
       await refreshUser();
       onSuccess(res.user);
     } catch (err: any) {

@@ -219,3 +219,27 @@ Extends `Response::error()` cleanly:
 | `POST /api/v1/hacos/integrations/outbound/routes` | Upsert service-to-provider routing priorities and failover bindings | `hacos.integrations.manage` |
 | `POST /api/v1/hacos/integrations/outbound/execute` | Idempotent outbound sandbox/dry-run/live dispatch with bounded retry, circuit trip, failover, and scrubbing | `hacos.integrations.execute` |
 
+### 3.6 Phases Q–S Public API Gateway, Customer Developer Portal & Commercial Billing
+| Namespace | Purpose | Governance & Locks |
+|---|---|---|
+| `/api/v1/public/openapi.json` & `/api/v1/public/v1/*` | Dynamic OpenAPI 3.1 schema + fail-closed consumer API gateway (`PublicApiGatewayController`) | `customer_api_access_enabled = false`, scope/CIDR/rate limits |
+| `/api/v1/developer-portal/*` & `/api/v1/hacos/developer-portal/*` | Self-service onboarding, sandbox keys, API explorer & admin portal controls (`HacosDevPortalController`) | Production app promotion gated behind `hacos_approvals` |
+| `/api/v1/hacos/billing/*` | Plans, allowances, 5-part rating, draft invoices & wallet recon (`HacosBillingCommercialController`) | `live_wallet_billing_enabled = false`, zero parallel wallet ledger |
+
+### 3.7 Phases T–X Reporting, Security, Resilience & Operations
+| Namespace | Purpose | Key Controls |
+|---|---|---|
+| `/api/v1/hacos/reporting/*` | Report definitions, IANA-timezone schedules, automation workflows & DLQ (`HacosReportingAutomationController`) | CSV formula neutralization, N/A labeling, DLQ replay |
+| `/api/v1/hacos/security/*` | Security events, privacy flows, compliance evidence, access reviews, DSAR & retention (`HacosSecurityComplianceController`) | NIN/BVN AI exfiltration block, anti-self review, Tier-4 canonical hash |
+| `/api/v1/hacos/resilience/*` | Resilience drills, circuit breakers, benchmarks & load shedding (`HacosResilienceController`) | Department/country scope isolation, circuit persistence |
+| `/api/v1/hacos/operations/*` | Incidents, postmortems, Tier-3/4 change records, releases & periodic reviews (`HacosOperationsController`) | SEV-1 postmortem gate, anti-self-approval (`403`), canonical SHA-256 execution |
+
+### 3.8 Phase Y Multi-Tenant Scale, Country Configs & Mobile API v1
+| Method & Route | Purpose | Key Controls |
+|---|---|---|
+| `GET /api/v1/hacos/platform/overview` | Paginated, 15s cached multi-tenant & country overview | Strict tenant context (`403 HACOS_TENANT_SCOPE_DENIED`) |
+| `POST\|PUT /api/v1/hacos/platform/tenants` & `POST /memberships` | Create/update tenants & assign user memberships | Primary `tnt_hambaktech` protected (`422 DEFAULT_TENANT_LOCKED`) |
+| `POST\|PUT /api/v1/hacos/platform/countries` | DB-driven country config (currency, IANA TZ, locale, tax) | Invalid TZ `422 INVALID_TIMEZONE`; CEO-only `regulatory_approved` |
+| `POST /api/v1/hacos/platform/pricing` & `POST\|PUT /contracts` | Versioned multi-currency pricing & adapter contracts | Silent FX rejected (`422 SILENT_CURRENCY_CONVERSION_FORBIDDEN`) |
+| `GET /api/v1/mobile/v1/bootstrap`, `POST /devices/register`, `POST /devices/:id/revoke` | Mobile v1 client bootstrap & push device registry | `426` `< 1.0.0` gate, `X-API-Version: mobile/v1`, masked push tokens, anti-IDOR revoke |
+

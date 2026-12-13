@@ -21,7 +21,9 @@
 ## 3. Verification Evidence
 | Check | Scope | Result |
 |---|---|---|
-| Live Staging Schema Check (`qfqzpeqx_staging`) | All 4 Phase V composite indexes verified via `INFORMATION_SCHEMA.STATISTICS` | Passed (4/4 present) |
+| Live Staging Schema Check (`qfqzpeqx_staging`) | All 4 Phase V composite indexes verified via `INFORMATION_SCHEMA.STATISTICS` & `SchemaSync::sync()` | Passed (4/4 present) |
 | Disposable Rollback DB (`qfqzpeqx_stg_rb`) | Index creation, idempotent re-run, and reverse index drop check | Passed (0 leftover indexes post-rollback) |
-| Local Automated Suite (`hacos_*.test.ts`) | Circuit-breaker transitions, backpressure load shedding, graceful degradation, Express Phase V E2E | Passed (68/68 across HACOS suite) |
+| Local Automated Suite (`hacos_*.test.ts`) | Circuit-breaker transitions, backpressure load shedding, graceful degradation, Express Phase V E2E | Passed (`69/69` HACOS suite) |
 | Live Staging HTTPS Verification (`V1.1`–`V1.7`) | Auditor read (`200`) / write block (`403`), FIN cross-dept TECH block (`403`), CEO resilience policy update (`200`), drill execution (`201`), circuit breaker open/close (`200`), benchmark persistence with omitted `environment` (`201`) | Passed (7/7, 0 failures) |
+| Headless Browser Runtime | Playwright / Chromium execution | `NOT VERIFIED` (browser binary unavailable in container) |
+

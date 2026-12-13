@@ -845,15 +845,29 @@ class AuthController
         }
 
         $newHash = Security::hashPassword($newPass);
-        $this->db->execute(
-            'UPDATE users SET password_hash = :hash, updated_at = NOW() WHERE id = :id',
-            ['hash' => $newHash, 'id' => $currentUser['id']]
-        );
+        try {
+            $this->db->execute(
+                'UPDATE users
+                 SET password_hash = :hash,
+                     must_change_password = 0,
+                     password_reset_required_at = NULL,
+                     password_reset_by = NULL,
+                     password_last_changed_at = NOW(),
+                     updated_at = NOW()
+                 WHERE id = :id',
+                ['hash' => $newHash, 'id' => $currentUser['id']]
+            );
+        } catch (Throwable) {
+            $this->db->execute(
+                'UPDATE users SET password_hash = :hash, updated_at = NOW() WHERE id = :id',
+                ['hash' => $newHash, 'id' => $currentUser['id']]
+            );
+        }
 
         // Invalidate existing sessions after password rotation and issue a fresh token for current device
         Auth::revokeAllUserSessions((string)$currentUser['id'], 'password_changed', true);
-        $freshUser = $this->db->fetchOne('SELECT * FROM users WHERE id = :id LIMIT 1', ['id' => $currentUser['id']]) ?: $currentUser;
-        $freshToken = Auth::generateToken($freshUser, $request);
+        $freshUser = $this->loadSanitizedAuthUser((string)$currentUser['id']);
+        $freshToken = Auth::generateToken($freshUser ?: $currentUser, $request);
 
         AdminAuditService::record(
             $this->db,
@@ -873,7 +887,113 @@ class AuthController
             'PASSWORD_CHANGED_SECURITY_ALERT'
         );
 
-        Response::success(['token' => $freshToken], 'Password updated successfully');
+        Response::success([
+            'token' => $freshToken,
+            'user' => $freshUser,
+        ], 'Password updated successfully');
+    }
+
+    /**
+     * POST /api/auth/complete-required-password-reset
+     * Enforces setting a permanent private password after Super Admin temporary password assignment.
+     */
+    public function completeRequiredPasswordReset(Request $request): void
+    {
+        $currentUser = Auth::requireAuth($request);
+        $userId = (string)$currentUser['id'];
+        $currentPass = (string)$request->input('current_password', '');
+        $newPass = (string)$request->input('new_password', $request->input('password', ''));
+
+        if ($newPass === '') {
+            Response::error('New password is required.', 422);
+            return;
+        }
+
+        $minLen = $this->getPasswordPolicyMinLength();
+        if (strlen($newPass) < $minLen) {
+            Response::error("New password must be at least {$minLen} characters long.", 422);
+            return;
+        }
+
+        $row = $this->db->fetchOne('SELECT id, email, password_hash, must_change_password FROM users WHERE id = :id LIMIT 1', ['id' => $userId]);
+        if (!$row) {
+            Response::error('Account not found.', 404);
+            return;
+        }
+
+        $mustChange = !empty($row['must_change_password']);
+        if (!$mustChange && $currentPass === '') {
+            Response::error('Current password is required to change your password.', 422);
+            return;
+        }
+        if ($currentPass !== '' && !Security::verifyPassword($currentPass, (string)$row['password_hash'], (string)$row['email'])) {
+            Response::error('Current temporary password is incorrect.', 400);
+            return;
+        }
+        if (Security::verifyPassword($newPass, (string)$row['password_hash'], (string)$row['email'])) {
+            Response::error('Please choose a new password that differs from your temporary password.', 422);
+            return;
+        }
+
+        $newHash = Security::hashPassword($newPass);
+        try {
+            $this->db->execute(
+                'UPDATE users
+                 SET password_hash = :hash,
+                     must_change_password = 0,
+                     password_reset_required_at = NULL,
+                     password_reset_by = NULL,
+                     password_last_changed_at = NOW(),
+                     updated_at = NOW()
+                 WHERE id = :id',
+                ['hash' => $newHash, 'id' => $userId]
+            );
+        } catch (Throwable) {
+            $this->db->execute(
+                'UPDATE users SET password_hash = :hash, updated_at = NOW() WHERE id = :id',
+                ['hash' => $newHash, 'id' => $userId]
+            );
+        }
+
+        try {
+            $this->db->execute('UPDATE password_resets SET is_used = 1 WHERE LOWER(email) = LOWER(:email) AND is_used = 0', [
+                'email' => (string)$currentUser['email'],
+            ]);
+            $this->db->execute('DELETE FROM login_attempts WHERE LOWER(identifier) = LOWER(:ident)', [
+                'ident' => substr(strtolower((string)$currentUser['email']), 0, 190),
+            ]);
+        } catch (Throwable) {
+        }
+
+        Auth::revokeAllUserSessions($userId, 'forced_password_change_completed', true);
+        $freshUser = $this->loadSanitizedAuthUser($userId);
+        $freshToken = Auth::generateToken($freshUser ?: $currentUser, $request);
+        $pinService = new PinSecurityService($this->db);
+
+        AdminAuditService::record(
+            $this->db,
+            $currentUser,
+            'FORCED_PASSWORD_CHANGE_COMPLETED',
+            'user_security',
+            $userId,
+            ['sessions_revoked' => true, 'must_change_password' => false],
+            'success',
+            $request
+        );
+        FootprintService::record('security', 'FORCED_PASSWORD_CHANGE_COMPLETED', $currentUser, null, null, null, 'successful', null, null, [], $request->getIp());
+        $this->sendAccountSecurityAlert(
+            $currentUser,
+            'Permanent Password Activated',
+            'Your temporary password has been replaced with your own private password and all prior sessions have been closed.',
+            'FORCED_PASSWORD_CHANGE_ALERT'
+        );
+
+        Response::success([
+            'token' => $freshToken,
+            'user' => $freshUser,
+            'dashboard_config' => $freshUser['dashboard_config'] ?? null,
+            'pin_policy' => $pinService->getPublicPolicy(),
+        ], 'Your permanent password has been set successfully.');
     }
 
     public function setPin(Request $request): void
@@ -1497,7 +1617,7 @@ class AuthController
 
         $authorized = false;
         if ($token !== '') {
-            if (!empty($record['otp_verified']) || ($record['delivery_channel'] ?? '') === 'admin_onboarding') {
+            if (!empty($record['otp_verified']) || in_array((string)($record['delivery_channel'] ?? ''), ['admin_onboarding', 'superadmin_reset'], true)) {
                 if (!empty($record['token_hash'])) {
                     $authorized = hash_equals((string)$record['token_hash'], hash('sha256', $token));
                 } elseif (!empty($record['token'])) {
@@ -1533,11 +1653,25 @@ class AuthController
         // Hash new password using standard Bcrypt
         $newHash = Security::hashPassword($newPassword);
 
-        // Update user password, invalidate ALL password reset tokens for user, and clear failed login lockouts
-        $this->db->execute(
-            'UPDATE users SET password_hash = :hash, updated_at = NOW() WHERE id = :id',
-            ['hash' => $newHash, 'id' => $targetUser['id']]
-        );
+        // Update user password, clear forced-rotation flags, invalidate ALL password reset tokens for user, and clear failed login lockouts
+        try {
+            $this->db->execute(
+                'UPDATE users
+                 SET password_hash = :hash,
+                     must_change_password = 0,
+                     password_reset_required_at = NULL,
+                     password_reset_by = NULL,
+                     password_last_changed_at = NOW(),
+                     updated_at = NOW()
+                 WHERE id = :id',
+                ['hash' => $newHash, 'id' => $targetUser['id']]
+            );
+        } catch (Throwable) {
+            $this->db->execute(
+                'UPDATE users SET password_hash = :hash, updated_at = NOW() WHERE id = :id',
+                ['hash' => $newHash, 'id' => $targetUser['id']]
+            );
+        }
         $this->db->execute('UPDATE password_resets SET is_used = 1 WHERE LOWER(email) = LOWER(:email) AND is_used = 0', ['email' => $email]);
 
         try {
@@ -1983,7 +2117,8 @@ class AuthController
                         u.kyc_status, u.kyc_level, u.tier, u.referral_code, u.referred_by_user_id, u.referral_source,
                         u.referral_campaign_code, u.referral_bound_at, u.status, u.avatar_url,
                         u.email_verified, u.email_verification_required, u.email_verified_at, u.token_version,
-                        u.mfa_enabled, u.mfa_method, u.last_login_at, u.created_at, u.updated_at,
+                        u.mfa_enabled, u.mfa_method, u.must_change_password, u.password_reset_required_at, u.password_last_changed_at,
+                        u.last_login_at, u.created_at, u.updated_at,
                         (u.transaction_pin_hash IS NOT NULL AND u.transaction_pin_hash != "") AS has_transaction_pin,
                         w.balance AS live_wallet_balance, p.nin, p.bvn, p.address, p.state, p.lga, p.bio, p.date_of_birth,
                         p.notification_preferences, p.security_settings

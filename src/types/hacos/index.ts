@@ -23,6 +23,7 @@ export type HacosSectionKey =
   | 'security_compliance'
   | 'performance_resilience'
   | 'operations_ops'
+  | 'scale_multitenancy'
   | 'commercial_admin'
   | 'developer_workforce'
   | 'settings'
@@ -112,6 +113,10 @@ export type HacosPermissionKey =
   | 'hacos.ops.manage'
   | 'hacos.incidents.manage'
   | 'hacos.changes.manage'
+  | 'hacos.platform.tenants.view'
+  | 'hacos.platform.tenants.manage'
+  | 'hacos.countries.manage'
+  | 'hacos.mobile_api.manage'
   | 'hacos.settings.view'
   | 'hacos.audit.read'
   | 'hacos.ceo.governance'
@@ -147,6 +152,7 @@ export interface HacosFeatureFlags {
     security_compliance?: boolean;
     performance_resilience?: boolean;
     operations_ops?: boolean;
+    scale_multitenancy?: boolean;
     commercial_admin?: boolean;
     developer_workforce?: boolean;
     settings: boolean;
@@ -268,6 +274,10 @@ export interface HacosCapabilities {
   can_manage_ops?: boolean;
   can_manage_incidents?: boolean;
   can_manage_changes?: boolean;
+  can_view_platform_scale?: boolean;
+  can_manage_tenants?: boolean;
+  can_manage_countries?: boolean;
+  can_manage_mobile_api?: boolean;
   can_view_settings: boolean;
   can_read_audit: boolean;
   can_manage_ceo_governance: boolean;
@@ -3441,6 +3451,152 @@ export interface HacosOperationsOverviewResponse {
   releases: HacosOpsReleaseRecord[];
   periodic_reviews: HacosOpsPeriodicReview[];
 }
+
+export interface HacosTenant {
+  id: string;
+  tenant_code: string;
+  display_name: string;
+  legal_entity_name: string;
+  primary_country_code: string;
+  default_currency: string;
+  branding: Record<string, any>;
+  feature_overrides: Record<string, any>;
+  settings: Record<string, any>;
+  usage_limits: Record<string, any>;
+  isolation_mode: 'strict_row_scoped' | 'dedicated_schema_ready';
+  status: 'onboarding' | 'active' | 'suspended' | 'archived';
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface HacosTenantMembership {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  full_name?: string | null;
+  email?: string | null;
+  platform_role?: string | null;
+  membership_role: 'tenant_owner' | 'tenant_admin' | 'dept_head' | 'operator' | 'auditor' | 'viewer';
+  is_platform_override: boolean | number;
+  country_code: string;
+  department_code: string;
+  status: 'active' | 'suspended' | 'revoked';
+  created_at: string;
+}
+
+export interface HacosPlatformCountryConfig {
+  id: string;
+  country_code: string;
+  country_name: string;
+  currency_code: string;
+  currency_precision: number;
+  timezone: string;
+  date_format: string;
+  time_format: string;
+  locale: string;
+  tax_config: Record<string, any>;
+  available_services: string[];
+  payment_providers: string[];
+  legal_compliance: Record<string, any>;
+  regulatory_approved: boolean;
+  config_does_not_grant_regulatory_approval: boolean;
+  status: 'draft' | 'active' | 'disabled';
+  created_at: string;
+}
+
+export interface HacosTenantCountryPricing {
+  id: string;
+  pricing_code: string;
+  tenant_id: string;
+  country_code: string;
+  service_code: string;
+  service_name: string;
+  currency_code: string;
+  upstream_provider_cost: number;
+  upstream_cost_currency: string;
+  customer_price: number;
+  exchange_rate_ref?: string | null;
+  exchange_rate_value?: number | null;
+  pricing_version: number;
+  approval_status: string;
+  status: string;
+  upstream_cost_preserved_separately: boolean;
+  created_at: string;
+}
+
+export interface HacosMobileDevice {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  device_uuid: string;
+  platform: 'android' | 'ios' | 'web';
+  device_label: string;
+  app_version: string;
+  min_supported_version: string;
+  push_channel: 'fcm' | 'apns' | 'webpush' | 'none';
+  push_token_masked?: string | null;
+  token_version: number;
+  api_version: string;
+  status: 'active' | 'revoked' | 'upgrade_required';
+  last_seen_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosIntegrationContract {
+  id: string;
+  contract_code: string;
+  tenant_id: string;
+  country_code: string;
+  business_unit: string;
+  service_category: string;
+  adapter_class: string;
+  provider_key: string;
+  config: Record<string, any>;
+  rate_limit_rpm: number;
+  pricing_config: Record<string, any>;
+  health_status: 'unknown' | 'healthy' | 'degraded' | 'unhealthy';
+  approval_required: boolean;
+  status: 'draft' | 'active' | 'paused' | 'disabled';
+  created_at: string;
+}
+
+export interface HacosPlatformScaleOverviewResponse {
+  success: boolean;
+  cache_hit: boolean;
+  query_time_ms: number;
+  active_tenant_id: string;
+  hierarchy: string[];
+  pagination: {
+    page: number;
+    limit: number;
+    tenants_total: number;
+  };
+  summary: {
+    tenants_count: number;
+    active_tenants_count: number;
+    tenant_memberships_count: number;
+    countries_count: number;
+    active_countries_count: number;
+    pricing_rules_count: number;
+    mobile_devices_count: number;
+    integration_contracts_count: number;
+  };
+  safety_locks: {
+    task_orchestration: boolean;
+    cron_worker: boolean;
+    customer_api_access_enabled: boolean;
+    live_wallet_billing_enabled: boolean;
+    runware_standalone_api_blocked: boolean;
+    runware_written_permission_verified: boolean;
+  };
+  tenants: HacosTenant[];
+  memberships: HacosTenantMembership[];
+  countries: HacosPlatformCountryConfig[];
+  pricing: HacosTenantCountryPricing[];
+  mobile_devices: HacosMobileDevice[];
+  integration_contracts: HacosIntegrationContract[];
+}
+
 
 
 

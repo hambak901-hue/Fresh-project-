@@ -65,4 +65,4 @@ flowchart TB
 1. **Detect:** Automated alert via `ServiceAvailabilityService`, `hacos_worker_heartbeats`, `AccountingBiService`, or `hacos_audit_events` hash verifier.
 2. **Contain:** Activate `hacos_master_enabled = false` or suspend affected `employee_id` / `provider_id` (takes effect within milliseconds at API/Worker pre-flight check).
 3. **Investigate:** Trace `request_id` across `hacos_audit_events`, `audit_logs`, and `hacos_ai_usage_logs` (zero secrets exposed).
-4. **Recover & Postmortem:** Replay `hacos_job_dead_letters` or restore backup after Tier 4 CEO sign-off; publish incident report in `hacos_reports` linking root cause and preventive ADR/control.
+4. **Recover & Postmortem:** Replay `hacos_job_dead_letters` (Phase T) or restore backup after Tier 4 CEO sign-off. Under Phase X (`HacosOperationsService`), **SEV-1 incidents cannot be resolved (`422`) without a linked `hacos_ops_postmortems` record**, and Phase V (`HacosResilienceService`) persists circuit-breaker transitions (`hacos_ai_provider_circuits`), load-shedding backpressure, and real performance benchmarks (`hacos_performance_benchmarks`).

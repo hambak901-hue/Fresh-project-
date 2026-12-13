@@ -92,6 +92,16 @@ function clearAttempts(store: Map<string, AttemptRecord>, key: string) {
   store.delete(key);
 }
 
+export function clearExpressLoginLockouts(email?: string, phone?: string) {
+  if (email) {
+    loginAttemptsByEmail.delete(String(email).trim().toLowerCase());
+  }
+  if (phone) {
+    const cleanPhone = String(phone).trim().toLowerCase();
+    if (cleanPhone) loginAttemptsByEmail.delete(cleanPhone);
+  }
+}
+
 // -------------------------------------------------------------------
 // Cryptographic JWT (HS256) Generator and Verifier
 // -------------------------------------------------------------------
@@ -369,6 +379,16 @@ export function requireVerifiedEmail(req: any, res: any): { userId: string; role
     res.status(401).json({ success: false, error: 'User account not found.', code: 'UNAUTHORIZED' });
     return null;
   }
+  if (Boolean((user as any).must_change_password)) {
+    res.status(403).json({
+      success: false,
+      code: 'PASSWORD_CHANGE_REQUIRED',
+      error: 'A temporary password reset is active on your account. Please set a new private password before continuing.',
+      message: 'A temporary password reset is active on your account. Please set a new private password before continuing.',
+      errors: { must_change_password: true },
+    });
+    return null;
+  }
   if (isEmailVerificationPending(user)) {
     res.status(403).json({
       success: false,
@@ -391,8 +411,12 @@ export function sanitizeUser(user: any, includeDashboardConfig: boolean = false)
   delete safe.reset_password_token;
   delete safe.reset_password_raw_token;
   delete safe.reset_password_otp;
+  delete safe.reset_password_otp_verified;
   delete safe.reset_password_expires;
   delete safe.reset_password_attempts;
+  delete safe.reset_password_channel;
+  delete safe.reset_password_initiated_by;
+  delete safe.password_reset_by;
   delete safe.token_version;
   delete safe.mfa_totp_secret;
   delete safe.mfa_totp_pending_secret;
@@ -406,6 +430,9 @@ export function sanitizeUser(user: any, includeDashboardConfig: boolean = false)
   safe.has_pin_set = hasPin;
   safe.email_verified = Boolean(safe.email_verified);
   safe.email_verification_required = Boolean(safe.email_verification_required);
+  safe.must_change_password = Boolean(safe.must_change_password);
+  safe.password_reset_required_at = safe.password_reset_required_at || null;
+  safe.password_last_changed_at = safe.password_last_changed_at || null;
   safe.mfa_enabled = Boolean(safe.mfa_enabled);
   safe.mfa_method = safe.mfa_enabled ? (safe.mfa_method || 'email') : null;
   safe.permissions = resolveUserPermissions(safe);
@@ -1031,14 +1058,92 @@ authRouter.post('/change-password', (req, res) => {
   }
 
   user.password_hash = hashPassword(newPass);
+  user.must_change_password = false;
+  user.password_reset_required_at = null;
+  user.password_reset_by = null;
+  user.password_last_changed_at = new Date().toISOString();
   revokeAllExpressSessionsForUser(user, 'password_changed');
   const freshToken = recordExpressSession(user, req, 86400 * 7);
-  db.logAudit('PASSWORD_CHANGED', { sessions_revoked: true }, user.id, user.email, getClientIp(req));
+  db.logAudit('PASSWORD_CHANGED', { sessions_revoked: true, must_change_password: false }, user.id, user.email, getClientIp(req));
 
   return res.json({
     success: true,
     token: freshToken,
+    user: sanitizeUser(user, true),
     message: 'Password updated successfully',
+  });
+});
+
+// POST /api/auth/complete-required-password-reset
+authRouter.post('/complete-required-password-reset', (req, res) => {
+  const session = parseToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const user = db.findUserById(session.userId);
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+
+  const currentPass = typeof req.body?.current_password === 'string' ? req.body.current_password : '';
+  const newPass = typeof req.body?.new_password === 'string'
+    ? req.body.new_password
+    : typeof req.body?.password === 'string'
+      ? req.body.password
+      : '';
+
+  if (!newPass) {
+    return res.status(422).json({ error: 'New password is required.' });
+  }
+  if (newPass.length < 8) {
+    return res.status(422).json({ error: 'New password must be at least 8 characters long.' });
+  }
+
+  const mustChange = Boolean(user.must_change_password);
+  if (!mustChange && !currentPass) {
+    return res.status(422).json({ error: 'Current password is required to change your password.' });
+  }
+  if (currentPass && !verifyPassword(currentPass, user.password_hash, user.email)) {
+    return res.status(400).json({ error: 'Current temporary password is incorrect.' });
+  }
+  if (verifyPassword(newPass, user.password_hash, user.email)) {
+    return res.status(422).json({ error: 'Please choose a new password that differs from your temporary password.' });
+  }
+
+  user.password_hash = hashPassword(newPass);
+  user.must_change_password = false;
+  user.password_reset_required_at = null;
+  user.password_reset_by = null;
+  user.password_last_changed_at = new Date().toISOString();
+  delete (user as any).reset_password_token;
+  delete (user as any).reset_password_raw_token;
+  delete (user as any).reset_password_otp;
+  delete (user as any).reset_password_otp_verified;
+  delete (user as any).reset_password_expires;
+  delete (user as any).reset_password_attempts;
+  delete (user as any).reset_password_channel;
+  delete (user as any).reset_password_initiated_by;
+
+  clearExpressLoginLockouts(user.email, user.phone_number);
+  revokeAllExpressSessionsForUser(user, 'forced_password_change_completed');
+  const freshToken = recordExpressSession(user, req, 86400 * 7);
+  const safeUser = sanitizeUser(user, true);
+
+  db.addNotification(
+    user.id,
+    'Permanent Password Activated',
+    'Your temporary password has been replaced with your own private password and all prior sessions were closed.',
+    'alert'
+  );
+  db.logAudit('FORCED_PASSWORD_CHANGE_COMPLETED', { sessions_revoked: true, must_change_password: false }, user.id, user.email, getClientIp(req));
+
+  return res.json({
+    success: true,
+    token: freshToken,
+    user: safeUser,
+    dashboard_config: safeUser.dashboard_config,
+    pin_policy: getPublicPinPolicy(),
+    message: 'Your new password has been activated.',
   });
 });
 
@@ -1338,7 +1443,7 @@ authRouter.post('/reset-password', async (req, res) => {
     }
 
     const user = db.findUserByIdentifier(rawIdent);
-    if (!user || user.status !== 'active' || !(user as any).reset_password_otp) {
+    if (!user || user.status !== 'active' || (!(user as any).reset_password_otp && !(user as any).reset_password_token)) {
       return res.status(400).json({ error: 'Invalid or expired password reset authorization.' });
     }
 
@@ -1362,7 +1467,10 @@ authRouter.post('/reset-password', async (req, res) => {
     let isAuthorized = false;
 
     if (token) {
-      if ((user as any).reset_password_otp_verified && (user as any).reset_password_token) {
+      if (
+        ((user as any).reset_password_otp_verified || (user as any).reset_password_channel === 'superadmin_reset') &&
+        (user as any).reset_password_token
+      ) {
         const tokenHash = crypto.createHash('sha256').update(String(token)).digest('hex');
         const expectedHash = String((user as any).reset_password_token);
         if (tokenHash.length === expectedHash.length && crypto.timingSafeEqual(Buffer.from(tokenHash), Buffer.from(expectedHash))) {
@@ -1395,12 +1503,18 @@ authRouter.post('/reset-password', async (req, res) => {
     // Update password hash, clear reset state, clear lockouts, and revoke prior sessions
     const cleanEmail = user.email.toLowerCase();
     user.password_hash = hashPassword(targetPassword);
+    user.must_change_password = false;
+    user.password_reset_required_at = null;
+    user.password_reset_by = null;
+    user.password_last_changed_at = new Date().toISOString();
     delete (user as any).reset_password_token;
     delete (user as any).reset_password_raw_token;
     delete (user as any).reset_password_otp;
     delete (user as any).reset_password_otp_verified;
     delete (user as any).reset_password_expires;
     delete (user as any).reset_password_attempts;
+    delete (user as any).reset_password_channel;
+    delete (user as any).reset_password_initiated_by;
     clearAttempts(loginAttemptsByEmail, cleanEmail);
     clearAttempts(loginAttemptsByEmail, rawIdent.toLowerCase());
     clearAttempts(loginAttemptsByIp, getClientIp(req));

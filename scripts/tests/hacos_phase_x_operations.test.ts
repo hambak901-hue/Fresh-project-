@@ -338,3 +338,113 @@ test('Express Phase X E2E: RBAC, dept isolation, SEV-1 postmortem gate, Tier-4 C
     db.saveDatabase();
   }
 });
+
+test('Phase T-X Remediation Security Regression: must_change_password block, anti-self-approval on changes, commercial override & Settings subsections', async () => {
+  const settingsTsx = fs.readFileSync(path.join(ROOT, 'src/pages/admin/hacos/HacosSettingsPage.tsx'), 'utf8');
+  for (const key of ['reports_automation', 'security_compliance', 'performance_resilience', 'operations_ops']) {
+    assert.match(settingsTsx, new RegExp(`key:\\s*'${key}'`), `Missing T-X subsection in HacosSettingsPage: ${key}`);
+  }
+
+  const schemaSyncPhp = fs.readFileSync(path.join(ROOT, 'backend/core/SchemaSync.php'), 'utf8');
+  for (const fn of [
+    'syncHacosPhaseTReportingAutomationSchema',
+    'syncHacosPhaseUSecurityComplianceSchema',
+    'syncHacosPhaseVResilienceSchema',
+    'syncHacosPhaseXOperationsSchema',
+  ]) {
+    assert.match(schemaSyncPhp, new RegExp(`'${fn}'`), `Missing ${fn} in SchemaSync::sync()`);
+  }
+
+  const snapshot = JSON.parse(JSON.stringify(db.data));
+  const app = express();
+  app.use(express.json());
+  app.use('/api/v1/hacos', hacosRouter);
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as any).port;
+  const base = `http://127.0.0.1:${port}/api/v1/hacos`;
+
+  try {
+    const forcedAdmin = {
+      id: 'usr_px_force_pw',
+      full_name: 'Forced Rotate Admin',
+      email: 'forcepw@test.local',
+      role: 'admin',
+      status: 'active',
+      must_change_password: true,
+      token_version: 1,
+    };
+    const deniedAdmin = {
+      id: 'usr_px_comm_deny',
+      full_name: 'Denied Commercial Admin',
+      email: 'commdeny@test.local',
+      role: 'admin',
+      status: 'active',
+      denied_permissions: ['hacos.commercial.manage'],
+      token_version: 1,
+    };
+    const selfAdmin = {
+      id: 'usr_px_self_adm',
+      full_name: 'Self Change Admin',
+      email: 'selfadm@test.local',
+      role: 'admin',
+      status: 'active',
+      token_version: 1,
+    };
+
+    if (!Array.isArray(db.data.users)) (db.data as any).users = [];
+    (db.data.users as any[]).push(forcedAdmin, deniedAdmin, selfAdmin);
+    db.saveDatabase();
+
+    const tokForce = generateToken(forcedAdmin.id, forcedAdmin.role, forcedAdmin.token_version);
+    const tokDeniedComm = generateToken(deniedAdmin.id, deniedAdmin.role, deniedAdmin.token_version);
+    const tokSelfAdm = generateToken(selfAdmin.id, selfAdmin.role, selfAdmin.token_version);
+
+    const callApi = async (tok: string, method: string, p: string, body?: any) => {
+      const res = await fetch(`${base}${p}`, {
+        method,
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${tok}` },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      return { status: res.status, data: await res.json() };
+    };
+
+    // 1. Forced password rotation blocks HACOS endpoints
+    const pwRes = await callApi(tokForce, 'GET', '/operations/overview');
+    assert.equal(pwRes.status, 403);
+    assert.equal(pwRes.data.code, 'PASSWORD_CHANGE_REQUIRED');
+
+    // 2. Commercial manage respects explicit denied_permissions override
+    const commDenyRes = await callApi(tokDeniedComm, 'POST', '/commercial/services', {
+      service_code: 'SVC_DENIED_TEST',
+      display_name: 'Blocked Commercial Service',
+    });
+    assert.equal(commDenyRes.status, 403);
+    assert.equal(commDenyRes.data.code, 'HACOS_PERMISSION_DENIED');
+
+    // 3. Admin cannot self-approve their own Tier-3 change request
+    const tier3Chg = await callApi(tokSelfAdm, 'POST', '/operations/changes', {
+      title: 'Tier 3 Self Approval Test',
+      change_type: 'migration',
+      target_environment: 'staging',
+      risk_level: 'high',
+      department_code: 'TECH',
+      rollback_plan: 'Revert migration script cleanly in staging DB',
+    });
+    assert.equal(tier3Chg.status, 201);
+    const selfApproveRes = await callApi(tokSelfAdm, 'POST', `/operations/changes/${tier3Chg.data.change.id}/transition`, {
+      action: 'approve',
+    });
+    assert.equal(selfApproveRes.status, 403);
+    assert.equal(selfApproveRes.data.code, 'SELF_APPROVAL_FORBIDDEN');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    for (const k of Object.keys(db.data as any)) {
+      if (!(k in snapshot)) delete (db.data as any)[k];
+    }
+    Object.assign(db.data, snapshot);
+    db.saveDatabase();
+  }
+});
+

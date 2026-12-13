@@ -59,6 +59,7 @@ use HambakTech\Controllers\HacosReportingAutomationController;
 use HambakTech\Controllers\HacosSecurityComplianceController;
 use HambakTech\Controllers\HacosResilienceController;
 use HambakTech\Controllers\HacosOperationsController;
+use HambakTech\Controllers\HacosScaleMultiTenantController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -120,6 +121,7 @@ $router->post('/api/auth/reset-password', [AuthController::class, 'resetPassword
 $router->get('/api/auth/me', [AuthController::class, 'me']);
 $router->put('/api/auth/profile', [AuthController::class, 'updateProfile']);
 $router->post('/api/auth/change-password', [AuthController::class, 'changePassword']);
+$router->post('/api/auth/complete-required-password-reset', [AuthController::class, 'completeRequiredPasswordReset']);
 $router->post('/api/auth/set-pin', [AuthController::class, 'setPin']);
 $router->post('/api/auth/verify-pin', [AuthController::class, 'verifyPin']);
 $router->get('/api/auth/pin-policy', [ReferralController::class, 'publicPinPolicy']);
@@ -373,6 +375,8 @@ $router->post('/api/admin/customers/adjust-balance', [AdminController::class, 'c
 $router->post('/api/admin/customers/create', [AdminController::class, 'createCustomer']);
 $router->post('/api/admin/customers/:id/role', [AdminController::class, 'assignCustomerRole']);
 $router->put('/api/admin/customers/:id/role', [AdminController::class, 'assignCustomerRole']);
+$router->post('/api/admin/customers/:id/reset-password', [AdminController::class, 'superAdminResetUserPassword']);
+$router->post('/api/admin/users/:id/reset-password', [AdminController::class, 'superAdminResetUserPassword']);
 $router->delete('/api/admin/customers/:id', [AdminController::class, 'deleteCustomer']);
 
 // Funding Approvals
@@ -699,6 +703,7 @@ $router->get('/api/admin/roles', [AdminController::class, 'rolesCatalog']);
 $router->get('/api/admin/staff', [AdminController::class, 'staff']);
 $router->post('/api/admin/staff', [AdminController::class, 'createStaff']);
 $router->put('/api/admin/staff/:id', [AdminController::class, 'updateStaff']);
+$router->post('/api/admin/staff/:id/reset-password', [AdminController::class, 'superAdminResetUserPassword']);
 
 // Audit Trail & Activity Logs
 $router->get('/api/admin/audit-logs', [AdminController::class, 'auditLogs']);
@@ -1259,6 +1264,22 @@ $router->post('/api/v1/hacos/operations/changes/:id/transition', [HacosOperation
 $router->post('/api/v1/hacos/operations/releases', [HacosOperationsController::class, 'saveRelease']);
 $router->post('/api/v1/hacos/operations/reviews', [HacosOperationsController::class, 'saveReview']);
 $router->post('/api/v1/hacos/operations/reviews/:id/complete', [HacosOperationsController::class, 'completeReview']);
+
+// HACOS Phase Y — Scale, Multi-Tenant, Multi-Country, Multi-Currency & Mobile Readiness
+$router->get('/api/v1/hacos/platform/overview', [HacosScaleMultiTenantController::class, 'overview']);
+$router->post('/api/v1/hacos/platform/tenants', [HacosScaleMultiTenantController::class, 'saveTenant']);
+$router->put('/api/v1/hacos/platform/tenants/:id', [HacosScaleMultiTenantController::class, 'saveTenant']);
+$router->post('/api/v1/hacos/platform/memberships', [HacosScaleMultiTenantController::class, 'assignMembership']);
+$router->post('/api/v1/hacos/platform/countries', [HacosScaleMultiTenantController::class, 'saveCountry']);
+$router->put('/api/v1/hacos/platform/countries/:code', [HacosScaleMultiTenantController::class, 'saveCountry']);
+$router->post('/api/v1/hacos/platform/pricing', [HacosScaleMultiTenantController::class, 'savePricing']);
+$router->post('/api/v1/hacos/platform/contracts', [HacosScaleMultiTenantController::class, 'saveContract']);
+$router->put('/api/v1/hacos/platform/contracts/:id', [HacosScaleMultiTenantController::class, 'saveContract']);
+$router->post('/api/v1/hacos/platform/mobile-devices/:id/revoke', [HacosScaleMultiTenantController::class, 'revokeMobileDevice']);
+
+$router->get('/api/v1/mobile/v1/bootstrap', [HacosScaleMultiTenantController::class, 'mobileBootstrap']);
+$router->post('/api/v1/mobile/v1/devices/register', [HacosScaleMultiTenantController::class, 'registerMobileDevice']);
+$router->post('/api/v1/mobile/v1/devices/:id/revoke', [HacosScaleMultiTenantController::class, 'revokeMobileDevice']);
 
 // Dispatch Request
 $router->dispatch($request);

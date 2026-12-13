@@ -7,12 +7,13 @@
 
 import { db } from '../db/database.js';
 
-export const PORTAL_ROLES = ['customer', 'student', 'agent'] as const;
+export const PORTAL_ROLES = ['customer', 'student', 'agent', 'instructor'] as const;
 export const CONSOLE_ROLES = ['support', 'staff', 'manager', 'admin', 'superadmin'] as const;
 export const ALL_ROLES = [
   'customer',
   'student',
   'agent',
+  'instructor',
   'support',
   'staff',
   'manager',
@@ -24,6 +25,7 @@ export const DASHBOARD_KEYS = [
   'customer',
   'student',
   'agent',
+  'instructor',
   'support',
   'staff',
   'manager',
@@ -80,6 +82,8 @@ export function normalizeDashboardKey(dashboard?: string | null, fallbackRole?: 
     student_dashboard: 'student',
     agent: 'agent',
     agent_dashboard: 'agent',
+    instructor: 'instructor',
+    instructor_dashboard: 'instructor',
     support: 'support',
     support_dashboard: 'support',
     staff: 'staff',
@@ -153,6 +157,15 @@ export function getRolesCatalog() {
       requires_superadmin: false,
     },
     {
+      slug: 'instructor',
+      name: 'Academy Instructor',
+      category: 'portal',
+      default_dashboard: 'instructor',
+      description: 'HAMBAK Tech Academy faculty portal for assigned cohorts, lessons, practical labs, attendance, and grading.',
+      default_permissions: [],
+      requires_superadmin: false,
+    },
+    {
       slug: 'support',
       name: 'Support Agent',
       category: 'console',
@@ -205,6 +218,7 @@ export function getDashboardsCatalog() {
     { key: 'customer', name: 'Customer Portal', category: 'portal', description: 'Self-service customer workspace for telecom, NIN/BVN, printing, and wallet.' },
     { key: 'student', name: 'Student Portal (Academy)', category: 'portal', description: 'Academy student workspace showcasing enrolled programs, QR Student ID Card, and wallet tools.' },
     { key: 'agent', name: 'Agent / Reseller Portal', category: 'portal', description: 'Partner reseller workspace with bulk telecom/identity tools and referral growth features.' },
+    { key: 'instructor', name: 'Instructor Portal (Academy LMS)', category: 'portal', description: 'Academy faculty workspace for course lessons, timetables, attendance, assessments, and grading.' },
     { key: 'support', name: 'Support Agent Console', category: 'console', description: 'Dedicated helpdesk console for resolving customer tickets and checking account summaries.' },
     { key: 'staff', name: 'Operations Staff Console', category: 'console', description: 'Permission-scoped operations console for assigned staff workflows.' },
     { key: 'manager', name: 'Operations Manager Console', category: 'console', description: 'Operations management console with KPIs, reporting, printing, and reconciliation access.' },

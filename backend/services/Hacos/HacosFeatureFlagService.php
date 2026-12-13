@@ -41,6 +41,7 @@ class HacosFeatureFlagService
         'security_compliance',
         'performance_resilience',
         'operations_ops',
+        'scale_multitenancy',
         'settings',
         'audit_preview',
     ];
@@ -109,6 +110,7 @@ class HacosFeatureFlagService
                 'security_compliance' => true,
                 'performance_resilience' => true,
                 'operations_ops' => true,
+                'scale_multitenancy' => true,
                 'settings' => true,
                 'audit_preview' => true,
             ],

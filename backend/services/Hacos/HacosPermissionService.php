@@ -111,6 +111,10 @@ class HacosPermissionService
         'hacos.ops.manage',
         'hacos.incidents.manage',
         'hacos.changes.manage',
+        'hacos.platform.tenants.view',
+        'hacos.platform.tenants.manage',
+        'hacos.countries.manage',
+        'hacos.mobile_api.manage',
     ];
 
     public const CEO_LOCKED_PERMISSIONS = [
@@ -196,6 +200,26 @@ class HacosPermissionService
                 403,
                 ['role' => $role],
                 'HACOS_PORTAL_ROLE_FORBIDDEN'
+            );
+        }
+
+        // 2b. Enforce forced password rotation before accessing any HACOS endpoint
+        if (Auth::isPasswordResetRequired($user)) {
+            HacosFoundationService::appendAuditEvent(
+                $db,
+                $user,
+                'HACOS_PASSWORD_CHANGE_REQUIRED_BLOCK',
+                'security_guard',
+                $userId ?: null,
+                ['role' => $role, 'path' => $request->getPath()],
+                'denied',
+                $request
+            );
+            Response::error(
+                'You must set a new permanent password before accessing HACOS governance endpoints.',
+                403,
+                ['must_change_password' => true],
+                'PASSWORD_CHANGE_REQUIRED'
             );
         }
 
@@ -413,6 +437,9 @@ class HacosPermissionService
             'hacos.ops.manage',
             'hacos.incidents.manage',
             'hacos.changes.manage',
+            'hacos.platform.tenants.manage',
+            'hacos.countries.manage',
+            'hacos.mobile_api.manage',
         ], true)) {
             return false;
         }
@@ -622,6 +649,15 @@ class HacosPermissionService
             in_array('hacos.ops.manage', $perms, true)
             || in_array('hacos.incidents.manage', $perms, true)
             || in_array('hacos.changes.manage', $perms, true)
+            || in_array('hacos.audit.read', $perms, true)
+        )) {
+            return true;
+        }
+
+        if ($permission === 'hacos.platform.tenants.view' && (
+            in_array('hacos.platform.tenants.manage', $perms, true)
+            || in_array('hacos.countries.manage', $perms, true)
+            || in_array('hacos.mobile_api.manage', $perms, true)
             || in_array('hacos.audit.read', $perms, true)
         )) {
             return true;

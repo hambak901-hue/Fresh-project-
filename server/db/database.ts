@@ -16,9 +16,13 @@ export interface User {
   password_hash: string;
   full_name: string;
   phone_number: string;
-  role: 'customer' | 'student' | 'agent' | 'support' | 'staff' | 'manager' | 'admin' | 'superadmin';
-  assigned_dashboard?: 'customer' | 'student' | 'agent' | 'support' | 'staff' | 'manager' | 'admin';
+  role: 'customer' | 'student' | 'agent' | 'instructor' | 'support' | 'staff' | 'manager' | 'admin' | 'superadmin';
+  assigned_dashboard?: 'customer' | 'student' | 'agent' | 'instructor' | 'support' | 'staff' | 'manager' | 'admin';
   token_version?: number;
+  must_change_password?: boolean;
+  password_reset_required_at?: string | null;
+  password_reset_by?: string | null;
+  password_last_changed_at?: string | null;
   wallet_balance: number;
   kyc_status: 'unverified' | 'pending' | 'verified' | 'rejected';
   bvn?: string;

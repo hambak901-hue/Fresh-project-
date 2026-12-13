@@ -48,6 +48,10 @@ export interface User {
   email_verified?: boolean;
   email_verification_required?: boolean;
   email_verified_at?: string | null;
+  must_change_password?: boolean;
+  password_reset_required_at?: string | null;
+  password_last_changed_at?: string | null;
+  last_login_at?: string | null;
   address?: string;
   residential_address?: string;
   state?: string;

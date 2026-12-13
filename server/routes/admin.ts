@@ -6,9 +6,10 @@
  */
 
 import { Router } from 'express';
+import crypto from 'crypto';
 import { db, hashPassword, User, AuditLog, DashboardModuleConfig, StoreItem, AcademyCourse, ProviderConfigItem } from '../db/database.js';
 import { CREDENTIALS } from '../config/credentials.js';
-import { parseToken, hasUserPermission, hasAnyUserPermission, sanitizeUser } from './auth.js';
+import { parseToken, hasUserPermission, hasAnyUserPermission, sanitizeUser, clearExpressLoginLockouts, revokeAllExpressSessionsForUser } from './auth.js';
 import { sendEmail, testSmtpConnection, reloadTransporter } from '../services/mailer.js';
 import { verificationManager } from '../adapters/verification/VerificationAdapter.js';
 import {
@@ -54,6 +55,15 @@ function requireAdmin(req: any, res: any, next: any) {
 
   if (user.status === 'suspended') {
     return res.status(403).json({ error: 'Your account is suspended. Contact system administrator.' });
+  }
+
+  if (Boolean((user as any).must_change_password)) {
+    return res.status(403).json({
+      success: false,
+      code: 'PASSWORD_CHANGE_REQUIRED',
+      error: 'You must set a new permanent password before accessing administrative console endpoints.',
+      errors: { must_change_password: true },
+    });
   }
 
   if (!isConsoleRole(user.role)) {
@@ -355,6 +365,7 @@ adminRouter.get('/customers', requireAdmin, requirePermission('customers'), (req
     all_accounts: allUsers.length,
     students: allUsers.filter(u => normalizeRole(u.role) === 'student').length,
     agents: allUsers.filter(u => normalizeRole(u.role) === 'agent').length,
+    instructors: allUsers.filter(u => normalizeRole(u.role) === 'instructor').length,
     console_accounts: allUsers.filter(u => isConsoleRole(u.role)).length,
   };
 
@@ -593,10 +604,22 @@ adminRouter.put('/customers/:id', requireAdmin, requirePermission('customers'), 
   }
 
   if (typeof new_password === 'string' && new_password.length > 0) {
+    if (req.user?.role !== 'superadmin') {
+      return res.status(403).json({ error: 'Only Super Admin can reset another user\'s password.' });
+    }
+    if (user.id === req.user?.id) {
+      return res.status(403).json({ error: 'Use Security Settings to update your own password.' });
+    }
+    if (normalizeRole(user.role) === 'superadmin') {
+      return res.status(403).json({ error: 'Super Admin accounts cannot be password-reset from customer management.' });
+    }
     if (new_password.length < 8) {
       return res.status(400).json({ error: 'New password must be at least 8 characters.' });
     }
     updates.password_hash = hashPassword(new_password);
+    updates.must_change_password = true;
+    updates.password_reset_required_at = new Date().toISOString();
+    updates.password_reset_by = req.user.id;
     bumpToken = true;
   }
 
@@ -606,9 +629,33 @@ adminRouter.put('/customers/:id', requireAdmin, requirePermission('customers'), 
 
   const updated = db.updateUser(user.id, updates);
 
+  if (typeof new_password === 'string' && new_password.length > 0 && updated) {
+    clearExpressLoginLockouts(updated.email, updated.phone_number);
+    revokeAllExpressSessionsForUser(updated, 'superadmin_password_reset');
+    db.addNotification(
+      updated.id,
+      'Account Password Reset by Super Admin',
+      `A Super Administrator (${req.user.email}) updated your account password and closed all active sessions. You will be asked to choose a new password on next login.`,
+      'alert'
+    );
+  }
+
   const safeAuditUpdates = { ...updates };
   delete safeAuditUpdates.password_hash;
-  db.logAudit('ADMIN_CUSTOMER_UPDATED', { targetUserId: user.id, updates: safeAuditUpdates }, req.user.id, req.user.email);
+  db.logAudit(
+    typeof new_password === 'string' && new_password.length > 0 ? 'SUPERADMIN_PASSWORD_RESET' : 'ADMIN_CUSTOMER_UPDATED',
+    {
+      targetUserId: user.id,
+      targetUserEmail: user.email,
+      targetRole: normalizeRole(user.role),
+      password_changed: Boolean(typeof new_password === 'string' && new_password.length > 0),
+      must_change_password: Boolean(typeof new_password === 'string' && new_password.length > 0),
+      sessions_revoked: Boolean(typeof new_password === 'string' && new_password.length > 0),
+      updates: safeAuditUpdates,
+    },
+    req.user.id,
+    req.user.email
+  );
 
   res.json({
     success: true,
@@ -616,6 +663,252 @@ adminRouter.put('/customers/:id', requireAdmin, requirePermission('customers'), 
     customer: sanitizeUser(updated),
   });
 });
+
+function generateExpressTemporaryPassword(length: number = 14): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghjkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '@#$%&*!?';
+  const all = upper + lower + digits + symbols;
+  const chars = [
+    upper[crypto.randomInt(0, upper.length)],
+    lower[crypto.randomInt(0, lower.length)],
+    digits[crypto.randomInt(0, digits.length)],
+    symbols[crypto.randomInt(0, symbols.length)],
+  ];
+  for (let i = chars.length; i < Math.max(12, length); i++) {
+    chars.push(all[crypto.randomInt(0, all.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+
+async function handleSuperAdminResetPassword(req: any, res: any) {
+  const targetId = String(req.params?.id || '').trim();
+  if (!targetId) {
+    return res.status(422).json({ error: 'Target user ID is required.' });
+  }
+
+  const target = db.findUserById(targetId);
+  if (!target) {
+    return res.status(404).json({ error: 'Target user account not found.' });
+  }
+
+  const targetRole = normalizeRole(target.role);
+  if (target.id === req.user?.id) {
+    return res.status(403).json({
+      error: 'You cannot run administrative password recovery on your own Super Admin account. Use Security Settings to update your password.',
+    });
+  }
+  if (targetRole === 'superadmin') {
+    return res.status(403).json({
+      error: 'Super Admin accounts are strictly protected against administrative password resets by another user.',
+    });
+  }
+  if ((target as any).is_ai_actor) {
+    return res.status(403).json({
+      error: 'AI workforce accounts do not support interactive password login.',
+    });
+  }
+  if (String(target.status || 'active').toLowerCase() !== 'active') {
+    return res.status(409).json({
+      error: 'This account is currently suspended or inactive. Reactivate the account before initiating password recovery.',
+    });
+  }
+
+  const confirmReset = Boolean(req.body?.confirm_reset === true || req.body?.confirm_reset === 'true' || req.body?.confirm_reset === 1);
+  if (!confirmReset) {
+    return res.status(422).json({ error: 'Explicit confirmation is required before resetting another user\'s password.' });
+  }
+
+  const reason = String(req.body?.reason || '').trim();
+  if (reason.length < 5) {
+    return res.status(422).json({ error: 'Please provide an administrative audit reason (at least 5 characters).' });
+  }
+
+  const mode = String(req.body?.mode || 'temporary_password').trim().toLowerCase();
+  if (mode !== 'temporary_password' && mode !== 'reset_link') {
+    return res.status(422).json({ error: 'Invalid reset mode. Choose temporary_password or reset_link.' });
+  }
+
+  const cleanEmail = target.email.toLowerCase();
+
+  if (mode === 'reset_link') {
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const otpCode = String(crypto.randomInt(100000, 999999));
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const otpHash = crypto.createHash('sha256').update(otpCode).digest('hex');
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+    (target as any).reset_password_token = tokenHash;
+    (target as any).reset_password_otp = otpHash;
+    (target as any).reset_password_otp_verified = true;
+    (target as any).reset_password_channel = 'superadmin_reset';
+    (target as any).reset_password_initiated_by = req.user.id;
+    (target as any).reset_password_expires = expiresAt;
+    (target as any).reset_password_attempts = 0;
+    target.password_reset_required_at = new Date().toISOString();
+    target.password_reset_by = req.user.id;
+
+    clearExpressLoginLockouts(cleanEmail, target.phone_number);
+    revokeAllExpressSessionsForUser(target, 'superadmin_password_reset_link');
+
+    const baseAppUrl = String(CREDENTIALS.app.appUrl || 'https://hambaktech.com.ng').replace(/\/+$/, '');
+    const resetUrl = `${baseAppUrl}/#reset-password?token=${encodeURIComponent(rawToken)}&email=${encodeURIComponent(cleanEmail)}`;
+
+    db.addNotification(
+      target.id,
+      'Password Recovery Link Issued',
+      `A Super Administrator (${req.user.email}) issued a single-use password recovery link for your account and signed out prior active sessions. Reason: ${reason}.`,
+      'alert'
+    );
+
+    let emailSent = false;
+    try {
+      const mailRes = await sendEmail(
+        cleanEmail,
+        'HAMBAKTECH Password Recovery Action (Super Admin Initiated)',
+        `<div style="font-family: Arial, sans-serif; padding: 24px; max-width: 560px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px;">
+          <h2 style="margin-top: 0; color: #0f172a;">Password Recovery Link Issued</h2>
+          <p>Hello <strong>${target.full_name}</strong>,</p>
+          <p>A Super Administrator initiated a secure password recovery link for your account and signed out all active sessions.</p>
+          <p><strong>Audit Reason:</strong> ${reason}</p>
+          <p style="margin: 20px 0;"><a href="${resetUrl}" style="background: #059669; color: #ffffff; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: bold;">Set New Password</a></p>
+          <p>Or use one-time recovery code: <strong>${otpCode}</strong> (expires in 60 minutes).</p>
+        </div>`
+      );
+      emailSent = Boolean(mailRes?.success && !mailRes?.simulated);
+    } catch {
+      emailSent = false;
+    }
+
+    db.logAudit('SUPERADMIN_PASSWORD_RESET_LINK_ISSUED', {
+      targetUserId: target.id,
+      targetUserEmail: cleanEmail,
+      targetRole,
+      mode: 'reset_link',
+      reason,
+      expires_in_minutes: 60,
+      sessions_revoked: true,
+      email_dispatched: emailSent,
+    }, req.user.id, req.user.email);
+
+    return res.json({
+      success: true,
+      message: `Single-use password recovery link generated for ${target.full_name} and all active sessions revoked.`,
+      mode: 'reset_link',
+      target_user: {
+        id: target.id,
+        email: cleanEmail,
+        full_name: target.full_name,
+        role: targetRole,
+      },
+      expires_in_minutes: 60,
+      sessions_revoked: true,
+      email_dispatched: emailSent,
+      reset_url: resetUrl,
+      recovery_code: otpCode,
+    });
+  }
+
+  // Mode: temporary_password
+  const suppliedTemp = typeof req.body?.temporary_password === 'string'
+    ? req.body.temporary_password
+    : typeof req.body?.new_password === 'string'
+      ? req.body.new_password
+      : '';
+  const generateRandom = req.body?.generate_random !== undefined
+    ? Boolean(req.body.generate_random)
+    : suppliedTemp.length === 0;
+  const requireChange = req.body?.require_password_change !== undefined
+    ? Boolean(req.body.require_password_change)
+    : true;
+
+  let plainTemp = suppliedTemp;
+  let wasAutoGenerated = false;
+  if (!plainTemp || generateRandom) {
+    plainTemp = generateExpressTemporaryPassword(14);
+    wasAutoGenerated = true;
+  } else if (plainTemp.length < 8) {
+    return res.status(422).json({ error: 'Temporary password must be at least 8 characters long.' });
+  }
+
+  target.password_hash = hashPassword(plainTemp);
+  target.must_change_password = requireChange;
+  target.password_reset_required_at = requireChange ? new Date().toISOString() : null;
+  target.password_reset_by = req.user.id;
+  delete (target as any).reset_password_token;
+  delete (target as any).reset_password_raw_token;
+  delete (target as any).reset_password_otp;
+  delete (target as any).reset_password_otp_verified;
+  delete (target as any).reset_password_expires;
+  delete (target as any).reset_password_attempts;
+
+  clearExpressLoginLockouts(cleanEmail, target.phone_number);
+  revokeAllExpressSessionsForUser(target, 'superadmin_password_reset');
+
+  db.addNotification(
+    target.id,
+    'Account Password Reset by Super Admin',
+    `A Super Administrator (${req.user.email}) reset your account password with a temporary credential and signed out all prior active sessions. You will be required to set a new private password on next sign-in.`,
+    'alert'
+  );
+
+  let emailSent = false;
+  try {
+    const mailRes = await sendEmail(
+      cleanEmail,
+      'HAMBAKTECH Security Notice — Password Reset by Super Admin',
+      `<div style="font-family: Arial, sans-serif; padding: 24px; max-width: 560px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px;">
+        <h2 style="margin-top: 0; color: #0f172a;">Administrative Password Reset Completed</h2>
+        <p>Hello <strong>${target.full_name}</strong>,</p>
+        <p>A Super Administrator assigned a temporary password for your account and signed out all active sessions.</p>
+        <p><strong>Audit Reason:</strong> ${reason}</p>
+        <p>Obtain your one-time temporary password directly from the Super Administrator. Upon login, you will be required to choose your own private password.</p>
+      </div>`
+    );
+    emailSent = Boolean(mailRes?.success && !mailRes?.simulated);
+  } catch {
+    emailSent = false;
+  }
+
+  db.logAudit('SUPERADMIN_PASSWORD_RESET', {
+    targetUserId: target.id,
+    targetUserEmail: cleanEmail,
+    targetRole,
+    mode: 'temporary_password',
+    auto_generated: wasAutoGenerated,
+    must_change_password: requireChange,
+    reason,
+    sessions_revoked: true,
+    email_dispatched: emailSent,
+  }, req.user.id, req.user.email);
+
+  return res.json({
+    success: true,
+    message: `Password reset completed for ${target.full_name} (${targetRole}). All active sessions were revoked.`,
+    mode: 'temporary_password',
+    target_user: {
+      id: target.id,
+      email: cleanEmail,
+      full_name: target.full_name,
+      role: targetRole,
+      must_change_password: requireChange,
+    },
+    temporary_password: wasAutoGenerated ? plainTemp : null,
+    temporary_password_issued: true,
+    must_change_password: requireChange,
+    sessions_revoked: true,
+    email_dispatched: emailSent,
+  });
+}
+
+adminRouter.post('/users/:id/reset-password', requireAdmin, requireSuperAdmin, handleSuperAdminResetPassword);
+adminRouter.post('/customers/:id/reset-password', requireAdmin, requireSuperAdmin, handleSuperAdminResetPassword);
+adminRouter.post('/staff/:id/reset-password', requireAdmin, requireSuperAdmin, handleSuperAdminResetPassword);
 
 // Delete customer account
 adminRouter.delete('/customers/:id', requireAdmin, requirePermission('customers'), (req: any, res) => {
@@ -910,7 +1203,7 @@ adminRouter.get('/staff', requireAdmin, requirePermission('staff'), (req, res) =
 
 adminRouter.post('/staff', requireAdmin, requireSuperAdmin, async (req: any, res) => {
   try {
-    const { full_name, email, phone_number, password, role = 'staff', permissions, assigned_dashboard } = req.body;
+    const { full_name, email, phone_number, password, role = 'staff', permissions, assigned_dashboard, require_password_change } = req.body;
 
     if (!full_name || !email || !password) {
       return res.status(400).json({ error: 'Name, email, and password are required' });
@@ -933,6 +1226,7 @@ adminRouter.post('/staff', requireAdmin, requireSuperAdmin, async (req: any, res
         : getDefaultPermissionsForRole(dbRole);
 
     const dashKey = normalizeDashboardKey(assigned_dashboard, dbRole);
+    const mustChange = Boolean(require_password_change);
 
     const newStaff = db.createUser({
       email: email.trim().toLowerCase(),
@@ -942,6 +1236,9 @@ adminRouter.post('/staff', requireAdmin, requireSuperAdmin, async (req: any, res
       role: dbRole as any,
       assigned_dashboard: dashKey,
       token_version: 1,
+      must_change_password: mustChange,
+      password_reset_required_at: mustChange ? new Date().toISOString() : null,
+      password_reset_by: mustChange ? req.user.id : null,
       wallet_balance: 0,
       kyc_status: 'verified',
       tier: 3,
@@ -956,6 +1253,7 @@ adminRouter.post('/staff', requireAdmin, requireSuperAdmin, async (req: any, res
       role: newStaff.role,
       assigned_dashboard: dashKey,
       permissions: sanitizedPerms,
+      require_password_change: mustChange,
     }, req.user.id, req.user.email);
 
     res.status(201).json({

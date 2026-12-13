@@ -37,6 +37,11 @@ const SUBSECTION_META: Array<{ key: keyof HacosFeatureFlags['subsections']; labe
   { key: 'business_integrations', label: 'Read-Only Business Integrations (Phase L)', desc: 'PII-masked domain telemetry across 8 HambakTech operations with zero direct wallet/ledger mutations.' },
   { key: 'customer_service', label: 'Customer Service Intelligence (Phase M)', desc: 'PII-masked ticket triage, Phase H KB reply drafting, mandatory human dispatch review, and Phase I escalations.' },
   { key: 'finance_recon', label: 'Finance & Reconciliation Governance (Phase N)', desc: 'Authoritative wallet liability reconciliation, AI spend rollups, and Tier 3/4 SHA-256 correction proposals.' },
+  { key: 'reports_automation', label: 'Reporting, Schedules & Automation (Phase T)', desc: 'Executive & department reports, DST-safe IANA schedules, workflow triggers, and dead-letter queue replay.' },
+  { key: 'security_compliance', label: 'Security, Privacy & NDPA Compliance (Phase U)', desc: 'DLP secret/NIN/BVN scanning, prompt-injection defense, privacy data-flows, access reviews, and DSAR governance.' },
+  { key: 'performance_resilience', label: 'Performance, Reliability & Resilience (Phase V)', desc: 'DB-backed concurrency limits, provider circuit breakers, load benchmarks, and chaos drills.' },
+  { key: 'operations_ops', label: 'Production Operations & Runbooks (Phase X)', desc: 'Incident & SEV-1/2 postmortem gates, Tier-3/4 change approvals, release verification, and periodic reviews.' },
+  { key: 'scale_multitenancy', label: 'Scale, Multi-Tenant & Countries (Phase Y)', desc: 'Tenant isolation boundaries, DB-driven country profiles, multi-currency tariffs, and mobile v1 readiness.' },
   { key: 'settings', label: 'Governance Settings', desc: 'Feature flags and immutable security locks (CEO always retains recovery access).' },
   { key: 'audit_preview', label: 'Audit Ledger', desc: 'Hash-chained append-only governance audit stream.' },
 ];

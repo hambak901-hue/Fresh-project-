@@ -18,6 +18,7 @@ const SECTION_TITLES: Record<HacosSectionKey, string> = {
   security_compliance: 'Security, Privacy & Compliance',
   performance_resilience: 'Performance, Reliability & Resilience',
   operations_ops: 'Production Operations & Runbooks',
+  scale_multitenancy: 'Scale, Multi-Tenant & Countries',
   organization: 'Organization & Roles',
   identity: 'Identity & Access',
   ai_employees: 'AI Employees',

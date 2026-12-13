@@ -599,6 +599,37 @@ export const api = {
     return res;
   },
 
+  async completeRequiredPasswordReset(data: {
+    current_password?: string;
+    new_password: string;
+  }): Promise<{
+    success: boolean;
+    message?: string;
+    token: string;
+    user: User;
+    dashboard_config?: import('../types').RoleDashboardConfig;
+    pin_policy?: import('../types').PinPolicy;
+  }> {
+    const res = await request<any>('/api/auth/complete-required-password-reset', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    const token = res.token || res.data?.token || '';
+    const user = res.user || res.data?.user;
+    const dashboardConfig = res.dashboard_config || res.data?.dashboard_config || user?.dashboard_config;
+    if (token && token !== 'undefined') {
+      setStoredToken(token);
+    }
+    return {
+      success: true,
+      message: res.message || res.data?.message || 'Password updated successfully.',
+      token,
+      user: user && dashboardConfig ? { ...user, dashboard_config: dashboardConfig } : user,
+      dashboard_config: dashboardConfig,
+      pin_policy: res.pin_policy || res.data?.pin_policy,
+    };
+  },
+
   // System & Credentials Status
   async getSystemStatus(): Promise<SystemStatusResponse> {
     return request<SystemStatusResponse>('/api/system/status');
@@ -2280,6 +2311,42 @@ export const api = {
     });
   },
 
+  async superAdminResetUserPassword(
+    userId: string,
+    data: {
+      mode: 'temporary_password' | 'reset_link';
+      reason: string;
+      confirm_reset: boolean;
+      temporary_password?: string;
+      generate_random?: boolean;
+      require_password_change?: boolean;
+    }
+  ): Promise<{
+    success: boolean;
+    message: string;
+    mode: 'temporary_password' | 'reset_link';
+    target_user: {
+      id: string;
+      email: string;
+      full_name: string;
+      role: string;
+      must_change_password?: boolean;
+    };
+    temporary_password?: string | null;
+    temporary_password_issued?: boolean;
+    must_change_password?: boolean;
+    reset_url?: string;
+    recovery_code?: string;
+    expires_in_minutes?: number;
+    sessions_revoked?: boolean;
+    email_dispatched?: boolean;
+  }> {
+    return request(`/api/admin/users/${encodeURIComponent(userId)}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
   async getDashboardModules(): Promise<{ success: boolean; modules: import('../types').DashboardModuleConfig[] }> {
     return request('/api/admin/dashboard-modules');
   },
@@ -2405,6 +2472,7 @@ export const api = {
     role?: string;
     assigned_dashboard?: string;
     permissions?: string[];
+    require_password_change?: boolean;
   }): Promise<{
     success: boolean;
     message: string;

@@ -13,14 +13,17 @@
 ## 2. Live Defects Fixed & Verified
 - Imported `AdminAuditService` in `HacosOperationsService` and aligned `createChangeRecord()` and `transitionChangeRecord()` inserts/updates with `hacos_approvals` and `hacos_approval_history` columns so Tier-3/4 change approvals persist and audit cleanly.
 - Verified department-scoped operator RBAC (`hacos_user_permission_overrides` within assigned `OPS`/`FIN` scope) enforces strict cross-department isolation (`FIN` blocked from `OPS` changes -> `403`).
+- Post-audit remediation (`2026-12-13`): delegated `transitionChangeRecord('approve')` to `HacosApprovalService::decideApproval()` (enforcing anti-self-approval `403 SELF_APPROVAL_FORBIDDEN`, `hacos.approvals.decide`, expiry, and `FOR UPDATE` transactional locking) and `transitionChangeRecord('execute')` to `HacosApprovalService::assertExecutableApproval()`, and switched `createChangeRecord()` snapshot hashing to `HacosApprovalService::canonicalJson()` (fixing a live MySQL `JSON` normalization `409` mismatch verified end-to-end on Staging: create `201` -> self-approve `403` -> CEO approve `200` -> CEO execute `200`).
 
 ## 3. Verification Evidence
 | Check | Scope | Result |
 |---|---|---|
-| TypeScript & Vite Production Build | `npx tsc --noEmit && npm run build` | Passed (0 errors) |
-| Local Automated Suite (`hacos_*.test.ts`) | SEV-1 postmortem gate, Tier-4 CEO change gate, release verification, periodic reviews | Passed (68/68 across HACOS suite) |
-| Live Staging HTTPS Verification (`X1.1`–`X1.10`) | Auditor read (`200`) / write block (`403`), SEV-1 incident (`201`) blocked resolve without postmortem (`422`) then resolved after blameless postmortem (`200`), cross-dept block (`403`), short `rollback_plan` block (`422`), production Tier-4 change non-CEO execution/approval blocked (`403`) until CEO approval (`200`), failing-tests release blocked (`422`) & verified staging release saved (`201`), periodic review scheduled & completed (`201`/`200`) | Passed (10/10, 0 failures) |
+| TypeScript & Vite Production Build | `npx tsc --noEmit && npm run build && npm run lint` | Passed (0 errors) |
+| Local Automated Suite (`hacos_*.test.ts`) | SEV-1 postmortem gate, Tier-3/4 anti-self-approval, release verification, periodic reviews | Passed (`69/69` HACOS suite) |
+| Live Staging HTTPS Verification (`X1.1`–`X1.10` + Remediation) | Auditor read (`200`) / write block (`403`), SEV-1 incident (`201`) blocked without postmortem (`422`) then resolved (`200`), cross-dept block (`403`), short `rollback_plan` block (`422`), Tier-3 self-approval blocked (`403 SELF_APPROVAL_FORBIDDEN`), CEO approval (`200`) & SHA-256 verified execution (`200`), failing-tests release blocked (`422`), periodic review (`201`/`200`) | Passed (0 failures) |
+| Headless Browser Runtime | Playwright / Chromium execution | `NOT VERIFIED` (browser binary unavailable in container) |
 
 ## 4. Cleanliness & Governance Notes
-- Synthetic SEV-1 incident, postmortem, Tier-4 change record, approval history, release record, and periodic review rows were removed cleanly during Staging cleanup; audit hash chain remained valid (`mismatch_count = 0`).
+- Synthetic QA accounts, SEV-1 incident, postmortem, Tier-3/4 change records, approval history, release records, and periodic review rows were removed cleanly during Staging cleanup; audit hash chain remained valid (`verified: true`, `checked_events: 342`, `mismatch_count: 0`).
 - Production deployment remains explicitly blocked outside this acceptance scope until CEO authorization.
+

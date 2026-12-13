@@ -297,7 +297,7 @@ class HacosOperationsService
             $approvalId = Security::generateUuid();
             $approvalCode = 'APR-CHG-' . gmdate('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
             $snapshotPayload = ['change_id' => $changeId, 'change_code' => $changeCode, 'target_environment' => $env, 'change_type' => $changeType, 'title' => $title];
-            $payloadJson = json_encode($snapshotPayload, JSON_UNESCAPED_SLASHES) ?: '{}';
+            $payloadJson = HacosApprovalService::canonicalJson($snapshotPayload);
             $payloadSha = hash('sha256', $payloadJson);
             $auditRef = AdminAuditService::resolveRequestReference($request);
             $expiresAt = gmdate('Y-m-d H:i:s', time() + (72 * 3600));
@@ -389,40 +389,43 @@ class HacosOperationsService
         $action = strtolower(trim((string)($payload['action'] ?? 'execute')));
         if ($action === 'approve') {
             if (!empty($existing['approval_id'])) {
-                if ((int)$existing['approval_tier'] >= 4) {
-                    HacosPermissionService::requireCeo($ctx, $db, $request, 'approve_tier4_ops_change');
-                }
                 $note = substr(trim((string)($payload['decision_note'] ?? 'Approved operational change record')), 0, 500);
-                $auditRef = AdminAuditService::resolveRequestReference($request);
-                $db->execute('UPDATE hacos_approvals SET status = "approved", decided_by_user_id = :uid, decision_note = :note, decided_at = :dt WHERE id = :id', [
-                    'uid' => $ctx['user_id'],
-                    'note' => $note,
-                    'dt' => gmdate('Y-m-d H:i:s'),
-                    'id' => $existing['approval_id'],
-                ]);
-                $db->execute(
-                    'INSERT INTO hacos_approval_history (id, approval_id, from_status, to_status, actor_type, actor_user_id, note, audit_ref)
-                     VALUES (:id, :aid, "pending", "approved", "human", :auid, :note, :aref)',
-                    [
-                        'id' => Security::generateUuid(),
-                        'aid' => $existing['approval_id'],
-                        'auid' => $ctx['user_id'] ?? null,
-                        'note' => $note,
-                        'aref' => $auditRef,
-                    ]
+                HacosApprovalService::decideApproval(
+                    $db,
+                    $ctx,
+                    (string)$existing['approval_id'],
+                    ['decision' => 'approved', 'note' => $note],
+                    $request
                 );
+            } elseif (!empty($existing['requested_by_user_id']) && (string)$existing['requested_by_user_id'] === (string)$ctx['user_id'] && empty($ctx['is_primary_superadmin'])) {
+                HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_SELF_APPROVAL_BLOCKED', 'ops_change_record', $changeId, ['action' => 'approve'], 'denied', $request);
+                Response::error('Security policy blocks self-approval of your own change request.', 403, [], 'SELF_APPROVAL_FORBIDDEN');
             }
             $db->execute('UPDATE hacos_change_records SET approval_status = "approved", status = "approved" WHERE id = :id', ['id' => $changeId]);
+            HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_OPS_CHANGE_TRANSITIONED', 'ops_change_record', $changeId, ['action' => 'approve', 'status' => 'approved'], 'success', $request, (string)$existing['department_code']);
         } elseif ($action === 'execute') {
-            // Re-check linked approval if pending
             $approvalStatus = (string)$existing['approval_status'];
-            if ($approvalStatus === 'pending' && !empty($existing['approval_id'])) {
-                $apr = $db->fetchOne('SELECT status FROM hacos_approvals WHERE id = :id LIMIT 1', ['id' => $existing['approval_id']]);
-                if ($apr && (string)$apr['status'] === 'approved') {
-                    $approvalStatus = 'approved';
+            if (!empty($existing['approval_id'])) {
+                $chk = HacosApprovalService::assertExecutableApproval($db, (string)$existing['approval_id'], (string)$existing['department_code'], null, 'ops_change_control');
+                if (empty($chk['ok'])) {
+                    $code = (string)($chk['code'] ?? 'CHANGE_APPROVAL_REQUIRED');
+                    if ($code === 'APPROVAL_NOT_APPROVED') {
+                        Response::error(
+                            'Change requires approved Tier 3/4 governance authorization before execution.',
+                            403,
+                            ['approval_id' => $existing['approval_id']],
+                            'CHANGE_APPROVAL_REQUIRED'
+                        );
+                    }
+                    Response::error(
+                        (string)($chk['message'] ?? 'Change approval verification failed.'),
+                        $code === 'APPROVAL_PAYLOAD_TAMPERED' ? 409 : 403,
+                        ['approval_id' => $existing['approval_id']],
+                        $code
+                    );
                 }
-            }
-            if ($approvalStatus !== 'not_required' && $approvalStatus !== 'approved') {
+                $approvalStatus = 'approved';
+            } elseif ($approvalStatus !== 'not_required' && $approvalStatus !== 'approved') {
                 Response::error(
                     'Change requires approved Tier 3/4 governance authorization before execution.',
                     403,
@@ -435,8 +438,10 @@ class HacosOperationsService
                 'dt' => gmdate('Y-m-d H:i:s'),
                 'id' => $changeId,
             ]);
+            HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_OPS_CHANGE_TRANSITIONED', 'ops_change_record', $changeId, ['action' => 'execute', 'status' => 'executed'], 'success', $request, (string)$existing['department_code']);
         } elseif ($action === 'rollback') {
             $db->execute('UPDATE hacos_change_records SET status = "rolled_back" WHERE id = :id', ['id' => $changeId]);
+            HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_OPS_CHANGE_TRANSITIONED', 'ops_change_record', $changeId, ['action' => 'rollback', 'status' => 'rolled_back'], 'success', $request, (string)$existing['department_code']);
         } else {
             Response::error('Invalid change action. Use approve, execute, or rollback.', 422);
         }

@@ -21,7 +21,7 @@ import { adminRouter } from './server/routes/admin.js';
 import { kycRouter } from './server/routes/kyc.js';
 import { printingRouter, adminPrintingRouter } from './server/routes/printing.js';
 import { academyRouter, customerAcademyRouter, adminAcademyRouter } from './server/routes/academy.js';
-import { hacosRouter } from './server/routes/hacos.js';
+import { hacosRouter, mobileV1Router } from './server/routes/hacos.js';
 import { publicApiRouter } from './server/routes/publicApi.js';
 import { devPortalRouter } from './server/routes/devPortal.js';
 import { listCustomerApprovedKnowledge } from './server/services/hacosKnowledgeService.js';
@@ -51,7 +51,46 @@ async function startServer() {
   const PORT = cliPort || (process.env.PORT && process.env.PORT !== '8080' ? Number(process.env.PORT) : 3000);
   const isProd = process.env.NODE_ENV === 'production';
 
-  app.use(cors());
+  const configuredCorsOrigins = (process.env.CORS_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const allowedOriginSet = new Set<string>([
+    'https://hambaktech.com.ng',
+    'https://www.hambaktech.com.ng',
+    'http://hambaktech.com.ng',
+    'http://www.hambaktech.com.ng',
+    'https://staging.hambaktech.com.ng',
+    'http://localhost:3000',
+    'http://localhost:5173',
+    'http://127.0.0.1:3000',
+    'http://127.0.0.1:5173',
+    ...(process.env.APP_URL ? [process.env.APP_URL.trim().replace(/\/+$/, '')] : []),
+    ...configuredCorsOrigins,
+  ]);
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        if (allowedOriginSet.has(origin)) return callback(null, true);
+        try {
+          const parsed = new URL(origin);
+          if (
+            parsed.hostname === 'localhost' ||
+            parsed.hostname === '127.0.0.1' ||
+            parsed.hostname.endsWith('.hambaktech.com.ng') ||
+            parsed.hostname.endsWith('.run.app')
+          ) {
+            return callback(null, true);
+          }
+        } catch {
+          // fall through to deny
+        }
+        return callback(null, false);
+      },
+      credentials: true,
+    })
+  );
   app.use(express.json({
     limit: '10mb',
     verify: (req: any, _res, buf) => {
@@ -109,6 +148,7 @@ async function startServer() {
   app.use('/api/printing', printingRouter);
   app.use('/api/admin/printing', adminPrintingRouter);
   app.use('/api/v1/hacos', hacosRouter);
+  app.use('/api/v1/mobile/v1', mobileV1Router);
   app.use('/api/v1/public', publicApiRouter);
   app.use('/api/developer-portal', devPortalRouter);
   app.get('/api/v1/knowledge/public', (req, res) => {

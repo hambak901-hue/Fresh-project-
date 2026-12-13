@@ -53,6 +53,7 @@ class HacosFoundationService
         SchemaSync::syncHacosPhaseUSecurityComplianceSchema($db);
         SchemaSync::syncHacosPhaseVResilienceSchema($db);
         SchemaSync::syncHacosPhaseXOperationsSchema($db);
+        SchemaSync::syncHacosPhaseYScaleMultitenantSchema($db);
     }
 
     /**

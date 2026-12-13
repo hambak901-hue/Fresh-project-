@@ -678,5 +678,119 @@ HTML;
             $html
         );
     }
+
+    /**
+     * Send Super Admin Initiated Password Recovery / Security Reset Notice
+     * NEVER includes existing or temporary plaintext passwords in email body or logs.
+     */
+    public function sendSuperAdminPasswordResetEmail(
+        string $recipientEmail,
+        string $recipientName,
+        string $mode,
+        ?string $resetLinkUrl = null,
+        ?string $otpCode = null,
+        string $reason = '',
+        int $expiryMinutes = 60
+    ): array {
+        $cleanEmail = strtolower(trim($recipientEmail));
+        $safeName = htmlspecialchars($recipientName ?: 'Valued User', ENT_QUOTES, 'UTF-8');
+        $safeReason = htmlspecialchars($reason !== '' ? $reason : 'Administrative account recovery', ENT_QUOTES, 'UTF-8');
+        $isResetLink = $mode === 'reset_link' && !empty($resetLinkUrl);
+
+        if ($isResetLink) {
+            $safeUrl = htmlspecialchars((string)$resetLinkUrl, ENT_QUOTES, 'UTF-8');
+            $safeOtp = htmlspecialchars((string)($otpCode ?? ''), ENT_QUOTES, 'UTF-8');
+            $subject = 'HAMBAKTECH Account Password Recovery Link';
+            $actionBlock = <<<HTML
+                <p style="font-size: 13px; line-height: 22px; color: #334155;">
+                    A Super Administrator has initiated a secure single-use password recovery request for your HAMBAKTECH account.
+                </p>
+                <div style="margin: 22px 0; text-align: center;">
+                    <a href="{$safeUrl}" style="display: inline-block; background-color: #1d4ed8; color: #ffffff; text-decoration: none; padding: 13px 28px; border-radius: 10px; font-size: 14px; font-weight: 700;">
+                        Set New Account Password
+                    </a>
+                </div>
+                <p style="font-size: 12px; color: #475569; text-align: center;">
+                    This single-use link expires in <strong>{$expiryMinutes} minutes</strong>. Backup recovery code: <strong style="font-family: monospace;">{$safeOtp}</strong>
+                </p>
+HTML;
+            $textBody = "HAMBAK TECH & SERVICES\n\n"
+                . "Hello {$recipientName},\n\n"
+                . "A Super Administrator initiated a secure password recovery link for your account.\n\n"
+                . "Reset Link: {$resetLinkUrl}\n"
+                . ($otpCode ? "Recovery Code: {$otpCode}\n" : '')
+                . "Expires in {$expiryMinutes} minutes.\n";
+        } else {
+            $loginUrl = htmlspecialchars($this->appUrl . '/#login', ENT_QUOTES, 'UTF-8');
+            $subject = 'HAMBAKTECH Security Notice: Password Reset Initiated';
+            $actionBlock = <<<HTML
+                <p style="font-size: 13px; line-height: 22px; color: #334155;">
+                    A Super Administrator has issued a temporary password reset for your HAMBAKTECH account and terminated all previous active sessions for your security.
+                </p>
+                <p style="font-size: 13px; line-height: 22px; color: #334155;">
+                    Please sign in using the temporary password provided securely by your Super Administrator. You will be required to choose a new private password immediately after signing in.
+                </p>
+                <div style="margin: 22px 0; text-align: center;">
+                    <a href="{$loginUrl}" style="display: inline-block; background-color: #0f172a; color: #ffffff; text-decoration: none; padding: 12px 26px; border-radius: 10px; font-size: 13px; font-weight: 700;">
+                        Sign In to Set New Password
+                    </a>
+                </div>
+HTML;
+            $textBody = "HAMBAK TECH & SERVICES\n\n"
+                . "Hello {$recipientName},\n\n"
+                . "A Super Administrator issued a temporary password reset for your account and signed out all prior active sessions.\n"
+                . "Sign in at {$this->appUrl}/#login with the temporary password provided securely to you; you will be prompted to set a new password immediately.\n";
+        }
+
+        $html = <<<HTML
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>{$subject}</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; color: #0f172a; margin: 0; padding: 24px;">
+    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 580px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
+        <tr>
+            <td style="padding: 24px 32px; background: linear-gradient(135deg, #0f172a 0%, #1e40af 100%); color: #ffffff;">
+                <div style="font-size: 17px; font-weight: 800;">HAMBAK TECH &amp; SERVICES</div>
+                <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #bfdbfe; margin-top: 4px;">Account Recovery &amp; Security Governance</div>
+            </td>
+        </tr>
+        <tr>
+            <td style="padding: 30px 32px;">
+                <p style="font-size: 14px; color: #334155; margin-top: 0;">Hello <strong>{$safeName}</strong>,</p>
+                {$actionBlock}
+                <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; margin-top: 16px;">
+                    <div style="font-size: 11px; color: #64748b;"><strong>Recorded Reason:</strong> {$safeReason}</div>
+                    <div style="font-size: 11px; color: #64748b; margin-top: 4px;">If you did not request assistance, contact <a href="mailto:support@hambaktech.com.ng" style="color: #1d4ed8;">support@hambaktech.com.ng</a> immediately.</div>
+                </div>
+            </td>
+        </tr>
+    </table>
+</body>
+</html>
+HTML;
+
+        $sender = $this->getSenderIdentity(
+            'notifications@hambaktech.com.ng',
+            'HAMBAKTECH Security',
+            'support@hambaktech.com.ng'
+        );
+
+        return $this->send(
+            $cleanEmail,
+            $recipientName ?: 'User',
+            $subject,
+            $html,
+            null,
+            $sender + [
+                'text_body' => $textBody,
+                'is_otp' => true,
+                'audit_action' => 'SUPERADMIN_PASSWORD_RESET_EMAIL',
+            ]
+        );
+    }
 }
+
 

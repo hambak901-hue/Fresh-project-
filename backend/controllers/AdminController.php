@@ -75,7 +75,8 @@ class AdminController
             $row = $this->db->fetchOne(
                 'SELECT u.id, u.email, u.full_name, u.phone_number, u.role, u.assigned_dashboard, u.assigned_permissions, u.wallet_balance,
                         u.kyc_status, u.tier, u.kyc_level, u.referral_code, u.status, u.avatar_url, u.email_verified,
-                        u.created_at, u.updated_at,
+                        u.must_change_password, u.password_reset_required_at, u.password_last_changed_at,
+                        u.last_login_at, u.created_at, u.updated_at,
                         w.balance as live_balance,
                         p.nin, p.bvn, p.address, p.state, p.lga, p.bio, p.date_of_birth
                  FROM users u
@@ -115,6 +116,9 @@ class AdminController
         $row['tier'] = (int)($row['tier'] ?? 1);
         $row['kyc_level'] = (int)($row['kyc_level'] ?? $row['tier']);
         $row['email_verified'] = (bool)($row['email_verified'] ?? false);
+        $row['must_change_password'] = !empty($row['must_change_password']);
+        $row['password_reset_required_at'] = $row['password_reset_required_at'] ?? null;
+        $row['password_last_changed_at'] = $row['password_last_changed_at'] ?? null;
         $createdTs = !empty($row['created_at']) ? strtotime((string)$row['created_at']) : false;
         $row['is_new'] = $createdTs !== false && $createdTs >= (time() - 72 * 3600);
         unset($row['live_balance']);
@@ -593,7 +597,8 @@ class AdminController
         try {
             $sql = 'SELECT u.id, u.email, u.full_name, u.phone_number, u.role, u.assigned_dashboard, u.assigned_permissions, u.wallet_balance, 
                            u.kyc_status, u.tier, u.kyc_level, u.referral_code, u.status, u.avatar_url, u.email_verified,
-                           u.created_at, u.updated_at,
+                           u.must_change_password, u.password_reset_required_at, u.password_last_changed_at,
+                           u.last_login_at, u.created_at, u.updated_at,
                            w.balance as live_balance,
                            p.nin, p.bvn, p.address, p.state, p.lga, p.date_of_birth,
                            (SELECT COUNT(*) FROM transactions tx WHERE tx.user_id = u.id) as tx_count,
@@ -631,6 +636,9 @@ class AdminController
             $r['tx_count'] = (int)($r['tx_count'] ?? 0);
             $r['orders_count'] = (int)($r['orders_count'] ?? 0);
             $r['verifications_count'] = (int)($r['verifications_count'] ?? 0);
+            $r['must_change_password'] = !empty($r['must_change_password']);
+            $r['password_reset_required_at'] = $r['password_reset_required_at'] ?? null;
+            $r['password_last_changed_at'] = $r['password_last_changed_at'] ?? null;
             $createdTs = !empty($r['created_at']) ? strtotime((string)$r['created_at']) : false;
             $r['is_new'] = $createdTs !== false && $createdTs >= $nowCutoff;
             unset($r['live_balance']);
@@ -638,15 +646,16 @@ class AdminController
 
         $summary = $this->db->fetchOne(
             'SELECT
-                SUM(CASE WHEN role IN ("customer", "student", "agent") THEN 1 ELSE 0 END) as total,
-                SUM(CASE WHEN role IN ("customer", "student", "agent") AND status = "active" THEN 1 ELSE 0 END) as active,
-                SUM(CASE WHEN role IN ("customer", "student", "agent") AND status = "suspended" THEN 1 ELSE 0 END) as suspended,
-                SUM(CASE WHEN role IN ("customer", "student", "agent") AND kyc_status = "pending" THEN 1 ELSE 0 END) as pending_kyc,
-                SUM(CASE WHEN role IN ("customer", "student", "agent") AND kyc_status IN ("verified", "approved") THEN 1 ELSE 0 END) as verified_kyc,
-                SUM(CASE WHEN role IN ("customer", "student", "agent") AND created_at >= DATE_SUB(NOW(), INTERVAL 72 HOUR) THEN 1 ELSE 0 END) as new_registrations,
+                SUM(CASE WHEN role IN ("customer", "student", "agent", "instructor") THEN 1 ELSE 0 END) as total,
+                SUM(CASE WHEN role IN ("customer", "student", "agent", "instructor") AND status = "active" THEN 1 ELSE 0 END) as active,
+                SUM(CASE WHEN role IN ("customer", "student", "agent", "instructor") AND status = "suspended" THEN 1 ELSE 0 END) as suspended,
+                SUM(CASE WHEN role IN ("customer", "student", "agent", "instructor") AND kyc_status = "pending" THEN 1 ELSE 0 END) as pending_kyc,
+                SUM(CASE WHEN role IN ("customer", "student", "agent", "instructor") AND kyc_status IN ("verified", "approved") THEN 1 ELSE 0 END) as verified_kyc,
+                SUM(CASE WHEN role IN ("customer", "student", "agent", "instructor") AND created_at >= DATE_SUB(NOW(), INTERVAL 72 HOUR) THEN 1 ELSE 0 END) as new_registrations,
                 COUNT(*) as all_accounts,
                 SUM(CASE WHEN role = "student" THEN 1 ELSE 0 END) as students,
                 SUM(CASE WHEN role = "agent" THEN 1 ELSE 0 END) as agents,
+                SUM(CASE WHEN role = "instructor" THEN 1 ELSE 0 END) as instructors,
                 SUM(CASE WHEN role IN ("support", "staff", "manager", "admin", "superadmin") THEN 1 ELSE 0 END) as console_accounts
              FROM users'
         );
@@ -664,6 +673,7 @@ class AdminController
                 'all_accounts' => (int)($summary['all_accounts'] ?? count($rows)),
                 'students' => (int)($summary['students'] ?? 0),
                 'agents' => (int)($summary['agents'] ?? 0),
+                'instructors' => (int)($summary['instructors'] ?? 0),
                 'console_accounts' => (int)($summary['console_accounts'] ?? 0),
             ],
         ]);
@@ -2490,8 +2500,9 @@ class AdminController
             Response::error('Customer not found.', 404);
             return;
         }
-        if (in_array(strtolower((string)$existing['role']), ['admin', 'superadmin'], true) && $admin['role'] !== 'superadmin') {
-            Response::forbidden('Only a Super Admin can update an administrator account.');
+        $existingRoleCheck = DashboardConfigService::normalizeRole((string)($existing['role'] ?? 'customer'));
+        if (Auth::isConsoleRole($existingRoleCheck) && $admin['role'] !== 'superadmin') {
+            Response::forbidden('Only a Super Admin can modify internal staff or administrator accounts.');
         }
 
         $fullName = isset($body['full_name']) ? trim((string)$body['full_name']) : null;
@@ -2604,11 +2615,21 @@ class AdminController
             $paramsDb['st'] = $status;
         }
         if ($newPassword !== '') {
+            if ($admin['role'] !== 'superadmin') {
+                Response::forbidden('Restricted action. Only a Super Admin can reset another user password.');
+            }
+            if ($existingRoleNorm === 'superadmin') {
+                Response::forbidden('Super Admin accounts are protected against administrative password resets.');
+            }
             if (strlen($newPassword) < 8) {
                 Response::error('New password must be at least 8 characters long.', 422);
             }
             $updates[] = 'password_hash = :ph';
             $paramsDb['ph'] = Security::hashPassword($newPassword);
+            $updates[] = 'must_change_password = 1';
+            $updates[] = 'password_reset_required_at = NOW()';
+            $updates[] = 'password_reset_by = :prby';
+            $paramsDb['prby'] = $admin['id'];
         }
 
         if ($nin !== null && $nin !== '' && !preg_match('/^\d{11}$/', $nin)) {
@@ -2621,15 +2642,30 @@ class AdminController
         if (!empty($updates)) {
             $updates[] = 'updated_at = NOW()';
             $sql = 'UPDATE users SET ' . implode(', ', $updates) . ' WHERE id = :id';
-            $this->db->execute($sql, $paramsDb);
+            try {
+                $this->db->execute($sql, $paramsDb);
+            } catch (Throwable) {
+                // Fallback if additive columns have not yet synced
+                $fallbackUpdates = array_values(array_filter(
+                    $updates,
+                    static fn($u) => !str_starts_with($u, 'must_change_password')
+                        && !str_starts_with($u, 'password_reset_required_at')
+                        && !str_starts_with($u, 'password_reset_by')
+                ));
+                unset($paramsDb['prby']);
+                $this->db->execute('UPDATE users SET ' . implode(', ', $fallbackUpdates) . ' WHERE id = :id', $paramsDb);
+            }
             if ($tier !== null) {
                 try {
                     $this->db->execute('UPDATE users SET kyc_level = :kl WHERE id = :id', ['kl' => $tier, 'id' => $customerId]);
                 } catch (Throwable) {
                 }
             }
+            if ($newPassword !== '') {
+                $this->clearUserRecoveryState((string)$existing['email'], (string)($existing['phone_number'] ?? ''));
+            }
             if ($status === 'suspended' || $newPassword !== '' || isset($paramsDb['roleVal']) || isset($paramsDb['dashVal'])) {
-                Auth::revokeAllUserSessions($customerId, $status === 'suspended' ? 'account_suspended' : 'admin_account_security_update', true);
+                Auth::revokeAllUserSessions($customerId, $status === 'suspended' ? 'account_suspended' : ($newPassword !== '' ? 'superadmin_password_reset' : 'admin_account_security_update'), true);
             }
         }
 
@@ -2669,9 +2705,25 @@ class AdminController
             }
         }
 
-        $this->recordAdminAudit($admin, 'CUSTOMER_UPDATED', [
+        if ($newPassword !== '') {
+            $this->dispatchPasswordResetAlerts(
+                $existing,
+                'temporary_password',
+                null,
+                null,
+                'Updated by Super Administrator via Account Profile',
+                $admin
+            );
+        }
+
+        $this->recordAdminAudit($admin, $newPassword !== '' ? 'SUPERADMIN_PASSWORD_RESET' : 'CUSTOMER_UPDATED', [
             'customer_id' => $customerId,
+            'target_user_id' => $customerId,
+            'target_user_email' => $existing['email'] ?? null,
+            'target_role' => $existingRoleNorm,
             'password_changed' => ($newPassword !== ''),
+            'must_change_password' => ($newPassword !== ''),
+            'sessions_revoked' => ($newPassword !== ''),
             'fields' => array_keys($body),
             'previous_value' => [
                 'full_name' => $existing['full_name'] ?? null,
@@ -2695,6 +2747,367 @@ class AdminController
 
         $updated = $this->hydrateCustomerRow($customerId);
         Response::success(['customer' => $updated], 'Customer account updated successfully');
+    }
+
+    private function clearUserRecoveryState(string $email, string $phone = ''): void
+    {
+        $cleanEmail = strtolower(trim($email));
+        try {
+            $this->db->execute('UPDATE password_resets SET is_used = 1 WHERE LOWER(email) = LOWER(:email) AND is_used = 0', ['email' => $cleanEmail]);
+        } catch (Throwable) {
+        }
+        try {
+            $this->db->execute('DELETE FROM login_attempts WHERE LOWER(identifier) = LOWER(:ident)', ['ident' => substr($cleanEmail, 0, 190)]);
+            if (trim($phone) !== '') {
+                $this->db->execute('DELETE FROM login_attempts WHERE LOWER(identifier) = LOWER(:ident)', ['ident' => substr(strtolower(trim($phone)), 0, 190)]);
+            }
+        } catch (Throwable) {
+        }
+    }
+
+    private function generateSecureTemporaryPassword(int $length = 14): string
+    {
+        $upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+        $lower = 'abcdefghjkmnpqrstuvwxyz';
+        $digits = '23456789';
+        $symbols = '@#$%&*!?';
+        $all = $upper . $lower . $digits . $symbols;
+
+        $chars = [
+            $upper[random_int(0, strlen($upper) - 1)],
+            $lower[random_int(0, strlen($lower) - 1)],
+            $digits[random_int(0, strlen($digits) - 1)],
+            $symbols[random_int(0, strlen($symbols) - 1)],
+        ];
+        for ($i = count($chars); $i < max(12, $length); $i++) {
+            $chars[] = $all[random_int(0, strlen($all) - 1)];
+        }
+        // Cryptographic Fisher-Yates shuffle
+        for ($i = count($chars) - 1; $i > 0; $i--) {
+            $j = random_int(0, $i);
+            [$chars[$i], $chars[$j]] = [$chars[$j], $chars[$i]];
+        }
+        return implode('', $chars);
+    }
+
+    private function dispatchPasswordResetAlerts(
+        array $targetUser,
+        string $mode,
+        ?string $resetUrl,
+        ?string $otpCode,
+        string $reason,
+        array $initiator
+    ): bool {
+        $targetId = (string)($targetUser['id'] ?? '');
+        $targetEmail = strtolower(trim((string)($targetUser['email'] ?? '')));
+        $targetName = (string)($targetUser['full_name'] ?? 'User');
+        $initiatorEmail = (string)($initiator['email'] ?? 'Super Admin');
+
+        $notifTitle = $mode === 'reset_link'
+            ? 'Password Recovery Link Issued'
+            : 'Account Password Reset by Super Admin';
+        $notifMsg = $mode === 'reset_link'
+            ? "A Super Administrator ({$initiatorEmail}) issued a single-use password recovery link for your account and signed out prior active sessions. Reason: {$reason}."
+            : "A Super Administrator ({$initiatorEmail}) reset your account password with a temporary credential and signed out all prior active sessions. You will be required to set a new private password on next sign-in.";
+
+        try {
+            $this->db->execute(
+                'INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
+                 VALUES (:id, :uid, :title, :msg, "alert", 0, NOW())',
+                [
+                    'id' => Security::generateUuid(),
+                    'uid' => $targetId,
+                    'title' => $notifTitle,
+                    'msg' => $notifMsg,
+                ]
+            );
+        } catch (Throwable) {
+        }
+
+        if ($targetEmail === '') {
+            return false;
+        }
+        try {
+            $mailer = new MailService();
+            $mailRes = $mailer->sendSuperAdminPasswordResetEmail(
+                $targetEmail,
+                $targetName,
+                $mode,
+                $resetUrl,
+                $otpCode,
+                $reason,
+                60
+            );
+            return !empty($mailRes['sent']);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * POST /api/admin/users/:id/reset-password
+     * POST /api/admin/customers/:id/reset-password
+     * POST /api/admin/staff/:id/reset-password
+     *
+     * Authorizes ONLY Super Admin to recover/reset another user's password (including Admin accounts).
+     * Never retrieves or exposes existing plaintext passwords.
+     */
+    public function superAdminResetUserPassword(Request $request, array $params): void
+    {
+        $super = Auth::requireSuperAdmin($request);
+        $targetId = trim((string)($params['id'] ?? ''));
+        if ($targetId === '') {
+            Response::error('Target user ID is required.', 422);
+            return;
+        }
+
+        $target = $this->db->fetchOne(
+            'SELECT id, email, full_name, phone_number, role, assigned_dashboard, status
+             FROM users WHERE id = :id LIMIT 1',
+            ['id' => $targetId]
+        );
+        if (!$target) {
+            Response::error('Target user account not found.', 404);
+            return;
+        }
+
+        $targetRole = DashboardConfigService::normalizeRole((string)($target['role'] ?? 'customer'));
+        if ($targetId === (string)$super['id']) {
+            Response::forbidden('You cannot run administrative password recovery on your own Super Admin account. Use Security Settings to update your password.');
+            return;
+        }
+        if ($targetRole === 'superadmin') {
+            Response::forbidden('Super Admin accounts are strictly protected against administrative password resets by another user.');
+            return;
+        }
+        if ($targetRole === 'ai_employee') {
+            Response::forbidden('AI workforce accounts do not support interactive password login.');
+            return;
+        }
+        try {
+            $aiReg = $this->db->fetchOne(
+                'SELECT id FROM hacos_ai_identity_registry WHERE LOWER(employee_code) = :ec LIMIT 1',
+                ['ec' => strtolower((string)$target['email'])]
+            );
+            if ($aiReg) {
+                Response::forbidden('AI workforce accounts do not support interactive password login.');
+                return;
+            }
+        } catch (Throwable) {
+        }
+
+        $targetStatus = strtolower(trim((string)($target['status'] ?? 'active')));
+        if ($targetStatus !== 'active') {
+            Response::error('This account is currently suspended or inactive. Reactivate the account before initiating password recovery.', 409);
+            return;
+        }
+
+        $confirmReset = filter_var($request->input('confirm_reset', false), FILTER_VALIDATE_BOOLEAN);
+        if (!$confirmReset) {
+            Response::error('Explicit confirmation is required before resetting another user\'s password.', 422);
+            return;
+        }
+
+        $reason = trim((string)$request->input('reason', ''));
+        if (strlen($reason) < 5) {
+            Response::error('Please provide an administrative audit reason (at least 5 characters).', 422);
+            return;
+        }
+
+        $mode = strtolower(trim((string)$request->input('mode', 'temporary_password')));
+        if (!in_array($mode, ['temporary_password', 'reset_link'], true)) {
+            Response::error('Invalid reset mode. Choose temporary_password or reset_link.', 422);
+            return;
+        }
+
+        $targetEmail = strtolower(trim((string)$target['email']));
+        $ip = $request->getIp();
+
+        if ($mode === 'reset_link') {
+            $rawToken = bin2hex(random_bytes(32));
+            $otpCode = str_pad((string)random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
+            $tokenHash = hash('sha256', $rawToken);
+            $otpHash = password_hash($otpCode, PASSWORD_BCRYPT, ['cost' => 10]);
+
+            $this->clearUserRecoveryState($targetEmail, (string)($target['phone_number'] ?? ''));
+
+            try {
+                $this->db->execute(
+                    'INSERT INTO password_resets
+                     (id, email, otp_code, otp_hash, token, token_hash, otp_verified, otp_verified_at, attempts, max_attempts, delivery_channel, initiated_by_user_id, reset_mode, delivered_at, is_used, expires_at, created_at)
+                     VALUES
+                     (:id, :email, "******", :oh, "", :th, 1, NOW(), 0, 5, "superadmin_reset", :by, "reset_link", NOW(), 0, DATE_ADD(NOW(), INTERVAL 60 MINUTE), NOW())',
+                    [
+                        'id' => Security::generateUuid(),
+                        'email' => $targetEmail,
+                        'oh' => $otpHash,
+                        'th' => $tokenHash,
+                        'by' => $super['id'],
+                    ]
+                );
+            } catch (Throwable) {
+                $this->db->execute(
+                    'INSERT INTO password_resets
+                     (id, email, otp_code, otp_hash, token, token_hash, otp_verified, otp_verified_at, attempts, max_attempts, delivery_channel, delivered_at, is_used, expires_at, created_at)
+                     VALUES
+                     (:id, :email, "******", :oh, "", :th, 1, NOW(), 0, 5, "superadmin_reset", NOW(), 0, DATE_ADD(NOW(), INTERVAL 60 MINUTE), NOW())',
+                    [
+                        'id' => Security::generateUuid(),
+                        'email' => $targetEmail,
+                        'oh' => $otpHash,
+                        'th' => $tokenHash,
+                    ]
+                );
+            }
+
+            try {
+                $this->db->execute(
+                    'UPDATE users SET password_reset_required_at = NOW(), password_reset_by = :by, updated_at = NOW() WHERE id = :id',
+                    ['by' => $super['id'], 'id' => $targetId]
+                );
+            } catch (Throwable) {
+            }
+
+            Auth::revokeAllUserSessions($targetId, 'superadmin_password_reset_link', true);
+
+            $cfg = require __DIR__ . '/../config/config.php';
+            $baseUrl = rtrim((string)($cfg['app']['url'] ?? 'https://hambaktech.com.ng'), '/');
+            $resetUrl = $baseUrl . '/#reset-password?token=' . rawurlencode($rawToken) . '&email=' . rawurlencode($targetEmail);
+
+            $emailSent = $this->dispatchPasswordResetAlerts($target, 'reset_link', $resetUrl, $otpCode, $reason, $super);
+
+            $this->recordAdminAudit($super, 'SUPERADMIN_PASSWORD_RESET_LINK_ISSUED', [
+                'target_user_id' => $targetId,
+                'target_user_email' => $targetEmail,
+                'target_role' => $targetRole,
+                'mode' => 'reset_link',
+                'reason' => $reason,
+                'expires_in_minutes' => 60,
+                'sessions_revoked' => true,
+                'email_dispatched' => $emailSent,
+                'ip_address' => $ip,
+            ], $request, 'user', $targetId);
+
+            FootprintService::record(
+                'security',
+                'SUPERADMIN_PASSWORD_RESET_LINK_ISSUED',
+                ['id' => $super['id'], 'email' => $super['email'], 'full_name' => $super['full_name'] ?? 'Super Admin'],
+                $targetRole,
+                $targetId,
+                null,
+                'successful',
+                null,
+                null,
+                ['target_email' => $targetEmail, 'reason' => $reason, 'sessions_revoked' => true],
+                $ip
+            );
+
+            Response::success([
+                'mode' => 'reset_link',
+                'target_user' => [
+                    'id' => $targetId,
+                    'email' => $targetEmail,
+                    'full_name' => $target['full_name'],
+                    'role' => $targetRole,
+                ],
+                'expires_in_minutes' => 60,
+                'sessions_revoked' => true,
+                'email_dispatched' => $emailSent,
+                'reset_url' => $resetUrl,
+                'recovery_code' => $otpCode,
+            ], "Single-use password recovery link generated for {$target['full_name']} and all active sessions revoked.");
+            return;
+        }
+
+        // Mode: temporary_password
+        $suppliedTemp = (string)$request->input('temporary_password', $request->input('new_password', ''));
+        $generateRandom = filter_var($request->input('generate_random', $suppliedTemp === ''), FILTER_VALIDATE_BOOLEAN);
+        $requireChange = filter_var($request->input('require_password_change', true), FILTER_VALIDATE_BOOLEAN);
+
+        $wasAutoGenerated = false;
+        if ($suppliedTemp === '' || $generateRandom) {
+            $plainTemp = $this->generateSecureTemporaryPassword(14);
+            $wasAutoGenerated = true;
+        } else {
+            if (strlen($suppliedTemp) < 8) {
+                Response::error('Temporary password must be at least 8 characters long.', 422);
+                return;
+            }
+            $plainTemp = $suppliedTemp;
+        }
+
+        $newHash = Security::hashPassword($plainTemp);
+        $resetReqAt = $requireChange ? date('Y-m-d H:i:s') : null;
+        try {
+            $this->db->execute(
+                'UPDATE users
+                 SET password_hash = :ph,
+                     must_change_password = :mcp,
+                     password_reset_required_at = :reqAt,
+                     password_reset_by = :by,
+                     updated_at = NOW()
+                 WHERE id = :id',
+                [
+                    'ph' => $newHash,
+                    'mcp' => $requireChange ? 1 : 0,
+                    'reqAt' => $resetReqAt,
+                    'by' => $super['id'],
+                    'id' => $targetId,
+                ]
+            );
+        } catch (Throwable) {
+            $this->db->execute(
+                'UPDATE users SET password_hash = :ph, updated_at = NOW() WHERE id = :id',
+                ['ph' => $newHash, 'id' => $targetId]
+            );
+        }
+
+        $this->clearUserRecoveryState($targetEmail, (string)($target['phone_number'] ?? ''));
+        Auth::revokeAllUserSessions($targetId, 'superadmin_password_reset', true);
+        $emailSent = $this->dispatchPasswordResetAlerts($target, 'temporary_password', null, null, $reason, $super);
+
+        $this->recordAdminAudit($super, 'SUPERADMIN_PASSWORD_RESET', [
+            'target_user_id' => $targetId,
+            'target_user_email' => $targetEmail,
+            'target_role' => $targetRole,
+            'mode' => 'temporary_password',
+            'auto_generated' => $wasAutoGenerated,
+            'must_change_password' => $requireChange,
+            'reason' => $reason,
+            'sessions_revoked' => true,
+            'email_dispatched' => $emailSent,
+            'ip_address' => $ip,
+        ], $request, 'user', $targetId);
+
+        FootprintService::record(
+            'security',
+            'SUPERADMIN_PASSWORD_RESET',
+            ['id' => $super['id'], 'email' => $super['email'], 'full_name' => $super['full_name'] ?? 'Super Admin'],
+            $targetRole,
+            $targetId,
+            null,
+            'successful',
+            null,
+            null,
+            ['target_email' => $targetEmail, 'reason' => $reason, 'must_change_password' => $requireChange, 'sessions_revoked' => true],
+            $ip
+        );
+
+        Response::success([
+            'mode' => 'temporary_password',
+            'target_user' => [
+                'id' => $targetId,
+                'email' => $targetEmail,
+                'full_name' => $target['full_name'],
+                'role' => $targetRole,
+                'must_change_password' => $requireChange,
+            ],
+            'temporary_password' => $wasAutoGenerated ? $plainTemp : null,
+            'temporary_password_issued' => true,
+            'must_change_password' => $requireChange,
+            'sessions_revoked' => true,
+            'email_dispatched' => $emailSent,
+        ], "Password reset completed for {$target['full_name']} ({$targetRole}). All active sessions were revoked.");
     }
 
     public function deleteCustomer(Request $request, array $params): void
@@ -4283,6 +4696,8 @@ class AdminController
         $balance = null;
         $message = '';
 
+        $diagnostics = null;
+
         try {
             if ($id === 'veripine') {
                 $adapter = new VeripineAdapter();
@@ -4302,6 +4717,7 @@ class AdminController
                 $ping = $adapter->ping();
                 $operational = ($ping['status'] ?? '') === 'operational';
                 $latency = (int)($ping['latency_ms'] ?? 0);
+                $diagnostics = is_array($ping['diagnostics'] ?? null) ? $ping['diagnostics'] : null;
                 $message = (string)($ping['message'] ?? 'TheGreenDome connectivity test completed.');
             } elseif ($id === 'ulamadata') {
                 $adapter = new UlamaDataAdapter();
@@ -4445,6 +4861,7 @@ class AdminController
                 'provider' => $id,
                 'latency_ms' => $latency,
                 'status' => $pingStatus,
+                'diagnostics' => $diagnostics,
             ]);
             return;
         }
@@ -6147,15 +6564,28 @@ class AdminController
     public function staff(Request $request): void
     {
         Auth::requirePermission($request, 'staff');
-        $staff = $this->db->fetchAll(
-            'SELECT u.id, u.email, u.full_name, u.phone_number, u.role, u.assigned_dashboard, u.kyc_status, u.tier, u.status,
-                    u.assigned_permissions, u.mfa_enabled, u.last_login_at, u.created_at,
-                    p.assigned_permissions AS profile_permissions
-             FROM users u
-             LEFT JOIN user_profiles p ON p.user_id = u.id
-             WHERE u.role IN ("support", "staff", "manager", "admin", "superadmin")
-             ORDER BY FIELD(u.role, "superadmin", "admin", "manager", "staff", "support"), u.full_name ASC'
-        );
+        try {
+            $staff = $this->db->fetchAll(
+                'SELECT u.id, u.email, u.full_name, u.phone_number, u.role, u.assigned_dashboard, u.kyc_status, u.tier, u.status,
+                        u.assigned_permissions, u.mfa_enabled, u.must_change_password, u.password_reset_required_at, u.password_last_changed_at,
+                        u.last_login_at, u.created_at,
+                        p.assigned_permissions AS profile_permissions
+                 FROM users u
+                 LEFT JOIN user_profiles p ON p.user_id = u.id
+                 WHERE u.role IN ("support", "staff", "manager", "admin", "superadmin")
+                 ORDER BY FIELD(u.role, "superadmin", "admin", "manager", "staff", "support"), u.full_name ASC'
+            );
+        } catch (Throwable) {
+            $staff = $this->db->fetchAll(
+                'SELECT u.id, u.email, u.full_name, u.phone_number, u.role, u.assigned_dashboard, u.kyc_status, u.tier, u.status,
+                        u.assigned_permissions, u.mfa_enabled, u.last_login_at, u.created_at,
+                        p.assigned_permissions AS profile_permissions
+                 FROM users u
+                 LEFT JOIN user_profiles p ON p.user_id = u.id
+                 WHERE u.role IN ("support", "staff", "manager", "admin", "superadmin")
+                 ORDER BY FIELD(u.role, "superadmin", "admin", "manager", "staff", "support"), u.full_name ASC'
+            );
+        }
 
         foreach ($staff as &$s) {
             $r = strtolower(trim((string)($s['role'] ?? 'staff')));
@@ -6179,6 +6609,9 @@ class AdminController
             $s['assigned_dashboard'] = DashboardConfigService::normalizeDashboardKey($s['assigned_dashboard'] ?? null, $r);
             $s['permissions'] = array_values(array_unique($perms));
             $s['mfa_enabled'] = (bool)($s['mfa_enabled'] ?? false);
+            $s['must_change_password'] = !empty($s['must_change_password']);
+            $s['password_reset_required_at'] = $s['password_reset_required_at'] ?? null;
+            $s['password_last_changed_at'] = $s['password_last_changed_at'] ?? null;
             unset($s['assigned_permissions'], $s['profile_permissions']);
         }
 
@@ -6195,6 +6628,7 @@ class AdminController
         $role = strtolower(trim((string)$request->input('role', 'staff')));
         $rawDashboard = strtolower(trim((string)$request->input('assigned_dashboard', '')));
         $rawPerms = $request->input('permissions', $request->input('assigned_permissions', null));
+        $requirePasswordChange = filter_var($request->input('require_password_change', false), FILTER_VALIDATE_BOOLEAN);
 
         if (empty($fullName) || empty($email) || empty($password)) {
             Response::error('Name, email, and password are required.', 422);
@@ -6229,26 +6663,50 @@ class AdminController
         $permsJson = json_encode($cleanPerms);
 
         $id = Security::generateUuid();
-        $hash = password_hash($password, PASSWORD_BCRYPT);
+        $hash = Security::hashPassword($password);
         $refCode = (new ReferralEngineService($this->db))->generateUniqueCode('STF', 6);
+        $createdById = $super['id'];
 
-        $this->db->withTransaction(function (Database $db) use ($id, $email, $hash, $fullName, $phone, $phoneNorm, $dbRole, $assignedDashboard, $refCode, $permsJson) {
-            $db->execute(
-                'INSERT INTO users (id, email, password_hash, full_name, phone_number, phone_normalized, role, assigned_dashboard, wallet_balance, kyc_status, tier, kyc_level, referral_code, assigned_permissions, status, email_verified, token_version, created_at)
-                 VALUES (:id, :email, :hash, :name, :phone, :pnorm, :role, :dash, 0.00, "verified", 3, 3, :ref, :perms, "active", 1, 1, NOW())',
-                [
-                    'id' => $id,
-                    'email' => $email,
-                    'hash' => $hash,
-                    'name' => $fullName,
-                    'phone' => $phone,
-                    'pnorm' => $phoneNorm ?: null,
-                    'role' => $dbRole,
-                    'dash' => $assignedDashboard,
-                    'ref' => $refCode,
-                    'perms' => $permsJson,
-                ]
-            );
+        $this->db->withTransaction(function (Database $db) use ($id, $email, $hash, $fullName, $phone, $phoneNorm, $dbRole, $assignedDashboard, $refCode, $permsJson, $requirePasswordChange, $createdById) {
+            $resetReqAt = $requirePasswordChange ? date('Y-m-d H:i:s') : null;
+            try {
+                $db->execute(
+                    'INSERT INTO users (id, email, password_hash, full_name, phone_number, phone_normalized, role, assigned_dashboard, wallet_balance, kyc_status, tier, kyc_level, referral_code, assigned_permissions, status, email_verified, must_change_password, password_reset_required_at, password_reset_by, token_version, created_at)
+                     VALUES (:id, :email, :hash, :name, :phone, :pnorm, :role, :dash, 0.00, "verified", 3, 3, :ref, :perms, "active", 1, :mcp, :reqAt, :prby, 1, NOW())',
+                    [
+                        'id' => $id,
+                        'email' => $email,
+                        'hash' => $hash,
+                        'name' => $fullName,
+                        'phone' => $phone,
+                        'pnorm' => $phoneNorm ?: null,
+                        'role' => $dbRole,
+                        'dash' => $assignedDashboard,
+                        'ref' => $refCode,
+                        'perms' => $permsJson,
+                        'mcp' => $requirePasswordChange ? 1 : 0,
+                        'reqAt' => $resetReqAt,
+                        'prby' => $requirePasswordChange ? $createdById : null,
+                    ]
+                );
+            } catch (Throwable) {
+                $db->execute(
+                    'INSERT INTO users (id, email, password_hash, full_name, phone_number, phone_normalized, role, assigned_dashboard, wallet_balance, kyc_status, tier, kyc_level, referral_code, assigned_permissions, status, email_verified, token_version, created_at)
+                     VALUES (:id, :email, :hash, :name, :phone, :pnorm, :role, :dash, 0.00, "verified", 3, 3, :ref, :perms, "active", 1, 1, NOW())',
+                    [
+                        'id' => $id,
+                        'email' => $email,
+                        'hash' => $hash,
+                        'name' => $fullName,
+                        'phone' => $phone,
+                        'pnorm' => $phoneNorm ?: null,
+                        'role' => $dbRole,
+                        'dash' => $assignedDashboard,
+                        'ref' => $refCode,
+                        'perms' => $permsJson,
+                    ]
+                );
+            }
             $db->execute(
                 'INSERT INTO user_profiles (user_id, assigned_permissions, created_at, updated_at)
                  VALUES (:uid, :perms, NOW(), NOW())

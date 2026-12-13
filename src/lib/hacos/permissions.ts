@@ -87,6 +87,10 @@ export const HACOS_PERMISSION_DEFINITIONS: ReadonlyArray<{
   { id: 'hacos.ops.manage', label: 'HACOS: Manage Releases & Periodic Reviews', description: 'Record verified releases and execute continuous-improvement operational reviews' },
   { id: 'hacos.incidents.manage', label: 'HACOS: Manage Incidents & Postmortems', description: 'Create/update incidents and publish required blameless postmortems' },
   { id: 'hacos.changes.manage', label: 'HACOS: Manage Operational Change Requests', description: 'Submit rollback-backed changes and execute approved change records' },
+  { id: 'hacos.platform.tenants.view', label: 'HACOS: View Multi-Tenant, Country & Mobile Scale Readiness', description: 'Inspect isolated tenants, country configs, multi-currency tariffs, contracts, and mobile v1 devices' },
+  { id: 'hacos.platform.tenants.manage', label: 'HACOS: Manage Platform Tenants & Memberships', description: 'Create/update tenants and bind console user tenant memberships cleanly' },
+  { id: 'hacos.countries.manage', label: 'HACOS: Manage DB-Driven Country Expansion Configs', description: 'Create/update country currency, IANA timezone, tax, and compliance metadata' },
+  { id: 'hacos.mobile_api.manage', label: 'HACOS: Manage Mobile v1 Devices & Revocations', description: 'Inspect and revoke tenant-scoped mobile device registrations' },
   { id: 'hacos.settings.view', label: 'HACOS: Feature Flags & Governance Settings', description: 'Inspect master kill switch, subsection flags, and Phase F lock posture' },
   { id: 'hacos.audit.read', label: 'HACOS: Immutable Audit Ledger', description: 'Inspect hash-chained HACOS governance audit events and integrity verification' },
   { id: 'hacos.role.chief_of_staff', label: 'HACOS Role Marker: Chief of Staff', description: 'Cross-department executive coordination visibility (cannot override CEO locks)' },
@@ -130,6 +134,7 @@ export const SECTION_REQUIRED_PERMISSION: Record<HacosSectionKey, string> = {
   security_compliance: 'hacos.security.view',
   performance_resilience: 'hacos.resilience.view',
   operations_ops: 'hacos.ops.view',
+  scale_multitenancy: 'hacos.platform.tenants.view',
   commercial_admin: 'hacos.commercial.view',
   developer_workforce: 'hacos.developer.view',
   settings: 'hacos.settings.view',
@@ -184,6 +189,9 @@ const READ_ONLY_BLOCKED_PERMISSIONS = new Set([
   'hacos.ops.manage',
   'hacos.incidents.manage',
   'hacos.changes.manage',
+  'hacos.platform.tenants.manage',
+  'hacos.countries.manage',
+  'hacos.mobile_api.manage',
 ]);
 
 export function hasAnyHacosAccess(user: { role?: string; permissions?: string[] } | null | undefined): boolean {
@@ -440,6 +448,16 @@ export function hasHacosPermission(
     (perms.includes('hacos.ops.manage') ||
       perms.includes('hacos.incidents.manage') ||
       perms.includes('hacos.changes.manage') ||
+      perms.includes('hacos.audit.read'))
+  ) {
+    return true;
+  }
+
+  if (
+    permission === 'hacos.platform.tenants.view' &&
+    (perms.includes('hacos.platform.tenants.manage') ||
+      perms.includes('hacos.countries.manage') ||
+      perms.includes('hacos.mobile_api.manage') ||
       perms.includes('hacos.audit.read'))
   ) {
     return true;

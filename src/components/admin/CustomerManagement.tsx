@@ -24,10 +24,12 @@ import {
   Activity,
   LifeBuoy,
   Key,
+  Lock,
   Megaphone,
   Mail,
   RotateCcw,
 } from 'lucide-react';
+import { SuperAdminPasswordResetModal } from './SuperAdminPasswordResetModal';
 import { api } from '../../lib/api';
 import {
   buildOperationSignature,
@@ -198,7 +200,7 @@ export function CustomerManagement() {
   const [editLga, setEditLga] = useState('');
   const [editNin, setEditNin] = useState('');
   const [editBvn, setEditBvn] = useState('');
-  const [editNewPassword, setEditNewPassword] = useState('');
+  const [passwordResetTarget, setPasswordResetTarget] = useState<User | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [editSuccess, setEditSuccess] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -390,7 +392,6 @@ export function CustomerManagement() {
     setEditLga(u.lga || kyc?.lga || '');
     setEditNin(u.nin || kyc?.nin || '');
     setEditBvn(u.bvn || kyc?.bvn || '');
-    setEditNewPassword('');
     setRoleSuccess(null);
     setRoleError(null);
   };
@@ -650,12 +651,6 @@ export function CustomerManagement() {
     setEditSuccess(null);
     setEditError(null);
 
-    if (editNewPassword && editNewPassword.length < 8) {
-      setEditError('New password must be at least 8 characters long.');
-      setEditSaving(false);
-      return;
-    }
-
     try {
       const res = await api.updateAdminCustomer(selectedUser.id, {
         full_name: editName.trim(),
@@ -669,12 +664,10 @@ export function CustomerManagement() {
         lga: editLga.trim(),
         nin: editNin.replace(/\D/g, '') || undefined,
         bvn: editBvn.replace(/\D/g, '') || undefined,
-        ...(editNewPassword ? { new_password: editNewPassword } : {}),
       });
       if (res.customer) {
         setSelectedUser(res.customer);
       }
-      setEditNewPassword('');
       setEditSuccess(res.message || 'Customer account updated successfully.');
       await fetchCustomers();
       const updatedDetail = await api.getAdminCustomerDetail(selectedUser.id);
@@ -899,8 +892,8 @@ export function CustomerManagement() {
             onChange={e => setRoleFilter(e.target.value)}
             className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-indigo-500"
           >
-            <option value="portal">Portal Users (Customer / Student / Agent)</option>
-            <option value="all">All System Accounts (8 Roles)</option>
+            <option value="portal">Portal Users (Customer / Student / Agent / Instructor)</option>
+            <option value="all">All System Accounts (All Roles)</option>
             {rolesCatalog.map(rc => (
               <option key={rc.slug} value={rc.slug}>
                 Role: {rc.name}
@@ -1004,6 +997,11 @@ export function CustomerManagement() {
                                   NEW
                                 </span>
                               )}
+                              {user.must_change_password && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100/80 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 text-[9px] font-bold uppercase tracking-wider">
+                                  RESET PENDING
+                                </span>
+                              )}
                             </div>
                             <p className="text-[11px] text-slate-600 dark:text-slate-500 font-mono">{user.email}</p>
                             <p className="text-[10px] text-slate-600 dark:text-slate-500">
@@ -1068,6 +1066,16 @@ export function CustomerManagement() {
                             <Edit className="w-3.5 h-3.5" />
                             <span>Manage</span>
                           </button>
+                          {isCurrentSuperAdmin && normalizeRole(user.role) !== 'superadmin' && user.id !== currentAdmin?.id && !isSuspended && (
+                            <button
+                              type="button"
+                              onClick={() => setPasswordResetTarget(user)}
+                              className="p-1.5 rounded-lg bg-amber-100/80 dark:bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 transition"
+                              title="Super Admin Password Reset"
+                            >
+                              <Key className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openStatusModal(user)}
@@ -1342,18 +1350,55 @@ export function CustomerManagement() {
                         <option value="unverified">Unverified</option>
                       </select>
                     </div>
-                    <div className="space-y-1 sm:col-span-2">
-                      <label className="text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
-                        <Key className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
-                        <span>Reset Customer Password (Optional, min 8 chars)</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={editNewPassword}
-                        onChange={e => setEditNewPassword(e.target.value)}
-                        placeholder="Leave blank to keep existing password"
-                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
-                      />
+                    <div className="sm:col-span-2 p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-amber-200 dark:border-amber-500/30 space-y-2.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <h4 className="font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                            <Key className="w-4 h-4" />
+                            <span>Password &amp; Account Recovery Governance</span>
+                          </h4>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                            Existing passwords are one-way hashed and can never be viewed or retrieved. Only a Super Administrator can initiate a governed password reset with session revocation and audit logging.
+                          </p>
+                        </div>
+                        {selectedUser.must_change_password && (
+                          <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-500/20 border border-amber-300 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 font-semibold text-[10px] whitespace-nowrap">
+                            Password Rotation Pending
+                          </span>
+                        )}
+                      </div>
+
+                      {selectedUser.password_last_changed_at && (
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
+                          Last password change: {new Date(selectedUser.password_last_changed_at).toLocaleString()}
+                        </p>
+                      )}
+
+                      {normalizeRole(selectedUser.role) === 'superadmin' || selectedUser.id === currentAdmin?.id ? (
+                        <div className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400 font-medium">
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Protected Account — Administrative reset disabled for this account.</span>
+                        </div>
+                      ) : !isCurrentSuperAdmin ? (
+                        <div className="text-[11px] text-amber-800 dark:text-amber-300">
+                          Super Admin authorization is required to reset another user&apos;s password.
+                        </div>
+                      ) : selectedUser.status !== 'active' ? (
+                        <div className="text-[11px] text-amber-800 dark:text-amber-300">
+                          Reactivate this suspended account before initiating password recovery.
+                        </div>
+                      ) : (
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setPasswordResetTarget(selectedUser)}
+                            className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold inline-flex items-center gap-1.5 transition"
+                          >
+                            <Key className="w-3.5 h-3.5" />
+                            <span>Initiate Super Admin Password Reset</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1946,19 +1991,35 @@ export function CustomerManagement() {
                     </h4>
                     {customerDetail?.auditLogs?.length ? (
                       <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                        {customerDetail.auditLogs.map((a: any) => (
-                          <div key={a.id} className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex items-center justify-between">
-                            <div>
-                              <p className="font-mono font-semibold text-indigo-700 dark:text-indigo-300">{a.action}</p>
-                              <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">
-                                {a.user_email} &bull; IP: {a.ip_address || '—'}
-                              </p>
+                        {customerDetail.auditLogs.map((a: any) => {
+                          let parsedDetails: any = a.details;
+                          if (typeof parsedDetails === 'string') {
+                            try {
+                              parsedDetails = JSON.parse(parsedDetails);
+                            } catch {
+                              parsedDetails = null;
+                            }
+                          }
+                          return (
+                            <div key={a.id} className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3">
+                              <div>
+                                <p className="font-mono font-semibold text-indigo-700 dark:text-indigo-300">{a.action}</p>
+                                <p className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">
+                                  {a.user_email} &bull; IP: {a.ip_address || '—'}
+                                </p>
+                                {parsedDetails?.reason && (
+                                  <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-1">
+                                    Reason: {parsedDetails.reason}
+                                    {parsedDetails?.mode ? ` (${parsedDetails.mode})` : ''}
+                                  </p>
+                                )}
+                              </div>
+                              <span className="text-[10px] text-slate-600 dark:text-slate-500 font-mono whitespace-nowrap">
+                                {a.created_at ? new Date(a.created_at).toLocaleString() : '—'}
+                              </span>
                             </div>
-                            <span className="text-[10px] text-slate-600 dark:text-slate-500 font-mono">
-                              {a.created_at ? new Date(a.created_at).toLocaleString() : '—'}
-                            </span>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     ) : (
                       <p className="text-slate-600 dark:text-slate-500 italic">No audit log events linked to this customer.</p>
@@ -2766,6 +2827,18 @@ export function CustomerManagement() {
           </div>
         </div>
       )}
+      {/* SUPER ADMIN PASSWORD RECOVERY MODAL */}
+      <SuperAdminPasswordResetModal
+        isOpen={Boolean(passwordResetTarget)}
+        targetUser={passwordResetTarget}
+        onClose={() => setPasswordResetTarget(null)}
+        onCompleted={async () => {
+          await fetchCustomers();
+          if (selectedUser && passwordResetTarget && selectedUser.id === passwordResetTarget.id) {
+            await openCustomerDetail(selectedUser, activeDrawerTab);
+          }
+        }}
+      />
     </div>
   );
 }

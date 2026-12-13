@@ -379,7 +379,8 @@ class Auth
                         u.status, u.avatar_url, u.email_verified, u.email_verification_required, u.email_verified_at,
                         u.token_version, u.assigned_permissions,
                         u.pin_failed_attempts, u.pin_locked_until, u.pin_set_at,
-                        u.mfa_enabled, u.mfa_method, u.last_login_at, u.created_at, u.updated_at,
+                        u.mfa_enabled, u.mfa_method, u.must_change_password, u.password_reset_required_at, u.password_last_changed_at,
+                        u.last_login_at, u.created_at, u.updated_at,
                         (u.transaction_pin_hash IS NOT NULL AND u.transaction_pin_hash != "") AS has_transaction_pin,
                         w.balance AS live_wallet_balance,
                         p.nin, p.bvn, p.address, p.state, p.lga, p.bio, p.date_of_birth,
@@ -553,6 +554,11 @@ class Auth
         return !empty($user['email_verification_required']) && empty($user['email_verified']);
     }
 
+    public static function isPasswordResetRequired(array $user): bool
+    {
+        return !empty($user['must_change_password']);
+    }
+
     public static function requireAuth(Request $request): array
     {
         $user = self::user($request);
@@ -565,6 +571,14 @@ class Auth
     public static function requireVerifiedEmail(Request $request): array
     {
         $user = self::requireAuth($request);
+        if (self::isPasswordResetRequired($user)) {
+            Response::error(
+                'You must set a new permanent password before accessing platform services.',
+                403,
+                ['must_change_password' => true],
+                'PASSWORD_CHANGE_REQUIRED'
+            );
+        }
         if (self::isEmailVerificationPending($user)) {
             Response::error(
                 'Please verify your email address before accessing wallet funding, service transactions, or submissions.',
@@ -579,6 +593,14 @@ class Auth
     public static function requireRole(Request $request, array $allowedRoles): array
     {
         $user = self::requireAuth($request);
+        if (self::isPasswordResetRequired($user)) {
+            Response::error(
+                'You must set a new permanent password before accessing administrative console endpoints.',
+                403,
+                ['must_change_password' => true],
+                'PASSWORD_CHANGE_REQUIRED'
+            );
+        }
         if (!in_array($user['role'], $allowedRoles, true)) {
             Response::forbidden('Access denied. Administrator privileges required.');
         }
@@ -588,6 +610,14 @@ class Auth
     public static function requireSuperAdmin(Request $request): array
     {
         $user = self::requireAuth($request);
+        if (self::isPasswordResetRequired($user)) {
+            Response::error(
+                'You must set a new permanent password before accessing administrative console endpoints.',
+                403,
+                ['must_change_password' => true],
+                'PASSWORD_CHANGE_REQUIRED'
+            );
+        }
         if ($user['role'] !== 'superadmin') {
             Response::forbidden('Restricted action. Super Admin privileges are required.');
         }

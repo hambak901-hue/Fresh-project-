@@ -2673,7 +2673,165 @@ export const hacosApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  // ---- PHASE Y — SCALE, MULTI-TENANT, COUNTRY, PRICING & MOBILE READINESS ----
+  getPlatformScaleOverview(params?: {
+    tenant_id?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<import('../../types/hacos').HacosPlatformScaleOverviewResponse> {
+    const qs = new URLSearchParams();
+    if (params?.tenant_id) qs.set('tenant_id', params.tenant_id);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return hacosRequest(`/api/v1/hacos/platform/overview${suffix}`);
+  },
+
+  saveTenant(
+    payload: {
+      tenant_code: string;
+      display_name: string;
+      legal_entity_name?: string;
+      primary_country_code?: string;
+      default_currency?: string;
+      isolation_mode?: 'strict_row_scoped' | 'dedicated_schema_ready';
+      status?: 'onboarding' | 'active' | 'suspended' | 'archived';
+    },
+    id?: string
+  ): Promise<{ success: boolean; tenant: import('../../types/hacos').HacosTenant }> {
+    return hacosRequest(
+      id ? `/api/v1/hacos/platform/tenants/${encodeURIComponent(id)}` : '/api/v1/hacos/platform/tenants',
+      {
+        method: id ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  assignTenantMembership(payload: {
+    tenant_id: string;
+    user_id: string;
+    membership_role?: 'tenant_owner' | 'tenant_admin' | 'dept_head' | 'operator' | 'auditor' | 'viewer';
+    country_code?: string;
+    department_code?: string;
+    status?: 'active' | 'suspended' | 'revoked';
+    is_platform_override?: boolean;
+  }): Promise<{ success: boolean; membership: import('../../types/hacos').HacosTenantMembership }> {
+    return hacosRequest('/api/v1/hacos/platform/memberships', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  saveCountryConfig(
+    payload: {
+      country_code: string;
+      country_name: string;
+      currency_code: string;
+      currency_precision?: number;
+      timezone: string;
+      date_format?: string;
+      time_format?: string;
+      locale?: string;
+      regulatory_approved?: boolean;
+      status?: 'draft' | 'active' | 'disabled';
+    },
+    code?: string
+  ): Promise<{ success: boolean; country: import('../../types/hacos').HacosPlatformCountryConfig }> {
+    return hacosRequest(
+      code ? `/api/v1/hacos/platform/countries/${encodeURIComponent(code)}` : '/api/v1/hacos/platform/countries',
+      {
+        method: code ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  saveTenantPricing(payload: {
+    tenant_id?: string;
+    country_code: string;
+    service_code: string;
+    service_name: string;
+    currency_code: string;
+    upstream_provider_cost: number;
+    upstream_cost_currency?: string;
+    customer_price: number;
+    exchange_rate_ref?: string;
+    exchange_rate_value?: number | null;
+    pricing_code?: string;
+  }): Promise<{ success: boolean; pricing: import('../../types/hacos').HacosTenantCountryPricing }> {
+    return hacosRequest('/api/v1/hacos/platform/pricing', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  saveIntegrationContract(
+    payload: {
+      tenant_id?: string;
+      country_code?: string;
+      business_unit?: string;
+      service_category: string;
+      adapter_class: string;
+      provider_key: string;
+      rate_limit_rpm?: number;
+      health_status?: 'unknown' | 'healthy' | 'degraded' | 'unhealthy';
+      status?: 'draft' | 'active' | 'paused' | 'disabled';
+    },
+    id?: string
+  ): Promise<{ success: boolean; contract: import('../../types/hacos').HacosIntegrationContract }> {
+    return hacosRequest(
+      id ? `/api/v1/hacos/platform/contracts/${encodeURIComponent(id)}` : '/api/v1/hacos/platform/contracts',
+      {
+        method: id ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  getMobileBootstrap(params?: {
+    tenant_id?: string;
+    app_version?: string;
+  }): Promise<{
+    success: boolean;
+    api_version: string;
+    min_supported_version: string;
+    client_version: string;
+    tenant: import('../../types/hacos').HacosTenant | null;
+    country: import('../../types/hacos').HacosPlatformCountryConfig | null;
+    mobile_boundaries: Record<string, any>;
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.tenant_id) qs.set('tenant_id', params.tenant_id);
+    if (params?.app_version) qs.set('app_version', params.app_version);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return hacosRequest(`/api/v1/mobile/v1/bootstrap${suffix}`);
+  },
+
+  registerMobileDevice(payload: {
+    tenant_id?: string;
+    device_uuid: string;
+    platform: 'android' | 'ios' | 'web';
+    device_label: string;
+    app_version?: string;
+    push_channel?: 'fcm' | 'apns' | 'webpush' | 'none';
+    push_token?: string;
+  }): Promise<{ success: boolean; device: import('../../types/hacos').HacosMobileDevice }> {
+    return hacosRequest('/api/v1/mobile/v1/devices/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  revokeMobileDevice(deviceId: string): Promise<{ success: boolean; device: import('../../types/hacos').HacosMobileDevice }> {
+    return hacosRequest(`/api/v1/hacos/platform/mobile-devices/${encodeURIComponent(deviceId)}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
 };
+
 
 
 

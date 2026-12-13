@@ -17,12 +17,14 @@
 ## 3. Verification Evidence
 | Check | Scope | Result |
 |---|---|---|
-| TypeScript & Vite Production Build | `npx tsc --noEmit && npm run build` | Passed (0 errors) |
-| Local Automated Suite (`hacos_*.test.ts`) | Unit + Express Phase T E2E (DST-aware IANA schedules, CSV neutralization, N/A labeling, DLQ, RBAC) | Passed (68/68 across HACOS suite) |
-| PHP 8.3 Syntax Verification | `token_get_all` across 171 Staging PHP files | Passed (0 syntax errors) |
-| Disposable MySQL 8 Rollback DB (`qfqzpeqx_stg_rb`) | T→U→V→X upgrade, idempotency, reverse rollback, re-apply | Passed cleanly |
-| Live Staging HTTPS Verification (`T1.1`–`T1.11`) | Auditor read-only (`403` write), omitted `status` definitions/schedules/workflows (`201`), N/A uncollected metric, CSV export (`200`), cross-department block (`403`), duplicate window trigger guard, AI hard-blocked `wallet_credit` (`403`), simulated failure → DLQ → replay (`200`) | Passed (11/11, 0 failures) |
+| TypeScript & Vite Production Build | `npx tsc --noEmit && npm run build && npm run lint` | Passed (0 errors) |
+| Local Automated Suite (`hacos_*.test.ts`) | Unit + Express Phase T E2E (DST-aware IANA schedules, CSV neutralization, N/A labeling, DLQ, RBAC) | Passed (`69/69` HACOS suite) |
+| PHP 8.3 Syntax Verification | `token_get_all(..., TOKEN_PARSE)` across 171 Staging PHP files | Passed (0 syntax errors) |
+| Disposable MySQL 8 Rollback DB (`qfqzpeqx_stg_rb`) | T→U→V→X upgrade, idempotency, reverse rollback, re-apply | Passed cleanly (`18/18` tables) |
+| Live Staging HTTPS Verification (`T1.1`–`T1.11` + Remediation) | Auditor read-only (`403`), omitted `status`, N/A uncollected metric, CSV export (`200`), cross-dept block (`403`), duplicate window guard, AI hard-blocked `wallet_credit` (`403`), DLQ replay (`200`), `SchemaSync::sync()` (`200`, `0` errors), Settings UI subsection toggle added | Passed (0 failures) |
+| Headless Browser Runtime | Playwright / Chromium execution | `NOT VERIFIED` (browser binary unavailable in container) |
 
 ## 4. Safety Locks & Notes
 - `future_phases.task_orchestration = false`, `future_phases.cron_worker = false` remain closed.
 - Temporary verification rows and accounts cleaned cleanly; hash-chained audit verification passed (`mismatch_count = 0`).
+

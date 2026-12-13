@@ -188,6 +188,9 @@ class DashboardConfigService
         $user['mfa_enabled'] = (bool)($user['mfa_enabled'] ?? false);
         $user['pin_failed_attempts'] = (int)($user['pin_failed_attempts'] ?? 0);
         $user['pin_is_locked'] = !empty($user['pin_locked_until']) && strtotime((string)$user['pin_locked_until']) > time();
+        $user['must_change_password'] = !empty($user['must_change_password']);
+        $user['password_reset_required_at'] = $user['password_reset_required_at'] ?? null;
+        $user['password_last_changed_at'] = $user['password_last_changed_at'] ?? null;
 
         if (isset($user['notification_preferences']) && is_string($user['notification_preferences'])) {
             $user['notification_preferences'] = json_decode($user['notification_preferences'], true);

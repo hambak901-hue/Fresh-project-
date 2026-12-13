@@ -398,12 +398,39 @@ export function transitionChangeRecord(ctx: ExpressKnowledgeCtx, changeId: strin
           error: 'Tier-4 change approvals (production/critical) require CEO authority.',
         };
       }
+      const perms = Array.isArray((ctx as any).permissions) ? ((ctx as any).permissions as string[]) : [];
+      const denied = Array.isArray((ctx as any).denied_permissions) ? ((ctx as any).denied_permissions as string[]) : [];
+      const canDecide = !denied.includes('hacos.approvals.decide') && (ctx.is_ceo || perms.includes('*') || perms.includes('hacos.approvals.decide'));
+      if (!canDecide) {
+        return {
+          ok: false as const,
+          status: 403,
+          code: 'HACOS_PERMISSION_DENIED',
+          error: "Access denied. Missing required 'hacos.approvals.decide' permission.",
+        };
+      }
       const apr = s.hacos_approvals.find((a: any) => a.id === existing.approval_id);
+      const reqBy = String(apr?.requested_by_user_id || existing.requested_by_user_id || '');
+      if (reqBy && reqBy === String(ctx.user_id) && (!ctx.is_ceo || Number(existing.approval_tier) < 4)) {
+        return {
+          ok: false as const,
+          status: 403,
+          code: 'SELF_APPROVAL_FORBIDDEN',
+          error: 'Security policy blocks self-approval of your own request.',
+        };
+      }
       if (apr) {
         apr.status = 'approved';
         apr.decided_by_user_id = ctx.user_id;
         apr.decided_at = now;
       }
+    } else if (existing.requested_by_user_id && String(existing.requested_by_user_id) === String(ctx.user_id) && !ctx.is_ceo) {
+      return {
+        ok: false as const,
+        status: 403,
+        code: 'SELF_APPROVAL_FORBIDDEN',
+        error: 'Security policy blocks self-approval of your own request.',
+      };
     }
     existing.approval_status = 'approved';
     existing.status = 'approved';
