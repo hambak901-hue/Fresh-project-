@@ -1022,15 +1022,21 @@ class FulfilmentRouterService
         $targetEndpoint = trim((string)($current['endpoint'] ?? ''));
         $mappedWholesale = null;
 
-        if (isset($payload['provider_id']) && $targetProvider !== $current['provider_id'] && $targetMode !== 'internal_manual') {
+        $providerSwitched = isset($payload['provider_id'])
+            && strtolower($targetProvider) !== strtolower((string)$current['provider_id'])
+            && $targetMode !== 'internal_manual';
+        $wholesaleExplicitlyChanged = array_key_exists('wholesale_cost', $payload)
+            && abs((float)$payload['wholesale_cost'] - (float)$current['wholesale_cost']) >= 0.01;
+
+        if ($providerSwitched) {
             if (strtolower($targetProvider) === 'thegreendome') {
                 SchemaSync::syncTheGreenDomeMappings($this->db);
             }
             // Re-check mapping endpoint, wholesale tariff, and schema verification for the newly selected external provider
             try {
                 $psmRow = $this->db->fetchOne(
-                    'SELECT provider_endpoint, wholesale_cost, schema_verified FROM provider_service_mappings WHERE provider_id = :pid AND service_key = :sk LIMIT 1',
-                    ['pid' => $targetProvider, 'sk' => $sk]
+                    'SELECT provider_endpoint, wholesale_cost, schema_verified FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
+                    ['pid' => strtolower($targetProvider), 'sk' => $sk]
                 );
                 if (!array_key_exists('provider_schema_verified', $payload)) {
                     $targetSchemaVerified = $psmRow ? !empty($psmRow['schema_verified']) : (strtolower($targetProvider) === 'thegreendome');
@@ -1042,14 +1048,24 @@ class FulfilmentRouterService
                     if (isset($psmRow['wholesale_cost']) && is_numeric($psmRow['wholesale_cost']) && (float)$psmRow['wholesale_cost'] > 0) {
                         $mappedWholesale = round((float)$psmRow['wholesale_cost'], 2);
                     }
+                } elseif (strtolower($targetProvider) === 'thegreendome') {
+                    $tgdTariffs = \HambakTech\Adapters\Verification\TheGreenDomeAdapter::getCatalogTariffs();
+                    if (isset($tgdTariffs[$sk])) {
+                        $targetEndpoint = (string)$tgdTariffs[$sk]['endpoint'];
+                        $mappedWholesale = (float)$tgdTariffs[$sk]['wholesale_cost'];
+                    }
                 }
             } catch (Throwable) {
             }
         }
 
-        $targetWholesale = array_key_exists('wholesale_cost', $payload)
-            ? max(0.0, (float)$payload['wholesale_cost'])
-            : ($mappedWholesale !== null ? $mappedWholesale : (float)$current['wholesale_cost']);
+        if ($providerSwitched && $mappedWholesale !== null && !$wholesaleExplicitlyChanged) {
+            $targetWholesale = $mappedWholesale;
+        } else {
+            $targetWholesale = array_key_exists('wholesale_cost', $payload)
+                ? max(0.0, (float)$payload['wholesale_cost'])
+                : ($mappedWholesale !== null ? $mappedWholesale : (float)$current['wholesale_cost']);
+        }
         $targetInternalCost = array_key_exists('internal_fulfilment_cost', $payload)
             ? max(0.0, (float)$payload['internal_fulfilment_cost'])
             : (float)$current['internal_fulfilment_cost'];
@@ -1154,10 +1170,14 @@ class FulfilmentRouterService
             if ($targetMode !== 'internal_manual' && strtolower($targetProvider) !== 'hambak_manual') {
                 try {
                     $existingMapping = $this->db->fetchOne(
-                        'SELECT id, provider_endpoint, provider_plan_code FROM provider_service_mappings WHERE provider_id = :pid AND service_key = :sk LIMIT 1',
-                        ['pid' => $targetProvider, 'sk' => $sk]
+                        'SELECT id, provider_endpoint, provider_plan_code, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
+                        ['pid' => strtolower($targetProvider), 'sk' => $sk]
                     );
                     if ($existingMapping) {
+                        $shouldUpdateMapWc = (!$providerSwitched && $wholesaleExplicitlyChanged) || ($providerSwitched && $wholesaleExplicitlyChanged);
+                        $nextMapWc = $shouldUpdateMapWc
+                            ? $targetWholesale
+                            : ((isset($existingMapping['wholesale_cost']) && (float)$existingMapping['wholesale_cost'] > 0) ? (float)$existingMapping['wholesale_cost'] : $targetWholesale);
                         $this->db->execute(
                             'UPDATE provider_service_mappings
                              SET provider_endpoint = CASE WHEN COALESCE(TRIM(provider_endpoint), "") = "" THEN :ep ELSE provider_endpoint END,
@@ -1168,8 +1188,8 @@ class FulfilmentRouterService
                                  schema_verified_by = CASE WHEN :sv3 = 1 THEN COALESCE(schema_verified_by, :uid) ELSE NULL END
                              WHERE id = :id',
                             [
-                                'ep' => (string)$current['endpoint'],
-                                'wc' => $targetWholesale,
+                                'ep' => $targetEndpoint !== '' ? $targetEndpoint : (string)$current['endpoint'],
+                                'wc' => $nextMapWc,
                                 'act' => $targetActive,
                                 'sv' => $targetSchemaVerified ? 1 : 0,
                                 'sv2' => $targetSchemaVerified ? 1 : 0,
@@ -1188,7 +1208,7 @@ class FulfilmentRouterService
                                 'id' => Security::generateUuid(),
                                 'pid' => $targetProvider,
                                 'sk' => $sk,
-                                'ep' => (string)$current['endpoint'],
+                                'ep' => $targetEndpoint !== '' ? $targetEndpoint : (string)$current['endpoint'],
                                 'wc' => $targetWholesale,
                                 'act' => $targetActive,
                                 'sv' => $targetSchemaVerified ? 1 : 0,

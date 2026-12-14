@@ -2244,6 +2244,57 @@ adminRouter.post('/verification/:idOrRef/poll', requireAdmin, requirePermission(
 
 adminRouter.post('/services/verification/sync-wholesale', requireAdmin, requirePermission('services'), async (req: any, res) => {
   try {
+    const tgdTariffs: Record<string, { endpoint: string; wholesale_cost: number }> = {
+      bvn_v1: { endpoint: '/bvn/', wholesale_cost: 55 },
+      bvn_v2: { endpoint: '/bvn/', wholesale_cost: 55 },
+      bvn_v3: { endpoint: '/bvn/', wholesale_cost: 55 },
+      nin_v1: { endpoint: '/nin/', wholesale_cost: 90 },
+      nin_v2: { endpoint: '/nin/', wholesale_cost: 90 },
+      nin_v3: { endpoint: '/nin/', wholesale_cost: 90 },
+      vnin_verification: { endpoint: '/nin/', wholesale_cost: 90 },
+      phone_v1: { endpoint: '/phone/', wholesale_cost: 80 },
+      phone_v2: { endpoint: '/phone/', wholesale_cost: 80 },
+      phone_v3: { endpoint: '/phone/', wholesale_cost: 80 },
+      demo_v1: { endpoint: '/demographic/', wholesale_cost: 90 },
+      demo_v2: { endpoint: '/demographic/', wholesale_cost: 90 },
+      demo_v3: { endpoint: '/demographic/', wholesale_cost: 90 },
+      ipe_clearance: { endpoint: '/ipe/', wholesale_cost: 295 },
+      validation: { endpoint: '/validation/', wholesale_cost: 350 },
+      nin_validation: { endpoint: '/validation/', wholesale_cost: 350 },
+      personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
+      personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
+      nin_personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
+      nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
+    };
+
+    const services = db.data.identity_services || [];
+    const mappings = db.data.provider_service_mappings || [];
+    let tgdUpdated = 0;
+    let twoSureUpdated = 0;
+
+    for (const srv of services) {
+      const sk = String(srv.key || srv.service_key || '').toLowerCase();
+      if (String((srv as any).provider_id || srv.provider || '').toLowerCase() === 'thegreendome' && srv.fulfilment_mode !== 'internal_manual' && tgdTariffs[sk]) {
+        const spec = tgdTariffs[sk];
+        if (Math.abs(Number(srv.wholesale_cost || 0) - spec.wholesale_cost) >= 0.01 || srv.endpoint !== spec.endpoint) {
+          srv.wholesale_cost = spec.wholesale_cost;
+          srv.endpoint = spec.endpoint;
+          tgdUpdated++;
+        }
+      }
+    }
+    for (const m of mappings) {
+      const sk = String(m.service_key || '').toLowerCase();
+      if (String(m.provider_id || '').toLowerCase() === 'thegreendome' && tgdTariffs[sk]) {
+        const spec = tgdTariffs[sk];
+        if (Math.abs(Number(m.wholesale_cost || 0) - spec.wholesale_cost) >= 0.01 || m.provider_endpoint !== spec.endpoint) {
+          m.wholesale_cost = spec.wholesale_cost;
+          m.provider_endpoint = spec.endpoint;
+          tgdUpdated++;
+        }
+      }
+    }
+
     const provider = verificationManager.getProvider('2sureverify');
     const response = await fetch(`${provider.getBaseUrl()}/api/v1/services.php`, {
       headers: {
@@ -2252,31 +2303,44 @@ adminRouter.post('/services/verification/sync-wholesale', requireAdmin, requireP
       },
     });
     const json = await response.json();
-    if (!json.success || !Array.isArray(json.data)) {
-      return res.status(502).json({ error: 'Failed to fetch live wholesale prices from 2SureVerify' });
-    }
+    const list = Array.isArray(json.data) ? json.data : [];
+    const aliases: Record<string, string[]> = {
+      nin_validation: ['nin_validation', 'validation'],
+      nin_delinking: ['nin_delinking', 'delinking'],
+      nin_personalization: ['nin_personalization', 'personalization'],
+      nin_personalization_2: ['nin_personalization_2', 'personalization_2'],
+      vnin_verification: ['vnin_verification', 'nin_v2'],
+    };
 
-    let updatedCount = 0;
-    const services = db.data.identity_services || [];
-
-    for (const upstream of json.data) {
-      const idx = services.findIndex(s => s.key === upstream.service_key);
-      if (idx !== -1 && typeof upstream.price === 'number') {
-        if (services[idx].wholesale_cost !== upstream.price) {
-          services[idx].wholesale_cost = upstream.price;
-          updatedCount++;
+    for (const srv of services) {
+      const sk = String(srv.key || srv.service_key || '').toLowerCase();
+      const cands = aliases[sk] || [sk];
+      const match = list.find((u: any) => typeof u?.price === 'number' && u.price > 0 && cands.includes(String(u.service_key || '').toLowerCase()));
+      if (!match) continue;
+      const mapRow = mappings.find((m: any) => String(m.provider_id || '').toLowerCase() === '2sureverify' && String(m.service_key || '').toLowerCase() === sk);
+      if (mapRow && Math.abs(Number(mapRow.wholesale_cost || 0) - match.price) >= 0.01) {
+        mapRow.wholesale_cost = match.price;
+        twoSureUpdated++;
+      }
+      if (String((srv as any).provider_id || srv.provider || '').toLowerCase() === '2sureverify' && srv.fulfilment_mode !== 'internal_manual') {
+        if (Math.abs(Number(srv.wholesale_cost || 0) - match.price) >= 0.01) {
+          srv.wholesale_cost = match.price;
+          twoSureUpdated++;
         }
       }
     }
 
+    const updatedCount = tgdUpdated + twoSureUpdated;
     db.saveDatabase();
 
-    db.logAudit('WHOLESALE_PRICES_SYNCED', { updatedCount, upstreamCount: json.data.length }, req.user.id, req.user.email);
+    db.logAudit('WHOLESALE_PRICES_SYNCED', { updatedCount, tgdUpdated, twoSureUpdated, upstreamCount: list.length }, req.user.id, req.user.email);
 
     res.json({
       success: true,
-      message: `Successfully synced reference wholesale costs from 2SureVerify (${updatedCount} updated)`,
+      message: `Synchronized ${updatedCount} wholesale tariff updates (2SureVerify: ${twoSureUpdated}, TheGreenDome: ${tgdUpdated}).`,
       updatedCount,
+      updated_2sureverify: twoSureUpdated,
+      updated_thegreendome: tgdUpdated,
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'Failed to sync prices' });

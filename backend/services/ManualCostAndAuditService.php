@@ -710,46 +710,32 @@ class ManualCostAndAuditService
                         );
                     }
                 } else {
+                    $psm2s = $this->db->fetchAll(
+                        'SELECT service_key, provider_endpoint FROM provider_service_mappings WHERE LOWER(provider_id) = "2sureverify"'
+                    );
+                    $psm2sEpMap = [];
+                    foreach ($psm2s as $pm) {
+                        $psm2sEpMap[strtolower((string)$pm['service_key'])] = (string)($pm['provider_endpoint'] ?? '');
+                    }
+
                     foreach ($catalogRows as $cr) {
                         $localSk = strtolower((string)$cr['service_key']);
-                        $localEp = strtolower(trim((string)($cr['endpoint'] ?? '')));
-                        $matchedPrice = null;
-                        $matchedEp = (string)($cr['endpoint'] ?? '/api/v1/services.php');
-                        $matchedEntry = null;
+                        $lookupEp = !empty($psm2sEpMap[$localSk])
+                            ? $psm2sEpMap[$localSk]
+                            : (str_starts_with(strtolower(trim((string)($cr['endpoint'] ?? ''))), '/api/v1/') ? (string)$cr['endpoint'] : '');
+                        $matched = TwoSureVerifyAdapter::matchCatalogEntry((string)$cr['service_key'], $lookupEp, $list);
 
-                        foreach ($list as $entry) {
-                            if (!is_array($entry)) {
-                                continue;
-                            }
-                            $entryEp = strtolower(trim((string)($entry['endpoint'] ?? $entry['url'] ?? '')));
-                            $entrySk = strtolower(trim((string)($entry['service_key'] ?? $entry['key'] ?? $entry['code'] ?? '')));
-                            $rawPrice = $entry['price'] ?? $entry['cost'] ?? $entry['amount'] ?? null;
-                            if (!is_numeric($rawPrice) || (float)$rawPrice <= 0) {
-                                continue;
-                            }
-                            $epMatch = $entryEp !== '' && $localEp !== '' && (str_contains($entryEp, basename($localEp)) || $entryEp === $localEp);
-                            $skMatch = $entrySk !== '' && $entrySk === $localSk;
-                            if ($epMatch || $skMatch) {
-                                $matchedPrice = round((float)$rawPrice, 2);
-                                $matchedEntry = $entry;
-                                if (!empty($entry['endpoint'])) {
-                                    $matchedEp = (string)$entry['endpoint'];
-                                }
-                                break;
-                            }
-                        }
-
-                        if ($matchedPrice !== null) {
+                        if ($matched !== null) {
                             $this->upsertAuditSnapshot(
                                 '2sureverify',
                                 '2SureVerify Identity API',
                                 (string)$cr['service_key'],
                                 (string)$cr['name'],
-                                $matchedEp,
-                                $matchedPrice,
+                                $matched['endpoint'],
+                                $matched['price'],
                                 'AVAILABLE',
                                 null,
-                                $matchedEntry
+                                $matched['entry']
                             );
                         } else {
                             $this->upsertAuditSnapshot(
@@ -757,7 +743,7 @@ class ManualCostAndAuditService
                                 '2SureVerify Identity API',
                                 (string)$cr['service_key'],
                                 (string)$cr['name'],
-                                (string)($cr['endpoint'] ?? '/api/v1/services.php'),
+                                $lookupEp !== '' ? $lookupEp : '/api/v1/services.php',
                                 null,
                                 'NOT AVAILABLE',
                                 'Service fee not returned in live 2SureVerify /api/v1/services.php response.'
@@ -828,47 +814,81 @@ class ManualCostAndAuditService
         );
 
         // ---------------------------------------------------------------------
-        // 2B. TheGreenDome (No live tariff/balance listing endpoint exists; ping free health check)
+        // 2B. TheGreenDome (Ping free health check + audit documented gateway tariff per supported SKU)
         // ---------------------------------------------------------------------
         $tgd = new \HambakTech\Adapters\Verification\TheGreenDomeAdapter();
+        $tgdTariffs = \HambakTech\Adapters\Verification\TheGreenDomeAdapter::getCatalogTariffs();
         if (!$tgd->hasCredentials()) {
             $this->upsertAuditSnapshot(
                 'thegreendome',
                 'TheGreenDome Identity & NIMC Gateway',
                 'thegreendome_wholesale_catalog',
                 'TheGreenDome Documented Gateway Tariffs',
-                '/personalization/personalization_check.php',
+                '/ipe/ipe-webhook.php',
                 null,
                 'NOT AVAILABLE',
                 'TheGreenDome API bearer token is not configured on server; live gateway audit NOT AVAILABLE.'
             );
+            foreach ($catalogRows as $cr) {
+                $sk = strtolower((string)$cr['service_key']);
+                if (!isset($tgdTariffs[$sk])) {
+                    continue;
+                }
+                $this->upsertAuditSnapshot(
+                    'thegreendome',
+                    'TheGreenDome Identity & NIMC Gateway',
+                    (string)$cr['service_key'],
+                    (string)$cr['name'],
+                    (string)$tgdTariffs[$sk]['endpoint'],
+                    null,
+                    'NOT AVAILABLE',
+                    'TheGreenDome API bearer token is not configured on server.'
+                );
+            }
         } else {
             try {
                 $pingRes = $tgd->ping();
                 $isOp = ($pingRes['status'] ?? '') === 'operational';
+                $pingErr = $isOp ? null : (string)($pingRes['message'] ?? 'TheGreenDome gateway ping failed.');
                 $this->upsertAuditSnapshot(
                     'thegreendome',
                     'TheGreenDome Identity & NIMC Gateway',
                     'thegreendome_wholesale_catalog',
                     'TheGreenDome Gateway Tariffs (Documented Schedule)',
-                    '/personalization/personalization_check.php',
-                    null,
-                    $isOp ? 'NOT AVAILABLE' : 'ERROR',
-                    $isOp
-                        ? 'TheGreenDome gateway reachable, but exposes no live tariff/balance listing endpoint (documented fixed rates stored in provider_service_mappings).'
-                        : (string)($pingRes['message'] ?? 'TheGreenDome gateway ping failed.'),
+                    '/ipe/ipe-webhook.php',
+                    55.00,
+                    $isOp ? 'AVAILABLE' : 'ERROR',
+                    $pingErr,
                     [
                         'gateway_status' => $pingRes['status'] ?? 'error',
                         'documented_costs_ngn' => \HambakTech\Adapters\Verification\TheGreenDomeAdapter::SERVICE_COSTS,
                     ]
                 );
+                foreach ($catalogRows as $cr) {
+                    $sk = strtolower((string)$cr['service_key']);
+                    if (!isset($tgdTariffs[$sk])) {
+                        continue;
+                    }
+                    $spec = $tgdTariffs[$sk];
+                    $this->upsertAuditSnapshot(
+                        'thegreendome',
+                        'TheGreenDome Identity & NIMC Gateway',
+                        (string)$cr['service_key'],
+                        (string)$cr['name'],
+                        (string)$spec['endpoint'],
+                        $isOp ? (float)$spec['wholesale_cost'] : null,
+                        $isOp ? 'AVAILABLE' : 'ERROR',
+                        $pingErr,
+                        ['documented_tariff_ngn' => (float)$spec['wholesale_cost'], 'gateway_status' => $pingRes['status'] ?? 'error']
+                    );
+                }
             } catch (Throwable $e) {
                 $this->upsertAuditSnapshot(
                     'thegreendome',
                     'TheGreenDome Identity & NIMC Gateway',
                     'thegreendome_wholesale_catalog',
                     'TheGreenDome Gateway Tariffs',
-                    '/personalization/personalization_check.php',
+                    '/ipe/ipe-webhook.php',
                     null,
                     'ERROR',
                     $e->getMessage()

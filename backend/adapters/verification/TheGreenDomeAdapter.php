@@ -182,6 +182,37 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         return $specs[strtolower(trim($serviceKey))] ?? null;
     }
 
+    /**
+     * Complete documented TheGreenDome Gateway tariff schedule (NGN per request).
+     *
+     * @return array<string, array{endpoint: string, wholesale_cost: float, name: string}>
+     */
+    public static function getCatalogTariffs(): array
+    {
+        return [
+            'bvn_v1' => ['endpoint' => '/bvn/', 'wholesale_cost' => 55.00, 'name' => 'BVN Verification'],
+            'bvn_v2' => ['endpoint' => '/bvn/', 'wholesale_cost' => 55.00, 'name' => 'BVN Verification'],
+            'bvn_v3' => ['endpoint' => '/bvn/', 'wholesale_cost' => 55.00, 'name' => 'BVN Verification'],
+            'nin_v1' => ['endpoint' => '/nin/', 'wholesale_cost' => 90.00, 'name' => 'NIN Verification'],
+            'nin_v2' => ['endpoint' => '/nin/', 'wholesale_cost' => 90.00, 'name' => 'NIN Verification'],
+            'nin_v3' => ['endpoint' => '/nin/', 'wholesale_cost' => 90.00, 'name' => 'NIN Verification'],
+            'vnin_verification' => ['endpoint' => '/nin/', 'wholesale_cost' => 90.00, 'name' => 'NIN Verification'],
+            'phone_v1' => ['endpoint' => '/phone/', 'wholesale_cost' => 80.00, 'name' => 'Phone Verification'],
+            'phone_v2' => ['endpoint' => '/phone/', 'wholesale_cost' => 80.00, 'name' => 'Phone Verification'],
+            'phone_v3' => ['endpoint' => '/phone/', 'wholesale_cost' => 80.00, 'name' => 'Phone Verification'],
+            'demo_v1' => ['endpoint' => '/demographic/', 'wholesale_cost' => 90.00, 'name' => 'Demographic Search'],
+            'demo_v2' => ['endpoint' => '/demographic/', 'wholesale_cost' => 90.00, 'name' => 'Demographic Search'],
+            'demo_v3' => ['endpoint' => '/demographic/', 'wholesale_cost' => 90.00, 'name' => 'Demographic Search'],
+            'ipe_clearance' => ['endpoint' => '/ipe/', 'wholesale_cost' => 295.00, 'name' => 'IPE Clearance'],
+            'validation' => ['endpoint' => '/validation/', 'wholesale_cost' => 350.00, 'name' => 'NIN Validation'],
+            'nin_validation' => ['endpoint' => '/validation/', 'wholesale_cost' => 350.00, 'name' => 'NIN Validation'],
+            'personalization' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization'],
+            'personalization_2' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization'],
+            'nin_personalization' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization'],
+            'nin_personalization_2' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization'],
+        ];
+    }
+
     public static function getStatusEndpointForService(?string $serviceKey): string
     {
         $sk = strtolower(trim((string)$serviceKey));
@@ -883,7 +914,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         $isPending = !empty($decoded['pending'])
             || !empty($nested['pending'])
             || in_array($rawStatus, ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'inprogress', 'new', 'waiting', 'in_review'], true)
-            || preg_match('/pending|processing|queued|in\s*progress|not ready|saved/i', $msgLower) === 1;
+            || preg_match('/pending|processing|queued|in\s*progress|not ready|saved|not available at the moment|please check back later|check back later|try again later/i', $msgLower) === 1;
 
         $isFailed = !$isPending && (
             ($decoded['success'] ?? null) === false

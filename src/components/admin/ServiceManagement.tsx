@@ -1111,9 +1111,15 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       const res = await api.syncWholesalePrices();
       setSuccessMsg(res.message || 'Wholesale rates synced successfully from upstream API.');
       setTimeout(() => setSuccessMsg(null), 4000);
-      const pricingRes = await api.getAdminVerificationPricing();
+      const [pricingRes, provRes] = await Promise.all([
+        api.getAdminVerificationPricing(),
+        api.getAdminProviders().catch(() => null),
+      ]);
       if (pricingRes?.services) {
         setIdentityServices(pricingRes.services);
+      }
+      if (provRes?.provider_service_mappings) {
+        setProviderMappings(provRes.provider_service_mappings);
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to sync wholesale rates');

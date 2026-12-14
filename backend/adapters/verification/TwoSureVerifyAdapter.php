@@ -579,6 +579,66 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         return $this->executeGet('/api/v1/bvn_enrollment_banks.php');
     }
 
+    /**
+     * Strictly matches a local service_key / optional 2SureVerify endpoint against
+     * upstream /api/v1/services.php catalog items without loose folder substring collisions.
+     *
+     * @return array{entry: array, price: float, endpoint: string}|null
+     */
+    public static function matchCatalogEntry(string $serviceKey, ?string $endpoint, array $catalogList): ?array
+    {
+        $localSk = strtolower(trim($serviceKey));
+        $localEp = strtolower(trim((string)$endpoint));
+        $localBase = '';
+        if ($localEp !== '' && str_ends_with($localEp, '.php')) {
+            $localBase = basename($localEp);
+        }
+
+        $aliasMap = [
+            'nin_validation' => ['nin_validation', 'validation'],
+            'validation' => ['validation', 'nin_validation'],
+            'nin_delinking' => ['nin_delinking', 'delinking'],
+            'delinking' => ['delinking', 'nin_delinking'],
+            'nin_personalization' => ['nin_personalization', 'personalization'],
+            'personalization' => ['personalization', 'nin_personalization'],
+            'nin_personalization_2' => ['nin_personalization_2', 'personalization_2'],
+            'personalization_2' => ['personalization_2', 'nin_personalization_2'],
+            'vnin_verification' => ['vnin_verification', 'nin_v2'],
+        ];
+        $candidateKeys = $aliasMap[$localSk] ?? ($localSk !== '' ? [$localSk] : []);
+
+        foreach ($catalogList as $k => $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $rawPrice = $entry['price'] ?? $entry['cost'] ?? $entry['amount'] ?? null;
+            if (!is_numeric($rawPrice) || (float)$rawPrice <= 0) {
+                continue;
+            }
+            $entrySk = strtolower(trim((string)($entry['service_key'] ?? $entry['key'] ?? $entry['code'] ?? (is_string($k) ? $k : ''))));
+            $entryEp = strtolower(trim((string)($entry['endpoint'] ?? $entry['url'] ?? '')));
+            $entryAlias = strtolower(trim((string)($entry['endpoint_alias'] ?? '')));
+            $entryBase = ($entryEp !== '' && str_ends_with($entryEp, '.php')) ? basename($entryEp) : '';
+            $entryAliasBase = ($entryAlias !== '' && str_ends_with($entryAlias, '.php')) ? basename($entryAlias) : '';
+
+            $keyMatched = $entrySk !== '' && in_array($entrySk, $candidateKeys, true);
+            $epMatched = $localBase !== '' && (
+                ($entryBase !== '' && $entryBase === $localBase)
+                || ($entryAliasBase !== '' && $entryAliasBase === $localBase)
+            );
+
+            if ($keyMatched || $epMatched) {
+                return [
+                    'entry' => $entry,
+                    'price' => round((float)$rawPrice, 2),
+                    'endpoint' => (string)($entry['endpoint'] ?? $entry['url'] ?? ($endpoint ?: '/api/v1/services.php')),
+                ];
+            }
+        }
+
+        return null;
+    }
+
     public static function getStatusEndpointForService(?string $serviceKey): string
     {
         $sk = strtolower(trim((string)$serviceKey));

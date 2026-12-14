@@ -3940,65 +3940,125 @@ class AdminController
         $admin = Auth::requirePermission($request, 'services');
         \HambakTech\Core\SchemaSync::syncModificationCatalog($this->db);
         \HambakTech\Core\SchemaSync::syncEnrolmentCatalog($this->db);
+        \HambakTech\Core\SchemaSync::syncAdditionalServicesCatalog($this->db);
 
+        // 1. Synchronize documented TheGreenDome gateway tariffs cleanly across provider_service_mappings & routed service_catalogue rows
+        $tgdUpdated = \HambakTech\Core\SchemaSync::syncTheGreenDomeMappings($this->db);
+
+        // 2. Synchronize live 2SureVerify wholesale tariffs across provider_service_mappings & 2sureverify-routed service_catalogue rows
         $adapter = new \HambakTech\Adapters\Verification\TwoSureVerifyAdapter();
-        if (!$adapter->hasCredentials()) {
-            Response::success(['updatedCount' => 0], '2SureVerify API credentials not configured on this server; local wholesale catalog verified.');
-        }
+        $twoSureUpdated = 0;
+        $twoSureConfigured = $adapter->hasCredentials();
 
-        $res = $adapter->getServicesCatalog();
-        $list = $res['data'] ?? $res['services'] ?? [];
-        $updatedCount = 0;
+        if ($twoSureConfigured) {
+            $res = $adapter->getServicesCatalog();
+            $list = $res['data'] ?? $res['services'] ?? [];
+            if (is_array($list) && !empty($list['services']) && is_array($list['services'])) {
+                $list = $list['services'];
+            }
 
-        if (!empty($res['success']) && is_array($list)) {
-            $localRows = $this->db->fetchAll(
-                'SELECT id, service_key, endpoint, provider_id, COALESCE(fulfilment_mode, "provider_instant") AS fulfilment_mode
-                 FROM service_catalogue
-                 WHERE COALESCE(fulfilment_mode, "provider_instant") <> "internal_manual"
-                   AND COALESCE(provider_id, "") <> "hambak_manual"'
-            );
-            foreach ($list as $entry) {
-                if (!is_array($entry)) {
-                    continue;
+            if (!empty($res['success']) && is_array($list)) {
+                $localRows = $this->db->fetchAll(
+                    'SELECT id, service_key, endpoint, provider_id, wholesale_cost, selling_price, is_active,
+                            COALESCE(fulfilment_mode, "provider_instant") AS fulfilment_mode
+                     FROM service_catalogue'
+                );
+
+                $psmRows = $this->db->fetchAll(
+                    'SELECT id, service_key, provider_endpoint, wholesale_cost
+                     FROM provider_service_mappings
+                     WHERE LOWER(provider_id) = "2sureverify"'
+                );
+                $psmBySk = [];
+                foreach ($psmRows as $pm) {
+                    $psmBySk[strtolower((string)$pm['service_key'])] = $pm;
                 }
-                $ep = strtolower(trim((string)($entry['endpoint'] ?? $entry['url'] ?? '')));
-                $sk = strtolower(trim((string)($entry['service_key'] ?? $entry['key'] ?? $entry['code'] ?? '')));
-                $price = $entry['price'] ?? $entry['cost'] ?? $entry['amount'] ?? null;
-                if (!is_numeric($price) || (float)$price <= 0) {
-                    continue;
-                }
+
                 foreach ($localRows as $lr) {
-                    $localEp = strtolower((string)$lr['endpoint']);
-                    $localSk = strtolower((string)$lr['service_key']);
-                    if (($ep !== '' && (str_contains($ep, basename($localEp)) || $ep === $localEp)) || ($sk !== '' && $sk === $localSk)) {
-                        $this->db->execute(
-                            'UPDATE service_catalogue SET wholesale_cost = :wc, updated_at = NOW() WHERE id = :id AND COALESCE(fulfilment_mode, "provider_instant") <> "internal_manual"',
-                            ['wc' => (float)$price, 'id' => $lr['id']]
+                    $sk = (string)$lr['service_key'];
+                    $skLower = strtolower($sk);
+                    $curPid = strtolower(trim((string)($lr['provider_id'] ?? '')));
+                    $curMode = strtolower(trim((string)($lr['fulfilment_mode'] ?? 'provider_instant')));
+                    $psm = $psmBySk[$skLower] ?? null;
+
+                    $matchEp = $psm && !empty($psm['provider_endpoint'])
+                        ? (string)$psm['provider_endpoint']
+                        : ($curPid === '2sureverify' ? (string)($lr['endpoint'] ?? '') : '');
+
+                    $matched = \HambakTech\Adapters\Verification\TwoSureVerifyAdapter::matchCatalogEntry($sk, $matchEp, $list);
+                    if (!$matched) {
+                        continue;
+                    }
+
+                    $newWc = (float)$matched['price'];
+                    $newEp = (string)$matched['endpoint'];
+
+                    // Always update 2SureVerify standby/active row in provider_service_mappings
+                    if ($psm) {
+                        $curMapWc = (float)($psm['wholesale_cost'] ?? 0);
+                        $curMapEp = trim((string)($psm['provider_endpoint'] ?? ''));
+                        if (abs($curMapWc - $newWc) >= 0.01 || ($newEp !== '' && $curMapEp !== $newEp)) {
+                            $this->db->execute(
+                                'UPDATE provider_service_mappings
+                                 SET wholesale_cost = :wc,
+                                     provider_endpoint = COALESCE(NULLIF(:ep, ""), provider_endpoint)
+                                 WHERE id = :id',
+                                ['wc' => $newWc, 'ep' => $newEp, 'id' => $psm['id']]
+                            );
+                            $twoSureUpdated++;
+                        }
+                    } else {
+                        SchemaSync::syncProviderServiceMapping(
+                            $this->db,
+                            '2sureverify',
+                            $sk,
+                            $newEp !== '' ? $newEp : (string)($lr['endpoint'] ?? ''),
+                            $newWc,
+                            !empty($lr['is_active']) ? 1 : 0
                         );
-                        $updatedCount++;
+                        $twoSureUpdated++;
+                    }
+
+                    // Update service_catalogue ONLY when currently routed to 2sureverify and not internal_manual
+                    if ($curPid === '2sureverify' && $curMode !== 'internal_manual') {
+                        $curCatWc = (float)($lr['wholesale_cost'] ?? 0);
+                        $curCatSp = (float)($lr['selling_price'] ?? 0);
+                        $nextSp = $curCatSp < $newWc ? $newWc : $curCatSp;
+                        if (abs($curCatWc - $newWc) >= 0.01 || abs($nextSp - $curCatSp) >= 0.01) {
+                            $this->db->execute(
+                                'UPDATE service_catalogue
+                                 SET wholesale_cost = :wc,
+                                     selling_price = :sp,
+                                     updated_at = NOW()
+                                 WHERE id = :id
+                                   AND LOWER(COALESCE(provider_id, "")) = "2sureverify"
+                                   AND COALESCE(fulfilment_mode, "provider_instant") <> "internal_manual"',
+                                ['wc' => $newWc, 'sp' => $nextSp, 'id' => $lr['id']]
+                            );
+                            $twoSureUpdated++;
+                        }
                     }
                 }
             }
         }
 
-        try {
-            $this->db->execute(
-                'UPDATE provider_service_mappings psm
-                 INNER JOIN service_catalogue s ON s.service_key = psm.service_key AND s.provider_id = psm.provider_id
-                 SET psm.wholesale_cost = s.wholesale_cost, psm.provider_endpoint = s.endpoint, psm.is_active = s.is_active
-                 WHERE COALESCE(s.fulfilment_mode, "provider_instant") <> "internal_manual"
-                   AND COALESCE(s.provider_id, "") <> "hambak_manual"'
-            );
-        } catch (Throwable) {
-        }
-
-        $this->recordAdminAudit($admin, 'ADMIN_WHOLESALE_PRICES_SYNCED', ['updated_count' => $updatedCount], $request);
+        $updatedCount = $twoSureUpdated + $tgdUpdated;
+        $this->recordAdminAudit($admin, 'ADMIN_WHOLESALE_PRICES_SYNCED', [
+            'updated_count' => $updatedCount,
+            'updated_2sureverify' => $twoSureUpdated,
+            'updated_thegreendome' => $tgdUpdated,
+            'twosureverify_configured' => $twoSureConfigured,
+        ], $request);
 
         Response::success(
-            ['updatedCount' => $updatedCount],
+            [
+                'updatedCount' => $updatedCount,
+                'updated_2sureverify' => $twoSureUpdated,
+                'updated_thegreendome' => $tgdUpdated,
+            ],
             $updatedCount > 0
-                ? "Synchronized {$updatedCount} wholesale tariffs from live 2SureVerify catalog."
-                : 'Checked live 2SureVerify catalog; wholesale tariffs are already up to date.'
+                ? "Synchronized {$updatedCount} wholesale tariff updates (2SureVerify: {$twoSureUpdated}, TheGreenDome: {$tgdUpdated})."
+                : 'Checked live provider catalogs; all 2SureVerify and TheGreenDome wholesale tariffs are already up to date.'
         );
     }
 

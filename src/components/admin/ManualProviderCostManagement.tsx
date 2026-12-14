@@ -397,12 +397,15 @@ export function ManualProviderCostManagement() {
 
     setSavingRoute(true);
     try {
+      const providerSwitched =
+        effectiveProviderId !== 'hambak_manual' &&
+        effectiveProviderId !== (routingService.provider_id || '');
       const res = await api.updateServiceRouting(routingService.service_key, {
         fulfilment_mode: routeModeInput,
         provider_id: effectiveProviderId,
         selling_price: routingService.selling_price,
         internal_fulfilment_cost: routingService.internal_fulfilment_cost,
-        wholesale_cost: routingService.wholesale_cost,
+        ...(providerSwitched ? {} : { wholesale_cost: routingService.wholesale_cost }),
         sla_hours: routingService.sla_hours,
         internal_manual_eligible: routingService.internal_manual_eligible,
         provider_schema_verified: routingService.provider_schema_verified,

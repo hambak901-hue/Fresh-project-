@@ -5834,88 +5834,105 @@ class SchemaSync
         }
     }
 
-    public static function syncTheGreenDomeMappings(Database $db): void
+    public static function syncTheGreenDomeMappings(Database $db): int
     {
-        $mappings = [
-            ['psm_tgd_bvn_v1', 'bvn_v1', '/bvn/', 55.00],
-            ['psm_tgd_bvn_v2', 'bvn_v2', '/bvn/', 55.00],
-            ['psm_tgd_bvn_v3', 'bvn_v3', '/bvn/', 55.00],
-            ['psm_tgd_nin_v1', 'nin_v1', '/nin/', 90.00],
-            ['psm_tgd_nin_v2', 'nin_v2', '/nin/', 90.00],
-            ['psm_tgd_nin_v3', 'nin_v3', '/nin/', 90.00],
-            ['psm_tgd_vnin', 'vnin_verification', '/nin/', 90.00],
-            ['psm_tgd_phone_v1', 'phone_v1', '/phone/', 80.00],
-            ['psm_tgd_phone_v2', 'phone_v2', '/phone/', 80.00],
-            ['psm_tgd_phone_v3', 'phone_v3', '/phone/', 80.00],
-            ['psm_tgd_demo_v1', 'demo_v1', '/demographic/', 90.00],
-            ['psm_tgd_demo_v2', 'demo_v2', '/demographic/', 90.00],
-            ['psm_tgd_demo_v3', 'demo_v3', '/demographic/', 90.00],
-            ['psm_tgd_ipe', 'ipe_clearance', '/ipe/', 295.00],
-            ['psm_tgd_val_short', 'validation', '/validation/', 350.00],
-            ['psm_tgd_validation', 'nin_validation', '/validation/', 350.00],
-            ['psm_tgd_pers_short', 'personalization', '/personalization/', 140.00],
-            ['psm_tgd_pers_2_short', 'personalization_2', '/personalization/', 140.00],
-            ['psm_tgd_personalization', 'nin_personalization', '/personalization/', 140.00],
-            ['psm_tgd_personalization_2', 'nin_personalization_2', '/personalization/', 140.00],
+        $idMap = [
+            'bvn_v1' => 'psm_tgd_bvn_v1',
+            'bvn_v2' => 'psm_tgd_bvn_v2',
+            'bvn_v3' => 'psm_tgd_bvn_v3',
+            'nin_v1' => 'psm_tgd_nin_v1',
+            'nin_v2' => 'psm_tgd_nin_v2',
+            'nin_v3' => 'psm_tgd_nin_v3',
+            'vnin_verification' => 'psm_tgd_vnin',
+            'phone_v1' => 'psm_tgd_phone_v1',
+            'phone_v2' => 'psm_tgd_phone_v2',
+            'phone_v3' => 'psm_tgd_phone_v3',
+            'demo_v1' => 'psm_tgd_demo_v1',
+            'demo_v2' => 'psm_tgd_demo_v2',
+            'demo_v3' => 'psm_tgd_demo_v3',
+            'ipe_clearance' => 'psm_tgd_ipe',
+            'validation' => 'psm_tgd_val_short',
+            'nin_validation' => 'psm_tgd_validation',
+            'personalization' => 'psm_tgd_pers_short',
+            'personalization_2' => 'psm_tgd_pers_2_short',
+            'nin_personalization' => 'psm_tgd_personalization',
+            'nin_personalization_2' => 'psm_tgd_personalization_2',
         ];
+        $tariffs = \HambakTech\Adapters\Verification\TheGreenDomeAdapter::getCatalogTariffs();
         $supportedKeys = [];
-        foreach ($mappings as [$id, $sk, $ep, $cost]) {
+        $updatedCount = 0;
+
+        foreach ($tariffs as $sk => $spec) {
+            $id = $idMap[$sk] ?? ('psm_tgd_' . $sk);
+            $ep = (string)$spec['endpoint'];
+            $cost = (float)$spec['wholesale_cost'];
             $supportedKeys[] = $sk;
             try {
                 $exists = $db->fetchOne(
-                    'SELECT id, provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = "thegreendome" AND service_key = :sk LIMIT 1',
+                    'SELECT id, provider_endpoint, wholesale_cost, is_active FROM provider_service_mappings WHERE LOWER(provider_id) = "thegreendome" AND service_key = :sk LIMIT 1',
                     ['sk' => $sk]
                 );
                 if (!$exists) {
                     $db->execute(
-                        'INSERT IGNORE INTO provider_service_mappings (id, provider_id, service_key, provider_endpoint, provider_plan_code, wholesale_cost, is_active)
-                         VALUES (:id, "thegreendome", :sk, :ep, NULL, :wc, 1)',
+                        'INSERT IGNORE INTO provider_service_mappings (id, provider_id, service_key, provider_endpoint, provider_plan_code, wholesale_cost, is_active, schema_verified)
+                         VALUES (:id, "thegreendome", :sk, :ep, NULL, :wc, 1, 1)',
                         ['id' => $id, 'sk' => $sk, 'ep' => $ep, 'wc' => $cost]
                     );
+                    $updatedCount++;
                 } else {
                     $curEp = trim((string)($exists['provider_endpoint'] ?? ''));
                     $curWc = (float)($exists['wholesale_cost'] ?? 0);
-                    $needEpRepair = ($curEp === '' || str_starts_with(strtolower($curEp), '/api/v1/'));
-                    $needBvnCostRepair = in_array($sk, ['bvn_v1', 'bvn_v2', 'bvn_v3'], true) && $curWc >= 1000.0;
-                    if ($needEpRepair || $needBvnCostRepair) {
+                    $curAct = (int)($exists['is_active'] ?? 1);
+                    if ($curEp !== $ep || abs($curWc - $cost) >= 0.01 || $curAct !== 1) {
                         $db->execute(
                             'UPDATE provider_service_mappings
                              SET provider_endpoint = :ep,
-                                 wholesale_cost = :wc
+                                 wholesale_cost = :wc,
+                                 is_active = 1
                              WHERE id = :id',
                             [
-                                'ep' => $needEpRepair ? $ep : $curEp,
-                                'wc' => $needBvnCostRepair ? $cost : $curWc,
+                                'ep' => $ep,
+                                'wc' => $cost,
                                 'id' => $exists['id'],
                             ]
                         );
+                        $updatedCount++;
                     }
                 }
 
-                // Repair matching service_catalogue rows currently assigned to thegreendome with stale /api/v1/* endpoints or corrupt BVN wholesale_cost
+                // Repair matching service_catalogue rows currently assigned to thegreendome with stale endpoints or drifted wholesale_cost
                 $catRow = $db->fetchOne(
-                    'SELECT id, endpoint, wholesale_cost FROM service_catalogue WHERE LOWER(COALESCE(provider_id, "")) = "thegreendome" AND service_key = :sk LIMIT 1',
+                    'SELECT id, endpoint, wholesale_cost, selling_price, provider_schema_verified
+                     FROM service_catalogue
+                     WHERE LOWER(COALESCE(provider_id, "")) = "thegreendome"
+                       AND COALESCE(fulfilment_mode, "provider_instant") <> "internal_manual"
+                       AND service_key = :sk
+                     LIMIT 1',
                     ['sk' => $sk]
                 );
                 if ($catRow) {
                     $catEp = trim((string)($catRow['endpoint'] ?? ''));
                     $catWc = (float)($catRow['wholesale_cost'] ?? 0);
-                    $fixCatEp = ($catEp === '' || str_starts_with(strtolower($catEp), '/api/v1/'));
-                    $fixCatBvn = in_array($sk, ['bvn_v1', 'bvn_v2', 'bvn_v3'], true) && $catWc >= 1000.0;
-                    if ($fixCatEp || $fixCatBvn) {
+                    $catSp = (float)($catRow['selling_price'] ?? 0);
+                    $catSv = (int)($catRow['provider_schema_verified'] ?? 0);
+                    $nextSp = $catSp < $cost ? $cost : $catSp;
+                    if ($catEp !== $ep || abs($catWc - $cost) >= 0.01 || $nextSp !== $catSp || $catSv !== 1) {
                         $db->execute(
                             'UPDATE service_catalogue
                              SET endpoint = :ep,
                                  wholesale_cost = :wc,
+                                 selling_price = :sp,
                                  provider_schema_verified = 1,
                                  updated_at = NOW()
                              WHERE id = :id',
                             [
-                                'ep' => $fixCatEp ? $ep : $catEp,
-                                'wc' => $fixCatBvn ? $cost : $catWc,
+                                'ep' => $ep,
+                                'wc' => $cost,
+                                'sp' => $nextSp,
                                 'id' => $catRow['id'],
                             ]
                         );
+                        $updatedCount++;
                     }
                 }
             } catch (Throwable) {
@@ -5931,6 +5948,8 @@ class SchemaSync
             );
         } catch (Throwable) {
         }
+
+        return $updatedCount;
     }
 
     public static function syncManualFulfilmentPhase5Schema(Database $db, bool $force = false): void

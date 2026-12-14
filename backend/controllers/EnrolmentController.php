@@ -3674,63 +3674,82 @@ class EnrolmentController
 
         if (!empty($srvRes['success']) && is_array($list)) {
             $localRows = $this->db->fetchAll(
-                'SELECT s.id, s.service_key, s.endpoint, s.provider_id, COALESCE(s.fulfilment_mode, "provider_async") AS fulfilment_mode
+                'SELECT s.id, s.service_key, s.endpoint, s.provider_id, s.wholesale_cost, s.is_active,
+                        COALESCE(s.fulfilment_mode, "provider_async") AS fulfilment_mode
                  FROM service_catalogue s
                  JOIN service_categories c ON c.id = s.category_id
                  WHERE c.code = "enrolment"
-                   AND s.service_key IN ("bvn_enroll_adult", "bvn_enroll_child")
-                   AND COALESCE(s.fulfilment_mode, "provider_async") <> "internal_manual"
-                   AND COALESCE(s.provider_id, "") <> "hambak_manual"'
+                   AND s.service_key IN ("bvn_enroll_adult", "bvn_enroll_child")'
             );
-            foreach ($list as $k => $entry) {
-                if (is_string($k) && is_array($entry)) {
-                    $ep = strtolower(trim((string)($entry['endpoint'] ?? $entry['url'] ?? '')));
-                    $sk = strtolower(trim((string)($entry['service_key'] ?? $entry['key'] ?? $entry['code'] ?? $k)));
-                    $price = $entry['price'] ?? $entry['cost'] ?? $entry['amount'] ?? null;
-                } elseif (is_array($entry)) {
-                    $ep = strtolower(trim((string)($entry['endpoint'] ?? $entry['url'] ?? '')));
-                    $sk = strtolower(trim((string)($entry['service_key'] ?? $entry['key'] ?? $entry['code'] ?? '')));
-                    $price = $entry['price'] ?? $entry['cost'] ?? $entry['amount'] ?? null;
+            $psmRows = $this->db->fetchAll(
+                'SELECT id, service_key, provider_endpoint, wholesale_cost
+                 FROM provider_service_mappings
+                 WHERE LOWER(provider_id) = "2sureverify"'
+            );
+            $psmBySk = [];
+            foreach ($psmRows as $pm) {
+                $psmBySk[strtolower((string)$pm['service_key'])] = $pm;
+            }
+
+            foreach ($localRows as $lr) {
+                $sk = (string)$lr['service_key'];
+                $skLower = strtolower($sk);
+                $curPid = strtolower(trim((string)($lr['provider_id'] ?? '')));
+                $curMode = strtolower(trim((string)($lr['fulfilment_mode'] ?? 'provider_async')));
+                $psm = $psmBySk[$skLower] ?? null;
+
+                $matchEp = $psm && !empty($psm['provider_endpoint'])
+                    ? (string)$psm['provider_endpoint']
+                    : ($curPid === '2sureverify' ? (string)($lr['endpoint'] ?? '') : '');
+
+                $matched = TwoSureVerifyAdapter::matchCatalogEntry($sk, $matchEp, $list);
+                if (!$matched) {
+                    continue;
+                }
+
+                $newWc = (float)$matched['price'];
+                $newEp = (string)$matched['endpoint'];
+
+                if ($psm) {
+                    $curMapWc = (float)($psm['wholesale_cost'] ?? 0);
+                    $curMapEp = trim((string)($psm['provider_endpoint'] ?? ''));
+                    if (abs($curMapWc - $newWc) >= 0.01 || ($newEp !== '' && $curMapEp !== $newEp)) {
+                        $this->db->execute(
+                            'UPDATE provider_service_mappings
+                             SET wholesale_cost = :wc,
+                                 provider_endpoint = COALESCE(NULLIF(:ep, ""), provider_endpoint)
+                             WHERE id = :id',
+                            ['wc' => $newWc, 'ep' => $newEp, 'id' => $psm['id']]
+                        );
+                        $updatedServices++;
+                    }
                 } else {
-                    continue;
+                    SchemaSync::syncProviderServiceMapping(
+                        $this->db,
+                        '2sureverify',
+                        $sk,
+                        $newEp !== '' ? $newEp : (string)($lr['endpoint'] ?? ''),
+                        $newWc,
+                        !empty($lr['is_active']) ? 1 : 0
+                    );
+                    $updatedServices++;
                 }
-                if (!is_numeric($price) || (float)$price <= 0) {
-                    continue;
-                }
-                foreach ($localRows as $lr) {
-                    $localEp = strtolower(trim((string)$lr['endpoint']));
-                    $localSk = strtolower(trim((string)$lr['service_key']));
-                    $epBase = $ep !== '' ? basename($ep) : '';
-                    $localBase = $localEp !== '' ? basename($localEp) : '';
-                    if (
-                        ($sk !== '' && $sk === $localSk)
-                        || ($ep !== '' && ($ep === $localEp || ($epBase !== '' && $epBase === $localBase)))
-                    ) {
+
+                if ($curPid === '2sureverify' && $curMode !== 'internal_manual') {
+                    $curCatWc = (float)($lr['wholesale_cost'] ?? 0);
+                    if (abs($curCatWc - $newWc) >= 0.01) {
                         $this->db->execute(
                             'UPDATE service_catalogue
                              SET wholesale_cost = :wc, updated_at = NOW()
                              WHERE id = :id
-                               AND COALESCE(fulfilment_mode, "provider_async") <> "internal_manual"
-                               AND COALESCE(provider_id, "") <> "hambak_manual"',
-                            ['wc' => (float)$price, 'id' => $lr['id']]
+                               AND LOWER(COALESCE(provider_id, "")) = "2sureverify"
+                               AND COALESCE(fulfilment_mode, "provider_async") <> "internal_manual"',
+                            ['wc' => $newWc, 'id' => $lr['id']]
                         );
                         $updatedServices++;
                     }
                 }
             }
-        }
-
-        try {
-            $this->db->execute(
-                'UPDATE provider_service_mappings psm
-                 INNER JOIN service_catalogue s ON s.service_key = psm.service_key AND s.provider_id = psm.provider_id
-                 SET psm.provider_endpoint = s.endpoint,
-                     psm.wholesale_cost = s.wholesale_cost,
-                     psm.is_active = s.is_active
-                 WHERE COALESCE(s.fulfilment_mode, "provider_async") <> "internal_manual"
-                   AND COALESCE(s.provider_id, "") <> "hambak_manual"'
-            );
-        } catch (Throwable) {
         }
 
         FootprintService::record([

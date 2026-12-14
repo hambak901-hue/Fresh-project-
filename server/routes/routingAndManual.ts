@@ -403,16 +403,18 @@ routingRouter.put('/services/:serviceKey', (req: any, res) => {
 
   // Match endpoint & wholesale_cost to selected provider mapping when provider switches
   const targetMap = (db.data.provider_service_mappings || []).find(
-    (m: any) => m.service_key === serviceKey && m.provider_id === newProvider
+    (m: any) => String(m.service_key || '').toLowerCase() === serviceKey.toLowerCase() && String(m.provider_id || '').toLowerCase() === newProvider.toLowerCase()
   );
+  const providerSwitched = newProvider.toLowerCase() !== prevProvider.toLowerCase() && newMode !== 'internal_manual';
+  const wholesaleExplicitlyChanged = body.wholesale_cost !== undefined && Math.abs(Number(body.wholesale_cost) - prevWholesale) >= 0.01;
   if (targetMap) {
     if (targetMap.provider_endpoint) {
       updates.endpoint = targetMap.provider_endpoint;
     }
-    if (body.wholesale_cost !== undefined) {
-      targetMap.wholesale_cost = Number(body.wholesale_cost);
-    } else if (newProvider !== prevProvider && targetMap.wholesale_cost !== undefined) {
+    if (providerSwitched && !wholesaleExplicitlyChanged && targetMap.wholesale_cost !== undefined) {
       updates.wholesale_cost = Number(targetMap.wholesale_cost);
+    } else if (wholesaleExplicitlyChanged || (!providerSwitched && body.wholesale_cost !== undefined)) {
+      targetMap.wholesale_cost = Number(body.wholesale_cost);
     }
   }
 

@@ -332,6 +332,53 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
     );
   }, [appSummary, services]);
 
+  const THEGREENDOME_DEFAULT_SPECS: Record<string, { endpoint: string; wholesale_cost: number }> = {
+    bvn_v1: { endpoint: '/bvn/', wholesale_cost: 55 },
+    bvn_v2: { endpoint: '/bvn/', wholesale_cost: 55 },
+    bvn_v3: { endpoint: '/bvn/', wholesale_cost: 55 },
+    nin_v1: { endpoint: '/nin/', wholesale_cost: 90 },
+    nin_v2: { endpoint: '/nin/', wholesale_cost: 90 },
+    nin_v3: { endpoint: '/nin/', wholesale_cost: 90 },
+    vnin_verification: { endpoint: '/nin/', wholesale_cost: 90 },
+    phone_v1: { endpoint: '/phone/', wholesale_cost: 80 },
+    phone_v2: { endpoint: '/phone/', wholesale_cost: 80 },
+    phone_v3: { endpoint: '/phone/', wholesale_cost: 80 },
+    demo_v1: { endpoint: '/demographic/', wholesale_cost: 90 },
+    demo_v2: { endpoint: '/demographic/', wholesale_cost: 90 },
+    demo_v3: { endpoint: '/demographic/', wholesale_cost: 90 },
+    ipe_clearance: { endpoint: '/ipe/', wholesale_cost: 295 },
+    nin_validation: { endpoint: '/validation/', wholesale_cost: 350 },
+    validation: { endpoint: '/validation/', wholesale_cost: 350 },
+    nin_personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
+    nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
+    personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
+    personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
+  };
+
+  const resolveMappedProviderSpec = (providerId: string, serviceKey: string) => {
+    const pid = String(providerId || '').trim().toLowerCase();
+    const sk = String(serviceKey || '').trim().toLowerCase();
+    const match = providerMappings.find(
+      m =>
+        String(m.provider_id || '').trim().toLowerCase() === pid &&
+        String(m.service_key || '').trim().toLowerCase() === sk
+    );
+    if (match) {
+      return {
+        endpoint: String(match.provider_endpoint || ''),
+        wholesale_cost: Number(match.wholesale_cost ?? 0),
+        schema_verified: Boolean(match.schema_verified),
+      };
+    }
+    if (pid === 'thegreendome' && THEGREENDOME_DEFAULT_SPECS[sk]) {
+      return {
+        ...THEGREENDOME_DEFAULT_SPECS[sk],
+        schema_verified: true,
+      };
+    }
+    return null;
+  };
+
   const openEditor = (srv: ServiceRoutingItem) => {
     setEditingService(srv);
     setModalError(null);
@@ -359,6 +406,19 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
     setFormReason('');
   };
 
+  const handleProviderChange = (nextProvider: string) => {
+    setFormProviderId(nextProvider);
+    if (editingService && nextProvider !== 'hambak_manual') {
+      const mapped = resolveMappedProviderSpec(nextProvider, editingService.service_key);
+      if (mapped) {
+        if (mapped.wholesale_cost > 0) {
+          setFormWholesaleCost(mapped.wholesale_cost);
+        }
+        setFormSchemaVerified(mapped.schema_verified);
+      }
+    }
+  };
+
   const handleModeChange = (nextMode: FulfilmentMode) => {
     setFormMode(nextMode);
     if (nextMode === 'internal_manual') {
@@ -367,7 +427,8 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
       const readyExternal =
         externalIdentityProviders.find(p => p.is_active && p.is_configured !== false) ||
         externalIdentityProviders[0];
-      setFormProviderId(readyExternal?.id || '2sureverify');
+      const nextProv = readyExternal?.id || '2sureverify';
+      handleProviderChange(nextProv);
     }
   };
 
@@ -1404,7 +1465,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                     <div className="space-y-1">
                       <select
                         value={formProviderId}
-                        onChange={e => setFormProviderId(e.target.value)}
+                        onChange={e => handleProviderChange(e.target.value)}
                         className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white text-xs"
                       >
                         {externalIdentityProviders.map(p => {
