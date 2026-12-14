@@ -540,10 +540,10 @@ export const AccountingAuditReconciliationView: React.FC<Props> = ({
                   <td className="px-3 py-2">
                     <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
                       adj.approval_status === 'approved'
-                        ? 'bg-emerald-100 text-emerald-800'
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300'
                         : adj.approval_status === 'pending'
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-slate-100 text-slate-600'
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
                     }`}>
                       {adj.approval_status}
                     </span>
@@ -609,7 +609,7 @@ export const AccountingAuditReconciliationView: React.FC<Props> = ({
             <p className="text-[11px] text-slate-500">
               Unexplained balancing figures are rejected server-side. Customer wallet balances are never automatically altered.
             </p>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-semibold mb-1">Original Reference *</label>
                 <input required value={origRef} onChange={e => setOrigRef(e.target.value)} className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800" />
@@ -628,7 +628,7 @@ export const AccountingAuditReconciliationView: React.FC<Props> = ({
                 </select>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-semibold mb-1">Account Affected *</label>
                 <select value={accountAffected} onChange={e => setAccountAffected(e.target.value)} className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800">
@@ -658,7 +658,7 @@ export const AccountingAuditReconciliationView: React.FC<Props> = ({
                 </select>
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <label className="block text-[11px] font-semibold mb-1">Original (₦) *</label>
                 <input type="number" step="0.01" required value={origAmount} onChange={e => setOrigAmount(e.target.value)} className="w-full px-2.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800" />
@@ -675,7 +675,7 @@ export const AccountingAuditReconciliationView: React.FC<Props> = ({
               </div>
             </div>
             {adjType === 'cost_separation' && (
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold mb-1">External Cost (₦)</label>
                   <input type="number" step="0.01" min="0" value={extCost} onChange={e => setExtCost(e.target.value)} className="w-full px-2.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800" />

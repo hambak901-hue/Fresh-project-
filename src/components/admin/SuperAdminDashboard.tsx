@@ -10,6 +10,7 @@ import { lazyRetry } from '../../lib/lazyWithRetry';
 import { useAuth, MfaChallengeRequiredError } from '../../context/AuthContext';
 import { useCms } from '../../context/CmsContext';
 import { api } from '../../lib/api';
+import { navHistory, useBackOverlay } from '../../lib/navigationHistory';
 import {
   DASHBOARD_CATALOG_FALLBACK,
   getDashboardLabel,
@@ -658,8 +659,20 @@ export function SuperAdminDashboard({
   const activeConfig = isPreviewMode && previewConfig ? previewConfig : user?.dashboard_config || null;
   const effectiveConsoleRole = isPreviewMode && previewDashboardKey ? previewDashboardKey : user?.role || 'staff';
   const effectiveSuperAdmin = !isPreviewMode && user?.role === 'superadmin';
-  const [activeTab, setActiveTab] = useState<AdminTabKey>(() =>
-    getDefaultTabForUser(user, activeConfig, effectiveSuperAdmin)
+  const readAdminTabFromLocation = (): AdminTabKey | null => {
+    if (typeof window === 'undefined') return null;
+    const h = window.location.hash || '';
+    if (h.toLowerCase().includes('#admin')) {
+      const qIdx = h.indexOf('?');
+      if (qIdx !== -1) {
+        const t = new URLSearchParams(h.slice(qIdx + 1)).get('tab') as AdminTabKey | null;
+        if (t) return t;
+      }
+    }
+    return (navHistory.getCurrentEntry().adminTab as AdminTabKey | undefined) || null;
+  };
+  const [activeTab, setActiveTab] = useState<AdminTabKey>(
+    () => readAdminTabFromLocation() || getDefaultTabForUser(user, activeConfig, effectiveSuperAdmin)
   );
   const lastAutoRoutedKeyRef = useRef<string>('');
   useEffect(() => {
@@ -674,15 +687,31 @@ export function SuperAdminDashboard({
       const previewPerms = isPreviewMode && activeConfig?.required_permissions
         ? activeConfig.required_permissions
         : user.permissions;
-      setActiveTab(
-        getDefaultTabForUser(
-          { role: effectiveConsoleRole, permissions: previewPerms },
-          activeConfig,
-          effectiveSuperAdmin
-        )
+      const locTab = readAdminTabFromLocation();
+      const resolved = locTab || getDefaultTabForUser(
+        { role: effectiveConsoleRole, permissions: previewPerms },
+        activeConfig,
+        effectiveSuperAdmin
       );
+      setActiveTab(resolved);
+      navHistory.replaceRoute({ phase: '04', adminTab: resolved });
     }
   }, [user?.id, user?.role, effectiveConsoleRole, isPreviewMode, activeConfig?.default_tab, (user?.permissions || []).join(',')]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    return navHistory.subscribe(({ entry, source }) => {
+      if (source !== 'pop' && source !== 'hash') return;
+      if (entry.phase && entry.phase !== '04') return;
+      const h = (window.location.hash || '').toLowerCase();
+      if (!h.includes('admin') && entry.phase !== '04') return;
+      const fromUrl = readAdminTabFromLocation();
+      if (fromUrl) {
+        setActiveTab(fromUrl);
+      } else {
+        setActiveTab(getDefaultTabForUser(user, activeConfig, effectiveSuperAdmin));
+      }
+    });
+  }, [user, activeConfig, effectiveSuperAdmin]);
   const [initialPrintOrderRef] = useState<string | undefined>(() => {
     if (typeof window !== 'undefined' && window.location.hash.toLowerCase().includes('printing')) {
       const qIdx = window.location.hash.indexOf('?');
@@ -694,6 +723,7 @@ export function SuperAdminDashboard({
     return undefined;
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  useBackOverlay(mobileMenuOpen, () => setMobileMenuOpen(false), 'admin_mobile_drawer');
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -1368,8 +1398,11 @@ export function SuperAdminDashboard({
   const safeActiveTab: AdminTabKey = visibleTabIds.has(activeTab) ? activeTab : firstVisibleTab;
 
   const handleSelectTab = (tab: AdminTabKey) => {
-    setActiveTab(tab);
     setMobileMenuOpen(false);
+    setActiveTab(tab);
+    const nextUrl = tab === 'overview' ? '/#admin' : `/#admin?tab=${encodeURIComponent(tab)}`;
+    navHistory.pushRoute({ phase: '04', adminTab: tab }, nextUrl);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   // Resolve current active title
@@ -1387,6 +1420,7 @@ export function SuperAdminDashboard({
       {/* Mobile Drawer Backdrop */}
       {mobileMenuOpen && (
         <div
+          data-nav-managed="true"
           className="fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-sm lg:hidden"
           onClick={() => setMobileMenuOpen(false)}
         />
@@ -1394,6 +1428,7 @@ export function SuperAdminDashboard({
 
       {/* Sidebar Navigation */}
       <aside
+        data-nav-managed="true"
         className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-72 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between transition-transform duration-200 ease-in-out ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
@@ -1607,7 +1642,7 @@ export function SuperAdminDashboard({
               }
             >
               {safeActiveTab === 'overview' && (
-                <AdminOverview onNavigateToTab={tab => setActiveTab(tab as AdminTabKey)} />
+                <AdminOverview onNavigateToTab={tab => handleSelectTab(tab as AdminTabKey)} />
               )}
 
               {safeActiveTab === 'customers' && <CustomerManagement />}
@@ -1631,7 +1666,7 @@ export function SuperAdminDashboard({
               )}
 
               {safeActiveTab === 'services' && (
-                <ServiceManagement onOpenAcademyAdmin={() => setActiveTab('academy_admin')} />
+                <ServiceManagement onOpenAcademyAdmin={() => handleSelectTab('academy_admin')} />
               )}
 
               {safeActiveTab === 'manual_cost_management' && <ManualProviderCostManagement />}
@@ -1643,7 +1678,7 @@ export function SuperAdminDashboard({
                       ? 'overview'
                       : (safeActiveTab.replace(/^hm_/, '') as ManualFulfilmentSectionKey)
                   }
-                  onSelectSection={sec => setActiveTab(`hm_${sec}` as AdminTabKey)}
+                  onSelectSection={sec => handleSelectTab(`hm_${sec}` as AdminTabKey)}
                 />
               )}
 
@@ -1696,7 +1731,7 @@ export function SuperAdminDashboard({
               {safeActiveTab.startsWith('acc_') && (
                 <BusinessManagementAccounting
                   activeModule={safeActiveTab.replace(/^acc_/, '') as AccountingModuleKey}
-                  onSelectModule={mod => setActiveTab(`acc_${mod}` as AdminTabKey)}
+                  onSelectModule={mod => handleSelectTab(`acc_${mod}` as AdminTabKey)}
                 />
               )}
 
@@ -1750,7 +1785,7 @@ export function SuperAdminDashboard({
                       : 'overview'
                   }
                   onSelectSection={sec =>
-                    setActiveTab(
+                    handleSelectTab(
                       `hacos_${
                         sec === 'audit_preview'
                           ? 'audit'

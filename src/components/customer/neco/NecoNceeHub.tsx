@@ -12,6 +12,7 @@ import { NecoNceeIndividualSection } from './NecoNceeIndividualSection';
 import { NecoSchoolBulkSection } from './NecoSchoolBulkSection';
 import { NecoTrackingDashboard } from './NecoTrackingDashboard';
 import { NecoPaymentHistorySection } from './NecoPaymentHistorySection';
+import { navHistory } from '../../../lib/navigationHistory';
 
 type NecoWorkspaceMode = 'individual' | 'school_bulk' | 'tracking' | 'payments';
 
@@ -31,17 +32,35 @@ function parseHashParams(): { tab: NecoWorkspaceMode | null; ref: string | null 
 
 export function NecoNceeHub() {
   const initial = parseHashParams();
-  const [mode, setMode] = useState<NecoWorkspaceMode>(initial.tab || 'individual');
+  const initialEntryMode = navHistory.getCurrentEntry().necoMode as NecoWorkspaceMode | undefined;
+  const [mode, setMode] = useState<NecoWorkspaceMode>(initial.tab || initialEntryMode || 'individual');
   const [initialRef, setInitialRef] = useState<string | null>(initial.ref);
 
+  const handleSelectMode = (nextMode: NecoWorkspaceMode) => {
+    setMode(nextMode);
+    const nextUrl = nextMode === 'individual' ? '/#neco-ncee' : `/#neco-ncee?tab=${encodeURIComponent(nextMode)}`;
+    navHistory.pushRoute({ phase: '03', customerPage: 'neco_ncee', necoMode: nextMode }, nextUrl);
+  };
+
   useEffect(() => {
-    const onHashChange = () => {
+    return navHistory.subscribe(({ entry, source }) => {
+      if (source !== 'pop' && source !== 'hash') return;
       const parsed = parseHashParams();
-      if (parsed.tab) setMode(parsed.tab);
+      if (parsed.tab) {
+        setMode(parsed.tab);
+      } else if (
+        entry.necoMode &&
+        (entry.necoMode === 'individual' ||
+          entry.necoMode === 'school_bulk' ||
+          entry.necoMode === 'tracking' ||
+          entry.necoMode === 'payments')
+      ) {
+        setMode(entry.necoMode);
+      } else if ((entry.url || '').toLowerCase().includes('neco-ncee')) {
+        setMode('individual');
+      }
       if (parsed.ref !== null) setInitialRef(parsed.ref);
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    });
   }, []);
 
   return (
@@ -76,7 +95,7 @@ export function NecoNceeHub() {
             type="button"
             role="tab"
             aria-selected={mode === 'individual'}
-            onClick={() => setMode('individual')}
+            onClick={() => handleSelectMode('individual')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 ${
               mode === 'individual'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs border border-slate-200/80 dark:border-slate-700'
@@ -90,7 +109,7 @@ export function NecoNceeHub() {
             type="button"
             role="tab"
             aria-selected={mode === 'school_bulk'}
-            onClick={() => setMode('school_bulk')}
+            onClick={() => handleSelectMode('school_bulk')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 ${
               mode === 'school_bulk'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs border border-slate-200/80 dark:border-slate-700'
@@ -104,7 +123,7 @@ export function NecoNceeHub() {
             type="button"
             role="tab"
             aria-selected={mode === 'tracking'}
-            onClick={() => setMode('tracking')}
+            onClick={() => handleSelectMode('tracking')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 ${
               mode === 'tracking'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs border border-slate-200/80 dark:border-slate-700'
@@ -118,7 +137,7 @@ export function NecoNceeHub() {
             type="button"
             role="tab"
             aria-selected={mode === 'payments'}
-            onClick={() => setMode('payments')}
+            onClick={() => handleSelectMode('payments')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 ${
               mode === 'payments'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs border border-slate-200/80 dark:border-slate-700'

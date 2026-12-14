@@ -91,6 +91,7 @@ export const MandatoryPasswordResetModal: React.FC<MandatoryPasswordResetModalPr
       role="dialog"
       aria-modal="true"
       aria-labelledby="mandatory-password-reset-heading"
+      data-back-lock="true"
     >
       <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
         <div className="p-6 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-start gap-3">

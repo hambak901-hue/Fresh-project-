@@ -128,7 +128,7 @@ export function SupportPage({ user }: SupportPageProps) {
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                 Urgency Priority
               </label>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {(['low', 'medium', 'high', 'urgent'] as const).map(p => (
                   <button
                     key={p}

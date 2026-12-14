@@ -205,7 +205,7 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
     if (ep.includes('personalization_2.php')) {
       return {
         tracking_id: String(payload.tracking_id || payload.value || '').trim(),
-        type: String(payload.type || 'standard').trim(),
+        type: String(payload.type || 'info').trim() || 'info',
       };
     }
     if (ep.includes('personalization.php')) {

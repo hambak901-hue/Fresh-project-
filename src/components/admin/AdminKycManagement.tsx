@@ -603,7 +603,7 @@ export function AdminKycManagement() {
             {/* Document Assets Attached */}
             <div className="space-y-2">
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Attached Identity Documents</h4>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {selectedSubmission.id_document_url ? (
                   <button
                     type="button"

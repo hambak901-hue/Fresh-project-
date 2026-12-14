@@ -891,7 +891,7 @@ export function AdminReferralCentre() {
                   />
                   <span>Allow Bank Cash Withdrawal</span>
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <input
                     type="number"
                     step="0.01"
@@ -927,7 +927,7 @@ export function AdminReferralCentre() {
                 <label className="block text-[11px] font-semibold uppercase text-slate-500">
                   Withdrawal Fee &amp; Min KYC Level
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <select
                     disabled={!isSuperAdmin}
                     value={config.withdrawal_fee_type}

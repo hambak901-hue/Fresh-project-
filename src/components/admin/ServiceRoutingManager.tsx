@@ -1617,7 +1617,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                 </label>
 
                 <label
-                  className={`flex items-center gap-2 text-slate-200 ${
+                  className={`flex items-center gap-2 text-slate-800 dark:text-slate-200 ${
                     editingService.is_instant_registry_sku
                       ? 'opacity-50 cursor-not-allowed'
                       : 'cursor-pointer'

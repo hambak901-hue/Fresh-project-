@@ -358,7 +358,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
             </h2>
 
             {/* Provider Cards */}
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {(['DSTV', 'GOTV', 'STARTIMES'] as const).map(p => (
                 <button
                   key={p}

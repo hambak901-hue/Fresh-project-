@@ -80,7 +80,7 @@ export const RatesCalculator: React.FC<RatesCalculatorProps> = ({ onActionClick 
           <button
             type="button"
             onClick={() => setSelectedService('data')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-colors ${
               selectedService === 'data'
                 ? 'bg-blue-700 text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -91,7 +91,7 @@ export const RatesCalculator: React.FC<RatesCalculatorProps> = ({ onActionClick 
           <button
             type="button"
             onClick={() => setSelectedService('verification')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-colors ${
               selectedService === 'verification'
                 ? 'bg-blue-700 text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -102,7 +102,7 @@ export const RatesCalculator: React.FC<RatesCalculatorProps> = ({ onActionClick 
           <button
             type="button"
             onClick={() => setSelectedService('airtime')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-colors ${
               selectedService === 'airtime'
                 ? 'bg-blue-700 text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -120,7 +120,7 @@ export const RatesCalculator: React.FC<RatesCalculatorProps> = ({ onActionClick 
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
                 Select Mobile Network
               </label>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {(['MTN', 'AIRTEL', 'GLO', '9MOBILE'] as const).map((net) => (
                   <button
                     key={net}
@@ -142,7 +142,7 @@ export const RatesCalculator: React.FC<RatesCalculatorProps> = ({ onActionClick 
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
                 Select Data Volume ({dataSizeGb}GB)
               </label>
-              <div className="grid grid-cols-5 gap-2">
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                 {[1, 2, 3, 5, 10].map((gb) => (
                   <button
                     key={gb}
@@ -274,7 +274,7 @@ export const RatesCalculator: React.FC<RatesCalculatorProps> = ({ onActionClick 
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
                 Quick Presets
               </label>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {[500, 1000, 2000, 5000].map((amt) => (
                   <button
                     key={amt}

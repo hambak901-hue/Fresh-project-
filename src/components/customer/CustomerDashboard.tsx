@@ -14,6 +14,7 @@ import { BrandLogo } from '../common/BrandLogo';
 import { InstallAppButton } from '../pwa/InstallPromptSystem';
 import { getInitialsAvatar } from '../../lib/avatar';
 import { api } from '../../lib/api';
+import { navHistory, useBackOverlay } from '../../lib/navigationHistory';
 import {
   getDashboardLabel,
   getRoleLabel,
@@ -347,6 +348,19 @@ export function CustomerDashboard({
     if (typeof window !== 'undefined') {
       const h = window.location.hash.toLowerCase();
       const s = window.location.search.toLowerCase();
+      if (h.includes('#portal') || h.includes('customer')) {
+        const qIdx = h.indexOf('?');
+        if (qIdx !== -1) {
+          const tabParam = new URLSearchParams(h.slice(qIdx + 1)).get('tab') as CustomerPageKey | null;
+          if (tabParam && allowedPageIds.has(tabParam)) {
+            return tabParam;
+          }
+        }
+      }
+      const entryPage = navHistory.getCurrentEntry().customerPage as CustomerPageKey | undefined;
+      if (entryPage && allowedPageIds.has(entryPage)) {
+        return entryPage;
+      }
       if ((h.includes('printing') || s.includes('printing_order')) && allowedPageIds.has('printing')) {
         return 'printing';
       }
@@ -375,6 +389,7 @@ export function CustomerDashboard({
     return undefined;
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  useBackOverlay(mobileMenuOpen, () => setMobileMenuOpen(false), 'customer_mobile_drawer');
   const lastWorkspaceKeyRef = useRef<string>('');
   const [verifyOtpCode, setVerifyOtpCode] = useState<string>('');
   const [verifyBusy, setVerifyBusy] = useState<boolean>(false);
@@ -414,7 +429,19 @@ export function CustomerDashboard({
       lastWorkspaceKeyRef.current = workspaceKey;
       const h = typeof window !== 'undefined' ? window.location.hash.toLowerCase() : '';
       const s = typeof window !== 'undefined' ? window.location.search.toLowerCase() : '';
-      if ((h.includes('printing') || s.includes('printing_order')) && allowedPageIds.has('printing')) {
+      const entryPage = navHistory.getCurrentEntry().customerPage as CustomerPageKey | undefined;
+      let tabFromHash: CustomerPageKey | null = null;
+      if (h.includes('#portal') || h.includes('customer')) {
+        const qIdx = h.indexOf('?');
+        if (qIdx !== -1) {
+          tabFromHash = new URLSearchParams(h.slice(qIdx + 1)).get('tab') as CustomerPageKey | null;
+        }
+      }
+      if (tabFromHash && allowedPageIds.has(tabFromHash)) {
+        setCurrentPage(tabFromHash);
+      } else if (entryPage && allowedPageIds.has(entryPage)) {
+        setCurrentPage(entryPage);
+      } else if ((h.includes('printing') || s.includes('printing_order')) && allowedPageIds.has('printing')) {
         setCurrentPage('printing');
       } else if ((h.includes('neco-ncee') || h.includes('neco_ncee') || s.includes('service=neco_ncee')) && allowedPageIds.has('neco_ncee')) {
         setCurrentPage('neco_ncee');
@@ -422,7 +449,12 @@ export function CustomerDashboard({
         setCurrentPage('nin');
       } else {
         const configured = resolveConfiguredCustomerPage(activeConfig?.default_tab);
-        setCurrentPage(allowedPageIds.has(configured) ? configured : firstAllowedPage);
+        const resolved = allowedPageIds.has(configured) ? configured : firstAllowedPage;
+        setCurrentPage(resolved);
+        navHistory.replaceRoute({
+          phase: '03',
+          customerPage: resolved,
+        });
       }
       return;
     }
@@ -433,18 +465,15 @@ export function CustomerDashboard({
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const syncPrintHash = () => {
+    return navHistory.subscribe(({ entry, source }) => {
+      if (source !== 'pop' && source !== 'hash') return;
+      if (entry.phase && entry.phase !== '03') return;
+
       const h = window.location.hash || '';
+      const hLower = h.toLowerCase();
       const s = window.location.search || '';
-      if (
-        (h.toLowerCase().includes('neco-ncee') ||
-          h.toLowerCase().includes('neco_ncee') ||
-          s.toLowerCase().includes('service=neco_ncee')) &&
-        allowedPageIds.has('neco_ncee')
-      ) {
-        setCurrentPage('neco_ncee');
-      }
-      if (h.toLowerCase().includes('#nin')) {
+
+      if (hLower.startsWith('#nin')) {
         if (allowedPageIds.has('nin')) {
           setCurrentPage('nin');
         }
@@ -452,10 +481,25 @@ export function CustomerDashboard({
         if (qIdx !== -1) {
           const hashParams = new URLSearchParams(h.slice(qIdx + 1));
           const svc = hashParams.get('service');
-          if (svc) setInitialNinServiceView(svc);
+          setInitialNinServiceView(svc || null);
+        } else if (entry.ninService !== undefined) {
+          setInitialNinServiceView(entry.ninService || null);
         }
+        return;
       }
-      if (h.toLowerCase().includes('printing') || s.toLowerCase().includes('printing_order')) {
+
+      if (
+        hLower.includes('neco-ncee') ||
+        hLower.includes('neco_ncee') ||
+        s.toLowerCase().includes('service=neco_ncee')
+      ) {
+        if (allowedPageIds.has('neco_ncee')) {
+          setCurrentPage('neco_ncee');
+        }
+        return;
+      }
+
+      if (hLower.includes('printing') || s.toLowerCase().includes('printing_order')) {
         if (allowedPageIds.has('printing')) {
           setCurrentPage('printing');
         }
@@ -471,11 +515,33 @@ export function CustomerDashboard({
         const searchParams = new URLSearchParams(s);
         const ordSearch = searchParams.get('order') || searchParams.get('printing_order') || undefined;
         if (ordSearch) setInitialPrintOrderRef(ordSearch);
+        return;
       }
-    };
-    window.addEventListener('hashchange', syncPrintHash);
-    return () => window.removeEventListener('hashchange', syncPrintHash);
-  }, [allowedIdsSignature]);
+
+      // Restore exact previous portal tab (wallet, transactions, telecom, settings, profile, referrals, academy, overview, etc.)
+      if (hLower.includes('#portal') || hLower.includes('customer')) {
+        const qIdx = h.indexOf('?');
+        if (qIdx !== -1) {
+          const tabParam = new URLSearchParams(h.slice(qIdx + 1)).get('tab') as CustomerPageKey | null;
+          if (tabParam && allowedPageIds.has(tabParam)) {
+            setCurrentPage(tabParam);
+            return;
+          }
+        }
+        if (entry.customerPage && allowedPageIds.has(entry.customerPage as CustomerPageKey)) {
+          setCurrentPage(entry.customerPage as CustomerPageKey);
+          return;
+        }
+        const configured = resolveConfiguredCustomerPage(activeConfig?.default_tab);
+        setCurrentPage(allowedPageIds.has(configured) ? configured : firstAllowedPage);
+        return;
+      }
+
+      if (entry.customerPage && allowedPageIds.has(entry.customerPage as CustomerPageKey)) {
+        setCurrentPage(entry.customerPage as CustomerPageKey);
+      }
+    });
+  }, [allowedIdsSignature, activeConfig?.default_tab, firstAllowedPage]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -713,17 +779,47 @@ export function CustomerDashboard({
     refreshUser();
   };
 
+  const buildCustomerPageUrl = (pageKey: CustomerPageKey, ninService?: string | null): string => {
+    if (pageKey === 'nin') {
+      return ninService ? `/#nin?service=${encodeURIComponent(ninService)}` : '/#nin';
+    }
+    if (pageKey === 'printing') return '/#printing';
+    if (pageKey === 'neco_ncee') return '/#neco-ncee';
+    if (pageKey === 'overview') return '/#portal';
+    return `/#portal?tab=${encodeURIComponent(pageKey)}`;
+  };
+
   const handleSelectPage = (id: CustomerPageKey | string) => {
+    setMobileMenuOpen(false);
     if (typeof id === 'string' && id.startsWith('nin:')) {
-      const targetService = id.slice(4);
-      setInitialNinServiceView(targetService || null);
-      setCurrentPage(allowedPageIds.has('nin') ? 'nin' : firstAllowedPage);
-      setMobileMenuOpen(false);
+      const targetService = id.slice(4) || null;
+      const resolvedPage: CustomerPageKey = allowedPageIds.has('nin') ? 'nin' : firstAllowedPage;
+      setInitialNinServiceView(targetService);
+      setCurrentPage(resolvedPage);
+      navHistory.pushRoute(
+        {
+          phase: '03',
+          customerPage: resolvedPage,
+          ninService: targetService,
+          ninCategory: targetService ? undefined : 'overview',
+        },
+        buildCustomerPageUrl(resolvedPage, targetService)
+      );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     const pageKey = id as CustomerPageKey;
-    setCurrentPage(allowedPageIds.has(pageKey) ? pageKey : firstAllowedPage);
-    setMobileMenuOpen(false);
+    const resolvedPage: CustomerPageKey = allowedPageIds.has(pageKey) ? pageKey : firstAllowedPage;
+    setCurrentPage(resolvedPage);
+    navHistory.pushRoute(
+      {
+        phase: '03',
+        customerPage: resolvedPage,
+        ninService: resolvedPage === 'nin' ? null : undefined,
+      },
+      buildCustomerPageUrl(resolvedPage)
+    );
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const safeCurrentPage: CustomerPageKey = allowedPageIds.has(currentPage) ? currentPage : firstAllowedPage;
@@ -823,6 +919,7 @@ export function CustomerDashboard({
       {/* Mobile Backdrop */}
       {mobileMenuOpen && (
         <div
+          data-nav-managed="true"
           className="no-print fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-sm lg:hidden"
           onClick={() => setMobileMenuOpen(false)}
         />
@@ -830,6 +927,7 @@ export function CustomerDashboard({
 
       {/* Sidebar Navigation */}
       <aside
+        data-nav-managed="true"
         className={`no-print fixed lg:sticky top-0 left-0 z-50 h-screen w-72 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between transition-transform duration-200 ease-in-out ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
@@ -922,12 +1020,24 @@ export function CustomerDashboard({
                             </span>
                           )}
                           {item.isComingSoon && (
-                            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">
+                            <span
+                              className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                                isActive
+                                  ? 'bg-amber-400/25 text-amber-100'
+                                  : 'bg-amber-500/15 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                              }`}
+                            >
                               Soon
                             </span>
                           )}
                           {item.badge && !item.isComingSoon && (
-                            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300">
+                            <span
+                              className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                                isActive
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-indigo-500/15 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300'
+                              }`}
+                            >
                               {item.badge}
                             </span>
                           )}

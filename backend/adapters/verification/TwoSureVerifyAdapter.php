@@ -2141,11 +2141,39 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         }
 
         $ref = trim((string)($fields['reference'] ?? ('HBK-ADD-' . strtoupper(bin2hex(random_bytes(5))))));
-        if ($serviceKey === 'nin_validation' && empty($mappedFields['sub_type'])) {
+        $skLower = strtolower(trim($serviceKey));
+        if ($skLower === 'nin_validation' && empty($mappedFields['sub_type'])) {
             $mappedFields['sub_type'] = 'fast';
         }
-        if ($serviceKey === 'ipe_clearance' && empty($mappedFields['ticket_id']) && !empty($fields['tracking_id'])) {
-            $mappedFields['ticket_id'] = trim((string)$fields['tracking_id']);
+        if ($skLower === 'ipe_clearance') {
+            if (empty($mappedFields['ticket_id']) && !empty($fields['tracking_id'])) {
+                $mappedFields['ticket_id'] = trim((string)$fields['tracking_id']);
+            }
+            if (empty($mappedFields['sub_type'])) {
+                $mappedFields['sub_type'] = 'normal';
+            }
+        }
+        if ($skLower === 'nin_personalization_2' && empty($mappedFields['type'])) {
+            // Per 2SureVerify api_docs.php, default slip style for personalization_2.php is 'info'
+            $mappedFields['type'] = 'info';
+        }
+        // 2SureVerify API endpoints accept strictly one identifier per POST request (no native batch field)
+        foreach (['tracking_id', 'ticket_id', 'nin'] as $singleKey) {
+            if (isset($mappedFields[$singleKey])) {
+                $valCheck = trim((string)$mappedFields[$singleKey]);
+                if (preg_match('/[\s,;]/', $valCheck) === 1) {
+                    return [
+                        'success' => false,
+                        'accepted' => false,
+                        'pending' => false,
+                        'status' => 'failed',
+                        'code' => 422,
+                        'message' => 'A single ' . $singleKey . ' is required per upstream provider request. Submit multiple IDs via batch processing.',
+                        'reference' => $ref,
+                    ];
+                }
+                $mappedFields[$singleKey] = $valCheck;
+            }
         }
         $cleanFields = array_filter($mappedFields, static fn($v) => $v !== null && $v !== '');
         $cleanFields['reference'] = $ref;

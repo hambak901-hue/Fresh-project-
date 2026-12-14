@@ -420,7 +420,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
               {/* Preset Amounts */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Select Preset Amount (NGN)</label>
-                <div className="grid grid-cols-4 gap-2 mb-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-2">
                   {['1000', '2500', '5000', '10000'].map(val => (
                     <button
                       key={val}

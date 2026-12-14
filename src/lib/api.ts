@@ -4924,6 +4924,47 @@ export const api = {
     });
   },
 
+  async submitBatchAdditionalService(payload: {
+    service_key: 'ipe_clearance' | 'nin_personalization' | 'nin_personalization_2';
+    tracking_ids_text?: string;
+    tracking_ids?: string[];
+    sub_type?: string;
+    type?: string;
+    provider_id?: string;
+    consent: boolean;
+    pin?: string;
+    idempotency_key: string;
+  }): Promise<{
+    success: boolean;
+    message: string;
+    batch_id: string;
+    service_key: string;
+    submitted_count: number;
+    accepted_count: number;
+    completed_count: number;
+    pending_count: number;
+    failed_count?: number;
+    failed_refunded_count: number;
+    duplicates_ignored: number;
+    invalid_count: number;
+    invalid_tokens?: string[];
+    unit_price: number;
+    total_charged: number;
+    refunded_amount?: number;
+    requests: import('../types').AdditionalServiceRequest[];
+    balance_after?: number | null;
+    newBalance?: number | null;
+    idempotent_replay?: boolean;
+  }> {
+    const idemp = withIdempotency(payload.idempotency_key);
+    return request(ctxUrl('/api/additional-services/batch', '/api/admin/ops/additional/batch'), {
+      method: 'POST',
+      headers: idemp.headers,
+      body: JSON.stringify(payload),
+      timeoutMs: 120000,
+    });
+  },
+
   async manualCheckNinValidation(nin: string): Promise<{
     success: boolean;
     found: boolean;

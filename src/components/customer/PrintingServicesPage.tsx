@@ -1672,15 +1672,15 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
                   <div>
-                    <span className="text-[10px] text-slate-400 block">Black &amp; White</span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 block">Black &amp; White</span>
                     <span className="font-mono font-bold text-slate-900 dark:text-white">
                       {cat.bw_rate > 0 ? `₦${Number(cat.bw_rate).toLocaleString()}/${cat.unit_label}` : 'Custom Quote'}
                     </span>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-400 block">Full Colour</span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 block">Full Colour</span>
                     <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
                       {cat.color_rate > 0 ? `₦${Number(cat.color_rate).toLocaleString()}/${cat.unit_label}` : 'Custom Quote'}
                     </span>

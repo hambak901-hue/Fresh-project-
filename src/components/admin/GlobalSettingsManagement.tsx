@@ -852,7 +852,7 @@ export const GlobalSettingsManagement: React.FC = () => {
                 <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
                 <div>
                   <p className="font-semibold text-amber-900 dark:text-amber-200">Super Administrator Privileges Required</p>
-                  <p className="text-amber-300/80 mt-0.5">
+                  <p className="text-amber-800 dark:text-amber-300/80 mt-0.5">
                     You can inspect this category, but only a Super Administrator can modify security, authentication, provider routing, payment gateways, SMTP, PIN, MFA, or referral engine policies.
                   </p>
                 </div>

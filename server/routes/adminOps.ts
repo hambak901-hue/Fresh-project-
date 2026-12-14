@@ -1431,3 +1431,146 @@ adminOpsRouter.post('/additional/validation/batch', requireOpsActor, async (req:
     message: `Submitted ${uniqueNins.length} NIN validation(s) at ₦${spec.total_charge}/NIN via ${spec.provider_id}.`,
   });
 });
+
+adminOpsRouter.post('/additional/batch', requireOpsActor, async (req: any, res) => {
+  ensureOpsStores();
+  const b = req.body || {};
+  const serviceKey = String(b.service_key || '').trim().toLowerCase();
+  if (!['ipe_clearance', 'nin_personalization', 'nin_personalization_2'].includes(serviceKey)) {
+    return res.status(422).json({
+      success: false,
+      message: 'Batch tracking submission is supported for IPE Clearance and NIN Personalisation services.',
+    });
+  }
+  if (!b.consent) return res.status(422).json({ success: false, message: 'Customer authorization consent is required.' });
+  const pinErr = checkPin(req.user, b.pin || b.transaction_pin);
+  if (pinErr) return res.status(400).json({ success: false, message: pinErr });
+
+  const requestedPid = String(b.provider_id || '').trim() || null;
+  const srv = findIdentityService(serviceKey);
+  if (!srv || srv.enabled === false) {
+    return res.status(404).json({ success: false, message: 'Selected service is unavailable.' });
+  }
+
+  const subType = String(b.sub_type || b.fields?.sub_type || 'normal').trim().toLowerCase() || 'normal';
+  if (serviceKey === 'ipe_clearance' && !['normal', 'nc_or_hit', 'block', 'modification'].includes(subType)) {
+    return res.status(422).json({ success: false, message: 'Invalid IPE clearance category selected.' });
+  }
+  const slipType = String(b.type || b.fields?.type || 'info').trim().toLowerCase() || 'info';
+  if (serviceKey === 'nin_personalization_2' && !['info', 'standard', 'premium'].includes(slipType)) {
+    return res.status(422).json({ success: false, message: 'Invalid personalisation slip type selected.' });
+  }
+
+  const rawTokens: string[] = [];
+  for (const k of ['tracking_ids', 'ticket_ids', 'ids']) {
+    if (Array.isArray(b[k])) rawTokens.push(...b[k].map((x: any) => String(x || '').trim()));
+  }
+  for (const src of [b.tracking_ids_text, b.ticket_ids_text, b.tracking_id, b.ticket_id, b.fields?.tracking_id, b.fields?.ticket_id]) {
+    const s = String(src || '').trim();
+    if (s) rawTokens.push(...s.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean));
+  }
+  const seen = new Set<string>();
+  const validIds: string[] = [];
+  let duplicatesIgnored = 0;
+  const invalidTokens: string[] = [];
+  for (const tok of rawTokens) {
+    const clean = tok.replace(/\s+/g, '');
+    if (!clean) continue;
+    if (/^[A-Za-z0-9\-_]{1,20}$/.test(clean)) {
+      const upper = clean.toUpperCase();
+      if (seen.has(upper)) duplicatesIgnored++;
+      else {
+        seen.add(upper);
+        validIds.push(upper);
+      }
+    } else if (invalidTokens.length < 25) {
+      invalidTokens.push(tok.slice(0, 24));
+    }
+  }
+  if (validIds.length === 0) {
+    return res.status(422).json({ success: false, message: 'Provide at least one valid NIMC Tracking / Ticket ID.' });
+  }
+  if (validIds.length > 100) {
+    return res.status(422).json({ success: false, message: 'Maximum of 100 unique tracking IDs allowed per batch.' });
+  }
+
+  let spec: any;
+  try {
+    spec = resolveStrictProviderCost(serviceKey, requestedPid);
+  } catch (e: any) {
+    return res.status(422).json({ success: false, message: e?.message });
+  }
+
+  const totalCost = Math.round(spec.total_charge * validIds.length * 100) / 100;
+  const ref = `OPS_TRKB_${Date.now()}`;
+  let debit: any;
+  try {
+    debit = debitOpsWallet(
+      req.user.id,
+      totalCost,
+      'additional_service',
+      ref,
+      `${srv.name} Batch x${validIds.length} (${spec.provider_id})`,
+      spec
+    );
+  } catch (e: any) {
+    return res.status(400).json({ success: false, message: e?.message });
+  }
+
+  const now = new Date().toISOString();
+  const createdRecords = validIds.map((trkId, idx) => {
+    const itemRef = `${ref}_${String(idx + 1).padStart(3, '0')}`;
+    const rec = {
+      id: `add_${Date.now()}_${idx}`,
+      request_number: itemRef,
+      reference: itemRef,
+      user_id: req.user.id,
+      service_key: serviceKey,
+      service_name: srv.name,
+      masked_identifier: trkId.length > 4 ? `${trkId.slice(0, 3)}***${trkId.slice(-3)}` : trkId,
+      submitted_fields: {
+        batch_id: ref,
+        batch_index: idx + 1,
+        batch_size: validIds.length,
+        ...(serviceKey === 'ipe_clearance'
+          ? { ticket_id: trkId, tracking_id: trkId, sub_type: subType }
+          : serviceKey === 'nin_personalization_2'
+          ? { tracking_id: trkId, type: slipType }
+          : { tracking_id: trkId }),
+      },
+      customer_price: spec.total_charge,
+      provider_cost: spec.base_provider_cost,
+      provider_id: spec.provider_id,
+      provider_tracking_id: trkId,
+      status: 'pending',
+      created_at: now,
+      updated_at: now,
+    };
+    db.data.additional_service_orders!.unshift(rec);
+    return rec;
+  });
+  db.saveDatabase();
+
+  res.status(201).json({
+    success: true,
+    execution_context: 'ADMIN_INTERNAL',
+    batch_id: ref,
+    service_key: serviceKey,
+    submitted_count: validIds.length,
+    accepted_count: validIds.length,
+    completed_count: 0,
+    pending_count: validIds.length,
+    failed_count: 0,
+    failed_refunded_count: 0,
+    duplicates_ignored: duplicatesIgnored,
+    invalid_count: invalidTokens.length,
+    invalid_tokens: invalidTokens,
+    unit_price: spec.total_charge,
+    total_charged: totalCost,
+    refunded_amount: 0,
+    requests: createdRecords,
+    balance_after: debit.balance_after,
+    newBalance: debit.balance_after,
+    message: `Submitted ${validIds.length} ${srv.name} tracking ID(s) at ₦${spec.total_charge}/item via ${spec.provider_id}.`,
+  });
+});

@@ -1048,9 +1048,12 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 || !in_array($body['gender'] ?? '', ['m', 'f'], true)
                 || !preg_match('/^\d{2}-\d{2}-\d{4}$/', (string)($body['dob'] ?? ''))
             ) ? 'First name, last name, gender (m/f), and date of birth (DD-MM-YYYY) are required for demographic search.' : null,
-            '/ipe/', '/ipe/ipe-webhook.php', '/personalization/', '/personalization/personalization_check.php' => trim((string)($body['tracking_id'] ?? '')) !== ''
+            '/ipe/', '/ipe/ipe-webhook.php', '/personalization/', '/personalization/personalization_check.php' => (
+                trim((string)($body['tracking_id'] ?? '')) !== ''
+                && preg_match('/^[A-Za-z0-9\-_]{1,20}$/', trim((string)($body['tracking_id'] ?? ''))) === 1
+            )
                 ? null
-                : 'A valid tracking ID is required.',
+                : 'A single valid tracking ID (1–20 alphanumeric characters) is required per upstream request.',
             '/validation/', '/validation/val-webhook.php' => strlen((string)($body['nin'] ?? '')) === 11
                 ? null
                 : 'A valid 11-digit NIN is required.',

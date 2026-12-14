@@ -15,6 +15,7 @@ import { RatesCalculator } from './components/public/RatesCalculator';
 import { Footer } from './components/public/Footer';
 import { api } from './lib/api';
 import { lazyRetry } from './lib/lazyWithRetry';
+import { navHistory, useBackOverlay } from './lib/navigationHistory';
 import {
   DASHBOARD_CATALOG_FALLBACK,
   getDashboardLabel,
@@ -246,6 +247,10 @@ function MainAppContent() {
     isExplicitPublicHash() || Boolean(getInitialAcademyActivationToken())
   );
   const userRef = useRef(user);
+  const previewSessionRef = useRef(previewSession);
+  useEffect(() => {
+    previewSessionRef.current = previewSession;
+  }, [previewSession]);
   useEffect(() => {
     userRef.current = user;
     if (!user) {
@@ -286,6 +291,20 @@ function MainAppContent() {
   const [cmsStudioOpen, setCmsStudioOpen] = useState<boolean>(false);
   const [walletModalOpen, setWalletModalOpen] = useState<boolean>(false);
 
+  // Register top-level modals on centralized Android/browser Back stack
+  useBackOverlay(
+    authModalOpen,
+    () => {
+      setAuthModalOpen(false);
+      if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#register') {
+        navHistory.replaceRoute({ phase: '02', publicPage: activePublicPage }, '/');
+      }
+    },
+    'auth_modal'
+  );
+  useBackOverlay(cmsStudioOpen, () => setCmsStudioOpen(false), 'cms_studio_modal');
+  useBackOverlay(walletModalOpen, () => setWalletModalOpen(false), 'wallet_modal');
+
   // Auto-route authenticated users and strictly enforce Portal vs Console boundaries
   // across normal login, MFA login, refresh, direct URL navigation, and PWA reopening.
   useEffect(() => {
@@ -313,6 +332,11 @@ function MainAppContent() {
       return;
     }
 
+    // Do not snap back to portal/console if the user just pressed Back into a public page
+    if (navHistory.isProcessingPop() && activePhase === '02') {
+      return;
+    }
+
     if (targetIsConsole) {
       if (activePhase === '03' && !isPortalPreview) {
         setActivePhase('04');
@@ -332,9 +356,11 @@ function MainAppContent() {
     }
   }, [authLoading, user, activePhase, previewSession, authModalOpen, loginVerifyPending]);
 
-  // Listen dynamically to window hash changes and history popstate
+  // Centralized listener for browser/Android Back, Forward, and hash navigation
   useEffect(() => {
-    const handleUrlChange = () => {
+    navHistory.install();
+
+    const handleUrlChange = (entryPhase?: string, entryPublicPage?: string) => {
       const h = (window.location.hash || '').toLowerCase();
       const p = (window.location.pathname || '').toLowerCase();
       const s = (window.location.search || '').toLowerCase();
@@ -391,7 +417,7 @@ function MainAppContent() {
           manualPublicBrowseRef.current = false;
           const targetPhase = shouldRouteToConsole(currentUser) ? '04' : '03';
           setActivePhase(targetPhase);
-          window.history.replaceState(null, '', `/${window.location.search || ''}${targetPhase === '04' ? '#admin' : '#portal'}`);
+          navHistory.replaceRoute({ phase: targetPhase }, `/${window.location.search || ''}${targetPhase === '04' ? '#admin' : '#portal'}`);
         } else {
           setActivePublicPage('home');
           setActivePhase('02');
@@ -401,48 +427,56 @@ function MainAppContent() {
         return;
       }
 
-      if (h === '#home' || h === '#public') {
+      if (h === '#home' || h === '#public' || entryPhase === '02') {
         manualPublicBrowseRef.current = true;
-        setActivePublicPage('home');
+        setActivePublicPage(entryPublicPage || normalizePublicPageKey(h));
         setActivePhase('02');
         return;
       }
 
       // Explicit destination hashes take priority over stale pathnames such as /login
-      if (h.includes('admin')) {
+      if (h.includes('admin') || entryPhase === '04') {
         manualPublicBrowseRef.current = false;
         if (currentUser && !shouldRouteToConsole(currentUser)) {
           setActivePhase('03');
-          window.history.replaceState(null, '', `/${window.location.search || ''}#portal`);
+          navHistory.replaceRoute({ phase: '03' }, `/${window.location.search || ''}#portal`);
         } else {
           setActivePhase('04');
         }
         return;
       }
 
-      if (h.includes('identity')) {
+      if (h.includes('identity') || entryPhase === '05') {
         manualPublicBrowseRef.current = false;
         setActivePhase('05');
         return;
       }
 
-      if (h.includes('portal') || h.includes('customer') || h.startsWith('#printing')) {
+      if (
+        h.includes('portal') ||
+        h.includes('customer') ||
+        h.startsWith('#printing') ||
+        h.startsWith('#nin') ||
+        h.includes('neco-ncee') ||
+        h.includes('neco_ncee') ||
+        entryPhase === '03'
+      ) {
         manualPublicBrowseRef.current = false;
-        if (currentUser && shouldRouteToConsole(currentUser)) {
+        if (currentUser && shouldRouteToConsole(currentUser) && !previewSessionRef.current) {
           setActivePhase('04');
-          window.history.replaceState(null, '', `/${window.location.search || ''}#admin`);
+          navHistory.replaceRoute({ phase: '04' }, `/${window.location.search || ''}#admin`);
         } else {
           setActivePhase('03');
         }
         return;
       }
 
-      if (h === '#login' || h.startsWith('#reset-password')) {
+      if (h === '#login' || h.startsWith('#reset-password') || entryPhase === '06') {
         manualPublicBrowseRef.current = false;
         if (currentUser) {
           const targetPhase = shouldRouteToConsole(currentUser) ? '04' : '03';
           setActivePhase(targetPhase);
-          window.history.replaceState(null, '', `/${window.location.search || ''}${targetPhase === '04' ? '#admin' : '#portal'}`);
+          navHistory.replaceRoute({ phase: targetPhase }, `/${window.location.search || ''}${targetPhase === '04' ? '#admin' : '#portal'}`);
         } else {
           setActivePhase('06');
         }
@@ -493,70 +527,76 @@ function MainAppContent() {
           setAuthMode('register');
           setAuthModalOpen(true);
         }
+      } else if (!h && p === '/') {
+        // Explicit return to root "/" (e.g. Android Back returning to landing page)
+        manualPublicBrowseRef.current = true;
+        setActivePublicPage('home');
+        setActivePhase('02');
       }
     };
 
-    window.addEventListener('hashchange', handleUrlChange);
-    window.addEventListener('popstate', handleUrlChange);
+    const unsub = navHistory.subscribe(({ entry, source }) => {
+      if (source !== 'pop' && source !== 'hash') return;
+      handleUrlChange(entry.phase, entry.publicPage);
+    });
+
     handleUrlChange();
 
     return () => {
-      window.removeEventListener('hashchange', handleUrlChange);
-      window.removeEventListener('popstate', handleUrlChange);
+      unsub();
     };
   }, []);
 
-  // Keep URL pathname & hash normalized cleanly when switching phases (never retain stale /login or /portal paths)
+  // Keep URL pathname & hash normalized cleanly when switching phases (never overwrite history on pop!)
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const search = window.location.search || '';
-      const pathLower = (window.location.pathname || '/').toLowerCase();
-      const hasLegacySpaPath = pathLower !== '/' && (
-        pathLower.startsWith('/login') ||
-        pathLower.startsWith('/register') ||
-        pathLower.startsWith('/portal') ||
-        pathLower.startsWith('/customer') ||
-        pathLower.startsWith('/dashboard') ||
-        pathLower.startsWith('/admin') ||
-        pathLower.startsWith('/identity')
-      );
-      if (activePhase === '04') {
-        const curHash = window.location.hash || '';
-        if (hasLegacySpaPath || (!curHash.toLowerCase().includes('admin') && !curHash.toLowerCase().includes('printing'))) {
-          window.history.replaceState(null, '', `/${search}#admin`);
-        }
-      } else if (activePhase === '03') {
-        const curHash = window.location.hash || '';
-        const hLower = curHash.toLowerCase();
-        const isValidPortalHash = hLower.includes('portal') || hLower.includes('printing') || hLower.startsWith('#nin') || hLower.includes('neco');
-        if (hasLegacySpaPath || !isValidPortalHash) {
-          const targetHash = isValidPortalHash ? curHash : '#portal';
-          window.history.replaceState(null, '', `/${search}${targetHash}`);
-        }
-      } else if (activePhase === '06') {
-        const curHash = window.location.hash || '';
-        const isResetHash = curHash.toLowerCase().startsWith('#reset-password');
-        if (hasLegacySpaPath || (!isResetHash && curHash !== '#login')) {
-          window.history.replaceState(null, '', `/${search}${isResetHash ? curHash : '#login'}`);
-        }
-      } else if (activePhase === '05') {
-        const curHash = window.location.hash || '';
-        if (hasLegacySpaPath || !curHash.toLowerCase().includes('identity')) {
-          window.history.replaceState(null, '', `/${search}#identity`);
-        }
-      } else if (activePhase === '02') {
-        const curHash = window.location.hash || '';
-        const hLower = curHash.toLowerCase();
-        const stripHash = hLower === '#admin' || hLower === '#portal' || hLower === '#login' || hLower === '#identity';
-        if (hasLegacySpaPath || stripHash) {
-          const nextHash = stripHash
-            ? ''
-            : (!curHash && pathLower.startsWith('/register') ? '#register' : curHash);
-          window.history.replaceState(null, '', `/${search}${nextHash}`);
-        }
+    if (typeof window === 'undefined' || navHistory.isProcessingPop()) return;
+    const search = window.location.search || '';
+    const pathLower = (window.location.pathname || '/').toLowerCase();
+    const hasLegacySpaPath = pathLower !== '/' && (
+      pathLower.startsWith('/login') ||
+      pathLower.startsWith('/register') ||
+      pathLower.startsWith('/portal') ||
+      pathLower.startsWith('/customer') ||
+      pathLower.startsWith('/dashboard') ||
+      pathLower.startsWith('/admin') ||
+      pathLower.startsWith('/identity')
+    );
+    if (activePhase === '04') {
+      const curHash = window.location.hash || '';
+      if (hasLegacySpaPath || (!curHash.toLowerCase().includes('admin') && !curHash.toLowerCase().includes('printing'))) {
+        navHistory.replaceRoute({ phase: '04' }, `/${search}#admin`);
+      }
+    } else if (activePhase === '03') {
+      const curHash = window.location.hash || '';
+      const hLower = curHash.toLowerCase();
+      const isValidPortalHash = hLower.includes('portal') || hLower.includes('printing') || hLower.startsWith('#nin') || hLower.includes('neco');
+      if (hasLegacySpaPath || !isValidPortalHash) {
+        const targetHash = isValidPortalHash ? curHash : '#portal';
+        navHistory.replaceRoute({ phase: '03' }, `/${search}${targetHash}`);
+      }
+    } else if (activePhase === '06') {
+      const curHash = window.location.hash || '';
+      const isResetHash = curHash.toLowerCase().startsWith('#reset-password');
+      if (hasLegacySpaPath || (!isResetHash && curHash !== '#login')) {
+        navHistory.replaceRoute({ phase: '06' }, `/${search}${isResetHash ? curHash : '#login'}`);
+      }
+    } else if (activePhase === '05') {
+      const curHash = window.location.hash || '';
+      if (hasLegacySpaPath || !curHash.toLowerCase().includes('identity')) {
+        navHistory.replaceRoute({ phase: '05' }, `/${search}#identity`);
+      }
+    } else if (activePhase === '02') {
+      const curHash = window.location.hash || '';
+      const hLower = curHash.toLowerCase();
+      const stripHash = hLower === '#admin' || hLower === '#portal' || hLower === '#login' || hLower === '#identity';
+      if (hasLegacySpaPath || stripHash) {
+        const nextHash = stripHash
+          ? ''
+          : (!curHash && pathLower.startsWith('/register') ? '#register' : curHash);
+        navHistory.replaceRoute({ phase: '02', publicPage: activePublicPage }, `/${search}${nextHash}`);
       }
     }
-  }, [activePhase]);
+  }, [activePhase, activePublicPage]);
 
   // Capture referral & campaign deep-link params (?ref=CODE&campaign=CAMP) and auto-open registration when unauthenticated
   useEffect(() => {
@@ -760,10 +800,11 @@ function MainAppContent() {
     if (page.startsWith('verify-student')) {
       const parts = page.split('/');
       const sid = parts[1] ? decodeURIComponent(parts[1]) : '';
+      const targetUrl = sid ? `/#verify-student/${encodeURIComponent(sid)}` : '/#verify-student';
       setVerifyStudentId(sid);
       setActivePublicPage('verify-student');
       setActivePhase('02');
-      window.location.hash = sid ? `#verify-student/${encodeURIComponent(sid)}` : '#verify-student';
+      navHistory.pushRoute({ phase: '02', publicPage: 'verify-student' }, targetUrl);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -772,17 +813,19 @@ function MainAppContent() {
     setActivePublicPage(normalized);
     setActivePhase('02');
 
+    let targetUrl = '/';
     if (normalized === 'academy') {
-      window.history.replaceState(null, '', '/#academy');
+      targetUrl = '/#academy';
     } else if (normalized === 'howItWorks') {
-      window.history.replaceState(null, '', '/#how-it-works');
+      targetUrl = '/#how-it-works';
     } else if (normalized === 'refundPolicy') {
-      window.history.replaceState(null, '', '/#refund-policy');
+      targetUrl = '/#refund-policy';
     } else if (normalized === 'home') {
-      window.history.replaceState(null, '', '/');
+      targetUrl = '/';
     } else {
-      window.history.replaceState(null, '', `/#${normalized}`);
+      targetUrl = `/#${normalized}`;
     }
+    navHistory.pushRoute({ phase: '02', publicPage: normalized }, targetUrl);
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -791,7 +834,7 @@ function MainAppContent() {
     manualPublicBrowseRef.current = true;
     setActivePublicPage('home');
     setActivePhase('02');
-    window.history.replaceState(null, '', '/');
+    navHistory.pushRoute({ phase: '02', publicPage: 'home' }, '/');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -829,6 +872,7 @@ function MainAppContent() {
     setPreviewError(null);
     manualPublicBrowseRef.current = false;
     setActivePhase('04');
+    navHistory.pushRoute({ phase: '04' }, '/#admin');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1226,10 +1270,12 @@ function MainAppContent() {
             onSwitchToCustomerDashboard={() => {
               manualPublicBrowseRef.current = false;
               setActivePhase('03');
+              navHistory.pushRoute({ phase: '03' }, '/#portal');
             }}
             onSwitchToAdminDashboard={() => {
               manualPublicBrowseRef.current = false;
               setActivePhase('04');
+              navHistory.pushRoute({ phase: '04' }, '/#admin');
             }}
             onOpenWalletModal={() => setWalletModalOpen(true)}
           />

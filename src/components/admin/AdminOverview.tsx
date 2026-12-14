@@ -195,7 +195,7 @@ export function AdminOverview({ onNavigateToTab }: AdminOverviewProps) {
               <p className="text-xl sm:text-2xl font-bold font-mono text-indigo-700 dark:text-indigo-400 mt-1 tabular-nums">
                 +₦{(metrics.grossProfit || 0).toLocaleString()}
               </p>
-              <p className="text-[11px] text-indigo-400/80 mt-0.5 font-mono">Retained gross profit</p>
+              <p className="text-[11px] text-indigo-700/80 dark:text-indigo-400/80 mt-0.5 font-mono">Retained gross profit</p>
             </div>
           </div>
         )}

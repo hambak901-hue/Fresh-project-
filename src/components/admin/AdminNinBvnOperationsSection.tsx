@@ -411,7 +411,7 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-950 via-slate-900 to-slate-900 p-5 text-white shadow-sm">
+      <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/60 bg-gradient-to-r from-emerald-950 via-slate-900 to-slate-900 p-4 sm:p-5 text-white shadow-sm">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-300">
@@ -459,22 +459,22 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
 
       {/* Status Alerts */}
       {error && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+        <div className="flex items-start gap-2.5 rounded-xl border border-red-200 dark:border-red-800/60 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-800 dark:text-red-200">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
           <span className="flex-1">{error}</span>
           <button type="button" onClick={() => setError(null)} className="text-xs font-semibold underline">Dismiss</button>
         </div>
       )}
       {success && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+        <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm text-emerald-900 dark:text-emerald-200">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
           <span className="flex-1">{success}</span>
           <button type="button" onClick={() => setSuccess(null)} className="text-xs font-semibold underline">Dismiss</button>
         </div>
       )}
 
       {/* Navigation Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
+      <div className="flex gap-2 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-2 no-scrollbar">
         {([
           { id: 'workbench', label: 'NIN & BVN Services Workbench', icon: Layers, show: true },
           { id: 'wallet', label: 'Operations Wallet & Funding', icon: Wallet, show: true },
@@ -489,8 +489,8 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`inline-flex min-h-[42px] items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${
-                active ? 'bg-slate-900 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              className={`inline-flex min-h-[42px] shrink-0 whitespace-nowrap items-center gap-2 rounded-lg px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-semibold transition ${
+                active ? 'bg-slate-900 text-white shadow-sm dark:bg-emerald-600 dark:text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
               }`}
             >
               <Icon className="h-4 w-4" />
@@ -503,28 +503,28 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
       {/* TAB 1: SERVICES WORKBENCH (Reuses live NinServicesPage in ADMIN_INTERNAL cost mode) */}
       {tab === 'workbench' && (
         <div className="space-y-4">
-          <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-sm text-amber-950 dark:text-amber-100 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-2.5">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
               <div>
                 <strong>Cost-Mode Active:</strong> All submissions from this workbench route through{' '}
-                <code className="rounded bg-amber-100 px-1 py-0.5 text-xs">/api/admin/ops/*</code>, charging only the{' '}
+                <code className="rounded bg-amber-100 dark:bg-amber-900/50 px-1 py-0.5 text-xs">/api/admin/ops/*</code>, charging only the{' '}
                 <strong>{isSuperAdmin ? 'server-verified provider API cost (plus markup if enabled)' : 'authorized operations rate'}</strong> to your Admin Operations Wallet (never customer selling prices or customer wallets).
               </div>
             </div>
             <button
               type="button"
               onClick={() => setShowCostDrawer(v => !v)}
-              className="shrink-0 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              className="shrink-0 rounded-lg border border-amber-300 dark:border-amber-700/70 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50"
             >
               {showCostDrawer ? 'Hide Provider Cost Table' : `View Provider Cost Table (${pricing.length})`}
             </button>
           </div>
 
           {showCostDrawer && (
-            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-              <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                <thead className="bg-slate-50 font-semibold uppercase tracking-wide text-slate-600">
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
+              <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/60 font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
                   <tr>
                     <th className="px-4 py-3">Service</th>
                     <th className="px-4 py-3">Key</th>
@@ -536,31 +536,31 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                     <th className="px-4 py-3">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                   {pricing.map(item => (
-                    <tr key={item.service_key} className="hover:bg-slate-50">
-                      <td className="px-4 py-2.5 font-medium text-slate-900">{item.name}</td>
-                      <td className="px-4 py-2.5 font-mono text-slate-600">{item.service_key}</td>
-                      <td className="px-4 py-2.5 text-slate-700">{item.provider_name || item.provider_id}</td>
-                      <td className="px-4 py-2.5 font-mono text-slate-500">{item.provider_endpoint || '—'}</td>
-                      <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-slate-900">
+                    <tr key={item.service_key} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                      <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100">{item.name}</td>
+                      <td className="px-4 py-2.5 font-mono text-slate-600 dark:text-slate-400">{item.service_key}</td>
+                      <td className="px-4 py-2.5 text-slate-700 dark:text-slate-300">{item.provider_name || item.provider_id}</td>
+                      <td className="px-4 py-2.5 font-mono text-slate-500 dark:text-slate-400">{item.provider_endpoint || '—'}</td>
+                      <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                         {item.provider_cost !== null ? formatNgn(item.provider_cost) : 'Unavailable'}
                       </td>
                       {isSuperAdmin && (
-                        <td className="px-4 py-2.5 text-right font-mono tabular-nums text-emerald-700">
+                        <td className="px-4 py-2.5 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                           {item.executable ? formatNgn(item.markup_amount ?? 0) : '—'}
                         </td>
                       )}
                       {isSuperAdmin && (
-                        <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-slate-900">
+                        <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                           {item.executable ? formatNgn(item.total_charge ?? item.provider_cost) : '—'}
                         </td>
                       )}
                       <td className="px-4 py-2.5">
                         {item.executable ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">Ready</span>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-400">Ready</span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 font-semibold text-red-700" title={item.error || ''}>Blocked</span>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-red-50 dark:bg-red-950/40 px-2 py-0.5 font-semibold text-red-700 dark:text-red-300" title={item.error || ''}>Blocked</span>
                         )}
                       </td>
                     </tr>
@@ -570,7 +570,7 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
             </div>
           )}
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-2 sm:p-4">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 sm:p-4">
             {contextReady ? (
               <AdminOpsWorkbenchProvider
                 value={{
@@ -590,38 +590,38 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
       {tab === 'wallet' && (
         <div className="space-y-6">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Available Balance</div>
-              <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-emerald-700">{formatNgn(wallet?.balance)}</div>
-              <div className="mt-1 text-xs text-slate-500">Code: {wallet?.wallet_code || '—'}</div>
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Available Balance</div>
+              <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">{formatNgn(wallet?.balance)}</div>
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">Code: {wallet?.wallet_code || '—'}</div>
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Total Approved Funding</div>
-              <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900">{formatNgn(wallet?.total_approved_funding)}</div>
-              <div className="mt-1 text-xs text-slate-500">Super Admin verified credits</div>
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Total Approved Funding</div>
+              <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">{formatNgn(wallet?.total_approved_funding)}</div>
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">Super Admin verified credits</div>
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Total Expenditure</div>
-              <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900">{formatNgn(wallet?.total_expenditure)}</div>
-              <div className="mt-1 text-xs text-slate-500">Refunded: {formatNgn(wallet?.total_refunded)}</div>
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Total Expenditure</div>
+              <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">{formatNgn(wallet?.total_expenditure)}</div>
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">Refunded: {formatNgn(wallet?.total_refunded)}</div>
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Pending Funding Requests</div>
-              <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-amber-700">{formatNgn(wallet?.pending_funding_amount)}</div>
-              <div className="mt-1 text-xs text-slate-500">{wallet?.pending_funding_count ?? 0} request(s) awaiting review</div>
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Pending Funding Requests</div>
+              <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-amber-700 dark:text-amber-400">{formatNgn(wallet?.pending_funding_amount)}</div>
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">{wallet?.pending_funding_count ?? 0} request(s) awaiting review</div>
             </div>
           </div>
 
           <div className="grid gap-6 lg:grid-cols-3">
-            <form onSubmit={handleSubmitFunding} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-1">
+            <form onSubmit={handleSubmitFunding} className="space-y-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm lg:col-span-1">
               <div>
-                <h3 className="text-base font-bold text-slate-900">Request Manual Funding</h3>
-                <p className="mt-0.5 text-xs text-slate-500">
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Request Manual Funding</h3>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                   Manual Super Admin approval only. No Paystack, no customer wallet transfers, no direct balance edits.
                 </p>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Amount (NGN)</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Amount (NGN)</label>
                 <input
                   type="number"
                   min="1"
@@ -630,37 +630,37 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                   value={fundAmount}
                   onChange={e => setFundAmount(e.target.value)}
                   placeholder="e.g. 25000"
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono tabular-nums focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm font-mono tabular-nums focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100 dark:focus:ring-emerald-500/20"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Operational Reason</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Operational Reason</label>
                 <textarea
                   rows={3}
                   required
                   value={fundReason}
                   onChange={e => setFundReason(e.target.value)}
                   placeholder="Explain the NIN/BVN operational purpose for this funding request..."
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100 dark:focus:ring-emerald-500/20"
                 />
               </div>
               <button
                 type="submit"
                 disabled={submittingFund}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 dark:bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 dark:hover:bg-emerald-500 disabled:opacity-60"
               >
                 <Send className="h-4 w-4" />
                 {submittingFund ? 'Submitting Request...' : 'Submit Funding Request (PENDING)'}
               </button>
             </form>
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-2">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm lg:col-span-2">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-base font-bold text-slate-900">Immutable Operations Wallet Ledger</h3>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Immutable Operations Wallet Ledger</h3>
                 <select
                   value={ledgerTypeFilter}
                   onChange={e => setLedgerTypeFilter(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium"
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium"
                 >
                   <option value="">All Entry Types</option>
                   <option value="CREDIT">Credits (Approved Funding)</option>
@@ -669,8 +669,8 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                 </select>
               </div>
               <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                  <thead className="bg-slate-50 font-semibold uppercase tracking-wide text-slate-600">
+                <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
                     <tr>
                       <th className="px-3 py-2.5">Date</th>
                       <th className="px-3 py-2.5">Type</th>
@@ -680,27 +680,27 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                       <th className="px-3 py-2.5 text-right">Balance After</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                     {ledger.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="px-3 py-8 text-center text-slate-500">No Operations Wallet ledger entries yet.</td>
+                        <td colSpan={6} className="px-3 py-8 text-center text-slate-500 dark:text-slate-400">No Operations Wallet ledger entries yet.</td>
                       </tr>
                     ) : ledger.map(entry => (
-                      <tr key={entry.id} className="hover:bg-slate-50">
-                        <td className="whitespace-nowrap px-3 py-2.5 text-slate-500">{entry.created_at}</td>
+                      <tr key={entry.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                        <td className="whitespace-nowrap px-3 py-2.5 text-slate-500 dark:text-slate-400">{entry.created_at}</td>
                         <td className="px-3 py-2.5">
                           <span className={`inline-flex rounded-full px-2 py-0.5 font-semibold ${
-                            entry.entry_type === 'CREDIT' ? 'bg-emerald-50 text-emerald-700' :
-                            entry.entry_type === 'REFUND' ? 'bg-blue-50 text-blue-700' :
-                            'bg-amber-50 text-amber-800'
+                            entry.entry_type === 'CREDIT' ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400' :
+                            entry.entry_type === 'REFUND' ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300' :
+                            'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
                           }`}>{entry.entry_type}</span>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 font-mono text-slate-700">{entry.reference}</td>
-                        <td className="max-w-[260px] truncate px-3 py-2.5 text-slate-700" title={entry.description}>{entry.description}</td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-slate-900">
+                        <td className="whitespace-nowrap px-3 py-2.5 font-mono text-slate-700 dark:text-slate-300">{entry.reference}</td>
+                        <td className="max-w-[260px] truncate px-3 py-2.5 text-slate-700 dark:text-slate-300" title={entry.description}>{entry.description}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                           {entry.entry_type === 'DEBIT' ? '-' : '+'}{formatNgn(entry.amount)}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums text-slate-700">
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                           {formatNgn(entry.balance_after)}
                         </td>
                       </tr>
@@ -715,18 +715,18 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
 
       {/* TAB 3: SUPER ADMIN FUNDING APPROVALS */}
       {tab === 'approvals' && isSuperAdmin && (
-        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="space-y-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-bold text-slate-900">Manual Funding Approval Queue</h3>
-              <p className="text-xs text-slate-500">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Manual Funding Approval Queue</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 Super Admin verification required. Self-approval and double-approval are blocked at the database layer.
               </p>
             </div>
             <select
               value={reqStatusFilter}
               onChange={e => setReqStatusFilter(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium"
+              className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium"
             >
               <option value="">All Statuses</option>
               <option value="PENDING">Pending Approval</option>
@@ -735,8 +735,8 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
             </select>
           </div>
           <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-              <thead className="bg-slate-50 font-semibold uppercase tracking-wide text-slate-600">
+            <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
                 <tr>
                   <th className="px-3 py-2.5">Ref</th>
                   <th className="px-3 py-2.5">Admin</th>
@@ -747,25 +747,25 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                   <th className="px-3 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                 {fundingRequests.length === 0 ? (
-                  <tr><td colSpan={7} className="px-3 py-8 text-center text-slate-500">No funding requests found.</td></tr>
+                  <tr><td colSpan={7} className="px-3 py-8 text-center text-slate-500 dark:text-slate-400">No funding requests found.</td></tr>
                 ) : fundingRequests.map(req => {
                   const isSelf = String(req.requested_by) === String(user?.id);
                   return (
-                    <tr key={req.id} className="hover:bg-slate-50">
-                      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-slate-700">{req.request_reference}</td>
+                    <tr key={req.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-slate-700 dark:text-slate-300">{req.request_reference}</td>
                       <td className="px-3 py-2.5">
-                        <div className="font-semibold text-slate-900">{req.requester_name || req.requested_by}</div>
-                        <div className="text-[11px] text-slate-500">{req.requester_email}</div>
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">{req.requester_name || req.requested_by}</div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">{req.requester_email}</div>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-bold tabular-nums text-slate-900">{formatNgn(req.amount)}</td>
-                      <td className="max-w-[240px] px-3 py-2.5 text-slate-700">{req.reason}</td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">{formatNgn(req.amount)}</td>
+                      <td className="max-w-[240px] px-3 py-2.5 text-slate-700 dark:text-slate-300">{req.reason}</td>
                       <td className="px-3 py-2.5">
                         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${
-                          req.status === 'APPROVED' ? 'bg-emerald-50 text-emerald-700' :
-                          req.status === 'REJECTED' ? 'bg-red-50 text-red-700' :
-                          'bg-amber-50 text-amber-800'
+                          req.status === 'APPROVED' ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400' :
+                          req.status === 'REJECTED' ? 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300' :
+                          'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
                         }`}>
                           {req.status === 'PENDING' && <Clock className="h-3 w-3" />}
                           {req.status === 'APPROVED' && <CheckCircle2 className="h-3 w-3" />}
@@ -773,7 +773,7 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                           {req.status}
                         </span>
                       </td>
-                      <td className="px-3 py-2.5 text-slate-600">
+                      <td className="px-3 py-2.5 text-slate-600 dark:text-slate-400">
                         {req.status === 'APPROVED' && `${req.funding_source || ''} • ${req.funding_reference || ''}`}
                         {req.status === 'REJECTED' && (req.rejection_reason || 'Rejected')}
                         {req.status === 'PENDING' && 'Awaiting verification'}
@@ -781,7 +781,7 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                       <td className="whitespace-nowrap px-3 py-2.5 text-right">
                         {req.status === 'PENDING' ? (
                           isSelf ? (
-                            <span className="text-[11px] font-semibold text-slate-400">Self-review blocked</span>
+                            <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500">Self-review blocked</span>
                           ) : (
                             <div className="inline-flex gap-1.5">
                               <button
@@ -801,7 +801,7 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                             </div>
                           )
                         ) : (
-                          <span className="text-[11px] text-slate-400">{req.reviewed_at || 'Reviewed'}</span>
+                          <span className="text-[11px] text-slate-400 dark:text-slate-500">{req.reviewed_at || 'Reviewed'}</span>
                         )}
                       </td>
                     </tr>
@@ -816,32 +816,32 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
       {/* TAB 4: SUPER ADMIN OPERATIONS ACCOUNTING */}
       {tab === 'accounting' && isSuperAdmin && (
         <div className="space-y-6">
-          <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
             <div>
-              <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">Start Date</label>
-              <input type="date" value={acctStart} onChange={e => setAcctStart(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Start Date</label>
+              <input type="date" value={acctStart} onChange={e => setAcctStart(e.target.value)} className="w-full sm:w-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500" />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">End Date</label>
-              <input type="date" value={acctEnd} onChange={e => setAcctEnd(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">End Date</label>
+              <input type="date" value={acctEnd} onChange={e => setAcctEnd(e.target.value)} className="w-full sm:w-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500" />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">Admin ID</label>
-              <input type="text" value={acctAdminId} onChange={e => setAcctAdminId(e.target.value)} placeholder="Filter admin..." className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Admin ID</label>
+              <input type="text" value={acctAdminId} onChange={e => setAcctAdminId(e.target.value)} placeholder="Filter admin..." className="w-full sm:w-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500" />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">Service Key</label>
-              <input type="text" value={acctServiceKey} onChange={e => setAcctServiceKey(e.target.value)} placeholder="e.g. nin_validation" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Service Key</label>
+              <input type="text" value={acctServiceKey} onChange={e => setAcctServiceKey(e.target.value)} placeholder="e.g. nin_validation" className="w-full sm:w-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500" />
             </div>
-            <button type="button" onClick={loadAccounting} className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800">Apply Filters</button>
-            <div className="ml-auto flex flex-wrap gap-2">
-              <button type="button" onClick={() => handleExport('transactions')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+            <button type="button" onClick={loadAccounting} className="w-full sm:w-auto rounded-lg bg-slate-900 dark:bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:hover:bg-emerald-500">Apply Filters</button>
+            <div className="w-full sm:w-auto sm:ml-auto flex flex-wrap gap-2">
+              <button type="button" onClick={() => handleExport('transactions')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60">
                 <Download className="h-3.5 w-3.5" /> Export Txns CSV
               </button>
-              <button type="button" onClick={() => handleExport('funding')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              <button type="button" onClick={() => handleExport('funding')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60">
                 <Download className="h-3.5 w-3.5" /> Export Funding CSV
               </button>
-              <button type="button" onClick={() => handleExport('ledger')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              <button type="button" onClick={() => handleExport('ledger')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60">
                 <Download className="h-3.5 w-3.5" /> Export Ledger CSV
               </button>
             </div>
@@ -850,7 +850,7 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
           {accounting && (
             <>
               <div className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-4 ${
-                accounting.reconciliation.balanced ? 'border-emerald-200 bg-emerald-50 text-emerald-950' : 'border-red-200 bg-red-50 text-red-950'
+                accounting.reconciliation.balanced ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100' : 'border-red-200 dark:border-red-800/60 bg-red-50 dark:bg-red-950/40 text-red-950'
               }`}>
                 <div className="flex items-center gap-3">
                   <Scale className="h-5 w-5" />
@@ -887,19 +887,19 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                   <div
                     key={label}
                     className={`rounded-xl border p-4 shadow-sm ${
-                      label === 'Realized Profit (Net)' ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-white'
+                      label === 'Realized Profit (Net)' ? 'border-emerald-300 dark:border-emerald-700/70 bg-emerald-50 dark:bg-emerald-950/40' : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
                     }`}
                   >
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>
-                    <div className={`mt-1 font-mono text-lg font-bold tabular-nums ${label === 'Realized Profit (Net)' ? 'text-emerald-800' : 'text-slate-900'}`}>{value}</div>
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{label}</div>
+                    <div className={`mt-1 font-mono text-lg font-bold tabular-nums ${label === 'Realized Profit (Net)' ? 'text-emerald-800 dark:text-emerald-300' : 'text-slate-900 dark:text-slate-100'}`}>{value}</div>
                   </div>
                 ))}
               </div>
 
-              <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <h3 className="mb-3 text-base font-bold text-slate-900">Service Breakdown (Provider Cost vs Company Profit)</h3>
-                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                  <thead className="bg-slate-50 font-semibold uppercase tracking-wide text-slate-600">
+              <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+                <h3 className="mb-3 text-base font-bold text-slate-900 dark:text-slate-100">Service Breakdown (Provider Cost vs Company Profit)</h3>
+                <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
                     <tr>
                       <th className="px-3 py-2.5">Service</th>
                       <th className="px-3 py-2.5">Provider</th>
@@ -912,33 +912,33 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                       <th className="px-3 py-2.5 text-right">Realized Profit</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                     {(!accounting.service_breakdown || accounting.service_breakdown.length === 0) ? (
-                      <tr><td colSpan={9} className="px-3 py-8 text-center text-slate-500">No service transactions recorded in this period.</td></tr>
+                      <tr><td colSpan={9} className="px-3 py-8 text-center text-slate-500 dark:text-slate-400">No service transactions recorded in this period.</td></tr>
                     ) : accounting.service_breakdown.map(row => (
-                      <tr key={`${row.service_key}-${row.provider_id}`} className="hover:bg-slate-50">
+                      <tr key={`${row.service_key}-${row.provider_id}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                         <td className="px-3 py-2.5">
-                          <div className="font-semibold text-slate-900">{row.service_name}</div>
-                          <div className="font-mono text-[11px] text-slate-500">{row.service_key}</div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">{row.service_name}</div>
+                          <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">{row.service_key}</div>
                         </td>
-                        <td className="px-3 py-2.5 font-mono text-slate-600">{row.provider_id}</td>
+                        <td className="px-3 py-2.5 font-mono text-slate-600 dark:text-slate-400">{row.provider_id}</td>
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums">{row.tx_count}</td>
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums">{row.failed_or_refunded}</td>
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums">{formatNgn(row.provider_costs)}</td>
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums">{formatNgn(row.company_markup)}</td>
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums">{formatNgn(row.wallet_debited)}</td>
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums">{formatNgn(row.refund_total)}</td>
-                        <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-emerald-700">{formatNgn(row.realized_profit)}</td>
+                        <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">{formatNgn(row.realized_profit)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
 
-              <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <h3 className="mb-3 text-base font-bold text-slate-900">Individual Administrator Activity</h3>
-                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                  <thead className="bg-slate-50 font-semibold uppercase tracking-wide text-slate-600">
+              <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+                <h3 className="mb-3 text-base font-bold text-slate-900 dark:text-slate-100">Individual Administrator Activity</h3>
+                <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
                     <tr>
                       <th className="px-3 py-2.5">Administrator</th>
                       <th className="px-3 py-2.5">Role</th>
@@ -951,22 +951,22 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                       <th className="px-3 py-2.5 text-right">Txns</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                     {accounting.per_admin.length === 0 ? (
-                      <tr><td colSpan={9} className="px-3 py-8 text-center text-slate-500">No administrator activity recorded yet.</td></tr>
+                      <tr><td colSpan={9} className="px-3 py-8 text-center text-slate-500 dark:text-slate-400">No administrator activity recorded yet.</td></tr>
                     ) : accounting.per_admin.map((row: any) => (
-                      <tr key={row.user_id} className="hover:bg-slate-50">
+                      <tr key={row.user_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                         <td className="px-3 py-2.5">
-                          <div className="font-semibold text-slate-900">{row.full_name}</div>
-                          <div className="text-[11px] text-slate-500">{row.email}</div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">{row.full_name}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">{row.email}</div>
                         </td>
-                        <td className="px-3 py-2.5 uppercase text-slate-600">{row.role}</td>
-                        <td className="px-3 py-2.5 font-mono text-slate-700">{row.wallet_code}</td>
+                        <td className="px-3 py-2.5 uppercase text-slate-600 dark:text-slate-400">{row.role}</td>
+                        <td className="px-3 py-2.5 font-mono text-slate-700 dark:text-slate-300">{row.wallet_code}</td>
                         <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums">{formatNgn(row.balance)}</td>
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums">{formatNgn(row.total_approved_funding)}</td>
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums">{formatNgn(row.total_expenditure)}</td>
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums">{formatNgn(row.total_refunded)}</td>
-                        <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-emerald-700">{formatNgn(row.realized_profit ?? 0)}</td>
+                        <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">{formatNgn(row.realized_profit ?? 0)}</td>
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums">{row.completed_count}/{row.tx_count}</td>
                       </tr>
                     ))}
@@ -981,7 +981,7 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
       {/* TAB 5: SUPER ADMIN CONFIDENTIAL — MARKUP SETTINGS & DAILY 10 PM EMAIL */}
       {tab === 'markup_email' && isSuperAdmin && (
         <div className="space-y-6">
-          <div className="flex items-start gap-2.5 rounded-xl border border-slate-300 bg-slate-900 px-4 py-3 text-xs text-slate-200">
+          <div className="flex items-start gap-2.5 rounded-xl border border-slate-700 bg-slate-900 dark:border-slate-700 dark:bg-slate-950 px-4 py-3 text-xs text-slate-200">
             <Lock className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
             <div>
               <strong className="text-white">Super Admin Confidential:</strong> Markup rules, company profit totals, and daily accounting emails are strictly restricted to Super Admin accounts. Standard administrators receive HTTP 403 and never see these settings or profit figures.
@@ -990,23 +990,23 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
 
           <div className="grid gap-6 lg:grid-cols-2">
             {/* Global Markup Settings */}
-            <form onSubmit={handleSaveGlobalMarkup} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <form onSubmit={handleSaveGlobalMarkup} className="space-y-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
-                    <Sliders className="h-4 w-4 text-slate-700" />
+                  <h3 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-slate-100">
+                    <Sliders className="h-4 w-4 text-slate-700 dark:text-slate-300" />
                     Operations Markup Settings
                   </h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Disabled by default. When enabled, new Admin Ops transactions deduct <strong className="text-slate-700">provider cost + markup</strong> and log markup separately as company profit.
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Disabled by default. When enabled, new Admin Ops transactions deduct <strong className="text-slate-700 dark:text-slate-300">provider cost + markup</strong> and log markup separately as company profit.
                   </p>
                 </div>
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
                   <input
                     type="checkbox"
                     checked={markupEnabled}
                     onChange={e => setMarkupEnabled(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    className="h-4 w-4 rounded border-slate-300 dark:border-slate-700 text-emerald-600 dark:text-emerald-400 focus:ring-emerald-500"
                   />
                   {markupEnabled ? 'Enabled' : 'Disabled'}
                 </label>
@@ -1014,11 +1014,11 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
 
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Global Mode</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Global Mode</label>
                   <select
                     value={markupType}
                     onChange={e => setMarkupType(e.target.value as 'none' | 'fixed' | 'percentage')}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-sm"
                   >
                     <option value="none">None (0 Markup)</option>
                     <option value="fixed">Fixed Amount (NGN)</option>
@@ -1026,7 +1026,7 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Fixed Amount (₦)</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Fixed Amount (₦)</label>
                   <input
                     type="number"
                     min="0"
@@ -1034,11 +1034,11 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                     value={markupFixed}
                     onChange={e => setMarkupFixed(e.target.value)}
                     disabled={markupType !== 'fixed'}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums disabled:bg-slate-100"
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm tabular-nums disabled:bg-slate-100 dark:disabled:bg-slate-800/60"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Percentage Rate (%)</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Percentage Rate (%)</label>
                   <input
                     type="number"
                     min="0"
@@ -1047,23 +1047,23 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                     value={markupPercent}
                     onChange={e => setMarkupPercent(e.target.value)}
                     disabled={markupType !== 'percentage'}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums disabled:bg-slate-100"
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm tabular-nums disabled:bg-slate-100 dark:disabled:bg-slate-800/60"
                   />
                 </div>
               </div>
 
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+              <div className="rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
                 Historical pricing preservation is enforced: updating markup settings applies only to future transactions and never alters past records.
               </div>
 
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-slate-500">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
                   Last updated: {markupSettings?.updated_at || 'Default (disabled)'}
                 </span>
                 <button
                   type="submit"
                   disabled={savingMarkup}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:hover:bg-emerald-500 disabled:opacity-60"
                 >
                   <Save className="h-3.5 w-3.5" />
                   {savingMarkup ? 'Saving...' : 'Save Markup Settings'}
@@ -1072,55 +1072,55 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
             </form>
 
             {/* Automated Daily 10:00 PM Africa/Lagos Email */}
-            <form onSubmit={handleSaveDailyReportSettings} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <form onSubmit={handleSaveDailyReportSettings} className="space-y-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
-                    <Mail className="h-4 w-4 text-slate-700" />
+                  <h3 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-slate-100">
+                    <Mail className="h-4 w-4 text-slate-700 dark:text-slate-300" />
                     Automated Daily Accounting Email
                   </h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Scheduled daily at <strong className="text-slate-700">10:00 PM Africa/Lagos (WAT)</strong> / 21:00 UTC with strict duplicate-report protection.
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Scheduled daily at <strong className="text-slate-700 dark:text-slate-300">10:00 PM Africa/Lagos (WAT)</strong> / 21:00 UTC with strict duplicate-report protection.
                   </p>
                 </div>
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
                   <input
                     type="checkbox"
                     checked={reportEnabled}
                     onChange={e => setReportEnabled(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    className="h-4 w-4 rounded border-slate-300 dark:border-slate-700 text-emerald-600 dark:text-emerald-400 focus:ring-emerald-500"
                   />
                   {reportEnabled ? 'Enabled' : 'Disabled'}
                 </label>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Recipient Email Address</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Recipient Email Address</label>
                 <input
                   type="email"
                   required
                   value={reportEmail}
                   onChange={e => setReportEmail(e.target.value)}
                   placeholder="admin@hambaktech.com.ng"
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-sm"
                 />
               </div>
 
-              <div className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
+              <div className="flex flex-wrap items-end gap-2 border-t border-slate-100 dark:border-slate-800/80 pt-3">
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">Manual Report Date (Optional)</label>
+                  <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Manual Report Date (Optional)</label>
                   <input
                     type="date"
                     value={reportDate}
                     onChange={e => setReportDate(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    className="w-full sm:w-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <button
                   type="button"
                   onClick={handleSendReportNow}
                   disabled={sendingReport}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 dark:border-emerald-700/70 bg-emerald-50 dark:bg-emerald-950/40 px-3.5 py-2 text-xs font-semibold text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-60"
                 >
                   <Send className="h-3.5 w-3.5" />
                   {sendingReport ? 'Sending...' : 'Send Report Now'}
@@ -1128,26 +1128,26 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                 <button
                   type="submit"
                   disabled={savingReport}
-                  className="ml-auto inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                  className="sm:ml-auto inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:hover:bg-emerald-500 disabled:opacity-60"
                 >
                   <Save className="h-3.5 w-3.5" />
                   {savingReport ? 'Saving...' : 'Save Email Settings'}
                 </button>
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                 Timezone: {reportSettings?.daily_report_timezone || 'Africa/Lagos'} • Send Time: {reportSettings?.daily_report_time || '22:00'} WAT • Cron: <span className="font-mono">0 21 * * *</span> (UTC)
               </div>
             </form>
           </div>
 
           {/* Per-Service Custom Markup Overrides */}
-          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h3 className="mb-1 text-base font-bold text-slate-900">Custom Per-Service Markup Overrides</h3>
-            <p className="mb-3 text-xs text-slate-500">
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+            <h3 className="mb-1 text-base font-bold text-slate-900 dark:text-slate-100">Custom Per-Service Markup Overrides</h3>
+            <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
               Override the global markup rule for individual NIN &amp; BVN services. Use <strong>inherit</strong> to follow the global setting (only active when global markup is enabled).
             </p>
-            <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-              <thead className="bg-slate-50 font-semibold uppercase tracking-wide text-slate-600">
+            <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
                 <tr>
                   <th className="px-3 py-2.5">Service</th>
                   <th className="px-3 py-2.5 text-right">Base Cost</th>
@@ -1159,23 +1159,23 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                   <th className="px-3 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                 {pricing.map(item => {
                   const draft = serviceDrafts[item.service_key] || { markup_type: 'inherit', fixed_amount: '0', percentage_rate: '0' };
                   return (
-                    <tr key={item.service_key} className="hover:bg-slate-50">
+                    <tr key={item.service_key} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="px-3 py-2">
-                        <div className="font-semibold text-slate-900">{item.name}</div>
-                        <div className="font-mono text-[11px] text-slate-500">{item.service_key} • {item.provider_id}</div>
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">{item.name}</div>
+                        <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">{item.service_key} • {item.provider_id}</div>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-slate-900">
+                      <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
                         {item.executable ? formatNgn(item.base_provider_cost ?? item.provider_cost) : 'Blocked'}
                       </td>
                       <td className="px-3 py-2">
                         <select
                           value={draft.markup_type}
                           onChange={e => setServiceDrafts(prev => ({ ...prev, [item.service_key]: { ...draft, markup_type: e.target.value as any } }))}
-                          className="rounded-lg border border-slate-300 px-2 py-1 text-xs"
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs"
                         >
                           <option value="inherit">Inherit Global</option>
                           <option value="none">None (0)</option>
@@ -1191,7 +1191,7 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                           value={draft.fixed_amount}
                           disabled={draft.markup_type !== 'fixed'}
                           onChange={e => setServiceDrafts(prev => ({ ...prev, [item.service_key]: { ...draft, fixed_amount: e.target.value } }))}
-                          className="w-24 rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs tabular-nums disabled:bg-slate-100"
+                          className="w-24 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1 font-mono text-xs tabular-nums disabled:bg-slate-100 dark:disabled:bg-slate-800/60"
                         />
                       </td>
                       <td className="px-3 py-2">
@@ -1203,13 +1203,13 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                           value={draft.percentage_rate}
                           disabled={draft.markup_type !== 'percentage'}
                           onChange={e => setServiceDrafts(prev => ({ ...prev, [item.service_key]: { ...draft, percentage_rate: e.target.value } }))}
-                          className="w-20 rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs tabular-nums disabled:bg-slate-100"
+                          className="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1 font-mono text-xs tabular-nums disabled:bg-slate-100 dark:disabled:bg-slate-800/60"
                         />
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-emerald-700">
+                      <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                         {item.executable ? formatNgn(item.markup_amount ?? 0) : '—'}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-right font-mono font-semibold tabular-nums text-slate-900">
+                      <td className="whitespace-nowrap px-3 py-2 text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                         {item.executable ? formatNgn(item.total_charge ?? item.provider_cost) : '—'}
                       </td>
                       <td className="px-3 py-2 text-right">
@@ -1217,7 +1217,7 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                           type="button"
                           disabled={savingServiceKey === item.service_key}
                           onClick={() => handleSaveServiceOverride(item.service_key)}
-                          className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                          className="rounded-lg bg-slate-900 dark:bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 dark:hover:bg-emerald-500 disabled:opacity-50"
                         >
                           {savingServiceKey === item.service_key ? 'Saving...' : 'Save'}
                         </button>
@@ -1230,10 +1230,10 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
           </div>
 
           {/* Daily Report Delivery Logs */}
-          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h3 className="mb-3 text-base font-bold text-slate-900">Daily Accounting Email Delivery Logs</h3>
-            <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-              <thead className="bg-slate-50 font-semibold uppercase tracking-wide text-slate-600">
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+            <h3 className="mb-3 text-base font-bold text-slate-900 dark:text-slate-100">Daily Accounting Email Delivery Logs</h3>
+            <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
                 <tr>
                   <th className="px-3 py-2.5">Report Date</th>
                   <th className="px-3 py-2.5">Source</th>
@@ -1243,23 +1243,23 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                   <th className="px-3 py-2.5">Notes / Error</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                 {reportLogs.length === 0 ? (
-                  <tr><td colSpan={6} className="px-3 py-8 text-center text-slate-500">No daily accounting emails have been logged yet.</td></tr>
+                  <tr><td colSpan={6} className="px-3 py-8 text-center text-slate-500 dark:text-slate-400">No daily accounting emails have been logged yet.</td></tr>
                 ) : reportLogs.map(log => (
-                  <tr key={log.id} className="hover:bg-slate-50">
-                    <td className="whitespace-nowrap px-3 py-2.5 font-mono text-slate-800">{log.report_date}</td>
-                    <td className="px-3 py-2.5 uppercase text-slate-600">{log.trigger_source}</td>
-                    <td className="px-3 py-2.5 text-slate-700">{log.recipient_email}</td>
+                  <tr key={log.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                    <td className="whitespace-nowrap px-3 py-2.5 font-mono text-slate-800 dark:text-slate-200">{log.report_date}</td>
+                    <td className="px-3 py-2.5 uppercase text-slate-600 dark:text-slate-400">{log.trigger_source}</td>
+                    <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">{log.recipient_email}</td>
                     <td className="px-3 py-2.5">
                       <span className={`inline-flex rounded-full px-2 py-0.5 font-semibold uppercase ${
-                        log.status === 'sent' ? 'bg-emerald-50 text-emerald-700' :
-                        log.status === 'skipped' ? 'bg-amber-50 text-amber-800' :
-                        'bg-red-50 text-red-700'
+                        log.status === 'sent' ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400' :
+                        log.status === 'skipped' ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300' :
+                        'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
                       }`}>{log.status}</span>
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2.5 text-slate-500">{log.sent_at || log.created_at}</td>
-                    <td className="max-w-[260px] truncate px-3 py-2.5 text-slate-600" title={log.error_message || log.subject}>{log.error_message || log.report_key}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-slate-500 dark:text-slate-400">{log.sent_at || log.created_at}</td>
+                    <td className="max-w-[260px] truncate px-3 py-2.5 text-slate-600 dark:text-slate-400" title={log.error_message || log.subject}>{log.error_message || log.report_key}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1271,21 +1271,21 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
       {/* Approve Modal */}
       {approveTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
-          <form onSubmit={handleApprove} className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-2xl">
-            <h3 className="text-lg font-bold text-slate-900">Approve &amp; Verify Funding</h3>
-            <p className="text-xs text-slate-600">
+          <form onSubmit={handleApprove} className="w-full max-w-md max-h-[90vh] overflow-y-auto space-y-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">Approve &amp; Verify Funding</h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
               Request <strong>{approveTarget.request_reference}</strong> for <strong>{formatNgn(approveTarget.amount)}</strong> requested by {approveTarget.requester_name}. Confirm the actual external funding source and reference before crediting.
             </p>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Confirmed Funding Source</label>
-              <input type="text" required value={approveSource} onChange={e => setApproveSource(e.target.value)} placeholder="e.g. GTBank Treasury Transfer" className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Confirmed Funding Source</label>
+              <input type="text" required value={approveSource} onChange={e => setApproveSource(e.target.value)} placeholder="e.g. GTBank Treasury Transfer" className="w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2.5 text-sm" />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Funding Reference / Receipt No.</label>
-              <input type="text" required value={approveRef} onChange={e => setApproveRef(e.target.value)} placeholder="e.g. GTB-20261213-88412" className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-mono" />
+              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Funding Reference / Receipt No.</label>
+              <input type="text" required value={approveRef} onChange={e => setApproveRef(e.target.value)} placeholder="e.g. GTB-20261213-88412" className="w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2.5 text-sm font-mono" />
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setApproveTarget(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700">Cancel</button>
+              <button type="button" onClick={() => setApproveTarget(null)} className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm font-semibold text-slate-700 dark:text-slate-300">Cancel</button>
               <button type="submit" disabled={reviewing} className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60">
                 {reviewing ? 'Crediting...' : 'Confirm & Credit Once'}
               </button>
@@ -1297,17 +1297,17 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
       {/* Reject Modal */}
       {rejectTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
-          <form onSubmit={handleReject} className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-2xl">
-            <h3 className="text-lg font-bold text-slate-900">Reject Funding Request</h3>
-            <p className="text-xs text-slate-600">
+          <form onSubmit={handleReject} className="w-full max-w-md max-h-[90vh] overflow-y-auto space-y-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">Reject Funding Request</h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
               Request <strong>{rejectTarget.request_reference}</strong> ({formatNgn(rejectTarget.amount)}). Rejection is permanent and no funds will be credited.
             </p>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Rejection Reason</label>
-              <textarea rows={3} required value={rejectReason} onChange={e => setRejectReason(e.target.value)} placeholder="State clearly why this funding request is rejected..." className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Rejection Reason</label>
+              <textarea rows={3} required value={rejectReason} onChange={e => setRejectReason(e.target.value)} placeholder="State clearly why this funding request is rejected..." className="w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2.5 text-sm" />
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setRejectTarget(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700">Cancel</button>
+              <button type="button" onClick={() => setRejectTarget(null)} className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm font-semibold text-slate-700 dark:text-slate-300">Cancel</button>
               <button type="submit" disabled={reviewing} className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-60">
                 {reviewing ? 'Rejecting...' : 'Confirm Rejection'}
               </button>

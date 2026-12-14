@@ -479,7 +479,7 @@ export const SupportManagement: React.FC = () => {
                   </div>
                 ) : ticketReplies.length === 0 ? (
                   <div className="py-20 text-center text-slate-600 dark:text-slate-500">
-                    <MessageSquare className="w-8 h-8 mx-auto text-slate-700 mb-2" />
+                    <MessageSquare className="w-8 h-8 mx-auto text-slate-400 dark:text-slate-600 mb-2" />
                     <p className="text-xs">No replies in this thread yet. Send a response below.</p>
                   </div>
                 ) : (

@@ -240,7 +240,7 @@ function serveProtectedIdentityFile(req: any, res: any, id: string) {
 // Dispatch helper: handles HAMBAK MANUAL vs Multi-Provider Failover cleanly
 async function dispatchServiceOrder(
   service: any,
-  type: 'NIN' | 'BVN',
+  type: 'NIN' | 'BVN' | 'TRACKING',
   value: string,
   extraPayload: Record<string, any>
 ): Promise<{
@@ -299,7 +299,11 @@ async function dispatchServiceOrder(
       const endpoint = mapping?.provider_endpoint || service.endpoint || '';
       const execPayload = {
         service_key: sk,
-        ...(String(type).toUpperCase() === 'BVN' ? { bvn: value } : { nin: value }),
+        ...(String(type).toUpperCase() === 'BVN'
+          ? { bvn: value }
+          : String(type).toUpperCase() === 'NIN'
+          ? { nin: value }
+          : {}),
         value,
         ...(extraPayload && typeof extraPayload === 'object' ? extraPayload : {}),
       };
@@ -1624,6 +1628,241 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
     accepted_count: completedCount + pendingCount,
     completed_count: completedCount,
     pending_count: pendingCount,
+    failed_refunded_count: failedRefundedCount,
+    duplicates_ignored: duplicatesIgnored,
+    invalid_count: invalidTokens.length,
+    invalid_tokens: invalidTokens,
+    unit_price: unitPrice,
+    total_charged: totalAmount,
+    refunded_amount: Number(refundedAmount.toFixed(2)),
+    requests: createdRecords,
+    balance_after: debit.user.wallet_balance,
+    newBalance: debit.user.wallet_balance,
+  });
+});
+
+additionalServicesRouter.post('/batch', async (req: any, res) => {
+  ensureCommercialDefaults(db.data);
+  const b = req.body || {};
+  const serviceKey = String(b.service_key || '').trim().toLowerCase();
+  if (!['ipe_clearance', 'nin_personalization', 'nin_personalization_2'].includes(serviceKey)) {
+    return res.status(422).json({
+      success: false,
+      message: 'Batch tracking submission is supported for IPE Clearance and NIN Personalisation services.',
+    });
+  }
+  if (!b.consent) {
+    return res.status(422).json({ success: false, message: 'Customer authorization consent is required.' });
+  }
+  if (!enforceIdentityTransactionPin(req, res, req.user, b.pin || b.transaction_pin, 'identity_modification')) return;
+
+  const srv = (db.data.identity_services || []).find((s: any) => s.key === serviceKey || s.service_key === serviceKey);
+  if (!srv || srv.enabled === false) {
+    return res.status(404).json({ success: false, message: 'Selected service is currently unavailable.' });
+  }
+
+  const subType = String(b.sub_type || b.fields?.sub_type || 'normal').trim().toLowerCase() || 'normal';
+  if (serviceKey === 'ipe_clearance' && !['normal', 'nc_or_hit', 'block', 'modification'].includes(subType)) {
+    return res.status(422).json({ success: false, message: 'Invalid IPE clearance category selected.' });
+  }
+  const slipType = String(b.type || b.fields?.type || 'info').trim().toLowerCase() || 'info';
+  if (serviceKey === 'nin_personalization_2' && !['info', 'standard', 'premium'].includes(slipType)) {
+    return res.status(422).json({ success: false, message: 'Invalid personalisation slip type selected.' });
+  }
+
+  const rawTokens: string[] = [];
+  for (const k of ['tracking_ids', 'ticket_ids', 'ids']) {
+    if (Array.isArray(b[k])) rawTokens.push(...b[k].map((x: any) => String(x || '').trim()));
+  }
+  for (const src of [b.tracking_ids_text, b.ticket_ids_text, b.tracking_id, b.ticket_id, b.fields?.tracking_id, b.fields?.ticket_id]) {
+    const s = String(src || '').trim();
+    if (s) rawTokens.push(...s.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean));
+  }
+
+  const seen = new Set<string>();
+  const validIds: string[] = [];
+  let duplicatesIgnored = 0;
+  const invalidTokens: string[] = [];
+  for (const tok of rawTokens) {
+    const clean = tok.replace(/\s+/g, '');
+    if (!clean) continue;
+    if (/^[A-Za-z0-9\-_]{1,20}$/.test(clean)) {
+      const upper = clean.toUpperCase();
+      if (seen.has(upper)) duplicatesIgnored++;
+      else {
+        seen.add(upper);
+        validIds.push(upper);
+      }
+    } else if (invalidTokens.length < 25) {
+      invalidTokens.push(tok.slice(0, 24));
+    }
+  }
+
+  if (validIds.length === 0) {
+    return res.status(422).json({
+      success: false,
+      message: 'Please enter at least one valid NIMC Tracking / Ticket ID (1–20 alphanumeric characters).',
+      invalid_tokens: invalidTokens,
+    });
+  }
+  if (validIds.length > 100) {
+    return res.status(422).json({ success: false, message: 'Maximum of 100 unique tracking IDs allowed per batch.' });
+  }
+
+  const unitPrice = Number(srv.selling_price || 0);
+  const totalAmount = Number((unitPrice * validIds.length).toFixed(2));
+  if (req.user.wallet_balance < totalAmount) {
+    return res.status(400).json({ success: false, message: `Insufficient wallet balance. Need ₦${totalAmount.toLocaleString()}.` });
+  }
+
+  const idempKey = String(req.headers['x-idempotency-key'] || b.idempotency_key || b.batch_idempotency_key || '').trim();
+  if (idempKey) {
+    const existingBatch = (db.data.additional_service_orders || []).filter(
+      (r: any) => r.user_id === req.user.id && r.service_key === serviceKey && r.submitted_fields?.batch_idempotency_key === idempKey
+    );
+    if (existingBatch.length > 0) {
+      return res.json({
+        success: true,
+        idempotent_replay: true,
+        batch_id: existingBatch[0].submitted_fields?.batch_id || idempKey,
+        service_key: serviceKey,
+        submitted_count: existingBatch.length,
+        accepted_count: existingBatch.filter((r: any) => ['completed', 'processing', 'pending'].includes(r.status)).length,
+        completed_count: existingBatch.filter((r: any) => r.status === 'completed').length,
+        pending_count: existingBatch.filter((r: any) => ['processing', 'pending'].includes(r.status)).length,
+        failed_count: existingBatch.filter((r: any) => r.status === 'failed').length,
+        failed_refunded_count: existingBatch.filter((r: any) => r.status === 'refunded').length,
+        duplicates_ignored: duplicatesIgnored,
+        invalid_count: invalidTokens.length,
+        unit_price: unitPrice,
+        total_charged: Number((existingBatch.length * unitPrice).toFixed(2)),
+        requests: existingBatch,
+        balance_after: req.user.wallet_balance,
+        newBalance: req.user.wallet_balance,
+      });
+    }
+  }
+
+  const isRefundable = srv.is_refundable !== false;
+  const prefix = serviceKey === 'ipe_clearance' ? 'IPEB' : 'PRSB';
+  const batchId = `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const batchPayRef = `ADDBATCH_${Date.now()}`;
+  let debit = db.adjustBalance(
+    req.user.id,
+    -totalAmount,
+    'additional_service',
+    `${srv.name} Batch (${validIds.length} Tracking IDs) [${batchId}]`,
+    'internal',
+    { reference: batchPayRef, batch_id: batchId, service_key: serviceKey }
+  );
+
+  let completedCount = 0;
+  let pendingCount = 0;
+  let failedCount = 0;
+  let failedRefundedCount = 0;
+  let refundedAmount = 0;
+  const createdRecords: any[] = [];
+  const now = new Date().toISOString();
+
+  for (let i = 0; i < validIds.length; i++) {
+    const trkId = validIds[i];
+    const ref = `ADD-${prefix}-${Date.now().toString().slice(-6)}-${String(i + 1).padStart(3, '0')}`;
+    const itemFields: Record<string, any> = {
+      batch_id: batchId,
+      batch_index: i + 1,
+      batch_size: validIds.length,
+      batch_idempotency_key: idempKey || null,
+      ...(serviceKey === 'ipe_clearance'
+        ? { ticket_id: trkId, tracking_id: trkId, sub_type: subType }
+        : serviceKey === 'nin_personalization_2'
+        ? { tracking_id: trkId, type: slipType }
+        : { tracking_id: trkId }),
+    };
+
+    const dispatch = await dispatchServiceOrder(srv, 'TRACKING', trkId, itemFields);
+    if (!dispatch.accepted) {
+      // Pre-acceptance rejection is always refunded so customer is never billed for unaccepted requests
+      const rfdRef = `RFD_${ref}`;
+      debit = db.adjustBalance(
+        req.user.id,
+        unitPrice,
+        'service_refund',
+        `Refund for failed ${srv.name} (${maskIdValue(trkId)})`,
+        'internal',
+        { reference: rfdRef }
+      );
+      failedRefundedCount++;
+      refundedAmount += unitPrice;
+      const failedRec = {
+        id: `add_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 5)}`,
+        request_number: ref,
+        reference: ref,
+        user_id: req.user.id,
+        service_key: serviceKey,
+        service_name: srv.name,
+        masked_identifier: maskIdValue(trkId),
+        submitted_fields: itemFields,
+        customer_price: unitPrice,
+        is_refundable: isRefundable,
+        provider_id: dispatch.provider_id,
+        provider_remarks: dispatch.error || 'Gateway submission failed; refunded automatically.',
+        refund_reference: rfdRef,
+        status: 'refunded',
+        created_at: now,
+        updated_at: now,
+      };
+      db.data.additional_service_orders!.unshift(failedRec);
+      createdRecords.push(failedRec);
+      continue;
+    }
+
+    const record = {
+      id: `add_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 5)}`,
+      request_number: ref,
+      reference: ref,
+      idempotency_key: idempKey ? `${idempKey}:${i + 1}` : null,
+      user_id: req.user.id,
+      service_key: serviceKey,
+      service_name: srv.name,
+      applicant_name: req.user.full_name,
+      masked_identifier: maskIdValue(trkId),
+      nin_bvn_masked: maskIdValue(trkId),
+      submitted_fields: itemFields,
+      supporting_documents: [],
+      customer_price: unitPrice,
+      wholesale_cost: Number(srv.wholesale_cost || 0),
+      is_refundable: isRefundable,
+      payment_reference: `${batchPayRef}_${i + 1}`,
+      provider_id: dispatch.provider_id,
+      provider_reference: dispatch.provider_reference || trkId,
+      provider_tracking_id: dispatch.provider_tracking_id || trkId,
+      provider_remarks: dispatch.provider_remarks || 'Submitted cleanly to upstream provider.',
+      fulfilment_mode: dispatch.mode,
+      estimated_completion_text: srv.estimated_turnaround || '24 – 72 Hours',
+      status: dispatch.status,
+      created_at: now,
+      updated_at: now,
+    };
+    db.data.additional_service_orders!.unshift(record);
+    createdRecords.push(record);
+    if (record.status === 'completed') completedCount++;
+    else pendingCount++;
+  }
+  db.saveDatabase();
+
+  const acceptedCount = completedCount + pendingCount;
+  res.status(201).json({
+    success: true,
+    message: acceptedCount > 0
+      ? `Submitted ${acceptedCount} of ${validIds.length} ${srv.name} request(s).`
+      : 'All submitted requests failed before acceptance and were refunded.',
+    batch_id: batchId,
+    service_key: serviceKey,
+    submitted_count: validIds.length,
+    accepted_count: acceptedCount,
+    completed_count: completedCount,
+    pending_count: pendingCount,
+    failed_count: failedCount,
     failed_refunded_count: failedRefundedCount,
     duplicates_ignored: duplicatesIgnored,
     invalid_count: invalidTokens.length,

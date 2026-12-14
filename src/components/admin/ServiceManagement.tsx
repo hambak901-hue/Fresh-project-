@@ -1809,7 +1809,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                           <td className="py-3.5 px-3 text-right font-mono text-slate-600 dark:text-slate-400">
                             <div>₦{effectiveCost.toLocaleString()}</div>
                             {isManualRow && (
-                              <div className="text-[10px] text-amber-400/80">Internal Cost</div>
+                              <div className="text-[10px] text-amber-700 dark:text-amber-400/80">Internal Cost</div>
                             )}
                           </td>
                           <td className="py-3.5 px-3 text-right">

@@ -2737,6 +2737,673 @@ class AdditionalServicesController
     }
 
     /**
+     * POST /api/additional-services/batch
+     * Multi-tracking-ID submission for ipe_clearance, nin_personalization, and nin_personalization_2.
+     * Both TheGreenDome and 2SureVerify accept strictly one tracking_id/ticket_id per HTTP POST call,
+     * so we parse/dedupe up to 100 tracking IDs, debit atomically once for the valid batch, create one
+     * independent modification_requests row per tracking ID, and dispatch each item independently with
+     * strict per-item failover and refund accounting.
+     */
+    public function submitBatchTracking(Request $request): void
+    {
+        SchemaSync::syncAdditionalServicesCatalog($this->db);
+
+        $body = $request->getBody();
+        $serviceKey = strtolower(trim((string)($body['service_key'] ?? '')));
+        if ($serviceKey === 'nin_validation') {
+            $this->submitBatchValidation($request);
+            return;
+        }
+        if (!in_array($serviceKey, ['ipe_clearance', 'nin_personalization', 'nin_personalization_2'], true)) {
+            Response::error('Batch tracking submission is supported for IPE Clearance and NIN Personalisation services.', 422);
+        }
+
+        $user = Auth::requireVerifiedEmail($request);
+        $isAdmin = Auth::isAdmin($user) && (Auth::hasPermission($user, 'services') || Auth::hasPermission($user, 'manual_fulfilment'));
+
+        $consentRaw = $body['consent'] ?? null;
+        if (!filter_var($consentRaw, FILTER_VALIDATE_BOOLEAN)) {
+            Response::error('You must accept the legal authorization and declaration checkbox before submitting.', 422);
+        }
+
+        // Parse & validate optional variant fields per provider API docs
+        $subType = strtolower(trim((string)($body['sub_type'] ?? ($body['fields']['sub_type'] ?? 'normal'))));
+        if ($subType === '') {
+            $subType = 'normal';
+        }
+        if ($serviceKey === 'ipe_clearance' && !in_array($subType, ['normal', 'nc_or_hit', 'block', 'modification'], true)) {
+            Response::error('Invalid IPE clearance category selected.', 422);
+        }
+
+        $slipType = strtolower(trim((string)($body['type'] ?? ($body['fields']['type'] ?? 'info'))));
+        if ($slipType === '') {
+            $slipType = 'info';
+        }
+        if ($serviceKey === 'nin_personalization_2' && !in_array($slipType, ['info', 'standard', 'premium'], true)) {
+            Response::error('Invalid personalisation slip type selected.', 422);
+        }
+
+        // Extract tracking IDs from array and/or delimited text
+        $rawTokens = [];
+        foreach (['tracking_ids', 'ticket_ids', 'ids'] as $arrKey) {
+            if (is_array($body[$arrKey] ?? null)) {
+                foreach ($body[$arrKey] as $item) {
+                    $rawTokens[] = trim((string)$item);
+                }
+            }
+        }
+        $textSources = [
+            $body['tracking_ids_text'] ?? '',
+            $body['ticket_ids_text'] ?? '',
+            $body['tracking_id'] ?? '',
+            $body['ticket_id'] ?? '',
+            $body['fields']['tracking_id'] ?? '',
+            $body['fields']['ticket_id'] ?? '',
+        ];
+        foreach ($textSources as $src) {
+            $s = trim((string)$src);
+            if ($s !== '') {
+                $split = preg_split('/[\s,;]+/', $s, -1, PREG_SPLIT_NO_EMPTY);
+                if (is_array($split)) {
+                    foreach ($split as $tok) {
+                        $rawTokens[] = trim((string)$tok);
+                    }
+                }
+            }
+        }
+
+        $validIds = [];
+        $seen = [];
+        $duplicatesIgnored = 0;
+        $invalidTokens = [];
+
+        foreach ($rawTokens as $tok) {
+            if ($tok === '') {
+                continue;
+            }
+            $clean = preg_replace('/\s+/', '', $tok) ?? '';
+            if ($clean === '') {
+                continue;
+            }
+            if (preg_match('/^[A-Za-z0-9\-_]{1,20}$/', $clean) === 1) {
+                $dedupeKey = strtoupper($clean);
+                if (isset($seen[$dedupeKey])) {
+                    $duplicatesIgnored++;
+                } else {
+                    $seen[$dedupeKey] = true;
+                    $validIds[] = $dedupeKey;
+                }
+            } elseif (count($invalidTokens) < 25) {
+                $invalidTokens[] = mb_substr($tok, 0, 24);
+            }
+        }
+
+        if (empty($validIds)) {
+            Response::error('Please enter at least one valid NIMC Tracking / Ticket ID (1–20 alphanumeric characters).', 422, [
+                'invalid_tokens' => $invalidTokens,
+            ]);
+        }
+        if (count($validIds) > 100) {
+            Response::error('A maximum of 100 unique tracking IDs is allowed per batch.', 422, [
+                'valid_count' => count($validIds),
+            ]);
+        }
+
+        $serviceRow = $this->db->fetchOne(
+            'SELECT s.*, c.code as category_code
+             FROM service_catalogue s
+             JOIN service_categories c ON c.id = s.category_id
+             WHERE s.service_key = :sk AND c.code = "additional_services"
+             LIMIT 1',
+            ['sk' => $serviceKey]
+        );
+        if (!$serviceRow) {
+            Response::error('Selected service does not exist in active catalog.', 404);
+        }
+        if (empty($serviceRow['is_active'])) {
+            Response::error('This service is currently paused by administration.', 503);
+        }
+
+        $userRow = $this->db->fetchOne(
+            'SELECT id, email, full_name, status, kyc_level, tier, transaction_pin_hash FROM users WHERE id = :id LIMIT 1',
+            ['id' => $user['id']]
+        );
+        if (!$userRow || ($userRow['status'] ?? 'active') !== 'active') {
+            Response::forbidden('Your account is currently not permitted to submit service requests.');
+        }
+
+        (new PinSecurityService($this->db))->requireValidPin($userRow, $body, 'identity_modification', $serviceKey);
+
+        $unitPrice = (float)$serviceRow['selling_price'];
+        $expectedWholesale = (float)$serviceRow['wholesale_cost'];
+        $opsProviderOverride = \HambakTech\Services\AdminOpsContext::isActive()
+            ? \HambakTech\Services\AdminOpsContext::getRequestedProviderId()
+            : null;
+        if (\HambakTech\Services\AdminOpsContext::isActive()) {
+            $unitPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey, $opsProviderOverride);
+            $costSpec = \HambakTech\Services\AdminOpsContext::getCostSpec() ?? [];
+            $expectedWholesale = round((float)($costSpec['base_provider_cost'] ?? $costSpec['unit_cost'] ?? $unitPrice), 2);
+        }
+        if ($unitPrice <= 0) {
+            Response::error('Service pricing is not yet configured. Please contact support.', 422);
+        }
+
+        $routerService = new FulfilmentRouterService($this->db);
+        $route = $routerService->resolveRoute($serviceKey, $opsProviderOverride);
+        if (!$route) {
+            Response::error('Service routing configuration could not be loaded.', 503);
+        }
+
+        $isManualRoute = (($route['fulfilment_mode'] ?? '') === 'internal_manual');
+        if ($isManualRoute) {
+            $check = $routerService->canRouteManual($route);
+            if (empty($check['allowed'])) {
+                Security::logPrivateError('BatchTrackingRouting', (string)($check['reason'] ?? 'Manual routing rejected'), ['service_key' => $serviceKey]);
+                Response::error((string)($check['customer_message'] ?? 'This service is temporarily unavailable.'), (int)($check['code'] ?? 503));
+            }
+        } else {
+            $check = $routerService->canDispatchExternal($route);
+            if (empty($check['allowed'])) {
+                Security::logPrivateError('BatchTrackingRouting', (string)($check['reason'] ?? 'External dispatch rejected'), ['service_key' => $serviceKey]);
+                Response::error((string)($check['customer_message'] ?? Security::ERR_PROVIDER_UNAVAILABLE), (int)($check['code'] ?? 503));
+            }
+        }
+
+        $orderMeta = $routerService->buildOrderRoutingMetadata($route);
+        $mappingSpec = TwoSureVerifyAdapter::getAdditionalMappingSpec($serviceKey)
+            ?? TheGreenDomeAdapter::getAdditionalMappingSpec($serviceKey)
+            ?? [];
+        $isRefundable = array_key_exists('is_refundable', $serviceRow)
+            ? (int)(bool)(int)$serviceRow['is_refundable']
+            : (int)(bool)($mappingSpec['is_refundable'] ?? true);
+
+        $providerId = strtolower(trim((string)$orderMeta['provider_id']));
+        $providerSpec = $this->getMappingSpec($serviceKey, $providerId) ?? $mappingSpec;
+        $orderEp = trim((string)($orderMeta['endpoint'] ?? ''));
+        if ($orderEp !== '' && ($providerId !== 'thegreendome' || !str_contains(strtolower($orderEp), '/api/v1/'))) {
+            $endpoint = $orderEp;
+        } else {
+            $endpoint = (string)($providerSpec['endpoint'] ?? ($mappingSpec['endpoint'] ?? ''));
+        }
+        $etaText = (string)(!empty($serviceRow['estimated_turnaround']) ? $serviceRow['estimated_turnaround'] : '24 – 72 Hours');
+        $persistedUnitCost = $isManualRoute ? (float)$orderMeta['internal_fulfilment_cost'] : $expectedWholesale;
+        $unitProfit = max(0.0, round($unitPrice - $persistedUnitCost, 2));
+
+        $pricingSafeguard = new \HambakTech\Services\PricingSafeguardService($this->db);
+        $pricingSafeguard->enforceOrRespond([
+            'service_domain' => 'service_catalogue',
+            'service_key' => $serviceKey,
+            'service_name' => (string)($serviceRow['name'] ?? $serviceKey),
+            'provider_id' => $providerId,
+            'fulfilment_mode' => $isManualRoute ? 'internal_manual' : (string)($orderMeta['fulfilment_mode'] ?? 'provider_async'),
+            'is_active' => true,
+            'customer_price' => $unitPrice,
+            'provider_cost' => $expectedWholesale,
+            'internal_fulfilment_cost' => (float)($orderMeta['internal_fulfilment_cost'] ?? $serviceRow['internal_fulfilment_cost'] ?? 0),
+            'user_id' => (string)$user['id'],
+            'include_referral_commission' => true,
+        ]);
+
+        $rawIdemp = trim((string)($request->header('X-Idempotency-Key') ?: ($body['idempotency_key'] ?? $body['batch_idempotency_key'] ?? '')));
+        $batchIdempKey = $rawIdemp !== '' ? mb_substr($rawIdemp, 0, 80) : null;
+        if ($batchIdempKey !== null) {
+            $existingBatchRows = $this->db->fetchAll(
+                'SELECT * FROM modification_requests
+                 WHERE user_id = :uid AND identity_type = "ADDITIONAL" AND service_key = :sk
+                   AND JSON_UNQUOTE(JSON_EXTRACT(submitted_fields, "$.batch_idempotency_key")) = :bkey
+                 ORDER BY created_at DESC',
+                ['uid' => $user['id'], 'sk' => $serviceKey, 'bkey' => $batchIdempKey]
+            );
+            if (!empty($existingBatchRows)) {
+                $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']);
+                $formattedReplay = array_map(fn ($r) => $this->formatRequestRow($r, $isAdmin), $existingBatchRows);
+                Response::success([
+                    'idempotent_replay' => true,
+                    'batch_id' => (string)($formattedReplay[0]['submitted_fields']['batch_id'] ?? $batchIdempKey),
+                    'submitted_count' => count($formattedReplay),
+                    'accepted_count' => count(array_filter($formattedReplay, static fn ($r) => in_array((string)($r['status'] ?? ''), ['completed', 'processing', 'pending'], true))),
+                    'completed_count' => count(array_filter($formattedReplay, static fn ($r) => (string)($r['status'] ?? '') === 'completed')),
+                    'pending_count' => count(array_filter($formattedReplay, static fn ($r) => in_array((string)($r['status'] ?? ''), ['processing', 'pending'], true))),
+                    'failed_count' => count(array_filter($formattedReplay, static fn ($r) => (string)($r['status'] ?? '') === 'failed')),
+                    'failed_refunded_count' => count(array_filter($formattedReplay, static fn ($r) => (string)($r['status'] ?? '') === 'refunded')),
+                    'duplicates_ignored' => $duplicatesIgnored,
+                    'invalid_count' => count($invalidTokens),
+                    'unit_price' => $unitPrice,
+                    'total_charged' => round(count($formattedReplay) * $unitPrice, 2),
+                    'requests' => $formattedReplay,
+                    'balance_after' => $bal,
+                    'newBalance' => $bal,
+                ], 'Batch tracking request already submitted.');
+                return;
+            }
+        }
+
+        $prefix = $serviceKey === 'ipe_clearance' ? 'IPEB' : 'PRSB';
+        $batchId = $prefix . '_' . date('YmdHis') . '_' . strtoupper(bin2hex(random_bytes(3)));
+        $batchPayRef = 'ADDBATCH_' . date('YmdHis') . '_' . strtoupper(bin2hex(random_bytes(3)));
+        $totalAmount = round(count($validIds) * $unitPrice, 2);
+        $txIdempKey = $batchIdempKey !== null ? 'addtrkb:' . hash('sha256', (string)$user['id'] . '|' . $serviceKey . '|' . $batchIdempKey) : null;
+
+        $preparedItems = [];
+        foreach ($validIds as $idx => $trkId) {
+            $itemId = Security::generateUuid();
+            $itemReqNo = 'ADD-' . $prefix . '-' . date('ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
+            $itemPayRef = $batchPayRef . '_' . str_pad((string)($idx + 1), 3, '0', STR_PAD_LEFT);
+            $itemIdempKey = $batchIdempKey !== null ? mb_substr($batchIdempKey . ':' . ($idx + 1), 0, 120) : null;
+
+            $itemFields = [
+                'batch_id' => $batchId,
+                'batch_index' => $idx + 1,
+                'batch_size' => count($validIds),
+                'batch_idempotency_key' => $batchIdempKey,
+            ];
+            if ($serviceKey === 'ipe_clearance') {
+                $itemFields['ticket_id'] = $trkId;
+                $itemFields['tracking_id'] = $trkId;
+                $itemFields['sub_type'] = $subType;
+            } elseif ($serviceKey === 'nin_personalization_2') {
+                $itemFields['tracking_id'] = $trkId;
+                $itemFields['type'] = $slipType;
+            } else {
+                $itemFields['tracking_id'] = $trkId;
+            }
+
+            $preparedItems[] = [
+                'id' => $itemId,
+                'request_number' => $itemReqNo,
+                'payment_reference' => $itemPayRef,
+                'idempotency_key' => $itemIdempKey,
+                'tracking_id' => $trkId,
+                'masked_identifier' => $this->maskIdentifier($trkId),
+                'submitted_fields' => $itemFields,
+            ];
+        }
+
+        try {
+            $debitResult = $this->db->withTransaction(function (Database $db) use (
+                $user,
+                $totalAmount,
+                $unitPrice,
+                $batchPayRef,
+                $batchId,
+                $txIdempKey,
+                $serviceRow,
+                $serviceKey,
+                $preparedItems,
+                $isManualRoute,
+                $expectedWholesale,
+                $unitProfit,
+                $isRefundable,
+                $providerId,
+                $endpoint,
+                $etaText,
+                $orderMeta
+            ) {
+                $debitRes = $this->walletService->debit(
+                    (string)$user['id'],
+                    $totalAmount,
+                    'additional_services',
+                    $batchPayRef,
+                    "{$serviceRow['name']} Batch (" . count($preparedItems) . " Tracking IDs) [{$batchId}]",
+                    'internal',
+                    [
+                        'batch_id' => $batchId,
+                        'count' => count($preparedItems),
+                        'service_key' => $serviceKey,
+                        'identity_type' => 'ADDITIONAL',
+                        'fulfilment_mode' => $orderMeta['fulfilment_mode'],
+                    ],
+                    $txIdempKey
+                );
+
+                foreach ($preparedItems as $item) {
+                    try {
+                        $db->execute(
+                            'INSERT INTO modification_requests
+                             (id, request_number, user_id, identity_type, service_key, service_name, masked_identifier, submitted_fields, supporting_documents,
+                              customer_price, provider_cost, internal_fulfilment_cost, profit, is_refundable, provider_id, endpoint,
+                              fulfilment_mode, routing_snapshot, sla_due_at,
+                              payment_reference, idempotency_key, estimated_completion_text, status, created_at)
+                             VALUES
+                             (:id, :rno, :uid, "ADDITIONAL", :sk, :snm, :mid, :sfields, "[]",
+                              :cprice, :pcost, :icost, :profit, :iref, :pid, :ep,
+                              :fmode, :rsnap, :sladue,
+                              :pref, :ikey, :eta, "pending", NOW())',
+                            [
+                                'id' => $item['id'],
+                                'rno' => $item['request_number'],
+                                'uid' => $user['id'],
+                                'sk' => $serviceKey,
+                                'snm' => $serviceRow['name'],
+                                'mid' => $item['masked_identifier'],
+                                'sfields' => json_encode($item['submitted_fields']),
+                                'cprice' => $unitPrice,
+                                'pcost' => $isManualRoute ? 0.00 : $expectedWholesale,
+                                'icost' => $orderMeta['internal_fulfilment_cost'],
+                                'profit' => $unitProfit,
+                                'iref' => $isRefundable,
+                                'pid' => $providerId,
+                                'ep' => $endpoint,
+                                'fmode' => $orderMeta['fulfilment_mode'],
+                                'rsnap' => $orderMeta['routing_snapshot_json'],
+                                'sladue' => $orderMeta['sla_due_at'],
+                                'pref' => $item['payment_reference'],
+                                'ikey' => $item['idempotency_key'],
+                                'eta' => $etaText,
+                            ]
+                        );
+                    } catch (Throwable) {
+                        $db->execute(
+                            'INSERT INTO modification_requests
+                             (id, request_number, user_id, identity_type, service_key, service_name, masked_identifier, submitted_fields, supporting_documents,
+                              customer_price, provider_cost, profit, is_refundable, provider_id, endpoint, payment_reference, idempotency_key, estimated_completion_text, status, created_at)
+                             VALUES
+                             (:id, :rno, :uid, "ADDITIONAL", :sk, :snm, :mid, :sfields, "[]",
+                              :cprice, :pcost, :profit, :iref, :pid, :ep, :pref, :ikey, :eta, "pending", NOW())',
+                            [
+                                'id' => $item['id'],
+                                'rno' => $item['request_number'],
+                                'uid' => $user['id'],
+                                'sk' => $serviceKey,
+                                'snm' => $serviceRow['name'],
+                                'mid' => $item['masked_identifier'],
+                                'sfields' => json_encode($item['submitted_fields']),
+                                'cprice' => $unitPrice,
+                                'pcost' => $isManualRoute ? 0.00 : $expectedWholesale,
+                                'profit' => $unitProfit,
+                                'iref' => $isRefundable,
+                                'pid' => $providerId,
+                                'ep' => $endpoint,
+                                'pref' => $item['payment_reference'],
+                                'ikey' => $item['idempotency_key'],
+                                'eta' => $etaText,
+                            ]
+                        );
+                    }
+                }
+
+                return $debitRes;
+            });
+        } catch (Throwable $e) {
+            $errMsg = Security::sanitizeWalletDebitError($e);
+            $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
+            Response::error($errMsg, $status);
+        }
+
+        $completedCount = 0;
+        $pendingCount = 0;
+        $failedCount = 0;
+        $failedRefundedCount = 0;
+        $refundedAmount = 0.0;
+        $resultRequests = [];
+
+        if ($isManualRoute) {
+            foreach ($preparedItems as $item) {
+                $this->appendStatusHistory(
+                    $item['id'],
+                    null,
+                    'pending',
+                    'customer',
+                    (string)$user['id'],
+                    'Submitted in batch for manual processing',
+                    true
+                );
+                $pendingCount++;
+                $savedRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $item['id']]);
+                if ($savedRow) {
+                    $resultRequests[] = $this->formatRequestRow($savedRow, $isAdmin);
+                }
+            }
+        } else {
+            $altPid = $providerId === 'thegreendome' ? '2sureverify' : 'thegreendome';
+            $altProvRow = $this->db->fetchOne('SELECT * FROM providers WHERE id = :id LIMIT 1', ['id' => $altPid]);
+            $altActive = $altProvRow && !empty($altProvRow['is_active']);
+            $altHasCreds = $altProvRow && $routerService->hasProviderCredentials($altPid, $altProvRow);
+            $altSpec = $this->getMappingSpec($serviceKey, $altPid);
+            $altSupported = $altSpec !== null && ($altPid !== 'thegreendome' || FulfilmentRouterService::isSupportedByTheGreenDome($serviceKey, 'additional_services'));
+            $altAllowed = false;
+            $altWholesale = $expectedWholesale;
+            $allowBatchFailover = !(\HambakTech\Services\AdminOpsContext::isActive() && \HambakTech\Services\AdminOpsContext::getRequestedProviderId() !== null);
+            if ($allowBatchFailover && $altActive && $altHasCreds && $altSupported) {
+                $altCostRow = $this->db->fetchOne(
+                    'SELECT wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk AND is_active = 1 LIMIT 1',
+                    ['pid' => $altPid, 'sk' => $serviceKey]
+                );
+                $altWholesale = ($altCostRow && is_numeric($altCostRow['wholesale_cost']) && (float)$altCostRow['wholesale_cost'] > 0)
+                    ? (float)$altCostRow['wholesale_cost']
+                    : (float)($altSpec['wholesale_cost'] ?? ($altSpec['default_cost'] ?? $expectedWholesale));
+                $altSg = $pricingSafeguard->evaluate([
+                    'service_domain' => 'service_catalogue',
+                    'service_key' => $serviceKey,
+                    'service_name' => (string)($serviceRow['name'] ?? $serviceKey),
+                    'provider_id' => $altPid,
+                    'fulfilment_mode' => (string)($orderMeta['fulfilment_mode'] ?? 'provider_async'),
+                    'is_active' => true,
+                    'customer_price' => $unitPrice,
+                    'provider_cost' => $altWholesale,
+                    'internal_fulfilment_cost' => 0.0,
+                    'user_id' => (string)$user['id'],
+                    'include_referral_commission' => true,
+                ]);
+                $altAllowed = !empty($altSg['allowed']);
+            }
+
+            foreach ($preparedItems as $item) {
+                $itemId = $item['id'];
+                $itemProviderId = $providerId;
+                $itemEndpoint = $endpoint;
+                $itemExpectedWholesale = $expectedWholesale;
+                $itemAdapter = $this->resolveAdapter($itemProviderId);
+                $failoverTrace = [];
+
+                $dispatchFields = array_merge($item['submitted_fields'], ['reference' => $item['payment_reference']]);
+                $providerRes = $itemAdapter->submitAdditionalService(
+                    $serviceKey,
+                    $dispatchFields,
+                    [],
+                    $itemEndpoint
+                );
+
+                $isPreFail = empty($providerRes['success']) && empty($providerRes['pending']) && empty($providerRes['accepted']);
+                if ($isPreFail && $altAllowed) {
+                    $failoverTrace[] = [
+                        'from_provider' => $itemProviderId,
+                        'reason' => (string)($providerRes['message'] ?? 'Pre-acceptance failure'),
+                        'to_provider' => $altPid,
+                    ];
+                    $altAdapter = $this->resolveAdapter($altPid);
+                    $altEndpoint = (string)($altSpec['endpoint'] ?? $itemEndpoint);
+                    $altRes = $altAdapter->submitAdditionalService(
+                        $serviceKey,
+                        array_merge($item['submitted_fields'], ['reference' => $item['payment_reference'] . '_FB1']),
+                        [],
+                        $altEndpoint
+                    );
+                    if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted'])) {
+                        $itemAdapter = $altAdapter;
+                        $itemProviderId = $altPid;
+                        $itemEndpoint = $altEndpoint;
+                        $itemExpectedWholesale = $altWholesale;
+                        $providerRes = $altRes;
+                    }
+                }
+
+                $provRef = (string)($providerRes['reference'] ?? $item['payment_reference']);
+                $provTxId = !empty($providerRes['provider_transaction_id']) ? (string)$providerRes['provider_transaction_id'] : null;
+                $costInfo = ProviderCostExtractor::extract($itemProviderId, $providerRes, $itemExpectedWholesale, $unitPrice, $orderMeta);
+                $actualCost = (float)$costInfo['external_provider_cost'];
+                $actualProfit = (float)$costInfo['hambak_margin'];
+                $provMsg = (string)($providerRes['message'] ?? '');
+                $rawForHistory = $providerRes['raw'] ?? $providerRes;
+                if (!empty($failoverTrace) && is_array($rawForHistory)) {
+                    $rawForHistory['_failover_trace'] = $failoverTrace;
+                }
+                $sanitizedInitResp = ProviderResponseSanitizer::appendEventHistory(
+                    null,
+                    'initial_submit',
+                    $rawForHistory,
+                    (string)($providerRes['provider_status'] ?? $providerRes['status'] ?? 'pending')
+                );
+
+                if (!empty($providerRes['pending']) || !empty($providerRes['success'])) {
+                    $normSubmit = StatusNormalizationService::normalizeFromProvider(
+                        (string)($providerRes['status'] ?? $providerRes['provider_status'] ?? 'pending'),
+                        ['pending' => !empty($providerRes['pending'])]
+                    );
+                    $newStatus = in_array($normSubmit, ['completed', 'processing', 'pending'], true) ? $normSubmit : 'pending';
+                    $provStatus = (string)($providerRes['provider_status'] ?? $newStatus);
+
+                    $this->db->execute(
+                        'UPDATE modification_requests
+                         SET provider_id = :pid,
+                             endpoint = :ep,
+                             provider_reference = :pr,
+                             provider_transaction_id = COALESCE(:ptx, provider_transaction_id),
+                             provider_status = :pst,
+                             provider_remarks = :prem,
+                             provider_response = :pres,
+                             provider_cost = :pcost,
+                             profit = :profit,
+                             status = :st,
+                             completed_at = CASE WHEN :st2 = "completed" THEN NOW() ELSE completed_at END,
+                             updated_at = NOW()
+                         WHERE id = :id',
+                        [
+                            'pid' => $itemProviderId,
+                            'ep' => $itemEndpoint,
+                            'pr' => $provRef,
+                            'ptx' => $provTxId,
+                            'pst' => $provStatus,
+                            'prem' => $provMsg,
+                            'pres' => $sanitizedInitResp,
+                            'pcost' => $actualCost,
+                            'profit' => $actualProfit,
+                            'st' => $newStatus,
+                            'st2' => $newStatus,
+                            'id' => $itemId,
+                        ]
+                    );
+
+                    $freshForDoc = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $itemId]);
+                    if ($freshForDoc && ($newStatus === 'completed' || !empty($providerRes['data']) || $provMsg !== '')) {
+                        ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $providerRes, $itemAdapter->getAuthHeaders());
+                    }
+
+                    $this->appendStatusHistory(
+                        $itemId,
+                        null,
+                        $newStatus,
+                        'customer',
+                        (string)$user['id'],
+                        $newStatus === 'completed' ? 'Batch request completed immediately' : 'Batch tracking request submitted to gateway queue',
+                        true
+                    );
+
+                    if ($newStatus === 'completed') {
+                        $completedCount++;
+                    } else {
+                        $pendingCount++;
+                    }
+                } else {
+                    $wasAccepted = !empty($providerRes['accepted']);
+                    // Refund ONLY if never accepted upstream, OR if the service is refundable
+                    $shouldRefund = !$wasAccepted || ($isRefundable === 1);
+                    if ($shouldRefund) {
+                        $refundRes = $this->issueSingleAtomicRefund(
+                            $itemId,
+                            $provMsg ?: 'Request submission failed at upstream gateway.',
+                            null,
+                            'refunded'
+                        );
+                        $refundConfirmed = !empty($refundRes['refunded']);
+                        $finalSt = $refundConfirmed ? 'refunded' : 'failed';
+                        if ($refundConfirmed) {
+                            $failedRefundedCount++;
+                            $refundedAmount += $unitPrice;
+                        } else {
+                            $failedCount++;
+                        }
+                        $this->appendStatusHistory(
+                            $itemId,
+                            'pending',
+                            $finalSt,
+                            'provider',
+                            null,
+                            $refundConfirmed ? 'Rejected by gateway and refunded automatically' : 'Rejected by gateway; refund pending',
+                            true
+                        );
+                    } else {
+                        $failedCount++;
+                        $this->db->execute(
+                            'UPDATE modification_requests SET provider_reference = :pr, provider_status = "failed", provider_remarks = :prem, provider_response = :pres, status = "failed", updated_at = NOW() WHERE id = :id',
+                            ['pr' => $provRef, 'prem' => $provMsg ?: 'Failed upstream (non-refundable)', 'pres' => $sanitizedInitResp, 'id' => $itemId]
+                        );
+                        $this->appendStatusHistory($itemId, 'pending', 'failed', 'provider', null, 'Failed upstream (non-refundable)', true);
+                    }
+                }
+
+                $savedRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $itemId]);
+                if ($savedRow) {
+                    $resultRequests[] = $this->formatRequestRow($savedRow, $isAdmin);
+                }
+            }
+        }
+
+        FootprintService::record([
+            'user_id' => $user['id'],
+            'user_email' => $user['email'] ?? null,
+            'user_name' => $user['full_name'] ?? null,
+            'category' => 'service',
+            'action' => 'ADDITIONAL_TRACKING_BATCH_SUBMITTED',
+            'service_type' => $serviceKey,
+            'reference' => $batchId,
+            'provider' => $providerId,
+            'status' => ($pendingCount > 0 ? 'processing' : ($completedCount > 0 ? 'completed' : ($failedRefundedCount > 0 ? 'refunded' : 'failed'))),
+            'amount' => round($totalAmount - $refundedAmount, 2),
+            'metadata' => [
+                'batch_id' => $batchId,
+                'submitted_count' => count($validIds),
+                'completed_count' => $completedCount,
+                'pending_count' => $pendingCount,
+                'failed_count' => $failedCount,
+                'failed_refunded_count' => $failedRefundedCount,
+                'duplicates_ignored' => $duplicatesIgnored,
+                'is_refundable' => (bool)$isRefundable,
+            ],
+        ]);
+
+        $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']);
+        $finalBalance = $bal !== null ? $bal : ($debitResult['balance_after'] ?? null);
+
+        $acceptedTotal = $completedCount + $pendingCount;
+        $msg = $acceptedTotal > 0
+            ? "Submitted {$acceptedTotal} of " . count($validIds) . " {$serviceRow['name']} request(s)."
+            : ($failedRefundedCount > 0
+                ? 'All submitted requests failed at gateway before acceptance and were refunded.'
+                : 'All submitted requests failed at gateway.');
+
+        Response::success([
+            'batch_id' => $batchId,
+            'service_key' => $serviceKey,
+            'submitted_count' => count($validIds),
+            'accepted_count' => $acceptedTotal,
+            'completed_count' => $completedCount,
+            'pending_count' => $pendingCount,
+            'failed_count' => $failedCount,
+            'failed_refunded_count' => $failedRefundedCount,
+            'duplicates_ignored' => $duplicatesIgnored,
+            'invalid_count' => count($invalidTokens),
+            'invalid_tokens' => $invalidTokens,
+            'unit_price' => $unitPrice,
+            'total_charged' => $totalAmount,
+            'refunded_amount' => round($refundedAmount, 2),
+            'requests' => $resultRequests,
+            'balance_after' => $finalBalance,
+            'newBalance' => $finalBalance,
+        ], $msg);
+    }
+
+    /**
      * POST /api/additional-services/validation/check-nin
      * Looks up a single 11-digit NIN validation record for the authenticated customer,
      * polls live status against the upstream provider, and returns normalized table fields.
@@ -3422,6 +4089,253 @@ class AdditionalServicesController
 
         Response::success($res);
     }
+
+    /**
+     * GET /api/webhooks/thegreendome
+     * Safe readiness probe in case TheGreenDome validates webhook reachability on save.
+     */
+    public function theGreenDomeWebhookHealth(Request $request): void
+    {
+        Response::success([
+            'received' => true,
+            'service' => 'thegreendome-webhook',
+            'accepts' => 'POST',
+        ], 'Webhook endpoint ready.');
+    }
+
+    /**
+     * POST /api/webhooks/thegreendome
+     * Dedicated incoming webhook receiver for TheGreenDome NIN Validation, IPE Clearance,
+     * and Personalization status updates.
+     *
+     * Security model (zero-trust):
+     * 1) If THEGREENDOME_WEBHOOK_SECRET or providers.secret_key is set, enforces exact token match.
+     * 2) NEVER trusts the incoming payload status directly for completions or wallet refunds —
+     *    always re-verifies against TheGreenDome's authenticated FREE status endpoint via
+     *    TheGreenDomeAdapter::checkStatus() before forwarding into handleWebhookPayload().
+     * 3) Returns generic HTTP 200 without leaking whether any NIN/tracking_id exists locally.
+     */
+    public function theGreenDomeWebhook(Request $request): void
+    {
+        // Optional shared-secret gate when configured via env or providers.secret_key
+        $configuredSecret = trim((string)(getenv('THEGREENDOME_WEBHOOK_SECRET') ?: ''));
+        if ($configuredSecret === '') {
+            try {
+                $pRow = $this->db->fetchOne('SELECT secret_key FROM providers WHERE id = "thegreendome" LIMIT 1');
+                $configuredSecret = trim((string)($pRow['secret_key'] ?? ''));
+            } catch (Throwable) {
+            }
+        }
+        if ($configuredSecret !== '') {
+            $providedSecret = trim((string)(
+                $request->query('token')
+                ?: $request->query('secret')
+                ?: $request->header('x-webhook-secret')
+                ?: $request->header('x-thegreendome-secret')
+                ?: $request->header('x-greendome-secret')
+                ?: $request->getBearerToken()
+                ?: ''
+            ));
+            if ($providedSecret === '' || !hash_equals($configuredSecret, $providedSecret)) {
+                AdminAuditService::recordSecurityEvent(
+                    $this->db,
+                    'IDENTITY_WEBHOOK_INVALID_SIGNATURE',
+                    'webhook',
+                    'thegreendome',
+                    ['domain' => 'additional', 'reason' => 'Webhook secret mismatch or missing'],
+                    'rejected',
+                    $request
+                );
+                Response::unauthorized('Invalid or missing webhook secret.');
+                return;
+            }
+        }
+
+        $rawInput = file_get_contents('php://input') ?: '';
+        $body = $request->getBody();
+        if (empty($body) && $rawInput !== '') {
+            $decoded = json_decode($rawInput, true);
+            if (is_array($decoded)) {
+                $body = $decoded;
+            } else {
+                parse_str($rawInput, $formDecoded);
+                if (is_array($formDecoded) && !empty($formDecoded)) {
+                    $body = $formDecoded;
+                }
+            }
+        }
+        if (empty($body) && !empty($_POST) && is_array($_POST)) {
+            $body = $_POST;
+        }
+
+        if (!is_array($body) || empty($body)) {
+            Response::success(['received' => true, 'processed' => 0], 'Webhook received.');
+            return;
+        }
+
+        // Normalize single-object or batch payload shapes, capped at 25 items per request
+        $items = [];
+        if (array_is_list($body)) {
+            $items = $body;
+        } elseif (isset($body['items']) && is_array($body['items'])) {
+            $items = $body['items'];
+        } elseif (isset($body['results']) && is_array($body['results'])) {
+            $items = $body['results'];
+        } elseif (isset($body['records']) && is_array($body['records'])) {
+            $items = $body['records'];
+        } elseif (isset($body['data']) && is_array($body['data']) && array_is_list($body['data'])) {
+            $items = $body['data'];
+        } else {
+            $items = [$body];
+        }
+        $items = array_slice(array_values(array_filter($items, 'is_array')), 0, 25);
+
+        $adapter = new TheGreenDomeAdapter();
+        if (!$adapter->hasCredentials()) {
+            Security::logPrivateError('TheGreenDomeWebhookUnconfigured', 'API bearer token missing for pull-back verification', []);
+            Response::success(['received' => true, 'processed' => 0], 'Webhook received.');
+            return;
+        }
+
+        $processedCount = 0;
+        $verifiedCount = 0;
+
+        foreach ($items as $item) {
+            $nested = is_array($item['data'] ?? null) ? $item['data']
+                : (is_array($item['payload'] ?? null) ? $item['payload']
+                    : (is_array($item['result'] ?? null) ? $item['result'] : []));
+
+            $candidates = [];
+            foreach ([
+                $item['tracking_id'] ?? null,
+                $nested['tracking_id'] ?? null,
+                $item['ticket_id'] ?? null,
+                $nested['ticket_id'] ?? null,
+                $item['nin'] ?? null,
+                $nested['nin'] ?? null,
+                $item['reportID'] ?? null,
+                $nested['reportID'] ?? null,
+                $item['report_id'] ?? null,
+                $nested['report_id'] ?? null,
+                $item['transaction_id'] ?? null,
+                $nested['transaction_id'] ?? null,
+                $item['reference'] ?? null,
+                $nested['reference'] ?? null,
+                $item['request_id'] ?? null,
+                $nested['request_id'] ?? null,
+                $item['ref'] ?? null,
+                $nested['ref'] ?? null,
+            ] as $val) {
+                $clean = trim((string)($val ?? ''));
+                if ($clean !== '' && strlen($clean) <= 100 && !in_array($clean, $candidates, true)) {
+                    $candidates[] = $clean;
+                }
+            }
+            if (empty($candidates)) {
+                continue;
+            }
+
+            // Locate matching non-terminal TheGreenDome order(s) without exposing existence
+            $placeholders = [];
+            $params = [];
+            foreach ($candidates as $idx => $val) {
+                $p1 = "c_pr_{$idx}";
+                $p2 = "c_pt_{$idx}";
+                $p3 = "c_pay_{$idx}";
+                $p4 = "c_rn_{$idx}";
+                $placeholders[] = "provider_reference = :{$p1} OR provider_transaction_id = :{$p2} OR payment_reference = :{$p3} OR request_number = :{$p4}";
+                $params[$p1] = $val;
+                $params[$p2] = $val;
+                $params[$p3] = $val;
+                $params[$p4] = $val;
+            }
+            $rows = $this->db->fetchAll(
+                'SELECT * FROM modification_requests
+                 WHERE identity_type = "ADDITIONAL"
+                   AND LOWER(COALESCE(provider_id, "")) = "thegreendome"
+                   AND status NOT IN ("completed", "refunded", "cancelled")
+                   AND (' . implode(' OR ', $placeholders) . ')
+                 LIMIT 5',
+                $params
+            );
+            if (empty($rows)) {
+                continue;
+            }
+
+            foreach ($rows as $row) {
+                $submittedFields = $this->decodeJsonColumn($row['submitted_fields'] ?? null, []);
+                // Authoritative pull-back verification against TheGreenDome's authenticated FREE status API
+                $polled = $adapter->checkStatus(
+                    (string)($row['provider_reference'] ?? ''),
+                    (string)($row['service_key'] ?? ''),
+                    !empty($row['provider_transaction_id']) ? (string)$row['provider_transaction_id'] : null,
+                    $submittedFields
+                );
+                if (!empty($polled['upstream_unavailable'])) {
+                    continue;
+                }
+                $verifiedStatus = strtolower(trim((string)($polled['status'] ?? 'pending')));
+                if (!in_array($verifiedStatus, ['completed', 'failed', 'rejected', 'processing'], true)) {
+                    // Still pending upstream — acknowledge without locking out future terminal deliveries
+                    continue;
+                }
+                $verifiedCount++;
+
+                $verifiedTxId = trim((string)($polled['provider_transaction_id'] ?? $row['provider_transaction_id'] ?? ''));
+                $verifiedMsg = trim((string)($polled['message'] ?? ''));
+                $verifiedData = is_array($polled['data'] ?? null) ? $polled['data'] : [];
+                $verifiedRaw = is_array($polled['raw'] ?? null) ? $polled['raw'] : [];
+
+                $canonicalPayload = [
+                    'event' => 'thegreendome.' . strtolower((string)($row['service_key'] ?? 'additional')) . '.' . $verifiedStatus,
+                    'reference' => (string)($row['provider_reference'] ?: $row['request_number']),
+                    'transaction_id' => $verifiedTxId,
+                    'status' => $verifiedStatus,
+                    'provider_status' => (string)($polled['provider_status'] ?? $verifiedStatus),
+                    'message' => $verifiedMsg,
+                    'data' => array_merge($verifiedData, [
+                        'reference' => (string)($row['provider_reference'] ?: $row['request_number']),
+                        'transaction_id' => $verifiedTxId,
+                        'status' => $verifiedStatus,
+                        'remarks' => $verifiedMsg,
+                    ]),
+                    'raw' => $verifiedRaw,
+                ];
+                $canonicalJson = json_encode($canonicalPayload) ?: '';
+                // Idempotency tied to the verified state transition so pending -> completed is never dropped
+                $deliveryId = 'tgd_' . hash('sha256', (string)$row['id'] . '|' . $verifiedStatus . '|' . $verifiedTxId . '|' . $verifiedMsg);
+
+                $res = $this->handleWebhookPayload($canonicalPayload, $row, $deliveryId, $canonicalJson);
+                if (!empty($res['processed'])) {
+                    $processedCount++;
+                }
+            }
+        }
+
+        try {
+            AdminAuditService::recordSecurityEvent(
+                $this->db,
+                'THEGREENDOME_WEBHOOK_RECEIVED',
+                'webhook',
+                'thegreendome',
+                [
+                    'domain' => 'additional',
+                    'items_received' => count($items),
+                    'verified_updates' => $verifiedCount,
+                    'processed_updates' => $processedCount,
+                ],
+                'received',
+                $request
+            );
+        } catch (Throwable) {
+        }
+
+        Response::success([
+            'received' => true,
+            'processed' => $processedCount,
+        ], 'Webhook received.');
+    }
+
 
     // =========================================================================
     // ADMIN OPERATIONS (Scoped strictly to identity_type = "ADDITIONAL")

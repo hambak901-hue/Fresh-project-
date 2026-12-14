@@ -515,6 +515,30 @@ class AdminOpsController
     }
 
     /**
+     * Delegates to existing AdditionalServicesController::submitBatchTracking() inside ADMIN_INTERNAL context.
+     */
+    public function executeBatchTracking(Request $request): void
+    {
+        $user = $this->requireOpsActor($request);
+        $this->opsService->getOrCreateWallet((string)$user['id'], false);
+        $sk = strtolower(trim((string)($request->getBody()['service_key'] ?? '')));
+        $requestedProviderId = $this->extractRequestedProviderId($request);
+        try {
+            $costSpec = $sk !== '' ? $this->opsService->resolveStrictProviderCost($sk, $requestedProviderId) : null;
+        } catch (Throwable $e) {
+            $code = (int)$e->getCode();
+            Response::error($e->getMessage(), ($code >= 400 && $code < 600) ? $code : 422);
+            return;
+        }
+        AdminOpsContext::enter($user, 'additional', $sk !== '' ? $sk : null, $costSpec, $requestedProviderId);
+        try {
+            (new AdditionalServicesController())->submitBatchTracking($request);
+        } finally {
+            AdminOpsContext::clear();
+        }
+    }
+
+    /**
      * Delegates to existing ModificationController::submit() inside ADMIN_INTERNAL context.
      */
     public function executeModification(Request $request): void

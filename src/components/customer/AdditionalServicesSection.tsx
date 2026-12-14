@@ -209,6 +209,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [pollingId, setPollingId] = useState<string | null>(null);
+  const [batchPolling, setBatchPolling] = useState(false);
 
   // Detail & Clarification Drawer/Modal
   const [detailReq, setDetailReq] = useState<AdditionalServiceRequest | null>(null);
@@ -344,6 +345,61 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     [selectedService, isAdminOps, selectedProviderByService]
   );
 
+  const isBatchTrackingService = Boolean(
+    selectedService &&
+      ['ipe_clearance', 'nin_personalization', 'nin_personalization_2'].includes(selectedService.service_key)
+  );
+  const trackingFieldKey = selectedService?.service_key === 'ipe_clearance' ? 'ticket_id' : 'tracking_id';
+
+  const parsedTrackingBatch = useMemo(() => {
+    if (!isBatchTrackingService) {
+      return { validIds: [] as string[], duplicatesIgnored: 0, invalidTokens: [] as string[], exceedsMax: false, hasInput: false };
+    }
+    const rawText = String(formValues[trackingFieldKey] ?? '');
+    const tokens = rawText
+      .split(/[\s,;]+/)
+      .map(t => t.trim())
+      .filter(Boolean);
+    const seen = new Set<string>();
+    const validIds: string[] = [];
+    let duplicatesIgnored = 0;
+    const invalidTokens: string[] = [];
+
+    for (const tok of tokens) {
+      const clean = tok.replace(/\s+/g, '');
+      if (!clean) continue;
+      if (/^[A-Za-z0-9\-_]{1,20}$/.test(clean)) {
+        const upper = clean.toUpperCase();
+        if (seen.has(upper)) {
+          duplicatesIgnored++;
+        } else {
+          seen.add(upper);
+          validIds.push(upper);
+        }
+      } else {
+        invalidTokens.push(tok.slice(0, 24));
+      }
+    }
+
+    return {
+      validIds,
+      duplicatesIgnored,
+      invalidTokens,
+      exceedsMax: validIds.length > 100,
+      hasInput: tokens.length > 0,
+    };
+  }, [isBatchTrackingService, formValues, trackingFieldKey]);
+
+  const trackingBillableCount = isBatchTrackingService
+    ? (parsedTrackingBatch.validIds.length > 0 ? parsedTrackingBatch.validIds.length : 1)
+    : 1;
+  const totalSubmissionDebit = isBatchTrackingService
+    ? Number((effectiveCharge * (parsedTrackingBatch.validIds.length > 0 ? parsedTrackingBatch.validIds.length : 0)).toFixed(2))
+    : effectiveCharge;
+  const displaySubmissionCharge = isBatchTrackingService
+    ? (parsedTrackingBatch.validIds.length > 0 ? totalSubmissionDebit : effectiveCharge)
+    : effectiveCharge;
+
   const refreshActiveWallet = (nextBalance?: number | null) => {
     if (isAdminOps) {
       opsCtx?.refreshOpsWallet(typeof nextBalance === 'number' ? nextBalance : undefined);
@@ -422,7 +478,16 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
 
   const validateBeforeSubmit = (): string | null => {
     if (!selectedService) return 'Please select a service.';
+    if (isBatchTrackingService) {
+      if (parsedTrackingBatch.validIds.length === 0) {
+        return 'Enter at least one valid NIMC Tracking / Ticket ID (1–20 alphanumeric characters).';
+      }
+      if (parsedTrackingBatch.exceedsMax) {
+        return `Maximum 100 unique tracking IDs allowed per batch. You entered ${parsedTrackingBatch.validIds.length}.`;
+      }
+    }
     for (const f of visibleFields) {
+      if (isBatchTrackingService && f.key === trackingFieldKey) continue;
       const v = String(formValues[f.key] ?? '').trim();
       if (f.required && !v) {
         return `Please fill in ${f.label}.`;
@@ -453,8 +518,8 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         return selectedService.cost_error || 'Verified provider API cost is not configured for this service.';
       }
     }
-    if (walletBalance < effectiveCharge) {
-      return `Insufficient wallet balance (₦${walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}). Required: ₦${effectiveCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}.`;
+    if (walletBalance < displaySubmissionCharge) {
+      return `Insufficient wallet balance (₦${walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}). Required${trackingBillableCount > 1 ? ` for ${trackingBillableCount} tracking IDs` : ''}: ₦${displaySubmissionCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}.`;
     }
     return null;
   };
@@ -503,49 +568,101 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
       }
     });
 
+    const isMultiTrackingSubmit = isBatchTrackingService && parsedTrackingBatch.validIds.length > 1;
+    if (isBatchTrackingService && parsedTrackingBatch.validIds.length === 1) {
+      cleanFields[trackingFieldKey] = parsedTrackingBatch.validIds[0];
+    }
+
     const opSig = buildOperationSignature([
-      'submitAdditionalService',
+      isMultiTrackingSubmit ? 'submitBatchAdditionalService' : 'submitAdditionalService',
       user?.id || '',
       selectedService.service_key,
       selectedProviderId || '',
       effectiveCharge,
-      cleanFields,
+      isMultiTrackingSubmit ? parsedTrackingBatch.validIds : cleanFields,
+      cleanFields.sub_type || '',
+      cleanFields.type || '',
       docIds,
     ]);
-    const idempotencyKey = addSvcIdemp.acquireKey(opSig, 'ADD');
+    const idempotencyKey = addSvcIdemp.acquireKey(opSig, isMultiTrackingSubmit ? 'TRKB' : 'ADD');
 
     try {
-      const res = await api.submitAdditionalServiceRequest({
-        service_key: selectedService.service_key,
-        ...(isAdminOps && selectedProviderId ? { provider_id: selectedProviderId } : {}),
-        fields: cleanFields,
-        document_ids: docIds,
-        supporting_documents: supportingDocs,
-        consent: consentChecked,
-        pin: cleanPin,
-        idempotency_key: idempotencyKey,
-      });
+      if (isMultiTrackingSubmit) {
+        const res = await api.submitBatchAdditionalService({
+          service_key: selectedService.service_key as 'ipe_clearance' | 'nin_personalization' | 'nin_personalization_2',
+          tracking_ids_text: String(formValues[trackingFieldKey] ?? ''),
+          tracking_ids: parsedTrackingBatch.validIds,
+          ...(selectedService.service_key === 'ipe_clearance' ? { sub_type: cleanFields.sub_type || 'normal' } : {}),
+          ...(selectedService.service_key === 'nin_personalization_2' ? { type: cleanFields.type || 'info' } : {}),
+          ...(isAdminOps && selectedProviderId ? { provider_id: selectedProviderId } : {}),
+          consent: consentChecked,
+          pin: cleanPin,
+          idempotency_key: idempotencyKey,
+        });
 
-      addSvcIdemp.retireKey(opSig);
-      setPinModalOpen(false);
-      setSuccessMsg(res.message || `Submitted ${res.request?.request_number || ''} successfully.`);
-      setFormValues(prev => {
-        const reset: Record<string, any> = {};
-        for (const f of selectedService.form_schema || []) {
-          if (f.type === 'select' && f.options && f.options.length > 0) {
-            reset[f.key] = prev[f.key] || f.options[0].value;
-          }
+        addSvcIdemp.retireKey(opSig);
+        setPinModalOpen(false);
+        const summaryParts = [
+          res.message || `Submitted ${res.accepted_count} of ${res.submitted_count} tracking ID(s).`,
+        ];
+        if (res.failed_refunded_count > 0) {
+          summaryParts.push(
+            `${res.failed_refunded_count} could not be accepted upstream and were automatically refunded (₦${Number(
+              res.refunded_amount || 0
+            ).toLocaleString('en-NG', { minimumFractionDigits: 2 })}).`
+          );
         }
-        return reset;
-      });
-      setUploadedDocs({});
-      setConsentChecked(false);
-      setNonRefundableAck(false);
-      const nextBal = (res as any).balance_after ?? (res as any).newBalance;
-      await Promise.all([loadHistory(), refreshActiveWallet(nextBal)]);
-      if (onRequestUpdated) onRequestUpdated();
-      if (res.request) {
-        setDetailReq(res.request);
+        setSuccessMsg(summaryParts.join(' '));
+        if (res.accepted_count > 0) {
+          setFormValues(prev => {
+            const reset: Record<string, any> = {};
+            for (const f of selectedService.form_schema || []) {
+              if (f.type === 'select' && f.options && f.options.length > 0) {
+                reset[f.key] = prev[f.key] || f.options[0].value;
+              }
+            }
+            return reset;
+          });
+          setUploadedDocs({});
+          setConsentChecked(false);
+          setNonRefundableAck(false);
+        }
+        const nextBal = (res as any).balance_after ?? (res as any).newBalance;
+        await Promise.all([loadHistory(), refreshActiveWallet(nextBal)]);
+        if (onRequestUpdated) onRequestUpdated();
+      } else {
+        const res = await api.submitAdditionalServiceRequest({
+          service_key: selectedService.service_key,
+          ...(isAdminOps && selectedProviderId ? { provider_id: selectedProviderId } : {}),
+          fields: cleanFields,
+          document_ids: docIds,
+          supporting_documents: supportingDocs,
+          consent: consentChecked,
+          pin: cleanPin,
+          idempotency_key: idempotencyKey,
+        });
+
+        addSvcIdemp.retireKey(opSig);
+        setPinModalOpen(false);
+        setSuccessMsg(res.message || `Submitted ${res.request?.request_number || ''} successfully.`);
+        setFormValues(prev => {
+          const reset: Record<string, any> = {};
+          for (const f of selectedService.form_schema || []) {
+            if (f.type === 'select' && f.options && f.options.length > 0) {
+              reset[f.key] = prev[f.key] || f.options[0].value;
+            }
+          }
+          return reset;
+        });
+        setUploadedDocs({});
+        setConsentChecked(false);
+        setNonRefundableAck(false);
+        const nextBal = (res as any).balance_after ?? (res as any).newBalance;
+        await Promise.all([loadHistory(), refreshActiveWallet(nextBal)]);
+        if (onRequestUpdated) onRequestUpdated();
+        if (res.request) {
+          setDetailReq(res.request);
+        }
       }
     } catch (e: any) {
       setPinModalOpen(false);
@@ -557,7 +674,9 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
           });
           if (hist?.success && Array.isArray(hist.requests)) {
             setRequests(hist.requests);
-            const matched = hist.requests.find((r: any) => r?.idempotency_key === idempotencyKey);
+            const matched = hist.requests.find(
+              (r: any) => r?.idempotency_key === idempotencyKey || r?.submitted_fields?.batch_idempotency_key === idempotencyKey
+            );
             if (matched) {
               addSvcIdemp.retireKey(opSig);
               setSuccessMsg(
@@ -737,9 +856,38 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   const pollableStatuses = ['pending', 'under_review', 'assigned', 'processing', 'query_required'];
   const useWideFormColumn = visibleFields.length > 6;
 
+  const handlePollPendingBatch = async () => {
+    if (batchPolling) return;
+    const targets = filteredRequests
+      .filter(req => {
+        const isManualDesk = req.fulfilment_mode === 'internal_manual' || req.provider_id === 'hambak_manual';
+        return !isManualDesk && pollableStatuses.includes(String(req.status || '').toLowerCase());
+      })
+      .slice(0, 12);
+    if (targets.length === 0) {
+      await loadHistory();
+      return;
+    }
+    setBatchPolling(true);
+    setError(null);
+    try {
+      for (const req of targets) {
+        try {
+          await handlePollStatus(req);
+        } catch {
+          // Continue checking remaining pending tracking IDs
+        }
+      }
+    } finally {
+      setBatchPolling(false);
+    }
+  };
+
   const renderFieldInput = (field: ModificationFormField) => {
     const val = formValues[field.key] ?? '';
+    const isMultiTrackingField = isBatchTrackingService && field.key === trackingFieldKey;
     const isWide =
+      isMultiTrackingField ||
       field.type === 'textarea' ||
       field.key === 'address' ||
       field.key === 'father_address' ||
@@ -752,17 +900,72 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
             htmlFor={`add-field-${field.key}`}
             className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
           >
-            {field.label}
+            {isMultiTrackingField ? `${field.label} (Single or Multiple)` : field.label}
             {field.required && <span className="text-rose-500 ml-1">*</span>}
           </label>
-          {field.maxLength && (
-            <span className="text-[10px] font-mono tabular-nums text-slate-400">
-              {String(val).length}/{field.maxLength}
+          {isMultiTrackingField ? (
+            <span
+              className={`text-[11px] font-mono tabular-nums font-semibold ${
+                parsedTrackingBatch.exceedsMax ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {parsedTrackingBatch.validIds.length} / 100
             </span>
+          ) : (
+            field.maxLength && (
+              <span className="text-[10px] font-mono tabular-nums text-slate-400">
+                {String(val).length}/{field.maxLength}
+              </span>
+            )
           )}
         </div>
 
-        {field.type === 'select' ? (
+        {isMultiTrackingField ? (
+          <>
+            <textarea
+              id={`add-field-${field.key}`}
+              rows={4}
+              value={val}
+              onChange={e => handleFieldChange(field.key, e.target.value)}
+              placeholder={'0B1234567890XYZ, 0T9876543210ABC\nor paste one tracking ID per line (up to 100)'}
+              required={field.required}
+              className="w-full px-3.5 py-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-mono text-slate-900 dark:text-white leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            {parsedTrackingBatch.hasInput && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-[11px] space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-slate-600 dark:text-slate-300">
+                    <span>
+                      Valid IDs:{' '}
+                      <strong className="font-mono tabular-nums text-slate-900 dark:text-white">
+                        {parsedTrackingBatch.validIds.length}
+                      </strong>
+                    </span>
+                    {parsedTrackingBatch.duplicatesIgnored > 0 && (
+                      <span className="text-amber-700 dark:text-amber-300 tabular-nums">
+                        &middot; {parsedTrackingBatch.duplicatesIgnored} duplicate removed
+                      </span>
+                    )}
+                    {parsedTrackingBatch.invalidTokens.length > 0 && (
+                      <span className="text-rose-600 dark:text-rose-400 tabular-nums">
+                        &middot; {parsedTrackingBatch.invalidTokens.length} invalid ignored
+                      </span>
+                    )}
+                  </div>
+                  <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">
+                    ₦{totalSubmissionDebit.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                {parsedTrackingBatch.invalidTokens.length > 0 && (
+                  <p className="text-[10px] text-rose-700 dark:text-rose-300 font-mono">
+                    Ignored (must be 1–20 alphanumeric chars): {parsedTrackingBatch.invalidTokens.slice(0, 6).join(', ')}
+                    {parsedTrackingBatch.invalidTokens.length > 6 ? ` (+${parsedTrackingBatch.invalidTokens.length - 6} more)` : ''}
+                  </p>
+                )}
+              </div>
+            )}
+          </>
+        ) : field.type === 'select' ? (
           <select
             id={`add-field-${field.key}`}
             value={val}
@@ -800,11 +1003,11 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
           />
         )}
 
-        {(field.help_text || field.helper) && (
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            {field.help_text || field.helper}
-          </p>
-        )}
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          {isMultiTrackingField
+            ? 'Paste one tracking ID or up to 100 separated by commas, spaces, or newlines. Each tracking ID is submitted and tracked individually.'
+            : field.help_text || field.helper || ''}
+        </p>
       </div>
     );
   };
@@ -894,11 +1097,11 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                   selectedService.service_key === 'nin_validation'
                     ? 'Select the validation issue type, provide the exact 11-digit NIN or Tracking ID, and verify all details carefully before authorizing.'
                     : selectedService.service_key === 'ipe_clearance'
-                    ? 'Enter the exact 15-character NIMC Tracking ID to run IPE clearance audit and recover cleared identity records.'
+                    ? 'Enter one or multiple NIMC Tracking IDs (up to 100, separated by commas or newlines) to run IPE clearance and recover cleared identity records.'
                     : selectedService.service_key.startsWith('nin_personalization')
                     ? `Choose your preferred Personalisation processing tier (${visibleCatalogServices
                         .map(s => `${s.name}: ₦${getEffectiveAdditionalCharge(s).toLocaleString('en-NG')}`)
-                        .join(' · ')}) and enter the 15-character Tracking ID.`
+                        .join(' · ')}) and enter one or multiple Tracking IDs (up to 100).`
                     : selectedService.description || 'Complete every required field carefully before authorizing your request.'
                 }
                 exampleLabel={selectedService.service_key.includes('ipe') || selectedService.service_key.includes('personalization') ? 'Tracking ID Format' : 'Service Turnaround'}
@@ -1176,23 +1379,28 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                        <span>{isAdminOps ? 'Admin Operations Charge' : 'Service Charge'}</span>
+                        <span>
+                          {isAdminOps ? 'Admin Operations Charge' : 'Service Charge'}
+                          {isBatchTrackingService && parsedTrackingBatch.validIds.length > 1
+                            ? ` (${parsedTrackingBatch.validIds.length} × ₦${effectiveCharge.toLocaleString('en-NG')})`
+                            : ''}
+                        </span>
                         <span className="font-mono tabular-nums font-bold text-blue-700 dark:text-emerald-400">
-                          ₦{effectiveCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                          ₦{displaySubmissionCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                         </span>
                       </div>
                       <div className="pt-1.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between font-semibold">
                         <span className="text-slate-700 dark:text-slate-300">Balance After Debit</span>
                         <span
                           className={`font-mono tabular-nums ${
-                            walletBalance < effectiveCharge
+                            walletBalance < displaySubmissionCharge
                               ? 'text-rose-600 dark:text-rose-400'
                               : 'text-emerald-700 dark:text-emerald-400'
                           }`}
                         >
-                          {walletBalance < effectiveCharge
+                          {walletBalance < displaySubmissionCharge
                             ? 'Insufficient Balance'
-                            : `₦${(walletBalance - effectiveCharge).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
+                            : `₦${(walletBalance - displaySubmissionCharge).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
                         </span>
                       </div>
                     </div>
@@ -1226,12 +1434,14 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
 
                     <button
                       type="submit"
-                      disabled={submitting}
+                      disabled={submitting || (isBatchTrackingService && parsedTrackingBatch.exceedsMax)}
                       className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-bold transition shadow-lg shadow-blue-700/20 flex items-center justify-center gap-2 whitespace-nowrap"
                     >
                       <Lock className="w-4 h-4" />
                       <span>
-                        Authorize &amp; Submit · ₦{effectiveCharge.toLocaleString('en-NG')}
+                        {isBatchTrackingService && parsedTrackingBatch.validIds.length > 1
+                          ? `Authorize & Submit · ${parsedTrackingBatch.validIds.length} IDs (₦${displaySubmissionCharge.toLocaleString('en-NG')})`
+                          : `Authorize & Submit · ₦${displaySubmissionCharge.toLocaleString('en-NG')}`}
                       </span>
                       <ArrowRight className="w-4 h-4" />
                     </button>
@@ -1308,6 +1518,21 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                   className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition whitespace-nowrap"
                 >
                   {filterByActiveService ? 'Show All Clearance Orders' : 'Filter to This Service'}
+                </button>
+              )}
+              {filteredRequests.some(req => !(req.fulfilment_mode === 'internal_manual' || req.provider_id === 'hambak_manual') && pollableStatuses.includes(String(req.status || '').toLowerCase())) && (
+                <button
+                  type="button"
+                  onClick={() => void handlePollPendingBatch()}
+                  disabled={batchPolling}
+                  className="self-start sm:self-auto px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-60 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  {batchPolling ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  <span>Check Pending</span>
                 </button>
               )}
               <button
@@ -1552,10 +1777,14 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         title="Authorize Service Request"
         description={
           selectedService
-            ? `${selectedService.name}${!selectedService.is_refundable ? ' (Non-refundable once accepted upstream)' : ''}`
+            ? `${selectedService.name}${
+                isBatchTrackingService && parsedTrackingBatch.validIds.length > 1
+                  ? ` — ${parsedTrackingBatch.validIds.length} tracking IDs`
+                  : ''
+              }${!selectedService.is_refundable ? ' (Non-refundable once accepted upstream)' : ''}`
             : undefined
         }
-        amount={effectiveCharge}
+        amount={displaySubmissionCharge}
         onSuccess={async (verifiedPin?: string) => {
           setPinModalOpen(false);
           await handleConfirmSubmit(verifiedPin);

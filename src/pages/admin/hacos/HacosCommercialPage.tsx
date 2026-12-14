@@ -1173,7 +1173,7 @@ export function HacosCommercialPage({
                       />
                     </div>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <div>
                       <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Input USD</label>
                       <input
@@ -1626,7 +1626,7 @@ export function HacosCommercialPage({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <div>
                       <label className="block font-semibold mb-1">Max Tokens</label>
                       <input
@@ -1917,7 +1917,7 @@ export function HacosCommercialPage({
                       ))}
                     </select>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <div>
                       <label className="block font-semibold mb-1">Internal Cost $</label>
                       <input

@@ -595,7 +595,7 @@ export function CustomerKycPage({ user, onRefreshUser }: CustomerKycPageProps) {
                       </button>
                     </div>
                   ) : virtualAccountState?.eligible ? (
-                    <div className="p-4 rounded-2xl bg-slate-100/60 dark:bg-slate-800/40 border border-slate-700/70 space-y-3 text-xs">
+                    <div className="p-4 rounded-2xl bg-slate-100/60 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700/70 space-y-3 text-xs">
                       <div className="text-slate-800 dark:text-slate-200 font-semibold">Eligible for Automatic DVA</div>
                       <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
                         Your account meets Paystack eligibility rules. Click below if automatic assignment hasn&apos;t completed yet.

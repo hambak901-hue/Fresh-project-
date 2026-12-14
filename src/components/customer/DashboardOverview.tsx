@@ -135,15 +135,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       {/* Welcome Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
             <span>{activeConfig?.badge_text || getDashboardLabel(effectiveDashboardKey)}</span>
-            <span className="text-slate-600">&bull;</span>
+            <span className="text-slate-400 dark:text-slate-500">&bull;</span>
             <button
               onClick={() => onNavigateToPage('kyc')}
-              className="hover:underline flex items-center gap-1 text-slate-700 dark:text-slate-300 hover:text-emerald-400 transition"
+              className="hover:underline flex flex-wrap items-center gap-1 text-slate-700 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 transition"
             >
               <span>Level {user?.kyc_level ?? (user?.kyc_status === 'verified' ? 2 : 1)}</span>
-              <span className="text-slate-600">&bull;</span>
+              <span className="text-slate-400 dark:text-slate-500">&bull;</span>
               <span className="uppercase text-[11px] font-mono px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20">
                 KYC {user?.kyc_status?.toUpperCase() || 'VERIFIED'}
               </span>
@@ -648,7 +648,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                     >
                       {act.type === 'credit' ? '+' : '-'}₦{Number(act.amount).toLocaleString()}
                     </div>
-                    <span className="text-[10px] uppercase font-mono text-emerald-400/90">
+                    <span className="text-[10px] uppercase font-mono text-emerald-700 dark:text-emerald-400/90">
                       {act.status}
                     </span>
                   </div>

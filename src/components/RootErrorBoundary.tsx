@@ -41,9 +41,29 @@ export class RootErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    const msg = String(error?.message || '');
+    const isStaleReactInstanceError =
+      /Invalid hook call/i.test(msg) ||
+      /Cannot read properties of null \(reading '(?:useState|useEffect|useContext|useRef|useMemo|useCallback|useReducer)'\)/i.test(msg);
+
+    if (isStaleReactInstanceError && typeof window !== 'undefined') {
+      try {
+        const guardKey = 'hambak_hook_mismatch_reload_ts';
+        const lastAttempt = Number(window.sessionStorage.getItem(guardKey) || 0);
+        if (!lastAttempt || Date.now() - lastAttempt > 30_000) {
+          window.sessionStorage.setItem(guardKey, String(Date.now()));
+          recordStartupDiagnostic('runtime_error', 'Stale React module hash detected; auto-reloading once');
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // Ignore storage restrictions and fall through to standard error UI
+      }
+    }
+
     recordStartupDiagnostic(
       'runtime_error',
-      `${this.props.scopeLabel || 'App'}: ${error?.name || 'Error'} - ${error?.message || 'Render failure'}`
+      `${this.props.scopeLabel || 'App'}: ${error?.name || 'Error'} - ${msg || 'Render failure'}`
     );
     console.error(`[HAMBAKTECH ${this.props.scopeLabel || 'App'} ErrorBoundary]`, error, info);
   }

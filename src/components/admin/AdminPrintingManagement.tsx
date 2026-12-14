@@ -977,7 +977,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                   )}
                 </div>
 
-                <div className="grid grid-cols-4 gap-2 text-[11px] bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
                   <div>
                     <span className="text-slate-600 dark:text-slate-500 block">B&amp;W Rate</span>
                     <span className="font-mono font-bold text-slate-900 dark:text-white">₦{Number(cat.bw_rate).toLocaleString()}</span>
@@ -1647,7 +1647,7 @@ export const AdminPrintingManagement: React.FC<{ initialOrderRef?: string }> = (
                     <Wallet className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                     <span>Record Counter / Bank / POS Payment</span>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <input
                       type="number"
                       min={1}

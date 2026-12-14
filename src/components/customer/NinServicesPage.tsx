@@ -9,6 +9,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../lib/api';
 import { isPdfDocument } from '../../lib/resultFormat';
+import { navHistory } from '../../lib/navigationHistory';
 import {
   buildOperationSignature,
   isTerminalRejectionError,
@@ -151,7 +152,23 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   const companyName = branding?.company_name || 'HAMBAK TECH & SERVICES';
   const [selectedProviderByService, setSelectedProviderByService] = useState<Record<string, string>>({});
 
-  const [activeCategory, setActiveCategory] = useState<HubCategory>('overview');
+  const [activeCategory, setActiveCategory] = useState<HubCategory>(() => {
+    const entryCat = navHistory.getCurrentEntry().ninCategory as HubCategory | undefined;
+    if (entryCat) return entryCat;
+    if (typeof window !== 'undefined') {
+      try {
+        const h = window.location.hash || '';
+        const qIdx = h.indexOf('?');
+        if (h.toLowerCase().startsWith('#nin') && qIdx !== -1) {
+          const cat = new URLSearchParams(h.slice(qIdx + 1)).get('cat') as HubCategory | null;
+          if (cat) return cat;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return 'overview';
+  });
   const [dedicatedService, setDedicatedService] = useState<string | null>(() => {
     if (initialServiceView && SUPPORTED_DEDICATED_KEYS.has(initialServiceView)) {
       return initialServiceView;
@@ -287,14 +304,37 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onHashChange = () => {
+    return navHistory.subscribe(({ entry, source }) => {
+      if (source !== 'pop' && source !== 'hash') return;
+      if (entry.phase && entry.phase !== '03' && entry.phase !== '05') return;
+      const h = (window.location.hash || '').toLowerCase();
+      if (!h.startsWith('#nin') && entry.customerPage !== 'nin' && entry.phase !== '05') return;
+
       const svc = readServiceFromLocation();
       if (svc) {
         setDedicatedService(svc);
+        return;
       }
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+      if (entry.ninService && SUPPORTED_DEDICATED_KEYS.has(entry.ninService)) {
+        setDedicatedService(entry.ninService);
+        return;
+      }
+      setDedicatedService(null);
+
+      const qIdx = (window.location.hash || '').indexOf('?');
+      if (qIdx !== -1) {
+        const catParam = new URLSearchParams((window.location.hash || '').slice(qIdx + 1)).get('cat') as HubCategory | null;
+        if (catParam) {
+          setActiveCategory(catParam);
+          return;
+        }
+      }
+      if (entry.ninCategory) {
+        setActiveCategory(entry.ninCategory as HubCategory);
+      } else {
+        setActiveCategory('overview');
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -689,15 +729,19 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
     setVerifiedRecord(null);
     setError(null);
     setSuccessMessage(null);
-    if (typeof window !== 'undefined') {
-      try {
-        if (serviceKey) {
-          window.history.replaceState(null, '', `#nin?service=${encodeURIComponent(serviceKey)}`);
-        } else if (window.location.hash.includes('service=')) {
-          window.history.replaceState(null, '', '#nin');
-        }
-      } catch {
-      }
+    if (typeof window !== 'undefined' && !isAdminOps) {
+      const nextUrl = serviceKey
+        ? `/#nin?service=${encodeURIComponent(serviceKey)}`
+        : (activeCategory !== 'overview' ? `/#nin?cat=${encodeURIComponent(activeCategory)}` : '/#nin');
+      navHistory.pushRoute(
+        {
+          phase: '03',
+          customerPage: 'nin',
+          ninCategory: activeCategory,
+          ninService: serviceKey,
+        },
+        nextUrl
+      );
     }
   };
 
@@ -709,11 +753,17 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
     setError(null);
     setSuccessMessage(null);
     resetIdempotency();
-    if (typeof window !== 'undefined' && window.location.hash.includes('service=')) {
-      try {
-        window.history.replaceState(null, '', '#nin');
-      } catch {
-      }
+    if (typeof window !== 'undefined' && !isAdminOps) {
+      const nextUrl = cat === 'overview' ? '/#nin' : `/#nin?cat=${encodeURIComponent(cat)}`;
+      navHistory.pushRoute(
+        {
+          phase: '03',
+          customerPage: 'nin',
+          ninCategory: cat,
+          ninService: null,
+        },
+        nextUrl
+      );
     }
 
     if (cat === 'nin_verify') setSelectedServiceKey(ninTargetServiceKey);
@@ -769,11 +819,16 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       setError(null);
       setSuccessMessage(null);
       resetIdempotency();
-      if (typeof window !== 'undefined' && window.location.hash.includes('service=')) {
-        try {
-          window.history.replaceState(null, '', '#nin');
-        } catch {
-        }
+      if (typeof window !== 'undefined' && !isAdminOps) {
+        navHistory.pushRoute(
+          {
+            phase: '03',
+            customerPage: 'nin',
+            ninCategory: 'overview',
+            ninService: null,
+          },
+          '/#nin'
+        );
       }
       return;
     }

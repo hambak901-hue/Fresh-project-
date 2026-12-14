@@ -847,7 +847,7 @@ export const TelecomReceiptPage: React.FC<ReceiptPageProps> = ({
             <div className="text-xs font-bold uppercase text-slate-600 dark:text-slate-400">
               Delivered Voucher PINs
             </div>
-            <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400">
                   <tr>
@@ -877,7 +877,7 @@ export const TelecomReceiptPage: React.FC<ReceiptPageProps> = ({
             <div className="text-xs font-bold uppercase text-slate-600 dark:text-slate-400">
               Exam Result Checker Tokens
             </div>
-            <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400">
                   <tr>

@@ -237,6 +237,7 @@ $router->post('/api/additional-services/upload', [AdditionalServicesController::
 $router->get('/api/additional-services/document/:id', [AdditionalServicesController::class, 'getDocument']);
 $router->get('/api/additional-services/:id/result-document', [AdditionalServicesController::class, 'downloadResultDocument']);
 $router->post('/api/additional-services/submit', [AdditionalServicesController::class, 'submit']);
+$router->post('/api/additional-services/batch', [AdditionalServicesController::class, 'submitBatchTracking']);
 $router->post('/api/additional-services/validation/batch', [AdditionalServicesController::class, 'submitBatchValidation']);
 $router->post('/api/additional-services/validation/check-nin', [AdditionalServicesController::class, 'manualCheckNinValidation']);
 $router->get('/api/additional-services/history', [AdditionalServicesController::class, 'history']);
@@ -244,6 +245,8 @@ $router->get('/api/additional-services/:id/status', [AdditionalServicesControlle
 $router->post('/api/additional-services/:id/poll', [AdditionalServicesController::class, 'pollStatus']);
 $router->post('/api/additional-services/:id/submit-info', [AdditionalServicesController::class, 'submitAdditionalInfo']);
 $router->post('/api/additional-services/webhook', [AdditionalServicesController::class, 'webhook']);
+$router->get('/api/webhooks/thegreendome', [AdditionalServicesController::class, 'theGreenDomeWebhookHealth']);
+$router->post('/api/webhooks/thegreendome', [AdditionalServicesController::class, 'theGreenDomeWebhook']);
 
 // -----------------------------------------------------------------------------
 // 6. TELECOMMUNICATIONS (DATA, AIRTIME, BILLS, PINS, EXAMS, SWAP, BULKSMS)
@@ -395,6 +398,7 @@ $router->get('/api/admin/ops/daily-report/logs', [AdminOpsController::class, 'li
 $router->post('/api/admin/ops/daily-report/send-now', [AdminOpsController::class, 'sendDailyReportNow']);
 $router->post('/api/admin/ops/verify', [AdminOpsController::class, 'executeVerification']);
 $router->post('/api/admin/ops/additional/submit', [AdminOpsController::class, 'executeAdditional']);
+$router->post('/api/admin/ops/additional/batch', [AdminOpsController::class, 'executeBatchTracking']);
 $router->post('/api/admin/ops/additional/validation/batch', [AdminOpsController::class, 'executeBatchValidation']);
 $router->post('/api/admin/ops/modifications/submit', [AdminOpsController::class, 'executeModification']);
 $router->post('/api/admin/ops/enrolments/submit', [AdminOpsController::class, 'executeEnrolment']);
