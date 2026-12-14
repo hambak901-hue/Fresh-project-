@@ -489,6 +489,9 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
 
 /**
  * Veripine Secondary Provider Adapter
+ * Official Documentation: https://veripine.com/documentation
+ * Base URL: https://veripine.com/api
+ * Auth Header: x-api-key
  */
 export class VeripineAdapter implements VerificationProviderInterface {
   private apiKey: string;
@@ -496,7 +499,26 @@ export class VeripineAdapter implements VerificationProviderInterface {
 
   constructor(apiKey?: string, baseUrl?: string) {
     this.apiKey = apiKey || CREDENTIALS.verification.veripine.apiKey || process.env.VERIPINE_API_KEY || '';
-    this.baseUrl = baseUrl || 'https://api.veripine.com/v1';
+    const candidate = String(baseUrl || CREDENTIALS.verification.veripine.baseUrl || process.env.VERIPINE_BASE_URL || 'https://veripine.com/api').replace(/\/+$/, '');
+    this.baseUrl = candidate.includes('api.veripine.com') ? 'https://veripine.com/api' : candidate;
+    if (!this.baseUrl.toLowerCase().endsWith('/api')) {
+      this.baseUrl = `${this.baseUrl}/api`;
+    }
+  }
+
+  private getConfig(): { apiKey: string; baseUrl: string } {
+    const cfg = (db.data.provider_configs || []).find((p: any) => p.id === 'veripine');
+    const rawUrl = String(cfg?.base_url || this.baseUrl || 'https://veripine.com/api').trim().replace(/\/+$/, '');
+    let safeUrl = rawUrl && !rawUrl.includes('api.veripine.com') && !rawUrl.includes('api.example.com')
+      ? rawUrl
+      : 'https://veripine.com/api';
+    if (!safeUrl.toLowerCase().endsWith('/api')) {
+      safeUrl = `${safeUrl}/api`;
+    }
+    return {
+      apiKey: String(cfg?.api_key || this.apiKey || '').trim(),
+      baseUrl: safeUrl,
+    };
   }
 
   getId(): string {
@@ -508,21 +530,97 @@ export class VeripineAdapter implements VerificationProviderInterface {
   }
 
   getBaseUrl(): string {
-    return this.baseUrl;
+    return this.getConfig().baseUrl;
+  }
+
+  private resolveEndpoint(serviceKey: string, endpoint: string): string {
+    const ep = String(endpoint || '').toLowerCase().trim();
+    const sk = String(serviceKey || '').toLowerCase().trim();
+    if (ep.includes('modification-status') || ep.includes('mod_stat')) return '/nin-modification-status';
+    if (ep.includes('modification') || sk.startsWith('nin_mod_')) return '/nin-modification';
+    if (sk === 'bvn_retrieval' || (ep.includes('bvn') && (ep.includes('phone') || ep.includes('retrieval')))) return '/bvn-phone';
+    if (sk.startsWith('bvn_') || ep.includes('bvn')) return '/bvn-verification';
+    if (sk.startsWith('phone_') || ep.includes('phone')) return '/nin-phone';
+    if (ep.includes('tracking')) return '/nin-tracking';
+    if (sk.startsWith('demo_') || ep.includes('demo')) return '/nin-demography';
+    if (ep.startsWith('/nin-') || ep.startsWith('/bvn-')) return endpoint;
+    return '/nin-verification';
+  }
+
+  private buildPayload(endpoint: string, payload: any): Record<string, any> {
+    const digits = (v: any) => String(v || '').replace(/\D/g, '');
+    const normPhone = (v: any) => {
+      const p = digits(v);
+      return p.startsWith('234') && p.length === 13 ? `0${p.slice(3)}` : p;
+    };
+    const rawGender = String(payload?.gender || 'male').toLowerCase().trim();
+    const gender = rawGender === 'f' || rawGender === 'female' ? 'female' : 'male';
+
+    switch (endpoint) {
+      case '/nin-phone':
+        return { phone: normPhone(payload?.phone || payload?.phone_number || payload?.search_value), consent: true };
+      case '/nin-tracking':
+        return { tracking_id: String(payload?.tracking_id || payload?.trackingId || '').trim(), consent: true };
+      case '/nin-demography':
+        return {
+          firstname: String(payload?.firstname || payload?.first_name || payload?.firstName || '').trim(),
+          lastname: String(payload?.lastname || payload?.surname || payload?.last_name || payload?.lastName || '').trim(),
+          gender,
+          dob: String(payload?.dob || payload?.birthdate || '').trim(),
+          consent: true,
+        };
+      case '/bvn-verification':
+        return { bvn: digits(payload?.bvn || payload?.value || payload?.search_value), consent: true };
+      case '/bvn-phone':
+        return { phone: normPhone(payload?.phone || payload?.phone_number || payload?.search_value), consent: true };
+      case '/nin-modification':
+        return {
+          service_type: payload?.service_type || payload?.modification_type || 'nin_name_modification',
+          nin: digits(payload?.nin),
+          surname: String(payload?.surname || payload?.last_name || '').trim(),
+          firstname: String(payload?.firstname || payload?.first_name || '').trim(),
+          phone_number: normPhone(payload?.phone_number || payload?.phone),
+          ...(payload?.new_surname ? { new_surname: payload.new_surname } : {}),
+          ...(payload?.new_firstname ? { new_firstname: payload.new_firstname } : {}),
+          ...(payload?.new_phone ? { new_phone: normPhone(payload.new_phone) } : {}),
+          ...(payload?.new_address ? { new_address: payload.new_address } : {}),
+          consent: true,
+        };
+      default:
+        return {
+          nin: String(payload?.service_key || '').toLowerCase() === 'vnin_verification'
+            ? String(payload?.nin || payload?.vnin || payload?.value || payload?.search_value || '').replace(/[^A-Za-z0-9]/g, '')
+            : digits(payload?.nin || payload?.vnin || payload?.value || payload?.search_value),
+          consent: true,
+        };
+    }
   }
 
   async testConnection(): Promise<{ success: boolean; message: string; latency_ms: number }> {
     const start = Date.now();
+    const { apiKey, baseUrl } = this.getConfig();
+    if (!apiKey) {
+      return {
+        success: false,
+        message: 'Veripine API key (x-api-key) is not configured.',
+        latency_ms: 0,
+      };
+    }
     try {
-      const response = await fetch(`${this.baseUrl}/ping`, {
+      const response = await fetch(`${baseUrl}/balance`, {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${this.apiKey}`,
+          'x-api-key': apiKey,
+          'Accept': 'application/json',
         },
       });
+      const json: any = await response.json().catch(() => null);
+      const ok = response.ok && String(json?.status || '').toLowerCase() === 'success';
       return {
-        success: response.ok,
-        message: response.ok ? 'Veripine Identity API connected' : `HTTP ${response.status}`,
+        success: ok,
+        message: ok
+          ? 'Veripine Identity API connected & authenticated'
+          : (json?.message || `HTTP ${response.status}: Failed to authenticate with Veripine`),
         latency_ms: Date.now() - start,
       };
     } catch (err: any) {
@@ -535,19 +633,55 @@ export class VeripineAdapter implements VerificationProviderInterface {
   }
 
   async checkStatus(reference: string): Promise<VerificationResponse> {
-    return {
-      success: true,
-      pending: false,
-      message: 'Status check verified',
-      reference,
-      transaction_id: reference,
-      provider: this.getName(),
-      data: { status: 'COMPLETED' },
-    };
+    const { apiKey, baseUrl } = this.getConfig();
+    if (!apiKey) {
+      return {
+        success: false,
+        pending: false,
+        upstream_unavailable: true,
+        message: 'Veripine API credentials are not configured.',
+        reference,
+        provider: this.getName(),
+      };
+    }
+    try {
+      const response = await fetch(`${baseUrl}/nin-modification-status?reference_id=${encodeURIComponent(reference)}`, {
+        method: 'GET',
+        headers: {
+          'x-api-key': apiKey,
+          'Accept': 'application/json',
+        },
+      });
+      const json: any = await response.json().catch(() => null);
+      const nested = json?.data && typeof json.data === 'object' ? json.data : {};
+      const st = String(nested.status || json?.status || '').toLowerCase();
+      const isPending = ['pending', 'processing', 'queued', 'submitted', 'in_progress'].includes(st);
+      const isDone = !isPending && ['completed', 'complete', 'approved', 'done'].includes(st);
+      return {
+        success: isDone,
+        pending: isPending,
+        message: nested.status_detail || json?.message || (isDone ? 'Order completed' : isPending ? 'Order still processing' : `HTTP ${response.status}`),
+        reference: nested.reference_id || reference,
+        transaction_id: nested.reference_id || reference,
+        provider: this.getName(),
+        data: json?.data || null,
+        raw_response: json,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        pending: false,
+        upstream_unavailable: true,
+        message: err.message || 'Veripine status check failed',
+        reference,
+        provider: this.getName(),
+      };
+    }
   }
 
   async executeService(serviceKey: string, endpoint: string, payload: any): Promise<VerificationResponse> {
-    if (!this.apiKey) {
+    const { apiKey, baseUrl } = this.getConfig();
+    if (!apiKey) {
       if (process.env.ENABLE_MOCK_SIMULATION === 'true') {
         const ref = `VRP_${Date.now()}`;
         return {
@@ -570,33 +704,44 @@ export class VeripineAdapter implements VerificationProviderInterface {
       };
     }
 
+    const resolvedEp = this.resolveEndpoint(serviceKey, endpoint);
+    const body = this.buildPayload(resolvedEp, { ...payload, service_key: serviceKey });
+
     try {
-      const res = await fetch(`${this.baseUrl}${endpoint}`, {
+      const res = await fetch(`${baseUrl}${resolvedEp}`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${this.apiKey}`,
+          'x-api-key': apiKey,
           'Content-Type': 'application/json',
+          'Accept': 'application/json',
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       });
       const data: any = await res.json().catch(() => null);
-      if (res.ok && data?.status === 'success') {
+      if (res.ok && String(data?.status || '').toLowerCase() === 'success') {
+        const ref = data.reportID || data.reference_id || data.data?.reference_id || `VRP_${Date.now()}`;
+        const isPending = resolvedEp === '/nin-modification' && String(data?.data?.status || '').toLowerCase() === 'pending';
         return {
           success: true,
+          pending: isPending,
           message: data.message || 'Verified successfully',
-          reference: data.reference || `VRP_${Date.now()}`,
+          reference: ref,
+          transaction_id: ref,
           provider: this.getName(),
           data: data.data,
+          raw_response: data,
         };
       }
       return {
         success: false,
         message: data?.message || `Veripine returned status ${res.status}`,
         provider: this.getName(),
+        raw_response: data,
       };
     } catch (err: any) {
       return {
         success: false,
+        upstream_unavailable: true,
         message: `Veripine connection failed: ${err.message}`,
         provider: this.getName(),
       };

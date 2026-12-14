@@ -85,6 +85,21 @@ function sanitizeClientFacingError(rawMessage: string, endpoint: string, payload
   return msg;
 }
 
+export type ApiExecutionContext = 'CUSTOMER' | 'ADMIN_INTERNAL';
+let __apiExecutionContext: ApiExecutionContext = 'CUSTOMER';
+
+export function setApiExecutionContext(context: ApiExecutionContext): void {
+  __apiExecutionContext = context;
+}
+
+export function getApiExecutionContext(): ApiExecutionContext {
+  return __apiExecutionContext;
+}
+
+function ctxUrl(customerUrl: string, adminOpsUrl: string): string {
+  return __apiExecutionContext === 'ADMIN_INTERNAL' ? adminOpsUrl : customerUrl;
+}
+
 type ApiRequestOptions = RequestInit & {
   timeoutMs?: number;
 };
@@ -1041,7 +1056,7 @@ export const api = {
     service: { key: string; name: string; category: string };
   }> {
     const idemp = withIdempotency(idempotencyKey || payload?.idempotency_key);
-    return request('/api/verification/verify', {
+    return request(ctxUrl('/api/verification/verify', '/api/admin/ops/verify'), {
       method: 'POST',
       headers: idemp.headers,
       timeoutMs: 55000,
@@ -1092,7 +1107,7 @@ export const api = {
 
   async verifyIdentity(type: string, identifier: string): Promise<{ success: boolean; newBalance: number; result: any }> {
     const isBvn = String(type || '').toUpperCase() === 'BVN';
-    return request('/api/verification/verify', {
+    return request(ctxUrl('/api/verification/verify', '/api/admin/ops/verify'), {
       method: 'POST',
       timeoutMs: 55000,
       body: JSON.stringify({
@@ -4160,7 +4175,7 @@ export const api = {
     idempotent_replay?: boolean;
   }> {
     const idemp = withIdempotency(payload.idempotency_key);
-    return request('/api/modifications/submit', {
+    return request(ctxUrl('/api/modifications/submit', '/api/admin/ops/modifications/submit'), {
       method: 'POST',
       headers: idemp.headers,
       body: JSON.stringify(payload),
@@ -4525,7 +4540,7 @@ export const api = {
     idempotent_replay?: boolean;
   }> {
     const idemp = withIdempotency(payload.idempotency_key);
-    return request('/api/enrolments/submit', {
+    return request(ctxUrl('/api/enrolments/submit', '/api/admin/ops/enrolments/submit'), {
       method: 'POST',
       headers: idemp.headers,
       body: JSON.stringify(payload),
@@ -4765,7 +4780,7 @@ export const api = {
     idempotent_replay?: boolean;
   }> {
     const idemp = withIdempotency(payload.idempotency_key);
-    return request('/api/additional-services/submit', {
+    return request(ctxUrl('/api/additional-services/submit', '/api/admin/ops/additional/submit'), {
       method: 'POST',
       headers: idemp.headers,
       body: JSON.stringify(payload),
@@ -4857,7 +4872,7 @@ export const api = {
     idempotent_replay?: boolean;
   }> {
     const idemp = withIdempotency(payload.idempotency_key);
-    return request('/api/additional-services/validation/batch', {
+    return request(ctxUrl('/api/additional-services/validation/batch', '/api/admin/ops/additional/validation/batch'), {
       method: 'POST',
       headers: idemp.headers,
       body: JSON.stringify(payload),
@@ -8670,6 +8685,319 @@ export const api = {
     reports: import('../types').AcademyReportSummary;
   }> {
     return request('/api/admin/academy/lms/reports');
+  },
+};
+
+export interface AdminOpsWalletSummary {
+  id: string;
+  user_id: string;
+  wallet_code: string;
+  balance: number;
+  total_approved_funding: number;
+  total_expenditure: number;
+  total_refunded: number;
+  pending_funding_count: number;
+  pending_funding_amount: number;
+  total_transactions: number;
+  completed_transactions: number;
+  pending_transactions: number;
+  failed_transactions: number;
+  currency: string;
+  status: string;
+  ledger_version: number;
+  updated_at: string;
+}
+
+export interface AdminOpsPricingItem {
+  service_key: string;
+  name: string;
+  category_code: string;
+  provider_id: string;
+  provider_name: string;
+  provider_endpoint: string;
+  provider_cost: number | null;
+  base_provider_cost?: number;
+  markup_type?: 'none' | 'fixed' | 'percentage';
+  markup_rate?: number;
+  markup_amount?: number;
+  total_charge?: number;
+  currency: string;
+  cost_source: string;
+  executable: boolean;
+  error: string | null;
+}
+
+export interface AdminOpsServiceMarkup {
+  service_key: string;
+  markup_type: 'inherit' | 'none' | 'fixed' | 'percentage';
+  fixed_amount: number;
+  percentage_rate: number;
+  is_active: boolean;
+  updated_at?: string | null;
+}
+
+export interface AdminOpsMarkupSettings {
+  enabled: boolean;
+  markup_type: 'none' | 'fixed' | 'percentage';
+  fixed_amount: number;
+  percentage_rate: number;
+  updated_by?: string | null;
+  updated_at?: string | null;
+  service_overrides: AdminOpsServiceMarkup[];
+}
+
+export interface AdminOpsDailyReportSettings {
+  daily_report_enabled: boolean;
+  daily_report_email: string;
+  daily_report_timezone: string;
+  daily_report_time: string;
+  has_cron_token: boolean;
+  updated_at?: string | null;
+}
+
+export interface AdminOpsDailyReportLog {
+  id: string;
+  report_date: string;
+  report_key: string;
+  trigger_source: 'cron' | 'manual' | 'test';
+  recipient_email: string;
+  status: 'sent' | 'skipped' | 'failed';
+  subject: string;
+  snapshot?: Record<string, any> | null;
+  error_message?: string | null;
+  sent_at?: string | null;
+  created_at: string;
+}
+
+export interface AdminOpsServiceBreakdownRow {
+  service_key: string;
+  service_name: string;
+  provider_id: string;
+  tx_count: number;
+  failed_or_refunded: number;
+  provider_costs: number;
+  company_markup: number;
+  wallet_debited: number;
+  refund_total: number;
+  realized_profit: number;
+}
+
+export interface AdminOpsFundingRequest {
+  id: string;
+  request_reference: string;
+  wallet_id: string;
+  wallet_code?: string;
+  requested_by: string;
+  requester_name?: string;
+  requester_email?: string;
+  requester_role?: string;
+  amount: number;
+  currency: string;
+  reason: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  approved_by?: string | null;
+  approver_email?: string | null;
+  rejected_by?: string | null;
+  rejector_email?: string | null;
+  funding_source?: string | null;
+  funding_reference?: string | null;
+  rejection_reason?: string | null;
+  credited_ledger_id?: string | null;
+  reviewed_at?: string | null;
+  created_at: string;
+}
+
+export interface AdminOpsLedgerEntry {
+  id: string;
+  reference: string;
+  entry_type: 'CREDIT' | 'DEBIT' | 'REFUND' | 'ADJUSTMENT';
+  amount: number;
+  balance_before: number;
+  balance_after: number;
+  category: string;
+  provider_id?: string | null;
+  service_key?: string | null;
+  description: string;
+  admin_name?: string;
+  admin_email?: string;
+  wallet_code?: string;
+  created_at: string;
+}
+
+export interface AdminOpsTransactionRow {
+  id: string;
+  reference: string;
+  execution_context: string;
+  domain: string;
+  service_key: string;
+  service_name?: string;
+  provider_id: string;
+  provider_cost: number;
+  actual_provider_cost: number | null;
+  wallet_debited: number;
+  refund_amount: number;
+  status: string;
+  masked_identifier?: string | null;
+  admin_name?: string;
+  admin_email?: string;
+  wallet_code?: string;
+  created_at: string;
+}
+
+export interface AdminOpsAccountingReport {
+  summary: {
+    funding_requests_total: number;
+    approved_funding_count: number;
+    approved_funding_amount: number;
+    rejected_funding_count: number;
+    rejected_funding_amount: number;
+    pending_funding_count: number;
+    pending_funding_amount: number;
+    total_wallet_credits: number;
+    total_wallet_debits: number;
+    total_wallet_refunds: number;
+    successful_nin_transactions: number;
+    successful_bvn_transactions: number;
+    failed_transactions: number;
+    refunded_transactions: number;
+    total_refund_amount: number;
+    gross_provider_costs?: number;
+    total_company_markup?: number;
+    total_provider_cost_refunded?: number;
+    total_markup_refunded?: number;
+    realized_company_profit?: number;
+    actual_provider_expenditure: number;
+    current_total_wallet_balance: number;
+  };
+  reconciliation: {
+    expected_balance: number;
+    actual_balance: number;
+    variance: number;
+    balanced: boolean;
+    global_credits: number;
+    global_debits: number;
+    global_refunds: number;
+  };
+  wallets: Array<Record<string, any>>;
+  per_admin: Array<Record<string, any>>;
+  service_breakdown?: AdminOpsServiceBreakdownRow[];
+}
+
+export const adminOpsApi = {
+  async getWalletSummary(entryType?: string): Promise<{ success: boolean; wallet: AdminOpsWalletSummary; ledger: AdminOpsLedgerEntry[] }> {
+    const q = entryType ? `?entry_type=${encodeURIComponent(entryType)}` : '';
+    return request(`/api/admin/ops/wallet${q}`);
+  },
+  async getPricingCatalog(): Promise<{ success: boolean; execution_context: string; pricing_mode: string; services: AdminOpsPricingItem[] }> {
+    return request('/api/admin/ops/pricing');
+  },
+  async getTransactions(filters?: { admin_id?: string; service_key?: string; status?: string; start_date?: string; end_date?: string }): Promise<{ success: boolean; transactions: AdminOpsTransactionRow[] }> {
+    const qs = new URLSearchParams();
+    Object.entries(filters || {}).forEach(([k, v]) => { if (v) qs.set(k, v); });
+    const s = qs.toString();
+    return request(`/api/admin/ops/transactions${s ? `?${s}` : ''}`);
+  },
+  async listFundingRequests(filters?: { status?: string; admin_id?: string; start_date?: string; end_date?: string }): Promise<{ success: boolean; requests: AdminOpsFundingRequest[] }> {
+    const qs = new URLSearchParams();
+    Object.entries(filters || {}).forEach(([k, v]) => { if (v) qs.set(k, v); });
+    const s = qs.toString();
+    return request(`/api/admin/ops/funding-requests${s ? `?${s}` : ''}`);
+  },
+  async createFundingRequest(payload: { amount: number; reason: string; idempotency_key?: string }): Promise<{ success: boolean; message?: string; request: AdminOpsFundingRequest }> {
+    const { headers, key } = withIdempotency(payload.idempotency_key);
+    return request('/api/admin/ops/funding-requests', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ amount: payload.amount, reason: payload.reason, idempotency_key: key }),
+    });
+  },
+  async approveFundingRequest(id: string, payload: { funding_source: string; funding_reference: string }): Promise<{ success: boolean; message?: string; wallet_balance_after: number }> {
+    return request(`/api/admin/ops/funding-requests/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async rejectFundingRequest(id: string, payload: { rejection_reason: string }): Promise<{ success: boolean; message?: string }> {
+    return request(`/api/admin/ops/funding-requests/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async getAccountingReport(filters?: { start_date?: string; end_date?: string; admin_id?: string; service_key?: string }): Promise<{ success: boolean } & AdminOpsAccountingReport> {
+    const qs = new URLSearchParams();
+    Object.entries(filters || {}).forEach(([k, v]) => { if (v) qs.set(k, v); });
+    const s = qs.toString();
+    return request(`/api/admin/ops/accounting${s ? `?${s}` : ''}`);
+  },
+  async downloadAccountingCsv(kind: 'transactions' | 'funding' | 'ledger', filters?: { start_date?: string; end_date?: string; admin_id?: string; service_key?: string }): Promise<void> {
+    const token = getStoredToken();
+    const qs = new URLSearchParams({ kind });
+    Object.entries(filters || {}).forEach(([k, v]) => { if (v) qs.set(k, v); });
+    const resp = await fetch(`/api/admin/ops/accounting/export?${qs.toString()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!resp.ok) throw new Error('Unable to export CSV report.');
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `admin_ops_${kind}_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  async getMarkupSettings(): Promise<{ success: boolean; settings: AdminOpsMarkupSettings }> {
+    return request('/api/admin/ops/markup-settings');
+  },
+  async saveMarkupSettings(payload: {
+    enabled: boolean;
+    markup_type: 'none' | 'fixed' | 'percentage';
+    fixed_amount: number;
+    percentage_rate: number;
+  }): Promise<{ success: boolean; message?: string; settings: AdminOpsMarkupSettings }> {
+    return request('/api/admin/ops/markup-settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+  async saveServiceMarkup(
+    serviceKey: string,
+    payload: {
+      markup_type: 'inherit' | 'none' | 'fixed' | 'percentage';
+      fixed_amount: number;
+      percentage_rate: number;
+      is_active?: boolean;
+    }
+  ): Promise<{ success: boolean; message?: string; settings: AdminOpsMarkupSettings }> {
+    return request(`/api/admin/ops/markup-settings/services/${encodeURIComponent(serviceKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+  async getDailyReportSettings(): Promise<{ success: boolean; settings: AdminOpsDailyReportSettings }> {
+    return request('/api/admin/ops/daily-report/settings');
+  },
+  async saveDailyReportSettings(payload: {
+    daily_report_enabled: boolean;
+    daily_report_email: string;
+  }): Promise<{ success: boolean; message?: string; settings: AdminOpsDailyReportSettings }> {
+    return request('/api/admin/ops/daily-report/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+  async listDailyReportLogs(limit = 30): Promise<{ success: boolean; logs: AdminOpsDailyReportLog[] }> {
+    return request(`/api/admin/ops/daily-report/logs?limit=${encodeURIComponent(String(limit))}`);
+  },
+  async sendDailyReportNow(payload?: {
+    date?: string;
+    recipient_email?: string;
+  }): Promise<{ success: boolean; message?: string; report_key?: string; recipient?: string; summary?: Record<string, any> }> {
+    return request('/api/admin/ops/daily-report/send-now', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
   },
 };
 

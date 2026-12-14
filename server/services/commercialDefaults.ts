@@ -21,7 +21,7 @@ export const ALL_PROVIDER_SEEDS = [
     id: 'veripine',
     name: 'Veripine Identity API',
     provider_type: 'identity_verification',
-    base_url: 'https://api.veripine.com/v1',
+    base_url: 'https://veripine.com/api',
     api_key: process.env.VERIPINE_API_KEY || '',
     is_active: true,
     is_default: false,

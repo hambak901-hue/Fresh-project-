@@ -18,7 +18,7 @@ This report details the implementation, endpoint mapping, bank selection archite
 | `bvn_v1` | BVN Verification (V1 Standard) | `/api/v1/bvn_v1.php` | `bvn`, `slip_type` | Validates 11-digit BVN against NIBSS records with slip format choice (`bvnStandard`, `plasticBvn`). |
 | `bvn_v2` | BVN Verification (V2) | `/api/v1/bvn_v2.php` | `bvn` | Standard CBN biometric record check with registered full names, DOB, phone, and enrollment bank. |
 | `bvn_v3` | BVN Verification (V3 Multi-Version) | `/api/v1/bvn_v3.php` | `bvn`, `tier`, `slip_type` | 5-version biometric query routing with high-speed certificate generation. |
-| `bvn_retrieval` | BVN Retrieval by Phone | `/api/v1/bvn_retrieval.php` | `phone` | Resolves and retrieves the 11-digit BVN registered to a Nigerian phone number. |
+| `bvn_retrieval` | BVN Retrieval | `/api/v1/bvn_retrieval.php` | `first_name`, `last_name`, `phone_number` | Resolves and retrieves the 11-digit BVN registered to a matching citizen name and Nigerian phone number. |
 | `bvn_modification` | BVN Modification (Bank Specific) | `/api/v1/bvn_modification.php` | `bvn`, `bank_name`, `modification_details` | Bank-specific BVN record modification routed through designated commercial bank agencies. |
 | `bvn_enroll_adult` | BVN Enrolment (Adult) | `/api/v1/bvn_enroll_adult.php` | `nin`, `first_name`, `last_name`, `phone`, `bank_name` | Adult BVN biometric enrollment with partner bank choice and agency capture. |
 | `bvn_enroll_child` | BVN Enrolment (Child) | `/api/v1/bvn_enroll_child.php` | `child_nin`, `parent_bvn`, `first_name`, `last_name` | Minor/child banking identity enrollment with parental BVN linkage. |

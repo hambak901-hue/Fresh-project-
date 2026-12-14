@@ -240,7 +240,12 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
     return [
       { value: 'fast', label: 'Fast Validation Queue' },
       { value: 'no_record', label: 'No Record Found' },
-      { value: 'incorrect_details', label: 'Incorrect Details / Biodata' },
+      { value: 'sim', label: 'SIM Validation' },
+      { value: 'v.nin_validation', label: 'vNIN Validation' },
+      { value: 'update_records', label: 'Update Records' },
+      { value: 'bank_validation', label: 'Bank Validation' },
+      { value: 'modification', label: 'Modification Validation' },
+      { value: 'photo_error', label: 'Photo Error Validation' },
     ];
   }, [service.form_schema]);
 
@@ -1036,6 +1041,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
               <option value={25}>25 / page</option>
               <option value={50}>50 / page</option>
               <option value={100}>100 / page</option>
+              <option value={200}>200 / page</option>
             </select>
           </div>
         </div>
@@ -1059,9 +1065,9 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
         ) : (
           <>
             {/* Desktop Wide Table */}
-            <div className="hidden md:block overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-2xl">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <div className="hidden md:block overflow-auto max-h-[700px] border border-slate-200 dark:border-slate-800 rounded-2xl">
+              <table className="w-full min-w-[980px] text-left border-collapse text-xs">
+                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 shadow-xs">
                   <tr>
                     <th className="py-3 px-3.5 w-12 font-mono">#</th>
                     <th className="py-3 px-3.5 whitespace-nowrap">NIN</th>

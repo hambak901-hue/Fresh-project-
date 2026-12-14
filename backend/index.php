@@ -22,6 +22,7 @@ use HambakTech\Controllers\WalletController;
 use HambakTech\Controllers\VerificationController;
 use HambakTech\Controllers\TelecomController;
 use HambakTech\Controllers\AdminController;
+use HambakTech\Controllers\AdminOpsController;
 use HambakTech\Controllers\CmsController;
 use HambakTech\Controllers\CustomerController;
 use HambakTech\Controllers\SystemController;
@@ -364,6 +365,30 @@ $router->post('/api/referrals/withdrawals/:id/cancel', [ReferralController::clas
 // -----------------------------------------------------------------------------
 // Overview & Metrics
 $router->get('/api/admin/overview', [AdminController::class, 'overview']);
+
+// Private Admin NIN & BVN Operations Wallet & Cost-Mode Execution Module
+$router->get('/api/admin/ops/wallet', [AdminOpsController::class, 'walletSummary']);
+$router->get('/api/admin/ops/pricing', [AdminOpsController::class, 'pricingCatalog']);
+$router->get('/api/admin/ops/ledger', [AdminOpsController::class, 'ledger']);
+$router->get('/api/admin/ops/transactions', [AdminOpsController::class, 'transactions']);
+$router->get('/api/admin/ops/funding-requests', [AdminOpsController::class, 'listFundingRequests']);
+$router->post('/api/admin/ops/funding-requests', [AdminOpsController::class, 'createFundingRequest']);
+$router->post('/api/admin/ops/funding-requests/:id/approve', [AdminOpsController::class, 'approveFundingRequest']);
+$router->post('/api/admin/ops/funding-requests/:id/reject', [AdminOpsController::class, 'rejectFundingRequest']);
+$router->get('/api/admin/ops/accounting', [AdminOpsController::class, 'accountingReport']);
+$router->get('/api/admin/ops/accounting/export', [AdminOpsController::class, 'exportAccountingCsv']);
+$router->get('/api/admin/ops/markup-settings', [AdminOpsController::class, 'getMarkupSettings']);
+$router->put('/api/admin/ops/markup-settings', [AdminOpsController::class, 'saveMarkupSettings']);
+$router->put('/api/admin/ops/markup-settings/services/:serviceKey', [AdminOpsController::class, 'saveServiceMarkup']);
+$router->get('/api/admin/ops/daily-report/settings', [AdminOpsController::class, 'getDailyReportSettings']);
+$router->put('/api/admin/ops/daily-report/settings', [AdminOpsController::class, 'saveDailyReportSettings']);
+$router->get('/api/admin/ops/daily-report/logs', [AdminOpsController::class, 'listDailyReportLogs']);
+$router->post('/api/admin/ops/daily-report/send-now', [AdminOpsController::class, 'sendDailyReportNow']);
+$router->post('/api/admin/ops/verify', [AdminOpsController::class, 'executeVerification']);
+$router->post('/api/admin/ops/additional/submit', [AdminOpsController::class, 'executeAdditional']);
+$router->post('/api/admin/ops/additional/validation/batch', [AdminOpsController::class, 'executeBatchValidation']);
+$router->post('/api/admin/ops/modifications/submit', [AdminOpsController::class, 'executeModification']);
+$router->post('/api/admin/ops/enrolments/submit', [AdminOpsController::class, 'executeEnrolment']);
 
 // Customers Management
 $router->get('/api/admin/customers', [AdminController::class, 'customers']);

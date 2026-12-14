@@ -1108,6 +1108,10 @@ class EnrolmentController
         // 6. Pricing & Unified Routing Check BEFORE touching wallet
         $customerPrice = (float)$serviceRow['selling_price'];
         $expectedWholesale = (float)$serviceRow['wholesale_cost'];
+        if (\HambakTech\Services\AdminOpsContext::isActive()) {
+            $customerPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey);
+            $expectedWholesale = $customerPrice;
+        }
         if ($customerPrice <= 0) {
             Response::error('Service pricing is not yet configured. Please contact support.', 422);
         }

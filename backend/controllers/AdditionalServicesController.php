@@ -1095,6 +1095,10 @@ class AdditionalServicesController
 
         $customerPrice = (float)$serviceRow['selling_price'];
         $expectedWholesale = (float)$serviceRow['wholesale_cost'];
+        if (\HambakTech\Services\AdminOpsContext::isActive()) {
+            $customerPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey);
+            $expectedWholesale = $customerPrice;
+        }
         if ($customerPrice <= 0) {
             Response::error('Service pricing is not yet configured. Please contact support.', 422);
         }
@@ -2110,7 +2114,7 @@ class AdditionalServicesController
         if ($subType === '') {
             $subType = 'fast';
         }
-        if (!in_array($subType, ['fast', 'no_record', 'incorrect_details', 'normal', 'validation'], true)) {
+        if (!in_array($subType, ['fast', 'no_record', 'sim', 'v.nin_validation', 'update_records', 'bank_validation', 'modification', 'photo_error', 'incorrect_details', 'normal', 'validation'], true)) {
             Response::error('Invalid validation type selected.', 422);
         }
 
@@ -2200,6 +2204,10 @@ class AdditionalServicesController
 
         $unitPrice = (float)$serviceRow['selling_price'];
         $expectedWholesale = (float)$serviceRow['wholesale_cost'];
+        if (\HambakTech\Services\AdminOpsContext::isActive()) {
+            $unitPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey);
+            $expectedWholesale = $unitPrice;
+        }
         if ($unitPrice <= 0) {
             Response::error('NIN Validation pricing is not yet configured. Please contact support.', 422);
         }
@@ -2710,7 +2718,10 @@ class AdditionalServicesController
                AND service_key = "nin_validation"
                AND (
                    JSON_UNQUOTE(JSON_EXTRACT(submitted_fields, "$.nin")) = :nin
-                   OR masked_identifier = :mid
+                   OR (
+                       COALESCE(JSON_UNQUOTE(JSON_EXTRACT(submitted_fields, "$.nin")), "") = ""
+                       AND masked_identifier = :mid
+                   )
                )
              ORDER BY created_at DESC
              LIMIT 1',
@@ -2739,49 +2750,52 @@ class AdditionalServicesController
             return;
         }
 
-        // Read-only fallback lookup against TheGreenDome's documented free webhook endpoint if configured
-        $gdRow = $this->db->fetchOne('SELECT * FROM providers WHERE id = "thegreendome" LIMIT 1');
-        $routerService = new FulfilmentRouterService($this->db);
-        if ($gdRow && !empty($gdRow['is_active']) && $routerService->hasProviderCredentials('thegreendome', $gdRow)) {
-            $gdAdapter = new TheGreenDomeAdapter();
-            if ($gdAdapter->hasCredentials()) {
-                $res = $gdAdapter->checkStatus($ninDigits, 'nin_validation', null, ['nin' => $ninDigits]);
-                $extracted = ResultDocumentService::extractProviderResult($res);
-                $details = $extracted['result_details'] ?? [];
-                $statusVal = (string)($res['status'] ?? 'pending');
-                $reply = trim((string)($details['reply'] ?? $details['remarks'] ?? $res['message'] ?? ''));
+        // Read-only fallback lookup against TheGreenDome's documented free webhook endpoint (admins only to protect cross-customer PII)
+        if ($isAdmin) {
+            $gdRow = $this->db->fetchOne('SELECT * FROM providers WHERE id = "thegreendome" LIMIT 1');
+            $routerService = new FulfilmentRouterService($this->db);
+            if ($gdRow && !empty($gdRow['is_active']) && $routerService->hasProviderCredentials('thegreendome', $gdRow)) {
+                $gdAdapter = new TheGreenDomeAdapter();
+                if ($gdAdapter->hasCredentials()) {
+                    $res = $gdAdapter->checkStatus($ninDigits, 'nin_validation', null, ['nin' => $ninDigits]);
+                    $extracted = ResultDocumentService::extractProviderResult($res);
+                    $details = $extracted['result_details'] ?? [];
+                    $statusVal = (string)($res['status'] ?? 'pending');
+                    $reply = trim((string)($details['reply'] ?? $details['remarks'] ?? $res['message'] ?? ''));
 
-                if (!empty($res['upstream_unavailable'])) {
+                    if (!empty($res['upstream_unavailable'])) {
+                        Response::success([
+                            'found' => false,
+                            'request' => null,
+                            'lookup' => [
+                                'nin' => $ninDigits,
+                                'status' => 'not_found',
+                                'sent_at' => null,
+                                'name' => null,
+                                'dob' => null,
+                                'tracking_id' => null,
+                                'reply' => 'No validation submission found for this NIN yet.',
+                            ],
+                        ], 'No previous validation submission found for this NIN in your ledger.');
+                        return;
+                    }
+
+                    $safeReply = $reply !== '' ? $this->sanitizeCustomerError($reply) : '';
                     Response::success([
-                        'found' => false,
+                        'found' => !empty($res['success']) || !empty($extracted['tracking_id']) || !empty($details['name']),
                         'request' => null,
                         'lookup' => [
                             'nin' => $ninDigits,
-                            'status' => 'not_found',
-                            'sent_at' => null,
-                            'name' => null,
-                            'dob' => null,
-                            'tracking_id' => null,
-                            'reply' => 'No validation submission found for this NIN yet.',
+                            'status' => $statusVal,
+                            'sent_at' => $details['created_at'] ?? null,
+                            'name' => $details['name'] ?? null,
+                            'dob' => $details['dob'] ?? null,
+                            'tracking_id' => $extracted['tracking_id'] ?? ($details['tracking_id'] ?? null),
+                            'reply' => $safeReply !== '' ? $safeReply : null,
                         ],
-                    ], 'No previous validation submission found for this NIN in your ledger.');
+                    ], $safeReply !== '' ? $safeReply : 'Validation check completed.');
                     return;
                 }
-
-                Response::success([
-                    'found' => !empty($res['success']) || !empty($extracted['tracking_id']) || !empty($details['name']),
-                    'request' => null,
-                    'lookup' => [
-                        'nin' => $ninDigits,
-                        'status' => $statusVal,
-                        'sent_at' => $details['created_at'] ?? null,
-                        'name' => $details['name'] ?? null,
-                        'dob' => $details['dob'] ?? null,
-                        'tracking_id' => $extracted['tracking_id'] ?? ($details['tracking_id'] ?? null),
-                        'reply' => $reply !== '' ? $reply : null,
-                    ],
-                ], $reply !== '' ? $this->sanitizeCustomerError($reply) : 'Validation check completed.');
-                return;
             }
         }
 

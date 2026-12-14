@@ -25,11 +25,11 @@ export const CREDENTIALS = {
   verification: {
     veripine: {
       apiKey: process.env.VERIPINE_API_KEY || '',
-      baseUrl: 'https://api.veripine.com/v1',
+      baseUrl: (process.env.VERIPINE_BASE_URL || 'https://veripine.com/api').replace(/\/+$/, ''),
     },
     sureverify: {
       apiKey: process.env.SUREVERIFY_API_KEY || '',
-      baseUrl: 'https://api.2sureverify.com/api',
+      baseUrl: (process.env.TWOSUREVERIFY_BASE_URL || process.env.SUREVERIFY_BASE_URL || 'https://2sureverify.com').replace(/\/+$/, ''),
     },
     thegreendome: {
       apiKey: process.env.THEGREENDOME_API_KEY || '',

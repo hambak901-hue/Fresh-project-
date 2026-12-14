@@ -300,6 +300,18 @@ class WalletService
             throw new RuntimeException('Debit amount must be greater than zero.');
         }
 
+        if (AdminOpsContext::isActive()) {
+            return (new AdminOpsWalletService($this->db))->debitForService(
+                $userId,
+                $amount,
+                $category,
+                $reference,
+                $description,
+                $metadata,
+                $idempotencyKey
+            );
+        }
+
         $normKey = $this->normalizeIdempotencyKey($idempotencyKey);
         $inOuterTx = $this->db->getPdo()->inTransaction();
 
@@ -509,6 +521,33 @@ class WalletService
                 'refund_reference' => $refundReference,
                 'balance_after' => null,
             ];
+        }
+
+        // Route ADMIN_INTERNAL refunds (both synchronous and delayed webhook/poll) exclusively to Admin Operations Wallet
+        $opsTxId = null;
+        try {
+            $opsSvc = new AdminOpsWalletService($this->db);
+            $opsTxId = AdminOpsContext::isActive() ? AdminOpsContext::getLastOpsTxId() : null;
+            if (!$opsTxId) {
+                $matchedOps = $opsSvc->findOpsTransactionForRefund($refundReference, $metadata);
+                if ($matchedOps && !empty($matchedOps['id'])) {
+                    $opsTxId = (string)$matchedOps['id'];
+                }
+            }
+            if ($opsTxId) {
+                return $opsSvc->refundForFailedService($opsTxId, $amount, $refundReference, $description);
+            }
+        } catch (\Throwable $opsErr) {
+            if (AdminOpsContext::isActive() || $opsTxId !== null) {
+                Security::logPrivateError('AdminOpsRefund', $opsErr, ['refund_ref' => $refundReference, 'ops_tx_id' => $opsTxId]);
+                return [
+                    'confirmed' => false,
+                    'already_refunded' => false,
+                    'refund_reference' => $refundReference,
+                    'balance_after' => null,
+                    'execution_context' => 'ADMIN_INTERNAL',
+                ];
+            }
         }
 
         try {

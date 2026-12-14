@@ -202,7 +202,7 @@ INSERT IGNORE INTO `hacos_outbound_providers` (
 (
     'hop_2sureverify', '2sureverify', '2SureVerify Identity API', 'identity',
     'NIN, vNIN, phone search, demographic search, and BVN verification bridged to TwoSureVerifyAdapter.',
-    'TwoSureVerifyAdapter', 'https://2sureverify.com', 'bearer', 'Authorization', 'v2',
+    'TwoSureVerifyAdapter', 'https://2sureverify.com', 'header_key', 'X-Api-Key', 'v1',
     JSON_ARRAY('nin_verify', 'vnin_verify', 'nin_phone_search', 'nin_demography', 'bvn_verify'),
     JSON_ARRAY('NG'),
     JSON_OBJECT('supports_failover', true, 'slip_tiers', JSON_ARRAY('basic', 'regular', 'standard', 'premium', 'vnin')),
@@ -215,13 +215,13 @@ INSERT IGNORE INTO `hacos_outbound_providers` (
 (
     'hop_veripine', 'veripine', 'Veripine Identity Verification', 'identity',
     'NIN & BVN identity verification fallback provider bridged to VeripineAdapter.',
-    'VeripineAdapter', 'https://api.veripine.com', 'bearer', 'Authorization', 'v1',
+    'VeripineAdapter', 'https://veripine.com/api', 'header_key', 'x-api-key', 'v1',
     JSON_ARRAY('nin_verify', 'bvn_verify', 'nin_phone_search'),
     JSON_ARRAY('NG'),
     JSON_OBJECT('supports_failover', true),
     35000, 1, 500, 90, 'unknown', 'paused', 'sandbox',
     JSON_OBJECT('currency', 'NGN', 'unit', 'per_lookup', 'source', 'existing_veripine_tariffs'),
-    'https://api.veripine.com',
+    'https://veripine.com/documentation',
     JSON_OBJECT('max_single_amount_ngn', 10000, 'max_daily_requests', 2500, 'pii_redaction_required', true),
     'veripine', NULL, 'COMP'
 ),

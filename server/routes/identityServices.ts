@@ -1483,6 +1483,13 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
   }
 
   const subType = String(b.sub_type || 'fast').trim().toLowerCase() || 'fast';
+  const allowedSubTypes = new Set([
+    'fast', 'no_record', 'sim', 'v.nin_validation', 'update_records',
+    'bank_validation', 'modification', 'photo_error', 'incorrect_details', 'normal', 'validation',
+  ]);
+  if (!allowedSubTypes.has(subType)) {
+    return res.status(422).json({ success: false, message: 'Invalid validation type selected.' });
+  }
   const unitPrice = Number(srv.selling_price || 0);
   const totalAmount = Number((unitPrice * validNins.length).toFixed(2));
   if (req.user.wallet_balance < totalAmount) {
@@ -1647,7 +1654,10 @@ additionalServicesRouter.post('/validation/check-nin', async (req: any, res) => 
     (r: any) =>
       r.user_id === req.user.id &&
       r.service_key === 'nin_validation' &&
-      (String(r.submitted_fields?.nin || '') === ninDigits || r.masked_identifier === maskIdValue(ninDigits))
+      (
+        String(r.submitted_fields?.nin || '') === ninDigits ||
+        (!r.submitted_fields?.nin && r.masked_identifier === maskIdValue(ninDigits))
+      )
   );
   if (existing) {
     const outcome = await pollUpstreamOrderRecord(existing, req.user.email);
@@ -1666,6 +1676,39 @@ additionalServicesRouter.post('/validation/check-nin', async (req: any, res) => 
         reply: existing.result_details?.reply || existing.provider_remarks || null,
       },
     });
+  }
+  const isAdminUser = ['admin', 'superadmin', 'super_admin'].includes(String(req.user?.role || '').toLowerCase());
+  const gdCfg = isAdminUser ? (db.data.provider_configs || []).find((p: any) => p.id === 'thegreendome') : null;
+  if (gdCfg && gdCfg.is_active && String(gdCfg.api_key || '').trim()) {
+    try {
+      const gdAdapter = verificationManager.getProvider('thegreendome');
+      const gdRes = await gdAdapter.checkStatus(ninDigits, 'nin_validation');
+      if (!gdRes.upstream_unavailable) {
+        const d = gdRes.data && typeof gdRes.data === 'object' ? gdRes.data : {};
+        const name = String(d.name || d.full_name || d.fullname || [d.firstname || d.first_name || '', d.middlename || d.middle_name || '', d.surname || d.last_name || ''].filter(Boolean).join(' ')).trim();
+        const dob = String(d.dob || d.birthdate || d.date_of_birth || '').trim();
+        const trackingId = String(d.tracking_id || d.trackingId || d.nimc_tracking_id || '').trim();
+        const reply = String(d.reply || d.remarks || d.remark || gdRes.message || '').trim();
+        const found = Boolean(gdRes.success || trackingId || name);
+        return res.json({
+          success: true,
+          found,
+          message: reply ? sanitizeCustomerError(reply) : 'Validation check completed.',
+          request: null,
+          lookup: {
+            nin: ninDigits,
+            status: gdRes.success ? 'completed' : gdRes.pending ? 'pending' : 'not_found',
+            sent_at: d.created_at || null,
+            name: name || null,
+            dob: dob || null,
+            tracking_id: trackingId || null,
+            reply: reply ? sanitizeCustomerError(reply) : null,
+          },
+        });
+      }
+    } catch {
+      // Fall through to not_found response below
+    }
   }
   return res.json({
     success: true,

@@ -413,6 +413,17 @@ class PricingSafeguardService
      */
     public function enforceOrRespond(array $params): array
     {
+        if (AdminOpsContext::isActive()) {
+            return [
+                'allowed' => true,
+                'execution_context' => AdminOpsContext::CONTEXT_ADMIN_INTERNAL,
+                'service_domain' => (string)($params['service_domain'] ?? ''),
+                'service_key' => (string)($params['service_key'] ?? ''),
+                'block_code' => null,
+                'admin_reason' => 'ADMIN_INTERNAL cost-mode execution bypasses retail margin floor.',
+                'customer_message' => '',
+            ];
+        }
         $eval = $this->evaluate($params);
         if (!$eval['allowed']) {
             error_log(sprintf(

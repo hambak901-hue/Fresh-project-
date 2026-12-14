@@ -1424,7 +1424,7 @@ function getDefaultData(): DatabaseSchema {
       {
         id: 'veripine',
         name: 'Veripine Identity API (Secondary Failover)',
-        base_url: 'https://api.veripine.com/v1',
+        base_url: 'https://veripine.com/api',
         api_key: process.env.VERIPINE_API_KEY || '',
         is_active: true,
         is_default: false,
@@ -1454,7 +1454,7 @@ function getDefaultData(): DatabaseSchema {
       { key: 'phone_v2', name: 'Phone Verification (V2 Multi-Tier)', category: 'NIN Verification', wholesale_cost: 95, selling_price: 220, provider: '2sureverify', endpoint: '/api/v1/phone_v2.php', enabled: true, required_fields: ['phone', 'tier'], description: 'Phone to NIN matching across basic, standard, premium and VIP tiers.' },
       { key: 'phone_v3', name: 'Phone Verification (V3 5-Version)', category: 'NIN Verification', wholesale_cost: 102, selling_price: 250, provider: '2sureverify', endpoint: '/api/v1/phone_v3.php', enabled: true, required_fields: ['phone', 'tier', 'slip_type'], description: '5-version phone to NIN resolution with slip generation.', slip_type_supported: true },
       { key: 'demo_v1', name: 'Demographic Verification (V1)', category: 'NIN Verification', wholesale_cost: 90, selling_price: 200, provider: '2sureverify', endpoint: '/api/v1/demo_v1.php', enabled: true, required_fields: ['firstname', 'lastname', 'dob', 'gender'], description: 'Search and confirm NIN matching name, birth date, and gender.' },
-      { key: 'demo_v2', name: 'Demographic Verification (V2)', category: 'NIN Verification', wholesale_cost: 95, selling_price: 220, provider: '2sureverify', endpoint: '/api/v1/demo_v2.php', enabled: true, required_fields: ['firstname', 'lastname', 'dob', 'gender', 'tier'], description: 'Multi-tier demographic match search.' },
+      { key: 'demo_v2', name: 'Demographic Verification (V2)', category: 'NIN Verification', wholesale_cost: 95, selling_price: 220, provider: '2sureverify', endpoint: '/api/v1/demo_v2.php', enabled: true, required_fields: ['firstname', 'lastname', 'dob', 'gender'], description: 'Fixed premium-equivalent demographic match search (no version/tier selector).' },
       { key: 'demo_v3', name: 'Demographic Verification (V3)', category: 'NIN Verification', wholesale_cost: 97, selling_price: 250, provider: '2sureverify', endpoint: '/api/v1/demo_v3.php', enabled: true, required_fields: ['firstname', 'lastname', 'dob', 'gender', 'tier', 'slip_type'], description: 'Extended demographic matching with slip generation.', slip_type_supported: true },
       { key: 'vnin_verification', name: 'Virtual NIN (VNIN) Verification', category: 'NIN Verification', wholesale_cost: 95, selling_price: 200, provider: '2sureverify', endpoint: '/api/v1/nin_v2.php', enabled: true, required_fields: ['nin'], description: 'Verify enterprise 16-character virtual NIN or generate verifiable record.' },
 
@@ -1462,7 +1462,7 @@ function getDefaultData(): DatabaseSchema {
       { key: 'bvn_v1', name: 'BVN Verification (V1 Standard)', category: 'BVN Verification', wholesale_cost: 85, selling_price: 250, provider: '2sureverify', endpoint: '/api/v1/bvn_v1.php', enabled: true, required_fields: ['bvn', 'slip_type'], description: 'Bank Verification Number validation with slip choice (bvnBasic, bvnAdvanced, plasticBvn).', slip_type_supported: true },
       { key: 'bvn_v2', name: 'BVN Verification (V2)', category: 'BVN Verification', wholesale_cost: 85, selling_price: 250, provider: '2sureverify', endpoint: '/api/v1/bvn_v2.php', enabled: true, required_fields: ['bvn'], description: 'Standard Central Bank of Nigeria BVN biometric record check.' },
       { key: 'bvn_v3', name: 'BVN Verification (V3 Multi-Version)', category: 'BVN Verification', wholesale_cost: 85, selling_price: 250, provider: '2sureverify', endpoint: '/api/v1/bvn_v3.php', enabled: true, required_fields: ['bvn', 'tier', 'slip_type'], description: '5-version BVN biometric query with document printing.', slip_type_supported: true },
-      { key: 'bvn_retrieval', name: 'BVN Retrieval by Phone', category: 'BVN Verification', wholesale_cost: 700, selling_price: 1200, provider: '2sureverify', endpoint: '/api/v1/bvn_retrieval.php', enabled: true, required_fields: ['phone'], description: 'Retrieve 11-digit BVN linked to a phone number.' },
+      { key: 'bvn_retrieval', name: 'BVN Retrieval by Phone', category: 'BVN Verification', wholesale_cost: 700, selling_price: 1200, provider: '2sureverify', endpoint: '/api/v1/bvn_retrieval.php', enabled: true, required_fields: ['first_name', 'last_name', 'phone_number'], description: 'Retrieve 11-digit BVN linked to first name, last name, and phone number.' },
 
       // 3. NIN Modification (all 16 services)
       { key: 'nin_mod_name', name: 'NIN Name Modification', category: 'NIN Modification', wholesale_cost: 4000, selling_price: 6000, provider: '2sureverify', endpoint: '/api/v1/nin_mod_name.php', enabled: true, required_fields: ['nin', 'first_name', 'last_name'], description: 'Official correction of first name, middle name, or surname.' },

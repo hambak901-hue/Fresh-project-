@@ -1474,12 +1474,29 @@ class ModificationController
                 }
             }
         }
+        if (\HambakTech\Services\AdminOpsContext::isActive()) {
+            if ($serviceDomain === 'BVN' && isset($bvnTypeRow) && is_array($bvnTypeRow) && (float)($bvnTypeRow['wholesale_cost'] ?? 0) > 0) {
+                $customerPrice = round((float)$bvnTypeRow['wholesale_cost'], 2);
+                $expectedWholesale = $customerPrice;
+                \HambakTech\Services\AdminOpsContext::setCostSpec($serviceKey, [
+                    'service_key' => $serviceKey,
+                    'service_name' => (string)($serviceRow['name'] ?? $serviceKey),
+                    'provider_id' => (string)($serviceRow['provider_id'] ?? '2sureverify'),
+                    'provider_service_id' => $serviceKey . ':' . (string)$enrollmentType,
+                    'unit_cost' => $customerPrice,
+                    'cost_source' => 'modification_bvn_types_wholesale',
+                ]);
+            } else {
+                $customerPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey);
+                $expectedWholesale = $customerPrice;
+            }
+        }
 
         $requestedTierKey = trim((string)($body['tier_key'] ?? $body['processing_tier'] ?? ''));
         $selectedTier = $this->resolveRequestedProcessingTier($serviceKey, $requestedTierKey);
         $processingTierKey = $selectedTier !== null ? (string)$selectedTier['tier_key'] : null;
         $processingTierLabel = $selectedTier !== null ? (string)$selectedTier['tier_label'] : null;
-        if ($selectedTier !== null && $serviceDomain !== 'BVN') {
+        if ($selectedTier !== null && $serviceDomain !== 'BVN' && !\HambakTech\Services\AdminOpsContext::isActive()) {
             $customerPrice = (float)$selectedTier['selling_price'];
         }
 

@@ -1351,6 +1351,10 @@ class VerificationController
             }
         }
 
+        if (\HambakTech\Services\AdminOpsContext::isActive()) {
+            $cost = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey);
+        }
+
         if ($idempotencyKey === '') {
             $idempotencyKey = trim((string)($request->header('x-idempotency-key') ?? $allInputs['idempotencyKey'] ?? ''));
         }

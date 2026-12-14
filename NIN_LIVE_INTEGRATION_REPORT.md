@@ -24,7 +24,7 @@ The system maps all official 2SureVerify endpoints through both the Node.js deve
 | `phone_v2` | Phone Verification (V2 Multi-Tier) | `/api/v1/phone_v2.php` | `phone`, `tier` | Multi-tier phone-to-NIN resolution across basic, standard, premium, and VIP tiers. |
 | `phone_v3` | Phone Verification (V3 5-Version) | `/api/v1/phone_v3.php` | `phone`, `tier`, `slip_type` | Multi-version phone-to-NIN resolution with document slip generation. |
 | `demo_v1` | Demographic Verification (V1) | `/api/v1/demo_v1.php` | `firstname`, `lastname`, `dob`, `gender` | Match and locate 11-digit NIN via demographic attributes. |
-| `demo_v2` | Demographic Verification (V2) | `/api/v1/demo_v2.php` | `firstname`, `lastname`, `dob`, `gender`, `tier` | Tiered demographic matching engine. |
+| `demo_v2` | Demographic Verification (V2) | `/api/v1/demo_v2.php` | `firstname`, `lastname`, `dob`, `gender` | Fixed premium-equivalent demographic matching engine (no `tier` selector). |
 | `demo_v3` | Demographic Verification (V3) | `/api/v1/demo_v3.php` | `firstname`, `lastname`, `dob`, `gender`, `tier`, `slip_type` | Extended demographic matching with official slip printing. |
 | `vnin_verification`| Virtual NIN (VNIN) Lookup | `/api/v1/nin_v2.php` | `nin` (or 16-char VNIN) | Validates enterprise 16-digit VNIN tokens into verified NIMC records. |
 
@@ -61,7 +61,7 @@ All 16 NIMC modifications and premium operational services are fully configured 
 - **Authentication**: `X-Api-Key: <SUREVERIFY_API_KEY>` header and `Authorization: Bearer <SUREVERIFY_API_KEY>`.
 - **Request Format**: JSON (`Content-Type: application/json`, `Accept: application/json`).
 - **Timeout**: 30 seconds with automatic timeout tracking and latency measurement.
-- **Failover Provider**: Veripine Identity API (`https://api.veripine.com/v1`).
+- **Failover Provider**: Veripine Identity API (`https://veripine.com/api`, header `x-api-key`, docs `https://veripine.com/documentation`).
 
 ---
 
