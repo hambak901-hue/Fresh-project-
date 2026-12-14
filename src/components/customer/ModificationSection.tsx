@@ -20,6 +20,7 @@ import {
   useIdempotentOperation,
 } from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
+import { useAdminOpsWorkbench } from '../../context/AdminOpsWorkbenchContext';
 import {
   ModificationBvnTypeItem,
   ModificationDocumentAttachment,
@@ -138,6 +139,9 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
   onOpenHistoryTab,
 }) => {
   const { user, refreshUser, updateBalance, openPinSetupModal } = useAuth();
+  const opsCtx = useAdminOpsWorkbench();
+  const isAdminOps = Boolean(opsCtx?.active);
+  const [selectedProviderByService, setSelectedProviderByService] = useState<Record<string, string>>({});
 
   // Strictly scope services to active identity domain (NIN or BVN only)
   const domainServices = useMemo(() => {
@@ -349,8 +353,56 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
     return selectedService?.estimated_turnaround || '3 – 10 Business Days';
   }, [selectedTier, selectedService]);
 
+  const getModProviderOption = (srv: ModificationServiceItem | null | undefined) => {
+    if (!isAdminOps || !srv) return null;
+    const opts = srv.provider_options || [];
+    if (opts.length === 0) return null;
+    const key = srv.key || srv.service_key;
+    const chosenId = selectedProviderByService[key] || srv.selected_provider_id || srv.provider_id;
+    return opts.find(o => o.provider_id === chosenId) || opts.find(o => o.is_default) || opts[0] || null;
+  };
+
+  const selectedProviderOption = useMemo(
+    () => getModProviderOption(selectedService),
+    [isAdminOps, selectedService, selectedProviderByService]
+  );
+
+  const selectedProviderId = isAdminOps
+    ? selectedProviderOption?.provider_id ||
+      selectedService?.selected_provider_id ||
+      selectedService?.provider_id ||
+      undefined
+    : undefined;
+
   const finalCharge = useMemo(() => {
     if (!selectedService) return 0;
+    if (isAdminOps) {
+      if (mode === 'BVN') {
+        if (selectedProviderId === 'hambak_manual' && selectedProviderOption) {
+          return Number(
+            selectedProviderOption.price ??
+              selectedProviderOption.total_charge ??
+              selectedProviderOption.provider_cost ??
+              0
+          );
+        }
+        if (selectedBvnType) {
+          return Number(selectedBvnType.selling_price ?? selectedBvnType.price ?? 0);
+        }
+      }
+      if (availableTiers.length > 1 && selectedTier) {
+        return Number(selectedTier.selling_price ?? selectedTier.price ?? 0);
+      }
+      if (selectedProviderOption) {
+        return Number(
+          selectedProviderOption.price ??
+            selectedProviderOption.total_charge ??
+            selectedProviderOption.provider_cost ??
+            0
+        );
+      }
+      return Number(selectedService.selling_price ?? selectedService.price ?? 0);
+    }
     if (mode === 'BVN' && selectedBvnType && Number(selectedBvnType.selling_price) > 0) {
       return Number(selectedBvnType.selling_price);
     }
@@ -358,10 +410,36 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
       return Number(selectedTier.selling_price);
     }
     return Number(selectedService.selling_price ?? selectedService.price ?? 0);
-  }, [selectedService, mode, selectedBvnType, selectedTier]);
+  }, [
+    selectedService,
+    isAdminOps,
+    mode,
+    selectedBvnType,
+    selectedTier,
+    availableTiers.length,
+    selectedProviderId,
+    selectedProviderOption,
+  ]);
 
-  const walletBalance = Number(user?.wallet_balance ?? 0);
+  const walletBalance = isAdminOps ? Number(opsCtx?.opsBalance ?? 0) : Number(user?.wallet_balance ?? 0);
   const insufficientBalance = walletBalance < finalCharge;
+
+  const syncWalletBalance = (nextBal?: number | null) => {
+    if (typeof nextBal === 'number' && Number.isFinite(nextBal)) {
+      if (isAdminOps) opsCtx?.refreshOpsWallet(nextBal);
+      else updateBalance(nextBal);
+    } else if (isAdminOps) {
+      opsCtx?.refreshOpsWallet();
+    }
+  };
+
+  const refreshActiveWallet = () => {
+    if (isAdminOps) {
+      opsCtx?.refreshOpsWallet();
+      return Promise.resolve();
+    }
+    return refreshUser();
+  };
 
   const visibleSchemaFields = useMemo(() => {
     if (!selectedService) return [];
@@ -624,6 +702,15 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
       return 'Please accept the legal authorization declaration before submitting your request.';
     }
 
+    if (isAdminOps) {
+      if (selectedProviderOption && !selectedProviderOption.executable) {
+        return selectedProviderOption.unavailable_reason || 'Selected provider route is not configured for Admin Operations.';
+      }
+      if (finalCharge <= 0) {
+        return selectedService.cost_error || 'Verified provider API cost is not configured for this modification service.';
+      }
+    }
+
     if (insufficientBalance) {
       return `Insufficient wallet balance. Available: ₦${walletBalance.toLocaleString('en-NG', {
         minimumFractionDigits: 2,
@@ -685,6 +772,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
       user?.id || '',
       mode,
       serviceKey,
+      selectedProviderId || '',
       tierKeyToSend || '',
       finalCharge,
       payloadFields,
@@ -697,6 +785,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
         identity_type: mode,
         service_key: serviceKey,
         tier_key: tierKeyToSend,
+        ...(isAdminOps && selectedProviderId ? { provider_id: selectedProviderId } : {}),
         fields: payloadFields,
         document_ids: documentIdsMap,
         supporting_documents: supportingDocsArr,
@@ -708,9 +797,9 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
       if (res?.success && res.request) {
         modIdemp.retireKey(opSig);
         if (typeof res.balance_after === 'number') {
-          updateBalance(res.balance_after);
+          syncWalletBalance(res.balance_after);
         } else if (typeof res.newBalance === 'number') {
-          updateBalance(res.newBalance);
+          syncWalletBalance(res.newBalance);
         }
 
         setSubmittedRequest(res.request);
@@ -732,7 +821,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
         setLocalDocPreviewUrls({});
         setConsentChecked(false);
         setPasswordVisible(false);
-        void Promise.allSettled([refreshUser(), loadRequests()]);
+        void Promise.allSettled([refreshActiveWallet(), loadRequests()]);
       } else {
         modIdemp.retireKey(opSig);
         setFormError(res?.message || 'Unable to submit modification request.');
@@ -755,7 +844,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
               setSubmitSuccessMsg(
                 `Connection was interrupted, but your ${mode} modification request (${matched.request_number}) was received safely without a duplicate debit.`
               );
-              void refreshUser();
+              void refreshActiveWallet();
               return;
             }
           }
@@ -770,7 +859,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
           modIdemp.retireKey(opSig);
         }
         setFormError(err?.message || 'Modification submission failed. Please review your details and try again.');
-        void Promise.allSettled([refreshUser(), loadRequests()]);
+        void Promise.allSettled([refreshActiveWallet(), loadRequests()]);
       }
     } finally {
       modIdemp.leaveFlight();
@@ -788,7 +877,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
         if (submittedRequest?.id === reqId) {
           setSubmittedRequest(res.request);
         }
-        await Promise.allSettled([loadRequests(), refreshUser()]);
+        await Promise.allSettled([loadRequests(), refreshActiveWallet()]);
       }
     } catch (err: any) {
       setFormError(err?.message || 'Unable to refresh live status right now.');
@@ -1116,7 +1205,10 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                   <option value="">Choose NIN Modification</option>
                   {domainServices.map(srv => {
                     const key = srv.key || srv.service_key;
-                    const price = Number(srv.selling_price ?? srv.price ?? 0);
+                    const opt = getModProviderOption(srv);
+                    const price = opt
+                      ? Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0)
+                      : Number(srv.selling_price ?? srv.price ?? 0);
                     return (
                       <option key={key} value={key}>
                         {srv.name} — ₦{price.toLocaleString('en-NG')} ({srv.estimated_turnaround || 'Manual Processing'})
@@ -1202,7 +1294,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                   <span className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400 block">
-                    Customer Price
+                    {isAdminOps ? 'Operations Cost' : 'Customer Price'}
                   </span>
                   <span className="text-sm font-extrabold font-mono text-blue-700 dark:text-emerald-400 tabular-nums mt-0.5 block">
                     ₦{finalCharge.toLocaleString('en-NG')}
@@ -1341,6 +1433,51 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                 noValidate
                 className="space-y-5"
               >
+                {isAdminOps && (selectedService.provider_options?.length ?? 0) > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor={`mod-ops-provider-select-${mode}`}
+                        className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200"
+                      >
+                        API Provider
+                      </label>
+                      <span className="text-[11px] font-mono font-bold text-blue-700 dark:text-emerald-400 tabular-nums">
+                        ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    <select
+                      id={`mod-ops-provider-select-${mode}`}
+                      value={selectedProviderId || ''}
+                      onChange={e => {
+                        const nextPid = e.target.value;
+                        const sKey = selectedService.key || selectedService.service_key;
+                        setSelectedProviderByService(prev => ({ ...prev, [sKey]: nextPid }));
+                        setFormError(null);
+                      }}
+                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      {(selectedService.provider_options || []).map(opt => {
+                        const optPrice =
+                          mode === 'BVN' && selectedBvnType && opt.provider_id !== 'hambak_manual'
+                            ? Number(selectedBvnType.selling_price ?? selectedBvnType.price ?? 0)
+                            : Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0);
+                        return (
+                          <option key={opt.provider_id} value={opt.provider_id}>
+                            {opt.provider_name} — ₦{optPrice.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                            {!opt.executable ? ` (${opt.unavailable_reason || 'Unavailable'})` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {selectedProviderOption && !selectedProviderOption.executable && (
+                      <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                        {selectedProviderOption.unavailable_reason || 'Provider API cost is not configured for this route.'}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {availableTiers.length > 1 && (
                   <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
@@ -1894,7 +2031,7 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                      <span>Customer Service Charge</span>
+                      <span>{isAdminOps ? 'Admin Operations Charge' : 'Customer Service Charge'}</span>
                       <span className="font-mono font-extrabold text-blue-700 dark:text-emerald-400 tabular-nums">
                         ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                       </span>

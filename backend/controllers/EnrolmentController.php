@@ -286,6 +286,37 @@ class EnrolmentController
             $formatted['payload_mapping'] = $mappingSpec;
         }
 
+        if (\HambakTech\Services\AdminOpsContext::isActive()) {
+            $opsWalletSvc = new \HambakTech\Services\AdminOpsWalletService($this->db);
+            $isSuperAdminOps = \HambakTech\Services\AdminOpsWalletService::isSuperAdmin(\HambakTech\Services\AdminOpsContext::getActor());
+            $defaultPid = (string)($row['provider_id'] ?? '2sureverify');
+            $formatted['provider_options'] = $opsWalletSvc->listProviderCostOptions($serviceKey, $isSuperAdminOps, $defaultPid);
+            try {
+                $opsCostSpec = $opsWalletSvc->resolveStrictProviderCost($serviceKey);
+                $opsCharge = round((float)($opsCostSpec['total_charge'] ?? $opsCostSpec['unit_cost']), 2);
+                $formatted['selling_price'] = $opsCharge;
+                $formatted['price'] = $opsCharge;
+                $formatted['provider_id'] = (string)$opsCostSpec['provider_id'];
+                $formatted['provider'] = $formatted['provider_id'];
+                $formatted['selected_provider_id'] = $formatted['provider_id'];
+                $formatted['fulfilment_mode'] = (string)($opsCostSpec['fulfilment_mode'] ?? $fulfilmentMode);
+                $formatted['provider_cost'] = $isSuperAdminOps ? (float)$opsCostSpec['base_provider_cost'] : $opsCharge;
+                $formatted['cost_configured'] = true;
+                $formatted['cost_error'] = null;
+            } catch (Throwable $opsEx) {
+                $formatted['selling_price'] = 0.0;
+                $formatted['price'] = 0.0;
+                $formatted['provider_id'] = $defaultPid;
+                $formatted['provider'] = $defaultPid;
+                $formatted['selected_provider_id'] = $defaultPid;
+                $formatted['provider_cost'] = null;
+                $formatted['cost_configured'] = false;
+                $formatted['cost_error'] = $opsEx->getMessage();
+            }
+            $formatted['execution_context'] = 'ADMIN_INTERNAL';
+            unset($formatted['profit'], $formatted['margin_percent']);
+        }
+
         return $formatted;
     }
 
@@ -679,6 +710,7 @@ class EnrolmentController
         Response::success([
             'services' => $services,
             'count' => count($services),
+            'execution_context' => \HambakTech\Services\AdminOpsContext::isActive() ? 'ADMIN_INTERNAL' : 'CUSTOMER',
         ]);
     }
 
@@ -910,11 +942,11 @@ class EnrolmentController
                 ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
             );
             if ($existingIdemp) {
-                $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+                $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']);
                 Response::success([
                     'idempotent_replay' => true,
                     'order' => $this->formatOrderRow($existingIdemp, $isAdmin),
-                    'balance_after' => $wallet ? (float)$wallet['balance'] : null,
+                    'balance_after' => $bal,
                 ], 'NIN Enrolment order already submitted.');
             }
         }
@@ -1108,16 +1140,20 @@ class EnrolmentController
         // 6. Pricing & Unified Routing Check BEFORE touching wallet
         $customerPrice = (float)$serviceRow['selling_price'];
         $expectedWholesale = (float)$serviceRow['wholesale_cost'];
+        $opsProviderOverride = \HambakTech\Services\AdminOpsContext::isActive()
+            ? \HambakTech\Services\AdminOpsContext::getRequestedProviderId()
+            : null;
         if (\HambakTech\Services\AdminOpsContext::isActive()) {
-            $customerPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey);
-            $expectedWholesale = $customerPrice;
+            $customerPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey, $opsProviderOverride);
+            $costSpec = \HambakTech\Services\AdminOpsContext::getCostSpec() ?? [];
+            $expectedWholesale = round((float)($costSpec['base_provider_cost'] ?? $costSpec['unit_cost'] ?? $customerPrice), 2);
         }
         if ($customerPrice <= 0) {
             Response::error('Service pricing is not yet configured. Please contact support.', 422);
         }
 
         $routerService = new FulfilmentRouterService($this->db);
-        $route = $routerService->resolveRoute($serviceKey);
+        $route = $routerService->resolveRoute($serviceKey, $opsProviderOverride);
         if (!$route) {
             Response::error('Enrolment routing configuration could not be loaded.', 503);
         }
@@ -1337,11 +1373,11 @@ class EnrolmentController
                     ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
                 );
                 if ($existingIdemp) {
-                    $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+                    $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']);
                     Response::success([
                         'idempotent_replay' => true,
                         'order' => $this->formatOrderRow($existingIdemp, $isAdmin),
-                        'balance_after' => $wallet ? (float)$wallet['balance'] : null,
+                        'balance_after' => $bal,
                     ], 'NIN Enrolment order already submitted.');
                     return;
                 }
@@ -1352,11 +1388,11 @@ class EnrolmentController
         }
 
         if (!empty($debitResult['existing_record'])) {
-            $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+            $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']);
             Response::success([
                 'idempotent_replay' => true,
                 'order' => $this->formatOrderRow($debitResult['existing_record'], $isAdmin),
-                'balance_after' => $wallet ? (float)$wallet['balance'] : null,
+                'balance_after' => $bal,
             ], 'NIN Enrolment order already submitted.');
             return;
         }

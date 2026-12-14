@@ -4,12 +4,14 @@
  * Ready for Node.js hosting / cPanel MySQL migration in Phase 10.
  */
 
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { ensureCommercialDefaults } from '../services/commercialDefaults.js';
+
+dotenv.config({ override: process.env.NODE_ENV !== 'production' });
 
 export interface User {
   id: string;
@@ -2597,6 +2599,9 @@ export function initDatabase(): void {
           const sa = dbData.users.find(u => u.id === 'usr_superadmin' || u.role === 'superadmin');
           if (sa) {
             sa.password_hash = hashPassword(process.env.INITIAL_ADMIN_PASSWORD);
+            sa.must_change_password = false;
+            sa.password_reset_required_at = null;
+            sa.status = 'active';
             sa.updated_at = new Date().toISOString();
           }
         }

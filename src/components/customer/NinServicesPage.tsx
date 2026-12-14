@@ -17,6 +17,7 @@ import {
 } from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
 import { useCms } from '../../context/CmsContext';
+import { useAdminOpsWorkbench } from '../../context/AdminOpsWorkbenchContext';
 import {
   VerificationRecord,
   IdentityService,
@@ -144,8 +145,11 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   onServiceViewConsumed,
 }) => {
   const { user, refreshUser, updateBalance, openPinSetupModal } = useAuth();
+  const opsCtx = useAdminOpsWorkbench();
+  const isAdminOps = Boolean(opsCtx?.active);
   const { branding } = useCms();
   const companyName = branding?.company_name || 'HAMBAK TECH & SERVICES';
+  const [selectedProviderByService, setSelectedProviderByService] = useState<Record<string, string>>({});
 
   const [activeCategory, setActiveCategory] = useState<HubCategory>('overview');
   const [dedicatedService, setDedicatedService] = useState<string | null>(() => {
@@ -554,7 +558,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
             ? 'BVN Verification'
             : 'NIN Verification',
         category: activeCategory === 'bvn_verify' ? 'bvn_verification' : 'nin_verification',
-        price: activeServiceKey === 'bvn_retrieval' ? 1200 : activeCategory === 'bvn_verify' ? 250 : 200,
+        price: isAdminOps ? 0 : activeServiceKey === 'bvn_retrieval' ? 1200 : activeCategory === 'bvn_verify' ? 250 : 200,
         required_fields:
           activeServiceKey.startsWith('phone_') || activeServiceKey === 'bvn_retrieval'
             ? ['phone', 'slip_type']
@@ -570,9 +574,43 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         slip_type_supported: activeServiceKey !== 'vnin_verification',
       }
     );
-  }, [services, activeServiceKey, activeCategory, ninSearchType]);
+  }, [services, activeServiceKey, activeCategory, ninSearchType, isAdminOps]);
+
+  const getSelectedProviderOption = (srv: IdentityService | null | undefined) => {
+    if (!isAdminOps || !srv) return null;
+    const opts = srv.provider_options || [];
+    if (opts.length === 0) return null;
+    const chosenId = selectedProviderByService[srv.key] || srv.selected_provider_id || srv.provider_id;
+    return opts.find(o => o.provider_id === chosenId) || opts.find(o => o.is_default) || opts[0] || null;
+  };
+
+  const selectedProviderOption = useMemo(
+    () => getSelectedProviderOption(currentService),
+    [isAdminOps, currentService, selectedProviderByService]
+  );
+
+  const selectedProviderId = isAdminOps
+    ? selectedProviderOption?.provider_id ||
+      (currentService as any)?.selected_provider_id ||
+      (currentService as any)?.provider_id ||
+      undefined
+    : undefined;
+
+  const getEffectiveServiceCharge = (srv: IdentityService | null | undefined): number => {
+    if (!srv) return 0;
+    if (isAdminOps) {
+      const opt = getSelectedProviderOption(srv);
+      if (opt) {
+        return Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0);
+      }
+    }
+    return Number((srv as any).price ?? (srv as any).selling_price ?? 0);
+  };
 
   const computeBvnSlipPrice = (slip: SlipTemplateItem | null): number => {
+    if (isAdminOps) {
+      return getEffectiveServiceCharge(currentService);
+    }
     const servicePrice = Number((currentService as any).price ?? (currentService as any).selling_price ?? 0);
     const slipPrice =
       slip?.price !== null && slip?.price !== undefined && Number(slip.price) > 0
@@ -588,6 +626,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   };
 
   const finalCharge = useMemo(() => {
+    if (isAdminOps) {
+      return getEffectiveServiceCharge(currentService);
+    }
     const servicePrice = Number((currentService as any).price ?? (currentService as any).selling_price ?? 0);
     if (activeCategory === 'nin_verify') {
       if ((currentService as any).slip_type_supported === false && servicePrice > 0) {
@@ -601,10 +642,27 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       return computeBvnSlipPrice(selectedBvnSlip);
     }
     return servicePrice;
-  }, [activeCategory, selectedNinSlip, selectedBvnSlip, currentService, bvnSearchMode]);
+  }, [isAdminOps, activeCategory, selectedNinSlip, selectedBvnSlip, currentService, bvnSearchMode, selectedProviderByService]);
 
-  const walletBalance = Number(user?.wallet_balance ?? 0);
+  const walletBalance = isAdminOps ? Number(opsCtx?.opsBalance ?? 0) : Number(user?.wallet_balance ?? 0);
   const insufficientBalance = walletBalance < finalCharge;
+
+  const syncWalletBalance = (nextBal?: number | null) => {
+    if (typeof nextBal === 'number' && Number.isFinite(nextBal)) {
+      if (isAdminOps) opsCtx?.refreshOpsWallet(nextBal);
+      else updateBalance(nextBal);
+    } else if (isAdminOps) {
+      opsCtx?.refreshOpsWallet();
+    }
+  };
+
+  const refreshActiveWallet = () => {
+    if (isAdminOps) {
+      opsCtx?.refreshOpsWallet();
+      return Promise.resolve();
+    }
+    return refreshUser();
+  };
 
   const resetIdempotency = () => {
     verifyIdemp.retireKey();
@@ -813,6 +871,21 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       }
     }
 
+    if (isAdminOps) {
+      if (selectedProviderOption && !selectedProviderOption.executable) {
+        setError(selectedProviderOption.unavailable_reason || 'Selected provider route is not configured for Admin Operations.');
+        return;
+      }
+      if ((currentService as any).cost_configured === false || finalCharge <= 0) {
+        setError((currentService as any).cost_error || 'Verified provider API cost is not configured for this service.');
+        return;
+      }
+      if (insufficientBalance) {
+        setError(`Insufficient Operations Wallet balance. Available: ₦${walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, Required: ₦${finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}.`);
+        return;
+      }
+    }
+
     if (!user?.has_transaction_pin || user?.requires_pin_setup) {
       setError('Please activate your Transaction PIN first to authorize identity verifications.');
       openPinSetupModal();
@@ -879,11 +952,11 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
     setVerifiedRecord(recordPayload);
     setActiveSlipRecord(recordPayload);
     if (typeof rec.newBalance === 'number') {
-      updateBalance(rec.newBalance);
+      syncWalletBalance(rec.newBalance);
     }
     clearRecoveryAttempt();
     resetIdempotency();
-    void Promise.allSettled([refreshUser(), loadHistory()]);
+    void Promise.allSettled([refreshActiveWallet(), loadHistory()]);
   };
 
   const handleRecoverAttempt = async (attemptOverride?: PendingRecoveryAttempt) => {
@@ -904,12 +977,12 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         }
         if (rec.status === 'failed') {
           if (typeof rec.newBalance === 'number') {
-            updateBalance(rec.newBalance);
+            syncWalletBalance(rec.newBalance);
           }
           clearRecoveryAttempt();
           resetIdempotency();
           setError('The previous verification attempt did not succeed and your wallet was automatically refunded.');
-          void Promise.allSettled([refreshUser(), loadHistory()]);
+          void Promise.allSettled([refreshActiveWallet(), loadHistory()]);
           return;
         }
         if (rec.status === 'pending') {
@@ -968,6 +1041,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       user?.id || '',
       activeCategory,
       targetKey,
+      selectedProviderId || '',
       cleanSearchVal,
       resolvedSlipType || '',
       finalCharge,
@@ -1045,7 +1119,8 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         payload,
         consentAccepted,
         activeIkey,
-        verifiedPin
+        verifiedPin,
+        isAdminOps ? selectedProviderId : undefined
       );
 
       if (res && res.success === true && ((res as any).pending === true || (res as any).status === 'pending')) {
@@ -1074,10 +1149,10 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         verifyIdemp.retireKey(opSig);
 
         if (typeof res.newBalance === 'number') {
-          updateBalance(res.newBalance);
+          syncWalletBalance(res.newBalance);
         }
 
-        void Promise.allSettled([refreshUser(), loadHistory()]);
+        void Promise.allSettled([refreshActiveWallet(), loadHistory()]);
       } else if (res && res.success === true && (res.result || res.reference)) {
         const normalizedResult = res.result || (res as any).data?.result || (res as any).data || {};
         const resolvedFallbackSlip = activeCategory === 'bvn_verify' ? selectedBvnSlip : selectedNinSlip;
@@ -1117,10 +1192,10 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         verifyIdemp.retireKey(opSig);
 
         if (typeof res.newBalance === 'number') {
-          updateBalance(res.newBalance);
+          syncWalletBalance(res.newBalance);
         }
 
-        void Promise.allSettled([refreshUser(), loadHistory()]);
+        void Promise.allSettled([refreshActiveWallet(), loadHistory()]);
       } else {
         throw new Error(
           res?.message || 'Verification returned an incomplete response. Please check Verification History.'
@@ -1141,12 +1216,12 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
           }
           if (rec && rec.found && rec.status === 'failed') {
             if (typeof rec.newBalance === 'number') {
-              updateBalance(rec.newBalance);
+              syncWalletBalance(rec.newBalance);
             }
             clearRecoveryAttempt();
             verifyIdemp.retireKey(opSig);
             setError('Verification could not be completed. Your wallet has been automatically refunded.');
-            void Promise.allSettled([refreshUser(), loadHistory()]);
+            void Promise.allSettled([refreshActiveWallet(), loadHistory()]);
             return;
           }
         } catch {
@@ -1162,10 +1237,10 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
           verifyIdemp.retireKey(opSig);
         }
         if (typeof err?.payload?.errors?.balance_after === 'number') {
-          updateBalance(err.payload.errors.balance_after);
+          syncWalletBalance(err.payload.errors.balance_after);
         }
         setError(err?.message || 'Verification could not be completed. Please try again.');
-        void Promise.allSettled([refreshUser(), loadHistory()]);
+        void Promise.allSettled([refreshActiveWallet(), loadHistory()]);
       }
     } finally {
       verifyIdemp.leaveFlight();
@@ -1254,7 +1329,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         setVerifiedRecord(recObj);
         setActiveSlipRecord(recObj);
         setSuccessMessage(res.message || 'Verification completed successfully.');
-        await Promise.allSettled([loadHistory(), refreshUser()]);
+        await Promise.allSettled([loadHistory(), refreshActiveWallet()]);
       } else if (res.pending || res.status === 'pending') {
         const msg = res.message || 'Request is still processing in the upstream queue. Please check again shortly.';
         setSuccessMessage(msg);
@@ -1262,7 +1337,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       } else if (res.status === 'failed' || res.status === 'refunded') {
         setPendingVerification(null);
         setError(res.message || 'Verification could not be completed and any eligible amount was refunded.');
-        await Promise.allSettled([loadHistory(), refreshUser()]);
+        await Promise.allSettled([loadHistory(), refreshActiveWallet()]);
       } else {
         setSuccessMessage(res.message || 'Verification status checked.');
         await loadHistory();
@@ -1725,6 +1800,45 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     </span>
                   </div>
 
+                  {isAdminOps && (currentService.provider_options?.length ?? 0) > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="nin-ops-provider-select"
+                          className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200"
+                        >
+                          API Provider
+                        </label>
+                        <span className="text-[11px] font-mono font-bold text-blue-700 dark:text-emerald-400 tabular-nums">
+                          ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                      <select
+                        id="nin-ops-provider-select"
+                        value={selectedProviderId || ''}
+                        onChange={e => {
+                          const nextPid = e.target.value;
+                          setSelectedProviderByService(prev => ({ ...prev, [currentService.key]: nextPid }));
+                          setError(null);
+                          resetIdempotency();
+                        }}
+                        className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        {(currentService.provider_options || []).map(opt => (
+                          <option key={opt.provider_id} value={opt.provider_id}>
+                            {opt.provider_name} — ₦{Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                            {!opt.executable ? ` (${opt.unavailable_reason || 'Unavailable'})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      {selectedProviderOption && !selectedProviderOption.executable && (
+                        <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                          {selectedProviderOption.unavailable_reason || 'Provider API cost is not configured for this route.'}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {/* Step 1: Visual Slip Format Grid */}
                   {(currentService as any).slip_type_supported !== false && (
                     <SlipFormatPicker
@@ -1733,7 +1847,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                       loading={loadingServices}
                       emptyMessage="No active NIN slip formats are currently available. Please contact support."
                       getPrice={slip =>
-                        slip.price !== null && slip.price !== undefined
+                        isAdminOps
+                          ? getEffectiveServiceCharge(currentService)
+                          : slip.price !== null && slip.price !== undefined
                           ? Number(slip.price)
                           : Number((currentService as any).price ?? (currentService as any).selling_price ?? 0)
                       }
@@ -1901,7 +2017,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                      <span>Final Customer Charge</span>
+                      <span>{isAdminOps ? 'Admin Operations Charge' : 'Final Customer Charge'}</span>
                       <span className="font-mono font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
                         ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                       </span>
@@ -2112,6 +2228,45 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     </span>
                   </div>
 
+                  {isAdminOps && (currentService.provider_options?.length ?? 0) > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="bvn-ops-provider-select"
+                          className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200"
+                        >
+                          API Provider
+                        </label>
+                        <span className="text-[11px] font-mono font-bold text-blue-700 dark:text-emerald-400 tabular-nums">
+                          ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                      <select
+                        id="bvn-ops-provider-select"
+                        value={selectedProviderId || ''}
+                        onChange={e => {
+                          const nextPid = e.target.value;
+                          setSelectedProviderByService(prev => ({ ...prev, [currentService.key]: nextPid }));
+                          setError(null);
+                          resetIdempotency();
+                        }}
+                        className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        {(currentService.provider_options || []).map(opt => (
+                          <option key={opt.provider_id} value={opt.provider_id}>
+                            {opt.provider_name} — ₦{Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                            {!opt.executable ? ` (${opt.unavailable_reason || 'Unavailable'})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      {selectedProviderOption && !selectedProviderOption.executable && (
+                        <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                          {selectedProviderOption.unavailable_reason || 'Provider API cost is not configured for this route.'}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {/* Step 1: Visual BVN Slip Grid */}
                   <SlipFormatPicker
                     slips={activeBvnSlips}
@@ -2226,7 +2381,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                      <span>Final Customer Charge</span>
+                      <span>{isAdminOps ? 'Admin Operations Charge' : 'Final Customer Charge'}</span>
                       <span className="font-mono font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
                         ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                       </span>
@@ -2334,7 +2489,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                           >
                             <span className="truncate pr-2">{srv.name}</span>
                             <span className="font-mono font-bold text-blue-700 dark:text-emerald-400 shrink-0">
-                              ₦{(srv.price ?? (srv as any).selling_price ?? 0).toLocaleString()}
+                              ₦{getEffectiveServiceCharge(srv).toLocaleString()}
                             </span>
                           </button>
                         );
@@ -2358,6 +2513,39 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                 )}
 
                 <form onSubmit={handleFormSubmit} className="space-y-4">
+                  {isAdminOps && (currentService.provider_options?.length ?? 0) > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="fallback-ops-provider-select"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                        >
+                          API Provider
+                        </label>
+                        <span className="text-xs font-mono font-bold text-blue-700 dark:text-emerald-400 tabular-nums">
+                          ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                      <select
+                        id="fallback-ops-provider-select"
+                        value={selectedProviderId || ''}
+                        onChange={e => {
+                          const nextPid = e.target.value;
+                          setSelectedProviderByService(prev => ({ ...prev, [currentService.key]: nextPid }));
+                          setError(null);
+                          resetIdempotency();
+                        }}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs font-semibold text-slate-900 dark:text-white"
+                      >
+                        {(currentService.provider_options || []).map(opt => (
+                          <option key={opt.provider_id} value={opt.provider_id}>
+                            {opt.provider_name} — ₦{Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                            {!opt.executable ? ` (${opt.unavailable_reason || 'Unavailable'})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   {(currentService.required_fields || []).includes('nin') && (
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
@@ -2959,9 +3147,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
               <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-1 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-slate-900 dark:text-white">{previewModalTemplate.name}</span>
-                  {previewModalTemplate.price !== null && previewModalTemplate.price !== undefined && (
+                  {(isAdminOps || (previewModalTemplate.price !== null && previewModalTemplate.price !== undefined)) && (
                     <span className="font-mono font-bold text-blue-700 dark:text-emerald-400">
-                      ₦{Number(previewModalTemplate.price).toLocaleString('en-NG')}
+                      ₦{Number(isAdminOps ? finalCharge : previewModalTemplate.price).toLocaleString('en-NG')}
                     </span>
                   )}
                 </div>

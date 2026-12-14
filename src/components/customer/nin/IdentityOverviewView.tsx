@@ -44,6 +44,7 @@ import {
   VerificationRecord,
 } from '../../../types';
 import { IdentityNavSelection, WalletOverviewSummary } from './types';
+import { useAdminOpsWorkbench } from '../../../context/AdminOpsWorkbenchContext';
 
 interface IdentityOverviewViewProps {
   user: User | null;
@@ -141,16 +142,17 @@ export const IdentityOverviewView: React.FC<IdentityOverviewViewProps> = ({
   onNavigate,
   onOpenVerificationRecord,
 }) => {
+  const isAdminOps = Boolean(useAdminOpsWorkbench()?.active);
   const [hideBalance, setHideBalance] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
 
   const initials = getInitials(user?.full_name);
 
-  // Resolve real virtual account from user or walletSummary (never invented)
+  // Resolve real virtual account from user or walletSummary (never show customer personal DVA in Admin Ops mode)
   const dvaAccountNumber =
-    user?.virtual_account?.account_number || walletSummary?.bankDetails?.accountNumber || '';
+    (isAdminOps ? '' : user?.virtual_account?.account_number) || walletSummary?.bankDetails?.accountNumber || '';
   const dvaBankName =
-    user?.virtual_account?.bank_name || walletSummary?.bankDetails?.bank || '';
+    (isAdminOps ? '' : user?.virtual_account?.bank_name) || walletSummary?.bankDetails?.bank || '';
 
   const handleCopyAccount = async () => {
     if (!dvaAccountNumber) return;
@@ -165,22 +167,32 @@ export const IdentityOverviewView: React.FC<IdentityOverviewViewProps> = ({
 
   // Resolve live backend starting prices for verification cards
   const lowestNinSlipPrice = useMemo(() => {
-    const prices = activeNinSlips
-      .map(s => Number(s.price ?? 0))
-      .filter(p => Number.isFinite(p) && p > 0);
-    if (prices.length > 0) return Math.min(...prices);
-    const svc = services.find(s => s.key.startsWith('nin_') && s.enabled !== false);
+    if (!isAdminOps) {
+      const prices = activeNinSlips
+        .map(s => Number(s.price ?? 0))
+        .filter(p => Number.isFinite(p) && p > 0);
+      if (prices.length > 0) return Math.min(...prices);
+    }
+    const enabled = services.filter(s => s.enabled !== false);
+    const svc =
+      ['nin_v1', 'nin_v2', 'nin_v3'].map(k => enabled.find(s => s.key === k)).find(Boolean) ||
+      enabled.find(s => s.key.startsWith('nin_'));
     return Number(svc?.price ?? 0);
-  }, [activeNinSlips, services]);
+  }, [activeNinSlips, services, isAdminOps]);
 
   const lowestBvnSlipPrice = useMemo(() => {
-    const prices = activeBvnSlips
-      .map(s => Number(s.price ?? 0))
-      .filter(p => Number.isFinite(p) && p > 0);
-    if (prices.length > 0) return Math.min(...prices);
-    const svc = services.find(s => s.key.startsWith('bvn_') && s.enabled !== false);
+    if (!isAdminOps) {
+      const prices = activeBvnSlips
+        .map(s => Number(s.price ?? 0))
+        .filter(p => Number.isFinite(p) && p > 0);
+      if (prices.length > 0) return Math.min(...prices);
+    }
+    const enabled = services.filter(s => s.enabled !== false);
+    const svc =
+      ['bvn_v1', 'bvn_v2', 'bvn_v3'].map(k => enabled.find(s => s.key === k)).find(Boolean) ||
+      enabled.find(s => s.key.startsWith('bvn_') && s.key !== 'bvn_retrieval');
     return Number(svc?.price ?? 0);
-  }, [activeBvnSlips, services]);
+  }, [activeBvnSlips, services, isAdminOps]);
 
   const phonePrice = useMemo(() => {
     const svc = services.find(s => s.key.startsWith('phone_') && s.enabled !== false);

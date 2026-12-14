@@ -21,15 +21,18 @@ final class AdminOpsContext
     private static ?string $domain = null;
     private static ?string $serviceKey = null;
     private static ?array $costSpec = null;
+    private static ?string $requestedProviderId = null;
     private static ?string $lastOpsTxId = null;
 
-    public static function enter(array $actor, string $domain, ?string $serviceKey = null, ?array $costSpec = null): void
+    public static function enter(array $actor, string $domain, ?string $serviceKey = null, ?array $costSpec = null, ?string $requestedProviderId = null): void
     {
         self::$active = true;
         self::$actor = $actor;
         self::$domain = $domain;
         self::$serviceKey = $serviceKey;
         self::$costSpec = $costSpec;
+        $pid = $requestedProviderId !== null ? strtolower(trim($requestedProviderId)) : '';
+        self::$requestedProviderId = $pid !== '' ? $pid : null;
         self::$lastOpsTxId = null;
     }
 
@@ -54,6 +57,7 @@ final class AdminOpsContext
         self::$domain = null;
         self::$serviceKey = null;
         self::$costSpec = null;
+        self::$requestedProviderId = null;
         self::$lastOpsTxId = null;
     }
 
@@ -87,6 +91,11 @@ final class AdminOpsContext
         return self::$costSpec;
     }
 
+    public static function getRequestedProviderId(): ?string
+    {
+        return self::$requestedProviderId;
+    }
+
     public static function getLastOpsTxId(): ?string
     {
         return self::$lastOpsTxId;
@@ -96,23 +105,40 @@ final class AdminOpsContext
      * Resolves the authoritative server-side unit charge (provider cost + Super Admin markup when enabled)
      * for the current ADMIN_INTERNAL call. Never falls back to customer selling price; throws 422 if cost cannot be determined.
      */
-    public static function requireUnitCost(string $serviceKey): float
+    public static function requireUnitCost(string $serviceKey, ?string $providerIdOverride = null): float
     {
         if (!self::$active) {
             throw new \RuntimeException('AdminOpsContext is not active.');
         }
 
+        $effectivePid = ($providerIdOverride !== null && trim($providerIdOverride) !== '')
+            ? strtolower(trim($providerIdOverride))
+            : self::$requestedProviderId;
+
         if (self::$costSpec !== null && strtolower((string)(self::$costSpec['service_key'] ?? '')) === strtolower($serviceKey)) {
-            $charge = round((float)(self::$costSpec['total_charge'] ?? self::$costSpec['unit_cost'] ?? 0), 2);
-            if ($charge > 0) {
-                return $charge;
+            $specPid = strtolower(trim((string)(self::$costSpec['provider_id'] ?? '')));
+            if ($effectivePid === null || $specPid === $effectivePid) {
+                $charge = round((float)(self::$costSpec['total_charge'] ?? self::$costSpec['unit_cost'] ?? 0), 2);
+                if ($charge > 0) {
+                    return $charge;
+                }
             }
         }
 
         $walletSvc = new AdminOpsWalletService();
-        $resolved = $walletSvc->resolveStrictProviderCost($serviceKey);
+        $resolved = $walletSvc->resolveStrictProviderCost($serviceKey, $effectivePid);
         self::$serviceKey = $serviceKey;
         self::$costSpec = $resolved;
         return round((float)($resolved['total_charge'] ?? $resolved['unit_cost']), 2);
+    }
+
+    public static function getCurrentWalletBalance(\HambakTech\Core\Database $db, string $userId): ?float
+    {
+        if (!self::$active) {
+            $wallet = $db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid LIMIT 1', ['uid' => $userId]);
+            return $wallet ? (float)$wallet['balance'] : null;
+        }
+        $opsWallet = $db->fetchOne('SELECT balance FROM admin_ops_wallets WHERE user_id = :uid LIMIT 1', ['uid' => $userId]);
+        return $opsWallet ? (float)$opsWallet['balance'] : 0.0;
     }
 }

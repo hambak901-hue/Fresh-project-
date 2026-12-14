@@ -144,7 +144,7 @@ class FulfilmentRouterService
     /**
      * Normalizes raw service_catalogue + provider + mapping metadata into an authoritative route structure.
      */
-    public function resolveRoute(string $serviceKey): ?array
+    public function resolveRoute(string $serviceKey, ?string $providerIdOverride = null): ?array
     {
         $sk = trim($serviceKey);
         if ($sk === '') {
@@ -207,6 +207,9 @@ class FulfilmentRouterService
         } catch (Throwable) {
         }
 
+        $overridePid = $providerIdOverride !== null ? strtolower(trim($providerIdOverride)) : '';
+        $providerOverridden = false;
+
         $providerId = trim((string)($row['provider_id'] ?? '2sureverify'));
         $rawMode = strtolower(trim((string)($row['fulfilment_mode'] ?? '')));
         if (!in_array($rawMode, self::VALID_MODES, true)) {
@@ -219,6 +222,8 @@ class FulfilmentRouterService
             }
         }
 
+        $providerName = (string)($row['provider_name'] ?? $providerId);
+        $providerType = (string)($row['provider_type'] ?? 'identity');
         $providerRow = [
             'id' => $providerId,
             'is_active' => $row['provider_is_active'] ?? 0,
@@ -226,21 +231,76 @@ class FulfilmentRouterService
             'secret_key' => $row['provider_secret_key'] ?? '',
             'base_url' => $row['provider_base_url'] ?? '',
         ];
-
         $providerActive = !empty($row['provider_is_active']);
         $providerConfigured = $this->hasProviderCredentials($providerId, $providerRow);
         $hambakDeskActive = $hambakDesk !== null && !empty($hambakDesk['is_active']);
-
         $schemaVerified = array_key_exists('mapping_schema_verified', $row) && $row['mapping_schema_verified'] !== null
             ? !empty($row['mapping_schema_verified'])
             : !empty($row['provider_schema_verified']);
+        $endpoint = trim((string)($row['mapping_endpoint'] ?? $row['endpoint'] ?? ''));
+        $wholesaleCost = (float)($row['mapping_wholesale_cost'] ?? $row['wholesale_cost'] ?? 0.0);
+
+        // Runtime-only provider override (never modifies service_catalogue)
+        if ($overridePid !== '') {
+            $providerOverridden = true;
+            $providerId = $overridePid;
+            if ($overridePid === 'hambak_manual') {
+                $rawMode = 'internal_manual';
+                $providerName = (string)($hambakDesk['name'] ?? 'HAMBAK Manual Fulfilment Desk');
+                $providerType = (string)($hambakDesk['provider_type'] ?? 'internal');
+                $providerActive = $hambakDeskActive;
+                $providerConfigured = $hambakDeskActive;
+                $endpoint = 'internal://hambak-manual';
+                $wholesaleCost = 0.0;
+                $schemaVerified = true;
+            } else {
+                $catLower = strtolower(trim((string)($row['category_code'] ?? '')));
+                $skLower = strtolower($sk);
+                $isAsyncService = ($row['processing_type'] ?? 'instant') === 'manual'
+                    || $skLower === 'bvn_retrieval'
+                    || in_array($catLower, ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'additional_services'], true);
+                if ($rawMode === 'internal_manual' || !in_array($rawMode, ['provider_instant', 'provider_async'], true)) {
+                    $rawMode = $isAsyncService ? 'provider_async' : 'provider_instant';
+                }
+
+                $ovProv = null;
+                try {
+                    $ovProv = $this->db->fetchOne('SELECT * FROM providers WHERE LOWER(id) = :pid LIMIT 1', ['pid' => $overridePid]);
+                } catch (Throwable) {
+                }
+                $ovMap = null;
+                try {
+                    $ovMap = $this->db->fetchOne(
+                        'SELECT * FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk AND is_active = 1 LIMIT 1',
+                        ['pid' => $overridePid, 'sk' => $sk]
+                    );
+                } catch (Throwable) {
+                }
+
+                $providerName = (string)($ovProv['name'] ?? $overridePid);
+                $providerType = (string)($ovProv['provider_type'] ?? 'identity');
+                $ovProviderRow = [
+                    'id' => $overridePid,
+                    'is_active' => $ovProv['is_active'] ?? 0,
+                    'api_key' => $ovProv['api_key'] ?? '',
+                    'secret_key' => $ovProv['secret_key'] ?? '',
+                    'base_url' => $ovProv['base_url'] ?? '',
+                ];
+                $providerActive = !empty($ovProv['is_active']);
+                $providerConfigured = $this->hasProviderCredentials($overridePid, $ovProviderRow);
+                $endpoint = trim((string)($ovMap['provider_endpoint'] ?? $row['endpoint'] ?? ''));
+                $wholesaleCost = $ovMap ? (float)($ovMap['wholesale_cost'] ?? 0.0) : 0.0;
+                $schemaVerified = $ovMap && array_key_exists('schema_verified', $ovMap) && $ovMap['schema_verified'] !== null
+                    ? !empty($ovMap['schema_verified'])
+                    : !empty($row['provider_schema_verified']);
+            }
+        }
 
         $slaHours = isset($row['sla_hours']) && $row['sla_hours'] !== null ? (int)$row['sla_hours'] : null;
         if ($slaHours === null && $rawMode !== 'provider_instant') {
             $slaHours = $sk === 'bvn_retrieval' ? 24 : 72;
         }
 
-        $wholesaleCost = (float)($row['mapping_wholesale_cost'] ?? $row['wholesale_cost'] ?? 0.0);
         $internalCost = (float)($row['internal_fulfilment_cost'] ?? 0.0);
         $sellingPrice = (float)($row['selling_price'] ?? 0.0);
 
@@ -255,9 +315,9 @@ class FulfilmentRouterService
             'is_refundable' => !isset($row['is_refundable']) || !empty($row['is_refundable']),
             'fulfilment_mode' => $rawMode,
             'provider_id' => $providerId,
-            'provider_name' => (string)($row['provider_name'] ?? $providerId),
-            'provider_type' => (string)($row['provider_type'] ?? 'identity'),
-            'endpoint' => trim((string)($row['mapping_endpoint'] ?? $row['endpoint'] ?? '')),
+            'provider_name' => $providerName,
+            'provider_type' => $providerType,
+            'endpoint' => $endpoint,
             'selling_price' => $sellingPrice,
             'wholesale_cost' => $wholesaleCost,
             'internal_fulfilment_cost' => $internalCost,
@@ -272,6 +332,7 @@ class FulfilmentRouterService
             'routing_initialized_at' => $row['routing_initialized_at'] ?? null,
             'routing_updated_at' => $row['routing_updated_at'] ?? null,
             'routing_updated_by' => $row['routing_updated_by'] ?? null,
+            'provider_overridden' => $providerOverridden,
             'service_row' => $row,
         ];
     }

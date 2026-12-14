@@ -1002,11 +1002,14 @@ class VerificationController
         ];
 
         \HambakTech\Services\ServiceAvailabilityService::sendNoCacheHeaders();
-        $availabilitySvc = $isAdmin ? null : new \HambakTech\Services\ServiceAvailabilityService($this->db);
+        $isOpsMode = \HambakTech\Services\AdminOpsContext::isActive();
+        $opsWalletSvc = $isOpsMode ? new \HambakTech\Services\AdminOpsWalletService($this->db) : null;
+        $isSuperAdminOps = $isOpsMode && \HambakTech\Services\AdminOpsWalletService::isSuperAdmin(\HambakTech\Services\AdminOpsContext::getActor());
+        $availabilitySvc = ($isAdmin || $isOpsMode) ? null : new \HambakTech\Services\ServiceAvailabilityService($this->db);
 
         $visibleRows = [];
         foreach ($rows as $r) {
-            if (!$isAdmin && $availabilitySvc !== null) {
+            if (!$isAdmin && !$isOpsMode && $availabilitySvc !== null) {
                 $av = $availabilitySvc->evaluate([
                     'service_domain' => 'verification',
                     'service_key' => (string)$r['key'],
@@ -1029,6 +1032,35 @@ class VerificationController
                 $effCost = $r['fulfilment_mode'] === 'internal_manual' ? $r['internal_fulfilment_cost'] : $r['wholesale_cost'];
                 $r['margin'] = round($r['selling_price'] - $effCost, 2);
             }
+            if ($isOpsMode && $opsWalletSvc !== null) {
+                $skOps = (string)$r['key'];
+                $defaultPid = (string)($r['provider'] ?? '');
+                $providerOptions = $opsWalletSvc->listProviderCostOptions($skOps, $isSuperAdminOps, $defaultPid);
+                try {
+                    $opsCostSpec = $opsWalletSvc->resolveStrictProviderCost($skOps);
+                    $opsCharge = round((float)($opsCostSpec['total_charge'] ?? $opsCostSpec['unit_cost']), 2);
+                    $r['selling_price'] = $opsCharge;
+                    $r['price'] = $opsCharge;
+                    $r['provider_id'] = (string)$opsCostSpec['provider_id'];
+                    $r['provider'] = $r['provider_id'];
+                    $r['selected_provider_id'] = $r['provider_id'];
+                    $r['fulfilment_mode'] = (string)($opsCostSpec['fulfilment_mode'] ?? $r['fulfilment_mode']);
+                    $r['provider_cost'] = $isSuperAdminOps ? (float)$opsCostSpec['base_provider_cost'] : $opsCharge;
+                    $r['cost_configured'] = true;
+                    $r['cost_error'] = null;
+                } catch (Throwable $opsEx) {
+                    $r['selling_price'] = 0.0;
+                    $r['price'] = 0.0;
+                    $r['provider_id'] = $defaultPid;
+                    $r['selected_provider_id'] = $defaultPid;
+                    $r['provider_cost'] = null;
+                    $r['cost_configured'] = false;
+                    $r['cost_error'] = $opsEx->getMessage();
+                }
+                $r['provider_options'] = $providerOptions;
+                $r['execution_context'] = 'ADMIN_INTERNAL';
+                unset($r['margin']);
+            }
             if (is_string($r['required_fields'])) {
                 $r['required_fields'] = json_decode($r['required_fields'], true) ?: [];
             }
@@ -1047,7 +1079,11 @@ class VerificationController
         try {
             $tplRows = $this->db->fetchAll('SELECT * FROM slip_templates WHERE is_active = 1 ORDER BY display_order ASC, name ASC');
             foreach ($tplRows as $t) {
-                $slipTemplates[] = self::formatSlipRow($t);
+                $formattedTpl = self::formatSlipRow($t);
+                if ($isOpsMode) {
+                    $formattedTpl['price'] = 0.0;
+                }
+                $slipTemplates[] = $formattedTpl;
             }
         } catch (Throwable) {
         }
@@ -1086,6 +1122,7 @@ class VerificationController
 
         Response::success([
             'activeProvider' => $isAdmin ? $activeProvider : 'verified',
+            'execution_context' => $isOpsMode ? 'ADMIN_INTERNAL' : 'CUSTOMER',
             'services' => $rows,
             'categories' => $categories,
             'slipTypes' => $slipTypes,
@@ -1373,8 +1410,12 @@ class VerificationController
                 if ($existing) {
                     if ($existing['status'] === 'completed') {
                         $enriched = $this->enrichAndSanitizeVerificationRecord($existing, $isAdmin, false, false);
-                        $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
-                        $bal = $wallet ? (float)$wallet['balance'] : (float)($user['wallet_balance'] ?? 0);
+                        if (\HambakTech\Services\AdminOpsContext::isActive()) {
+                            $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']) ?? 0.0;
+                        } else {
+                            $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+                            $bal = $wallet ? (float)$wallet['balance'] : (float)($user['wallet_balance'] ?? 0);
+                        }
                         Response::success([
                             'duplicate' => true,
                             'verification_id' => $existing['id'],
@@ -1423,7 +1464,10 @@ class VerificationController
 
         // 4. Unified Routing Decision (provider_instant | provider_async | internal_manual) BEFORE debiting wallet
         $routerService = new FulfilmentRouterService($this->db);
-        $route = $routerService->resolveRoute($serviceKey);
+        $opsProviderOverride = \HambakTech\Services\AdminOpsContext::isActive()
+            ? \HambakTech\Services\AdminOpsContext::getRequestedProviderId()
+            : null;
+        $route = $routerService->resolveRoute($serviceKey, $opsProviderOverride);
         if (!$route) {
             Response::error('Selected verification service routing configuration could not be loaded.', 503);
         }
@@ -1456,7 +1500,24 @@ class VerificationController
                 Response::error((string)($extCheck['customer_message'] ?? Security::ERR_PROVIDER_AUTH), (int)($extCheck['code'] ?? 503));
             }
 
-            if ($serviceKey === 'bvn_retrieval') {
+            if ($opsProviderOverride !== null) {
+                // Admin Operations explicit provider override: fail-closed strictly on selected provider (never silently failover to different-cost provider)
+                if ($serviceKey === 'bvn_retrieval' && $opsProviderOverride !== '2sureverify') {
+                    Response::error('Selected provider does not support BVN Retrieval.', 422);
+                }
+                $adapterMap = [
+                    '2sureverify' => new TwoSureVerifyAdapter(),
+                    'veripine' => new VeripineAdapter(),
+                    'thegreendome' => new TheGreenDomeAdapter(),
+                ];
+                $selectedAdapter = $adapterMap[$opsProviderOverride] ?? null;
+                if (!$selectedAdapter || !$selectedAdapter->hasCredentials()) {
+                    Response::error(Security::ERR_PROVIDER_AUTH, 503);
+                }
+                $adapters = [$opsProviderOverride => $selectedAdapter];
+                $providerChain = [$opsProviderOverride];
+                $usedProvider = $opsProviderOverride;
+            } elseif ($serviceKey === 'bvn_retrieval') {
                 // Async phone-to-BVN retrieval is 2SureVerify-exclusive — NEVER fallback to veripine
                 $twoSure = new TwoSureVerifyAdapter();
                 if (!$twoSure->hasCredentials()) {
@@ -1484,7 +1545,9 @@ class VerificationController
         }
 
         $orderMeta = $routerService->buildOrderRoutingMetadata($route);
-        $wholesaleCost = (float)$service['wholesale_cost'];
+        $wholesaleCost = \HambakTech\Services\AdminOpsContext::isActive()
+            ? (float)($route['wholesale_cost'] ?? $service['wholesale_cost'])
+            : (float)$service['wholesale_cost'];
         $endpoint = trim((string)($route['endpoint'] ?? $service['endpoint'] ?? $serviceKey));
 
         $supportingDocIds = [];
@@ -1739,8 +1802,12 @@ class VerificationController
             $existing = $txOutcome['existing_record'];
             if (($existing['status'] ?? '') === 'completed') {
                 $enriched = $this->enrichAndSanitizeVerificationRecord($existing, $isAdmin, false, false);
-                $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
-                $bal = $wallet ? (float)$wallet['balance'] : (float)($user['wallet_balance'] ?? 0);
+                if (\HambakTech\Services\AdminOpsContext::isActive()) {
+                    $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']) ?? 0.0;
+                } else {
+                    $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+                    $bal = $wallet ? (float)$wallet['balance'] : (float)($user['wallet_balance'] ?? 0);
+                }
                 Response::success([
                     'duplicate' => true,
                     'verification_id' => $existing['id'],

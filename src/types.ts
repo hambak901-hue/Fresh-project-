@@ -494,6 +494,25 @@ export interface VerificationRecord {
   result_document?: ResultDocumentMeta | null;
 }
 
+export interface AdminOpsProviderOption {
+  provider_id: string;
+  provider_name: string;
+  provider_endpoint?: string;
+  fulfilment_mode?: FulfilmentMode | string;
+  cost_source?: string;
+  provider_cost: number;
+  price: number;
+  base_provider_cost?: number;
+  markup_type?: 'none' | 'fixed' | 'percentage';
+  markup_rate?: number;
+  markup_amount?: number;
+  total_charge?: number;
+  currency?: string;
+  is_default: boolean;
+  executable: boolean;
+  unavailable_reason?: string | null;
+}
+
 export interface IdentityService {
   id?: string;
   key: string;
@@ -510,6 +529,12 @@ export interface IdentityService {
   margin_percent?: number;
   provider?: string;
   provider_id?: string;
+  selected_provider_id?: string;
+  provider_options?: AdminOpsProviderOption[];
+  provider_cost?: number | null;
+  cost_configured?: boolean;
+  cost_error?: string | null;
+  execution_context?: 'CUSTOMER' | 'ADMIN_INTERNAL';
   endpoint?: string;
   enabled?: boolean;
   is_active?: boolean;
@@ -2001,6 +2026,7 @@ export interface ModificationProcessingTier {
   tier_key: string;
   tier_label: string;
   selling_price: number;
+  price?: number;
   turnaround_min_value: number;
   turnaround_max_value: number | null;
   turnaround_unit: 'hours' | 'days';
@@ -2010,6 +2036,7 @@ export interface ModificationProcessingTier {
   display_order: number;
   // Admin-only optional fields
   internal_cost?: number;
+  provider_cost?: number;
   manual_margin?: number;
   manual_margin_percent?: number;
 }
@@ -2038,6 +2065,12 @@ export interface ModificationServiceItem {
   // Admin-only private fields
   provider_id?: string;
   provider?: string;
+  selected_provider_id?: string;
+  provider_options?: AdminOpsProviderOption[];
+  provider_cost?: number | null;
+  cost_configured?: boolean;
+  cost_error?: string | null;
+  execution_context?: 'CUSTOMER' | 'ADMIN_INTERNAL';
   endpoint?: string;
   wholesale_cost?: number;
   profit?: number;
@@ -2055,10 +2088,12 @@ export interface ModificationBvnTypeItem {
   enrollment_type: string;
   label: string;
   selling_price: number;
+  price?: number;
   is_active: boolean;
   provider_synced_at?: string | null;
   // Admin-only private fields
   wholesale_cost?: number;
+  provider_cost?: number;
   profit?: number;
 }
 
@@ -2264,6 +2299,12 @@ export interface AdditionalServiceCatalogItem {
   // Admin-only fields
   provider_id?: string;
   provider?: string;
+  selected_provider_id?: string;
+  provider_options?: AdminOpsProviderOption[];
+  provider_cost?: number | null;
+  cost_configured?: boolean;
+  cost_error?: string | null;
+  execution_context?: 'CUSTOMER' | 'ADMIN_INTERNAL';
   endpoint?: string;
   status_endpoint?: string;
   wholesale_cost?: number;
@@ -2333,6 +2374,12 @@ export interface EnrolmentServiceItem {
   // Admin-only private fields
   provider_id?: string;
   provider?: string;
+  selected_provider_id?: string;
+  provider_options?: AdminOpsProviderOption[];
+  provider_cost?: number | null;
+  cost_configured?: boolean;
+  cost_error?: string | null;
+  execution_context?: 'CUSTOMER' | 'ADMIN_INTERNAL';
   endpoint?: string;
   wholesale_cost?: number;
   profit?: number;

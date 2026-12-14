@@ -24,6 +24,7 @@ import {
   useIdempotentOperation,
 } from '../../../lib/idempotency';
 import { useAuth } from '../../../context/AuthContext';
+import { useAdminOpsWorkbench } from '../../../context/AdminOpsWorkbenchContext';
 import { ServiceSubmissionCallout } from './ServiceSubmissionCallout';
 import { AdditionalServiceCatalogItem, AdditionalServiceRequest } from '../../../types';
 
@@ -191,6 +192,11 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
   onUpsertRequest,
 }) => {
   const { user } = useAuth();
+  const opsCtx = useAdminOpsWorkbench();
+  const isAdminOps = Boolean(opsCtx?.active);
+  const [selectedProviderId, setSelectedProviderId] = useState<string>(
+    () => service.selected_provider_id || service.provider_id || ''
+  );
 
   // Batch submission state
   const [batchInput, setBatchInput] = useState('');
@@ -288,7 +294,48 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
     };
   }, [batchInput]);
 
-  const unitPrice = Number(service.selling_price ?? service.price ?? 0);
+  useEffect(() => {
+    if (!isAdminOps) return;
+    const opts = service.provider_options || [];
+    if (opts.length === 0) return;
+    if (!selectedProviderId || !opts.some(o => o.provider_id === selectedProviderId)) {
+      const def =
+        opts.find(o => o.provider_id === (service.selected_provider_id || service.provider_id)) ||
+        opts.find(o => o.is_default) ||
+        opts[0];
+      if (def) setSelectedProviderId(def.provider_id);
+    }
+  }, [isAdminOps, service.provider_options, service.selected_provider_id, service.provider_id, selectedProviderId]);
+
+  const selectedProviderOption = useMemo(() => {
+    if (!isAdminOps) return null;
+    const opts = service.provider_options || [];
+    if (opts.length === 0) return null;
+    return (
+      opts.find(o => o.provider_id === selectedProviderId) ||
+      opts.find(o => o.provider_id === (service.selected_provider_id || service.provider_id)) ||
+      opts.find(o => o.is_default) ||
+      opts[0] ||
+      null
+    );
+  }, [isAdminOps, service.provider_options, service.selected_provider_id, service.provider_id, selectedProviderId]);
+
+  const effectiveProviderId = isAdminOps
+    ? selectedProviderOption?.provider_id || service.selected_provider_id || service.provider_id || undefined
+    : undefined;
+
+  const unitPrice = useMemo(() => {
+    if (isAdminOps && selectedProviderOption) {
+      return Number(
+        selectedProviderOption.price ??
+          selectedProviderOption.total_charge ??
+          selectedProviderOption.provider_cost ??
+          0
+      );
+    }
+    return Number(service.selling_price ?? service.price ?? 0);
+  }, [isAdminOps, selectedProviderOption, service.selling_price, service.price]);
+
   const billableCount = parsedBatch.validNins.length;
   const totalDebit = Number((billableCount * unitPrice).toFixed(2));
   const insufficientBalance = billableCount > 0 && walletBalance < totalDebit;
@@ -392,6 +439,10 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
       setError(`Maximum 100 unique NINs allowed per batch. You entered ${parsedBatch.validNins.length}.`);
       return;
     }
+    if (isAdminOps && selectedProviderOption && !selectedProviderOption.executable) {
+      setError(selectedProviderOption.unavailable_reason || 'Selected provider route is not configured for Admin Operations.');
+      return;
+    }
     if (unitPrice <= 0) {
       setError('NIN Validation pricing is not currently available. Please refresh or contact support.');
       return;
@@ -432,6 +483,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
       'submitBatchNinValidation',
       user?.id || '',
       subType,
+      effectiveProviderId || '',
       unitPrice,
       parsedBatch.validNins,
     ]);
@@ -442,6 +494,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
         nins_text: batchInput,
         nins: parsedBatch.validNins,
         sub_type: subType,
+        ...(isAdminOps && effectiveProviderId ? { provider_id: effectiveProviderId } : {}),
         consent: true,
         pin: pinValue.trim(),
         idempotency_key: idempotencyKey,
@@ -468,6 +521,10 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
         );
       }
       setSuccessMsg(summaryParts.join(' '));
+      if (isAdminOps) {
+        const nextBal = (res as any).balance_after ?? (res as any).newBalance;
+        opsCtx?.refreshOpsWallet(typeof nextBal === 'number' ? nextBal : undefined);
+      }
       await onBatchSubmitted();
     } catch (e: any) {
       setPinModalOpen(false);
@@ -581,7 +638,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
         )}
 
         <ServiceSubmissionCallout
-          title="Service Charge"
+          title={isAdminOps ? 'Admin Operations Charge' : 'Service Charge'}
           description={`₦${unitPrice.toLocaleString('en-NG', {
             minimumFractionDigits: 2,
           })} per NIN (max 100 per batch). Each NIN must be exactly 11 digits.`}
@@ -628,6 +685,43 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
                 ₦{unitPrice.toLocaleString('en-NG')} / NIN
               </span>
             </div>
+
+            {isAdminOps && (service.provider_options?.length ?? 0) > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="batch-ops-provider-select"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    API Provider
+                  </label>
+                  <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    ₦{unitPrice.toLocaleString('en-NG', { minimumFractionDigits: 2 })} / NIN
+                  </span>
+                </div>
+                <select
+                  id="batch-ops-provider-select"
+                  value={effectiveProviderId || ''}
+                  onChange={e => {
+                    setSelectedProviderId(e.target.value);
+                    setError(null);
+                  }}
+                  className="w-full min-h-[42px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                >
+                  {(service.provider_options || []).map(opt => (
+                    <option key={opt.provider_id} value={opt.provider_id}>
+                      {opt.provider_name} — ₦{Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                      {!opt.executable ? ` (${opt.unavailable_reason || 'Unavailable'})` : ''}
+                    </option>
+                  ))}
+                </select>
+                {selectedProviderOption && !selectedProviderOption.executable && (
+                  <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                    {selectedProviderOption.unavailable_reason || 'Provider API cost is not configured for this route.'}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Issue / Processing Queue Type */}
             <div className="space-y-1.5">

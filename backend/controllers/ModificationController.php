@@ -265,6 +265,39 @@ class ModificationController
             $formatted['payload_mapping'] = $mappingSpec;
         }
 
+        $isOpsMode = \HambakTech\Services\AdminOpsContext::isActive();
+        $opsWalletSvc = $isOpsMode ? new \HambakTech\Services\AdminOpsWalletService($this->db) : null;
+        $isSuperAdminOps = $isOpsMode && \HambakTech\Services\AdminOpsWalletService::isSuperAdmin(\HambakTech\Services\AdminOpsContext::getActor());
+
+        if ($isOpsMode && $opsWalletSvc !== null) {
+            $defaultPid = (string)($row['provider_id'] ?? 'hambak_manual');
+            $formatted['provider_options'] = $opsWalletSvc->listProviderCostOptions($serviceKey, $isSuperAdminOps, $defaultPid);
+            try {
+                $opsCostSpec = $opsWalletSvc->resolveStrictProviderCost($serviceKey);
+                $opsCharge = round((float)($opsCostSpec['total_charge'] ?? $opsCostSpec['unit_cost']), 2);
+                $formatted['selling_price'] = $opsCharge;
+                $formatted['price'] = $opsCharge;
+                $formatted['provider_id'] = (string)$opsCostSpec['provider_id'];
+                $formatted['provider'] = $formatted['provider_id'];
+                $formatted['selected_provider_id'] = $formatted['provider_id'];
+                $formatted['fulfilment_mode'] = (string)($opsCostSpec['fulfilment_mode'] ?? $fulfilmentMode);
+                $formatted['provider_cost'] = $isSuperAdminOps ? (float)$opsCostSpec['base_provider_cost'] : $opsCharge;
+                $formatted['cost_configured'] = true;
+                $formatted['cost_error'] = null;
+            } catch (Throwable $opsEx) {
+                $formatted['selling_price'] = 0.0;
+                $formatted['price'] = 0.0;
+                $formatted['provider_id'] = $defaultPid;
+                $formatted['provider'] = $defaultPid;
+                $formatted['selected_provider_id'] = $defaultPid;
+                $formatted['provider_cost'] = null;
+                $formatted['cost_configured'] = false;
+                $formatted['cost_error'] = $opsEx->getMessage();
+            }
+            $formatted['execution_context'] = 'ADMIN_INTERNAL';
+            unset($formatted['profit'], $formatted['margin_percent']);
+        }
+
         return $formatted;
     }
 
@@ -285,6 +318,18 @@ class ModificationController
             return [];
         }
 
+        $isOpsMode = \HambakTech\Services\AdminOpsContext::isActive();
+        $opsWalletSvc = $isOpsMode ? new \HambakTech\Services\AdminOpsWalletService($this->db) : null;
+        $isSuperAdminOps = $isOpsMode && \HambakTech\Services\AdminOpsWalletService::isSuperAdmin(\HambakTech\Services\AdminOpsContext::getActor());
+        $fallbackBaseOpsCost = 0.0;
+        if ($isOpsMode && $opsWalletSvc !== null) {
+            try {
+                $svcSpec = $opsWalletSvc->resolveStrictProviderCost($serviceKey);
+                $fallbackBaseOpsCost = round((float)($svcSpec['base_provider_cost'] ?? $svcSpec['unit_cost'] ?? 0), 2);
+            } catch (Throwable) {
+            }
+        }
+
         $selectable = [];
         foreach ($rows as $tr) {
             $isSelectable = !array_key_exists('is_customer_selectable', $tr) || !empty($tr['is_customer_selectable']);
@@ -296,10 +341,21 @@ class ModificationController
             $tMax = $tr['turnaround_max_value'] !== null ? max($tMin, (int)$tr['turnaround_max_value']) : null;
             $tUnit = strtolower((string)($tr['turnaround_unit'] ?? 'hours')) === 'days' ? 'days' : 'hours';
             $tCost = round((float)($tr['internal_cost'] ?? 0), 2);
+            $effectiveTierPrice = $tierPrice;
+            if ($isOpsMode && $opsWalletSvc !== null) {
+                $baseTierCost = $tCost > 0 ? $tCost : $fallbackBaseOpsCost;
+                if ($baseTierCost > 0) {
+                    $tierMarkup = $opsWalletSvc->computeMarkupForCost($serviceKey, $baseTierCost);
+                    $effectiveTierPrice = $tierMarkup['total_charge'];
+                } else {
+                    $effectiveTierPrice = 0.0;
+                }
+            }
             $entry = [
                 'tier_key' => (string)$tr['tier_key'],
                 'tier_label' => (string)$tr['tier_label'],
-                'selling_price' => $tierPrice,
+                'selling_price' => $effectiveTierPrice,
+                'price' => $effectiveTierPrice,
                 'turnaround_min_value' => $tMin,
                 'turnaround_max_value' => $tMax,
                 'turnaround_unit' => $tUnit,
@@ -308,11 +364,14 @@ class ModificationController
                 'is_default' => !empty($tr['is_default']),
                 'display_order' => (int)($tr['display_order'] ?? 1),
             ];
-            if ($isAdmin) {
+            if ($isAdmin && !$isOpsMode) {
                 $tMargin = round($tierPrice - $tCost, 2);
                 $entry['internal_cost'] = $tCost;
                 $entry['manual_margin'] = $tMargin;
                 $entry['manual_margin_percent'] = $tierPrice > 0 ? round(($tMargin / $tierPrice) * 100, 1) : 0.0;
+            } elseif ($isOpsMode) {
+                $entry['internal_cost'] = $isSuperAdminOps ? $tCost : $effectiveTierPrice;
+                $entry['provider_cost'] = $isSuperAdminOps ? ($tCost > 0 ? $tCost : $fallbackBaseOpsCost) : $effectiveTierPrice;
             }
             $selectable[] = $entry;
         }
@@ -946,6 +1005,7 @@ class ModificationController
         Response::success([
             'nin_modification' => $ninMods,
             'bvn_modification' => $bvnMods,
+            'execution_context' => \HambakTech\Services\AdminOpsContext::isActive() ? 'ADMIN_INTERNAL' : 'CUSTOMER',
             'counts' => [
                 'nin' => count($ninMods),
                 'bvn' => count($bvnMods),
@@ -960,12 +1020,18 @@ class ModificationController
     {
         $user = Auth::user($request);
         $isAdmin = $user && Auth::isAdmin($user) && (Auth::hasPermission($user, 'services') || Auth::hasPermission($user, 'manual_fulfilment'));
-        $force = $isAdmin && filter_var($request->query('refresh', '0'), FILTER_VALIDATE_BOOLEAN);
+        $isOpsMode = \HambakTech\Services\AdminOpsContext::isActive();
+        $opsWalletSvc = $isOpsMode ? new \HambakTech\Services\AdminOpsWalletService($this->db) : null;
+        $isSuperAdminOps = $isOpsMode && \HambakTech\Services\AdminOpsWalletService::isSuperAdmin(\HambakTech\Services\AdminOpsContext::getActor());
+        $force = ($isAdmin || $isOpsMode) && filter_var($request->query('refresh', '0'), FILTER_VALIDATE_BOOLEAN);
 
         $syncRes = $this->syncOrFetchBvnTypes($force);
         $items = [];
         foreach ($syncRes['rows'] as $r) {
-            if (!$isAdmin && empty($r['is_active'])) {
+            if (!$isAdmin && !$isOpsMode && empty($r['is_active'])) {
+                continue;
+            }
+            if ($isOpsMode && empty($r['is_active'])) {
                 continue;
             }
             $row = [
@@ -977,13 +1043,25 @@ class ModificationController
                 'is_active' => (bool)$r['is_active'],
                 'provider_synced_at' => $r['provider_synced_at'] ?? null,
             ];
-            if ($isAdmin) {
+            if ($isOpsMode && $opsWalletSvc !== null) {
+                $baseBankCost = round((float)($r['wholesale_cost'] ?? 0), 2);
+                $markup = $baseBankCost > 0
+                    ? $opsWalletSvc->computeMarkupForCost('bvn_modification', $baseBankCost)
+                    : ['total_charge' => 0.0];
+                $opsBankPrice = round((float)$markup['total_charge'], 2);
+                $row['selling_price'] = $opsBankPrice;
+                $row['price'] = $opsBankPrice;
+                $row['provider_cost'] = $isSuperAdminOps ? $baseBankCost : $opsBankPrice;
+                if ($isSuperAdminOps) {
+                    $row['wholesale_cost'] = $baseBankCost;
+                }
+            } elseif ($isAdmin) {
                 $row['wholesale_cost'] = (float)$r['wholesale_cost'];
             }
             $items[] = $row;
         }
 
-        $syncNote = $isAdmin
+        $syncNote = ($isAdmin || $isOpsMode)
             ? $syncRes['message']
             : (!empty($syncRes['message']) ? $this->sanitizeCustomerError((string)$syncRes['message']) : '');
 
@@ -992,6 +1070,7 @@ class ModificationController
             'count' => count($items),
             'live_synced' => $syncRes['live_synced'],
             'sync_note' => $syncNote,
+            'execution_context' => $isOpsMode ? 'ADMIN_INTERNAL' : 'CUSTOMER',
         ]);
     }
 
@@ -1205,11 +1284,11 @@ class ModificationController
                 ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
             );
             if ($existingIdemp) {
-                $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+                $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']);
                 Response::success([
                     'idempotent_replay' => true,
                     'request' => $this->formatRequestRow($existingIdemp, $isAdmin),
-                    'balance_after' => $wallet ? (float)$wallet['balance'] : null,
+                    'balance_after' => $bal,
                 ], 'Modification request already submitted.');
             }
         }
@@ -1474,29 +1553,70 @@ class ModificationController
                 }
             }
         }
-        if (\HambakTech\Services\AdminOpsContext::isActive()) {
-            if ($serviceDomain === 'BVN' && isset($bvnTypeRow) && is_array($bvnTypeRow) && (float)($bvnTypeRow['wholesale_cost'] ?? 0) > 0) {
-                $customerPrice = round((float)$bvnTypeRow['wholesale_cost'], 2);
-                $expectedWholesale = $customerPrice;
-                \HambakTech\Services\AdminOpsContext::setCostSpec($serviceKey, [
-                    'service_key' => $serviceKey,
-                    'service_name' => (string)($serviceRow['name'] ?? $serviceKey),
-                    'provider_id' => (string)($serviceRow['provider_id'] ?? '2sureverify'),
-                    'provider_service_id' => $serviceKey . ':' . (string)$enrollmentType,
-                    'unit_cost' => $customerPrice,
-                    'cost_source' => 'modification_bvn_types_wholesale',
-                ]);
-            } else {
-                $customerPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey);
-                $expectedWholesale = $customerPrice;
-            }
-        }
-
         $requestedTierKey = trim((string)($body['tier_key'] ?? $body['processing_tier'] ?? ''));
         $selectedTier = $this->resolveRequestedProcessingTier($serviceKey, $requestedTierKey);
         $processingTierKey = $selectedTier !== null ? (string)$selectedTier['tier_key'] : null;
         $processingTierLabel = $selectedTier !== null ? (string)$selectedTier['tier_label'] : null;
-        if ($selectedTier !== null && $serviceDomain !== 'BVN' && !\HambakTech\Services\AdminOpsContext::isActive()) {
+
+        $opsProviderOverride = \HambakTech\Services\AdminOpsContext::isActive()
+            ? \HambakTech\Services\AdminOpsContext::getRequestedProviderId()
+            : null;
+
+        if (\HambakTech\Services\AdminOpsContext::isActive()) {
+            $opsWalletSvc = new \HambakTech\Services\AdminOpsWalletService($this->db);
+            $baseCostSpec = $opsWalletSvc->resolveStrictProviderCost($serviceKey, $opsProviderOverride);
+            $isManualOpsOverride = (($baseCostSpec['fulfilment_mode'] ?? '') === 'internal_manual'
+                || ($baseCostSpec['provider_id'] ?? '') === 'hambak_manual');
+
+            if ($serviceDomain === 'BVN' && isset($bvnTypeRow) && is_array($bvnTypeRow) && !$isManualOpsOverride && (float)($bvnTypeRow['wholesale_cost'] ?? 0) > 0) {
+                $bvnBase = round((float)$bvnTypeRow['wholesale_cost'], 2);
+                $bvnMarkup = $opsWalletSvc->computeMarkupForCost($serviceKey, $bvnBase);
+                $customerPrice = $bvnMarkup['total_charge'];
+                $expectedWholesale = $bvnBase;
+                \HambakTech\Services\AdminOpsContext::setCostSpec($serviceKey, [
+                    'service_key' => $serviceKey,
+                    'service_name' => (string)($serviceRow['name'] ?? $serviceKey),
+                    'provider_id' => (string)$baseCostSpec['provider_id'],
+                    'provider_name' => (string)($baseCostSpec['provider_name'] ?? $baseCostSpec['provider_id']),
+                    'provider_service_id' => $serviceKey . ':' . (string)$enrollmentType,
+                    'unit_cost' => $bvnBase,
+                    'base_provider_cost' => $bvnBase,
+                    'markup_type' => $bvnMarkup['markup_type'],
+                    'markup_rate' => $bvnMarkup['markup_rate'],
+                    'markup_amount' => $bvnMarkup['markup_amount'],
+                    'total_charge' => $bvnMarkup['total_charge'],
+                    'cost_source' => 'modification_bvn_types_wholesale',
+                    'fulfilment_mode' => (string)($baseCostSpec['fulfilment_mode'] ?? 'provider_async'),
+                ]);
+            } elseif ($selectedTier !== null && $serviceDomain !== 'BVN') {
+                $tierBase = round((float)($selectedTier['internal_cost'] ?? 0), 2);
+                if ($tierBase <= 0) {
+                    $tierBase = round((float)($baseCostSpec['base_provider_cost'] ?? $baseCostSpec['unit_cost'] ?? 0), 2);
+                }
+                $tierMarkup = $opsWalletSvc->computeMarkupForCost($serviceKey, $tierBase);
+                $customerPrice = $tierMarkup['total_charge'];
+                $expectedWholesale = $tierBase;
+                \HambakTech\Services\AdminOpsContext::setCostSpec($serviceKey, [
+                    'service_key' => $serviceKey,
+                    'service_name' => (string)($serviceRow['name'] ?? $serviceKey),
+                    'provider_id' => (string)$baseCostSpec['provider_id'],
+                    'provider_name' => (string)($baseCostSpec['provider_name'] ?? $baseCostSpec['provider_id']),
+                    'provider_service_id' => $serviceKey . ':tier:' . (string)$selectedTier['tier_key'],
+                    'unit_cost' => $tierBase,
+                    'base_provider_cost' => $tierBase,
+                    'markup_type' => $tierMarkup['markup_type'],
+                    'markup_rate' => $tierMarkup['markup_rate'],
+                    'markup_amount' => $tierMarkup['markup_amount'],
+                    'total_charge' => $tierMarkup['total_charge'],
+                    'cost_source' => 'service_manual_cost_tier',
+                    'fulfilment_mode' => (string)($baseCostSpec['fulfilment_mode'] ?? 'internal_manual'),
+                ]);
+            } else {
+                $customerPrice = round((float)($baseCostSpec['total_charge'] ?? $baseCostSpec['unit_cost']), 2);
+                $expectedWholesale = round((float)($baseCostSpec['base_provider_cost'] ?? $baseCostSpec['unit_cost'] ?? $customerPrice), 2);
+                \HambakTech\Services\AdminOpsContext::setCostSpec($serviceKey, $baseCostSpec);
+            }
+        } elseif ($selectedTier !== null && $serviceDomain !== 'BVN') {
             $customerPrice = (float)$selectedTier['selling_price'];
         }
 
@@ -1506,7 +1626,7 @@ class ModificationController
 
         // 7. Unified Routing Check BEFORE touching wallet
         $routerService = new FulfilmentRouterService($this->db);
-        $route = $routerService->resolveRoute($serviceKey);
+        $route = $routerService->resolveRoute($serviceKey, $opsProviderOverride);
         if (!$route) {
             Response::error('Service routing configuration could not be loaded.', 503);
         }
@@ -1738,11 +1858,11 @@ class ModificationController
                     ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
                 );
                 if ($existingIdemp) {
-                    $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+                    $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']);
                     Response::success([
                         'idempotent_replay' => true,
                         'request' => $this->formatRequestRow($existingIdemp, $isAdmin),
-                        'balance_after' => $wallet ? (float)$wallet['balance'] : null,
+                        'balance_after' => $bal,
                     ], 'Modification request already submitted.');
                     return;
                 }
@@ -1753,11 +1873,11 @@ class ModificationController
         }
 
         if (!empty($debitResult['existing_record'])) {
-            $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+            $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']);
             Response::success([
                 'idempotent_replay' => true,
                 'request' => $this->formatRequestRow($debitResult['existing_record'], $isAdmin),
-                'balance_after' => $wallet ? (float)$wallet['balance'] : null,
+                'balance_after' => $bal,
             ], 'Modification request already submitted.');
             return;
         }

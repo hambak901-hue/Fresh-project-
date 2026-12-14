@@ -677,7 +677,7 @@ export const api = {
     availableGateways: Array<{ id: string; name: string; status: string; is_active: boolean }>;
     bankDetails: { accountName: string; bank: string; accountNumber: string };
   }> {
-    return request('/api/wallet/summary');
+    return request(ctxUrl('/api/wallet/summary', '/api/admin/ops/wallet/summary'));
   },
 
   async getWalletStatement(params?: { startDate?: string; endDate?: string; category?: string; type?: string }): Promise<any> {
@@ -1027,11 +1027,12 @@ export const api = {
     activeProvider: string;
     services: import('../types').IdentityService[];
     categories: Record<string, import('../types').IdentityService[]>;
+    execution_context?: 'CUSTOMER' | 'ADMIN_INTERNAL';
     slipTypes: Array<{ id: string; template_id?: string; name: string; description: string; price?: number | null; is_recommended?: boolean; badge?: string | null }>;
     bvnSlipTypes?: Array<{ id: string; template_id?: string; name: string; description: string; price?: number | null; is_recommended?: boolean; badge?: string | null }>;
     slipTemplates?: import('../types').SlipTemplateItem[];
   }> {
-    return request('/api/verification/services');
+    return request(ctxUrl('/api/verification/services', '/api/admin/ops/verification/services'));
   },
 
   async executeIdentityService(
@@ -1039,7 +1040,8 @@ export const api = {
     payload: any,
     consent: boolean = true,
     idempotencyKey?: string,
-    pin?: string
+    pin?: string,
+    providerId?: string
   ): Promise<{
     success: boolean;
     pending?: boolean;
@@ -1056,6 +1058,7 @@ export const api = {
     service: { key: string; name: string; category: string };
   }> {
     const idemp = withIdempotency(idempotencyKey || payload?.idempotency_key);
+    const chosenProvider = (__apiExecutionContext === 'ADMIN_INTERNAL' ? (providerId || payload?.provider_id) : undefined);
     return request(ctxUrl('/api/verification/verify', '/api/admin/ops/verify'), {
       method: 'POST',
       headers: idemp.headers,
@@ -1065,6 +1068,7 @@ export const api = {
         payload,
         consent,
         pin: pin || payload?.pin,
+        ...(chosenProvider ? { provider_id: chosenProvider } : {}),
         ...(idemp.key ? { idempotency_key: idemp.key } : {}),
       }),
     });
@@ -1121,7 +1125,7 @@ export const api = {
   },
 
   async getBvnModificationBanks(): Promise<{ success: boolean; data: Array<{ bank_name: string; price: number }> }> {
-    return request('/api/verification/banks/modification');
+    return request(ctxUrl('/api/verification/banks/modification', '/api/admin/ops/banks/modification'));
   },
 
   async getBvnEnrollmentBanks(): Promise<{
@@ -4120,8 +4124,9 @@ export const api = {
     nin_modification: import('../types').ModificationServiceItem[];
     bvn_modification: import('../types').ModificationServiceItem[];
     counts: { nin: number; bvn: number };
+    execution_context?: 'CUSTOMER' | 'ADMIN_INTERNAL';
   }> {
-    return request('/api/modifications/services');
+    return request(ctxUrl('/api/modifications/services', '/api/admin/ops/modifications/services'));
   },
 
   async getModificationBvnTypes(refresh = false): Promise<{
@@ -4130,8 +4135,10 @@ export const api = {
     count: number;
     live_synced: boolean;
     sync_note?: string;
+    execution_context?: 'CUSTOMER' | 'ADMIN_INTERNAL';
   }> {
-    return request(`/api/modifications/bvn-types${refresh ? '?refresh=1' : ''}`);
+    const suffix = refresh ? '?refresh=1' : '';
+    return request(ctxUrl(`/api/modifications/bvn-types${suffix}`, `/api/admin/ops/modifications/bvn-types${suffix}`));
   },
 
   async uploadModificationDocument(file: File, docKey: string, serviceKey?: string): Promise<{
@@ -4156,6 +4163,7 @@ export const api = {
     identity_type: 'NIN' | 'BVN';
     service_key: string;
     tier_key?: string;
+    provider_id?: string;
     fields: Record<string, any>;
     document_ids?: Record<string, string>;
     supporting_documents?: Array<{ id: string; doc_key: string }>;
@@ -4493,8 +4501,9 @@ export const api = {
     success: boolean;
     services: import('../types').EnrolmentServiceItem[];
     count: number;
+    execution_context?: 'CUSTOMER' | 'ADMIN_INTERNAL';
   }> {
-    return request('/api/enrolments/services');
+    return request(ctxUrl('/api/enrolments/services', '/api/admin/ops/enrolments/services'));
   },
 
   async uploadEnrolmentDocument(
@@ -4521,6 +4530,7 @@ export const api = {
 
   async submitEnrolmentOrder(payload: {
     service_key: string;
+    provider_id?: string;
     fields: Record<string, any>;
     document_ids?: Record<string, string>;
     supporting_documents?: Array<{ id: string; doc_key: string }>;
@@ -4733,8 +4743,9 @@ export const api = {
     services: import('../types').AdditionalServiceCatalogItem[];
     count: number;
     unverified_services: import('../types').UnverifiedServiceNotice[];
+    execution_context?: 'CUSTOMER' | 'ADMIN_INTERNAL';
   }> {
-    return request('/api/additional-services/catalog');
+    return request(ctxUrl('/api/additional-services/catalog', '/api/admin/ops/additional-services/catalog'));
   },
 
   async uploadAdditionalServiceDocument(
@@ -4761,6 +4772,7 @@ export const api = {
 
   async submitAdditionalServiceRequest(payload: {
     service_key: string;
+    provider_id?: string;
     fields: Record<string, any>;
     document_ids?: Record<string, string>;
     supporting_documents?: Array<{ id: string; doc_key: string }>;
@@ -4848,6 +4860,7 @@ export const api = {
     nins_text?: string;
     nins?: string[];
     sub_type?: string;
+    provider_id?: string;
     consent: boolean;
     pin?: string;
     idempotency_key: string;
@@ -8723,6 +8736,7 @@ export interface AdminOpsPricingItem {
   total_charge?: number;
   currency: string;
   cost_source: string;
+  provider_options?: import('../types').AdminOpsProviderOption[];
   executable: boolean;
   error: string | null;
 }

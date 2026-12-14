@@ -357,6 +357,100 @@ class AdminOpsController
         }
     }
 
+    private function extractRequestedProviderId(Request $request): ?string
+    {
+        $body = $request->getBody();
+        $raw = $body['provider_id'] ?? ($body['payload']['provider_id'] ?? null);
+        if ($raw === null) {
+            return null;
+        }
+        $pid = strtolower(trim((string)$raw));
+        if ($pid === '') {
+            return null;
+        }
+        if (!preg_match('/^[a-z0-9_-]{2,50}$/', $pid)) {
+            Response::error('Invalid provider_id format.', 422);
+        }
+        return $pid;
+    }
+
+    public function opsWalletSummary(Request $request): void
+    {
+        $user = $this->requireOpsActor($request);
+        try {
+            Response::success($this->opsService->getOpsWalletSummaryForUi((string)$user['id']));
+        } catch (Throwable $e) {
+            $code = (int)$e->getCode();
+            Response::error($e->getMessage(), ($code >= 400 && $code < 600) ? $code : 500);
+        }
+    }
+
+    public function verificationServices(Request $request): void
+    {
+        $user = $this->requireOpsActor($request);
+        $this->opsService->getOrCreateWallet((string)$user['id'], false);
+        AdminOpsContext::enter($user, 'verification');
+        try {
+            (new VerificationController())->services($request);
+        } finally {
+            AdminOpsContext::clear();
+        }
+    }
+
+    public function modificationBanks(Request $request): void
+    {
+        $this->requireOpsActor($request);
+        (new VerificationController())->banks($request);
+    }
+
+    public function modificationServices(Request $request): void
+    {
+        $user = $this->requireOpsActor($request);
+        $this->opsService->getOrCreateWallet((string)$user['id'], false);
+        AdminOpsContext::enter($user, 'modification');
+        try {
+            (new ModificationController())->services($request);
+        } finally {
+            AdminOpsContext::clear();
+        }
+    }
+
+    public function modificationBvnTypes(Request $request): void
+    {
+        $user = $this->requireOpsActor($request);
+        $this->opsService->getOrCreateWallet((string)$user['id'], false);
+        AdminOpsContext::enter($user, 'modification', 'bvn_modification');
+        try {
+            (new ModificationController())->bvnTypes($request);
+        } finally {
+            AdminOpsContext::clear();
+        }
+    }
+
+    public function enrolmentServices(Request $request): void
+    {
+        $user = $this->requireOpsActor($request);
+        $this->opsService->getOrCreateWallet((string)$user['id'], false);
+        AdminOpsContext::enter($user, 'enrolment');
+        try {
+            (new EnrolmentController())->services($request);
+        } finally {
+            AdminOpsContext::clear();
+        }
+    }
+
+    public function additionalCatalog(Request $request): void
+    {
+        $user = $this->requireOpsActor($request);
+        $this->opsService->getOrCreateWallet((string)$user['id'], false);
+        AdminOpsContext::enter($user, 'additional');
+        try {
+            (new AdditionalServicesController())->catalog($request);
+        } finally {
+            AdminOpsContext::clear();
+        }
+    }
+
     /**
      * Delegates to existing VerificationController::verify() inside ADMIN_INTERNAL context.
      */
@@ -364,7 +458,8 @@ class AdminOpsController
     {
         $user = $this->requireOpsActor($request);
         $this->opsService->getOrCreateWallet((string)$user['id'], false);
-        AdminOpsContext::enter($user, 'verification');
+        $requestedProviderId = $this->extractRequestedProviderId($request);
+        AdminOpsContext::enter($user, 'verification', null, null, $requestedProviderId);
         try {
             (new VerificationController())->verify($request);
         } finally {
@@ -380,14 +475,15 @@ class AdminOpsController
         $user = $this->requireOpsActor($request);
         $this->opsService->getOrCreateWallet((string)$user['id'], false);
         $sk = trim((string)($request->getBody()['service_key'] ?? ''));
+        $requestedProviderId = $this->extractRequestedProviderId($request);
         try {
-            $costSpec = $sk !== '' ? $this->opsService->resolveStrictProviderCost($sk) : null;
+            $costSpec = $sk !== '' ? $this->opsService->resolveStrictProviderCost($sk, $requestedProviderId) : null;
         } catch (Throwable $e) {
             $code = (int)$e->getCode();
             Response::error($e->getMessage(), ($code >= 400 && $code < 600) ? $code : 422);
             return;
         }
-        AdminOpsContext::enter($user, 'additional', $sk !== '' ? $sk : null, $costSpec);
+        AdminOpsContext::enter($user, 'additional', $sk !== '' ? $sk : null, $costSpec, $requestedProviderId);
         try {
             (new AdditionalServicesController())->submit($request);
         } finally {
@@ -402,14 +498,15 @@ class AdminOpsController
     {
         $user = $this->requireOpsActor($request);
         $this->opsService->getOrCreateWallet((string)$user['id'], false);
+        $requestedProviderId = $this->extractRequestedProviderId($request);
         try {
-            $costSpec = $this->opsService->resolveStrictProviderCost('nin_validation');
+            $costSpec = $this->opsService->resolveStrictProviderCost('nin_validation', $requestedProviderId);
         } catch (Throwable $e) {
             $code = (int)$e->getCode();
             Response::error($e->getMessage(), ($code >= 400 && $code < 600) ? $code : 422);
             return;
         }
-        AdminOpsContext::enter($user, 'additional', 'nin_validation', $costSpec);
+        AdminOpsContext::enter($user, 'additional', 'nin_validation', $costSpec, $requestedProviderId);
         try {
             (new AdditionalServicesController())->submitBatchValidation($request);
         } finally {
@@ -425,14 +522,15 @@ class AdminOpsController
         $user = $this->requireOpsActor($request);
         $this->opsService->getOrCreateWallet((string)$user['id'], false);
         $sk = trim((string)($request->getBody()['service_key'] ?? ''));
+        $requestedProviderId = $this->extractRequestedProviderId($request);
         try {
-            $costSpec = $sk !== '' ? $this->opsService->resolveStrictProviderCost($sk) : null;
+            $costSpec = $sk !== '' ? $this->opsService->resolveStrictProviderCost($sk, $requestedProviderId) : null;
         } catch (Throwable $e) {
             $code = (int)$e->getCode();
             Response::error($e->getMessage(), ($code >= 400 && $code < 600) ? $code : 422);
             return;
         }
-        AdminOpsContext::enter($user, 'modification', $sk !== '' ? $sk : null, $costSpec);
+        AdminOpsContext::enter($user, 'modification', $sk !== '' ? $sk : null, $costSpec, $requestedProviderId);
         try {
             (new ModificationController())->submit($request);
         } finally {
@@ -448,14 +546,15 @@ class AdminOpsController
         $user = $this->requireOpsActor($request);
         $this->opsService->getOrCreateWallet((string)$user['id'], false);
         $sk = trim((string)($request->getBody()['service_key'] ?? ''));
+        $requestedProviderId = $this->extractRequestedProviderId($request);
         try {
-            $costSpec = $sk !== '' ? $this->opsService->resolveStrictProviderCost($sk) : null;
+            $costSpec = $sk !== '' ? $this->opsService->resolveStrictProviderCost($sk, $requestedProviderId) : null;
         } catch (Throwable $e) {
             $code = (int)$e->getCode();
             Response::error($e->getMessage(), ($code >= 400 && $code < 600) ? $code : 422);
             return;
         }
-        AdminOpsContext::enter($user, 'enrolment', $sk !== '' ? $sk : null, $costSpec);
+        AdminOpsContext::enter($user, 'enrolment', $sk !== '' ? $sk : null, $costSpec, $requestedProviderId);
         try {
             (new EnrolmentController())->submit($request);
         } finally {

@@ -25,6 +25,7 @@ import {
   useIdempotentOperation,
 } from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
+import { useAdminOpsWorkbench } from '../../context/AdminOpsWorkbenchContext';
 import {
   EnrolmentOrderItem,
   EnrolmentSampleDocument,
@@ -131,6 +132,9 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
   onOpenHistoryTab,
 }) => {
   const { user, refreshUser, updateBalance, openPinSetupModal } = useAuth();
+  const opsCtx = useAdminOpsWorkbench();
+  const isAdminOps = Boolean(opsCtx?.active);
+  const [selectedProviderByService, setSelectedProviderByService] = useState<Record<string, string>>({});
 
   const [services, setServices] = useState<EnrolmentServiceItem[]>([]);
   const [loadingServices, setLoadingServices] = useState<boolean>(true);
@@ -253,13 +257,61 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
     return orders.filter(o => o.service_key === lockedServiceKey);
   }, [orders, lockedServiceKey, filterToLockedService]);
 
-  const finalCharge = useMemo(() => {
-    if (!selectedService) return 0;
-    return Number(selectedService.selling_price ?? selectedService.price ?? 0);
-  }, [selectedService]);
+  const getEnrolmentProviderOption = (srv: EnrolmentServiceItem | null | undefined) => {
+    if (!isAdminOps || !srv) return null;
+    const opts = srv.provider_options || [];
+    if (opts.length === 0) return null;
+    const key = srv.service_key || srv.key;
+    const chosenId = selectedProviderByService[key] || srv.selected_provider_id || srv.provider_id;
+    return opts.find(o => o.provider_id === chosenId) || opts.find(o => o.is_default) || opts[0] || null;
+  };
 
-  const walletBalance = Number(user?.wallet_balance ?? 0);
+  const selectedProviderOption = useMemo(
+    () => getEnrolmentProviderOption(selectedService),
+    [isAdminOps, selectedService, selectedProviderByService]
+  );
+
+  const selectedProviderId = isAdminOps
+    ? selectedProviderOption?.provider_id ||
+      selectedService?.selected_provider_id ||
+      selectedService?.provider_id ||
+      undefined
+    : undefined;
+
+  const getEffectiveEnrolmentCharge = (srv: EnrolmentServiceItem | null | undefined): number => {
+    if (!srv) return 0;
+    if (isAdminOps) {
+      const opt = getEnrolmentProviderOption(srv);
+      if (opt) {
+        return Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0);
+      }
+    }
+    return Number(srv.selling_price ?? srv.price ?? 0);
+  };
+
+  const finalCharge = useMemo(() => {
+    return getEffectiveEnrolmentCharge(selectedService);
+  }, [selectedService, isAdminOps, selectedProviderByService]);
+
+  const walletBalance = isAdminOps ? Number(opsCtx?.opsBalance ?? 0) : Number(user?.wallet_balance ?? 0);
   const insufficientBalance = selectedService ? walletBalance < finalCharge : false;
+
+  const syncWalletBalance = (nextBal?: number | null) => {
+    if (typeof nextBal === 'number' && Number.isFinite(nextBal)) {
+      if (isAdminOps) opsCtx?.refreshOpsWallet(nextBal);
+      else updateBalance(nextBal);
+    } else if (isAdminOps) {
+      opsCtx?.refreshOpsWallet();
+    }
+  };
+
+  const refreshActiveWallet = () => {
+    if (isAdminOps) {
+      opsCtx?.refreshOpsWallet();
+      return Promise.resolve();
+    }
+    return refreshUser();
+  };
 
   const checklistProgress = useMemo(() => {
     const schema = selectedService?.form_schema || [];
@@ -467,6 +519,17 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
       return false;
     }
 
+    if (isAdminOps) {
+      if (selectedProviderOption && !selectedProviderOption.executable) {
+        setFormError(selectedProviderOption.unavailable_reason || 'Selected provider route is not configured for Admin Operations.');
+        return false;
+      }
+      if (selectedService.cost_configured === false || finalCharge <= 0) {
+        setFormError(selectedService.cost_error || 'Verified provider API cost is not configured for this enrolment service.');
+        return false;
+      }
+    }
+
     if (insufficientBalance) {
       setFormError(
         `Insufficient wallet balance. Required: ₦${finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, Available: ₦${walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}.`
@@ -516,6 +579,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
       'submitEnrolment',
       user?.id || '',
       serviceKey,
+      selectedProviderId || '',
       finalCharge,
       formValues,
       docIdMap,
@@ -525,6 +589,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
     try {
       const res = await api.submitEnrolmentOrder({
         service_key: serviceKey,
+        ...(isAdminOps && selectedProviderId ? { provider_id: selectedProviderId } : {}),
         fields: formValues,
         document_ids: docIdMap,
         supporting_documents: supportingDocsList,
@@ -541,11 +606,11 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
             `${selectedService.name} submitted for manual processing (${res.order.order_number}).`
         );
         if (typeof res.balance_after === 'number') {
-          updateBalance(res.balance_after);
+          syncWalletBalance(res.balance_after);
         } else if (typeof res.newBalance === 'number') {
-          updateBalance(res.newBalance);
+          syncWalletBalance(res.newBalance);
         }
-        await Promise.all([refreshUser(), loadOrders()]);
+        await Promise.all([refreshActiveWallet(), loadOrders()]);
         onOrderUpdated?.();
 
         revokeLocalPreviews(localDocPreviewUrls);
@@ -571,7 +636,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
               setSubmitSuccessMsg(
                 `Connection interrupted, but your NIN Enrolment order (${matched.order_number}) was received safely without a duplicate debit.`
               );
-              await refreshUser();
+              await refreshActiveWallet();
               onOrderUpdated?.();
               return;
             }
@@ -613,7 +678,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
         }
         setSubmitSuccessMsg(res.message);
         if (res.refund?.refunded) {
-          await refreshUser();
+          await refreshActiveWallet();
           onOrderUpdated?.();
         }
       }
@@ -841,7 +906,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
               </option>
               {services.map(srv => (
                 <option key={srv.service_key} value={srv.service_key}>
-                  {srv.name} — ₦{Number(srv.selling_price ?? srv.price ?? 0).toLocaleString('en-NG')} ({srv.manual_label || 'Manual Processing'})
+                  {srv.name} — ₦{getEffectiveEnrolmentCharge(srv).toLocaleString('en-NG')} ({srv.manual_label || 'Manual Processing'})
                 </option>
               ))}
             </select>
@@ -1135,6 +1200,45 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
               </div>
             )}
 
+            {isAdminOps && (selectedService.provider_options?.length ?? 0) > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="enr-ops-provider-select"
+                    className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200"
+                  >
+                    API Provider
+                  </label>
+                  <span className="text-[11px] font-mono font-bold text-blue-700 dark:text-emerald-400 tabular-nums">
+                    ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <select
+                  id="enr-ops-provider-select"
+                  value={selectedProviderId || ''}
+                  onChange={e => {
+                    const nextPid = e.target.value;
+                    const sKey = selectedService.service_key || selectedService.key;
+                    setSelectedProviderByService(prev => ({ ...prev, [sKey]: nextPid }));
+                    setFormError(null);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  {(selectedService.provider_options || []).map(opt => (
+                    <option key={opt.provider_id} value={opt.provider_id}>
+                      {opt.provider_name} — ₦{Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                      {!opt.executable ? ` (${opt.unavailable_reason || 'Unavailable'})` : ''}
+                    </option>
+                  ))}
+                </select>
+                {selectedProviderOption && !selectedProviderOption.executable && (
+                  <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                    {selectedProviderOption.unavailable_reason || 'Provider API cost is not configured for this route.'}
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Dynamic Fields */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {(selectedService.form_schema || []).map(field => {
@@ -1384,7 +1488,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
                 </span>
               </div>
               <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                <span>Enrolment Service Charge</span>
+                <span>{isAdminOps ? 'Admin Operations Charge' : 'Enrolment Service Charge'}</span>
                 <span className="font-mono font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
                   ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                 </span>

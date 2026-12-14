@@ -276,6 +276,37 @@ class AdditionalServicesController
             $formatted['payload_mapping'] = $spec;
         }
 
+        if (\HambakTech\Services\AdminOpsContext::isActive()) {
+            $opsWalletSvc = new \HambakTech\Services\AdminOpsWalletService($this->db);
+            $isSuperAdminOps = \HambakTech\Services\AdminOpsWalletService::isSuperAdmin(\HambakTech\Services\AdminOpsContext::getActor());
+            $defaultPid = (string)($row['provider_id'] ?? '2sureverify');
+            $formatted['provider_options'] = $opsWalletSvc->listProviderCostOptions($serviceKey, $isSuperAdminOps, $defaultPid);
+            try {
+                $opsCostSpec = $opsWalletSvc->resolveStrictProviderCost($serviceKey);
+                $opsCharge = round((float)($opsCostSpec['total_charge'] ?? $opsCostSpec['unit_cost']), 2);
+                $formatted['selling_price'] = $opsCharge;
+                $formatted['price'] = $opsCharge;
+                $formatted['provider_id'] = (string)$opsCostSpec['provider_id'];
+                $formatted['provider'] = $formatted['provider_id'];
+                $formatted['selected_provider_id'] = $formatted['provider_id'];
+                $formatted['fulfilment_mode'] = (string)($opsCostSpec['fulfilment_mode'] ?? $fulfilmentMode);
+                $formatted['provider_cost'] = $isSuperAdminOps ? (float)$opsCostSpec['base_provider_cost'] : $opsCharge;
+                $formatted['cost_configured'] = true;
+                $formatted['cost_error'] = null;
+            } catch (Throwable $opsEx) {
+                $formatted['selling_price'] = 0.0;
+                $formatted['price'] = 0.0;
+                $formatted['provider_id'] = $defaultPid;
+                $formatted['provider'] = $defaultPid;
+                $formatted['selected_provider_id'] = $defaultPid;
+                $formatted['provider_cost'] = null;
+                $formatted['cost_configured'] = false;
+                $formatted['cost_error'] = $opsEx->getMessage();
+            }
+            $formatted['execution_context'] = 'ADMIN_INTERNAL';
+            unset($formatted['profit'], $formatted['margin_percent']);
+        }
+
         return $formatted;
     }
 
@@ -678,6 +709,7 @@ class AdditionalServicesController
             'services' => $services,
             'count' => count($services),
             'unverified_services' => self::getUnverifiedServiceNotices(),
+            'execution_context' => \HambakTech\Services\AdminOpsContext::isActive() ? 'ADMIN_INTERNAL' : 'CUSTOMER',
         ]);
     }
 
@@ -887,11 +919,11 @@ class AdditionalServicesController
                 ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
             );
             if ($existingIdemp) {
-                $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+                $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']);
                 Response::success([
                     'idempotent_replay' => true,
                     'request' => $this->formatRequestRow($existingIdemp, $isAdmin),
-                    'balance_after' => $wallet ? (float)$wallet['balance'] : null,
+                    'balance_after' => $bal,
                 ], 'Service request already submitted.');
                 return;
             }
@@ -1095,9 +1127,13 @@ class AdditionalServicesController
 
         $customerPrice = (float)$serviceRow['selling_price'];
         $expectedWholesale = (float)$serviceRow['wholesale_cost'];
+        $opsProviderOverride = \HambakTech\Services\AdminOpsContext::isActive()
+            ? \HambakTech\Services\AdminOpsContext::getRequestedProviderId()
+            : null;
         if (\HambakTech\Services\AdminOpsContext::isActive()) {
-            $customerPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey);
-            $expectedWholesale = $customerPrice;
+            $customerPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey, $opsProviderOverride);
+            $costSpec = \HambakTech\Services\AdminOpsContext::getCostSpec() ?? [];
+            $expectedWholesale = round((float)($costSpec['base_provider_cost'] ?? $costSpec['unit_cost'] ?? $customerPrice), 2);
         }
         if ($customerPrice <= 0) {
             Response::error('Service pricing is not yet configured. Please contact support.', 422);
@@ -1105,7 +1141,7 @@ class AdditionalServicesController
 
         // Unified Routing Check BEFORE touching wallet
         $routerService = new FulfilmentRouterService($this->db);
-        $route = $routerService->resolveRoute($serviceKey);
+        $route = $routerService->resolveRoute($serviceKey, $opsProviderOverride);
         if (!$route) {
             Response::error('Service routing configuration could not be loaded.', 503);
         }
@@ -1315,11 +1351,11 @@ class AdditionalServicesController
                     ['uid' => $user['id'], 'ikey' => $idempKeyNorm]
                 );
                 if ($existingIdemp) {
-                    $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+                    $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']);
                     Response::success([
                         'idempotent_replay' => true,
                         'request' => $this->formatRequestRow($existingIdemp, $isAdmin),
-                        'balance_after' => $wallet ? (float)$wallet['balance'] : null,
+                        'balance_after' => $bal,
                     ], 'Service order already submitted.');
                     return;
                 }
@@ -1330,11 +1366,11 @@ class AdditionalServicesController
         }
 
         if (!empty($debitResult['existing_record'])) {
-            $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $user['id']]);
+            $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']);
             Response::success([
                 'idempotent_replay' => true,
                 'request' => $this->formatRequestRow($debitResult['existing_record'], $isAdmin),
-                'balance_after' => $wallet ? (float)$wallet['balance'] : null,
+                'balance_after' => $bal,
             ], 'Service order already submitted.');
             return;
         }
@@ -1420,7 +1456,8 @@ class AdditionalServicesController
             && empty($providerRes['pending'])
             && empty($providerRes['accepted']);
 
-        if ($isPreAcceptanceFail && in_array($providerId, ['thegreendome', '2sureverify'], true)) {
+        $allowProviderFailover = !(\HambakTech\Services\AdminOpsContext::isActive() && \HambakTech\Services\AdminOpsContext::getRequestedProviderId() !== null);
+        if ($allowProviderFailover && $isPreAcceptanceFail && in_array($providerId, ['thegreendome', '2sureverify'], true)) {
             $altPid = $providerId === 'thegreendome' ? '2sureverify' : 'thegreendome';
             try {
                 $altProvRow = $this->db->fetchOne('SELECT * FROM providers WHERE id = :id LIMIT 1', ['id' => $altPid]);
@@ -2204,16 +2241,20 @@ class AdditionalServicesController
 
         $unitPrice = (float)$serviceRow['selling_price'];
         $expectedWholesale = (float)$serviceRow['wholesale_cost'];
+        $opsProviderOverride = \HambakTech\Services\AdminOpsContext::isActive()
+            ? \HambakTech\Services\AdminOpsContext::getRequestedProviderId()
+            : null;
         if (\HambakTech\Services\AdminOpsContext::isActive()) {
-            $unitPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey);
-            $expectedWholesale = $unitPrice;
+            $unitPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey, $opsProviderOverride);
+            $costSpec = \HambakTech\Services\AdminOpsContext::getCostSpec() ?? [];
+            $expectedWholesale = round((float)($costSpec['base_provider_cost'] ?? $costSpec['unit_cost'] ?? $unitPrice), 2);
         }
         if ($unitPrice <= 0) {
             Response::error('NIN Validation pricing is not yet configured. Please contact support.', 422);
         }
 
         $routerService = new FulfilmentRouterService($this->db);
-        $route = $routerService->resolveRoute($serviceKey);
+        $route = $routerService->resolveRoute($serviceKey, $opsProviderOverride);
         if (!$route) {
             Response::error('Service routing configuration could not be loaded.', 503);
         }
@@ -2279,7 +2320,7 @@ class AdditionalServicesController
                 ['uid' => $user['id'], 'bkey' => $batchIdempKey]
             );
             if (!empty($existingBatchRows)) {
-                $wallet = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid LIMIT 1', ['uid' => $user['id']]);
+                $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']);
                 $formattedReplay = array_map(fn ($r) => $this->formatRequestRow($r, $isAdmin), $existingBatchRows);
                 Response::success([
                     'idempotent_replay' => true,
@@ -2290,8 +2331,8 @@ class AdditionalServicesController
                     'unit_price' => $unitPrice,
                     'total_charged' => round(count($formattedReplay) * $unitPrice, 2),
                     'requests' => $formattedReplay,
-                    'balance_after' => $wallet ? (float)$wallet['balance'] : null,
-                    'newBalance' => $wallet ? (float)$wallet['balance'] : null,
+                    'balance_after' => $bal,
+                    'newBalance' => $bal,
                 ], 'Batch validation already submitted.');
                 return;
             }
@@ -2469,7 +2510,8 @@ class AdditionalServicesController
             $altSupported = $altSpec !== null && ($altPid !== 'thegreendome' || FulfilmentRouterService::isSupportedByTheGreenDome($serviceKey, 'additional_services'));
             $altAllowed = false;
             $altWholesale = $expectedWholesale;
-            if ($altActive && $altHasCreds && $altSupported) {
+            $allowBatchFailover = !(\HambakTech\Services\AdminOpsContext::isActive() && \HambakTech\Services\AdminOpsContext::getRequestedProviderId() !== null);
+            if ($allowBatchFailover && $altActive && $altHasCreds && $altSupported) {
                 $altCostRow = $this->db->fetchOne(
                     'SELECT wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk AND is_active = 1 LIMIT 1',
                     ['pid' => $altPid, 'sk' => $serviceKey]
@@ -2670,8 +2712,8 @@ class AdditionalServicesController
             ],
         ]);
 
-        $walletRow = $this->db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid LIMIT 1', ['uid' => $user['id']]);
-        $finalBalance = $walletRow ? (float)$walletRow['balance'] : ($debitResult['balance_after'] ?? null);
+        $bal = \HambakTech\Services\AdminOpsContext::getCurrentWalletBalance($this->db, (string)$user['id']);
+        $finalBalance = $bal !== null ? $bal : ($debitResult['balance_after'] ?? null);
 
         Response::success([
             'batch_id' => $batchId,

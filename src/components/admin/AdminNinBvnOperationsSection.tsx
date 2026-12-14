@@ -7,7 +7,7 @@
  * the isolated Admin Operations Wallet — zero Paystack, zero customer wallet mixing).
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import {
   Wallet,
   ShieldCheck,
@@ -41,6 +41,7 @@ import {
 } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { NinServicesPage } from '../customer/NinServicesPage';
+import { AdminOpsWorkbenchProvider } from '../../context/AdminOpsWorkbenchContext';
 
 type OpsTab = 'workbench' | 'wallet' | 'approvals' | 'accounting' | 'markup_email';
 
@@ -104,9 +105,12 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
   const [sendingReport, setSendingReport] = useState(false);
   const [reportLogs, setReportLogs] = useState<AdminOpsDailyReportLog[]>([]);
 
-  // Activate ADMIN_INTERNAL routing while this private module is mounted
-  useEffect(() => {
+  const [contextReady, setContextReady] = useState(false);
+
+  // Activate ADMIN_INTERNAL routing synchronously before mounting child <NinServicesPage />
+  useLayoutEffect(() => {
     setApiExecutionContext('ADMIN_INTERNAL');
+    setContextReady(true);
     return () => {
       setApiExecutionContext('CUSTOMER');
     };
@@ -129,6 +133,13 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
       setLoading(false);
     }
   }, [ledgerTypeFilter]);
+
+  const refreshOpsWallet = useCallback((nextBalance?: number) => {
+    if (typeof nextBalance === 'number' && Number.isFinite(nextBalance)) {
+      setWallet(prev => (prev ? { ...prev, balance: nextBalance } : prev));
+    }
+    void loadWalletAndPricing();
+  }, [loadWalletAndPricing]);
 
   const loadFundingRequests = useCallback(async () => {
     try {
@@ -560,7 +571,17 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
           )}
 
           <div className="rounded-2xl border border-slate-200 bg-white p-2 sm:p-4">
-            <NinServicesPage />
+            {contextReady ? (
+              <AdminOpsWorkbenchProvider
+                value={{
+                  active: true,
+                  opsBalance: Number(wallet?.balance ?? 0),
+                  refreshOpsWallet,
+                }}
+              >
+                <NinServicesPage />
+              </AdminOpsWorkbenchProvider>
+            ) : null}
           </div>
         </div>
       )}

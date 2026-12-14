@@ -34,6 +34,7 @@ import {
   useIdempotentOperation,
 } from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
+import { useAdminOpsWorkbench } from '../../context/AdminOpsWorkbenchContext';
 import { ServiceSubmissionCallout } from './nin/ServiceSubmissionCallout';
 import { NinValidationWorkspace } from './nin/NinValidationWorkspace';
 import {
@@ -169,7 +170,10 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   onOpenHistoryTab,
 }) => {
   const { user, refreshUser } = useAuth();
-  const walletBalance = Number(user?.wallet_balance ?? 0);
+  const opsCtx = useAdminOpsWorkbench();
+  const isAdminOps = Boolean(opsCtx?.active);
+  const walletBalance = isAdminOps ? Number(opsCtx?.opsBalance ?? 0) : Number(user?.wallet_balance ?? 0);
+  const [selectedProviderByService, setSelectedProviderByService] = useState<Record<string, string>>({});
 
   const scopedKeys = useMemo(() => {
     if (lockedServiceKey) return [lockedServiceKey];
@@ -304,6 +308,50 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     return pool.find(s => s.service_key === selectedKey) || pool[0] || null;
   }, [visibleCatalogServices, services, selectedKey]);
 
+  const getAddProviderOption = (srv: AdditionalServiceCatalogItem | null | undefined) => {
+    if (!isAdminOps || !srv) return null;
+    const opts = srv.provider_options || [];
+    if (opts.length === 0) return null;
+    const chosenId = selectedProviderByService[srv.service_key] || srv.selected_provider_id || srv.provider_id;
+    return opts.find(o => o.provider_id === chosenId) || opts.find(o => o.is_default) || opts[0] || null;
+  };
+
+  const selectedProviderOption = useMemo(
+    () => getAddProviderOption(selectedService),
+    [isAdminOps, selectedService, selectedProviderByService]
+  );
+
+  const selectedProviderId = isAdminOps
+    ? selectedProviderOption?.provider_id ||
+      selectedService?.selected_provider_id ||
+      selectedService?.provider_id ||
+      undefined
+    : undefined;
+
+  const getEffectiveAdditionalCharge = (srv: AdditionalServiceCatalogItem | null | undefined): number => {
+    if (!srv) return 0;
+    if (isAdminOps) {
+      const opt = getAddProviderOption(srv);
+      if (opt) {
+        return Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0);
+      }
+    }
+    return Number(srv.selling_price ?? srv.price ?? 0);
+  };
+
+  const effectiveCharge = useMemo(
+    () => getEffectiveAdditionalCharge(selectedService),
+    [selectedService, isAdminOps, selectedProviderByService]
+  );
+
+  const refreshActiveWallet = (nextBalance?: number | null) => {
+    if (isAdminOps) {
+      opsCtx?.refreshOpsWallet(typeof nextBalance === 'number' ? nextBalance : undefined);
+      return Promise.resolve();
+    }
+    return refreshUser();
+  };
+
   // Initialize default select values when service changes
   useEffect(() => {
     if (!selectedService) return;
@@ -397,9 +445,16 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     if (!selectedService.is_refundable && !nonRefundableAck) {
       return 'Please acknowledge the Non-Refundable policy for this service before proceeding.';
     }
-    const price = Number(selectedService.selling_price ?? selectedService.price ?? 0);
-    if (walletBalance < price) {
-      return `Insufficient wallet balance (₦${walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}). Required: ₦${price.toLocaleString('en-NG', { minimumFractionDigits: 2 })}.`;
+    if (isAdminOps) {
+      if (selectedProviderOption && !selectedProviderOption.executable) {
+        return selectedProviderOption.unavailable_reason || 'Selected provider route is not configured for Admin Operations.';
+      }
+      if (selectedService.cost_configured === false || effectiveCharge <= 0) {
+        return selectedService.cost_error || 'Verified provider API cost is not configured for this service.';
+      }
+    }
+    if (walletBalance < effectiveCharge) {
+      return `Insufficient wallet balance (₦${walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}). Required: ₦${effectiveCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}.`;
     }
     return null;
   };
@@ -444,12 +499,12 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
       }
     });
 
-    const servicePrice = Number(selectedService.selling_price ?? selectedService.price ?? 0);
     const opSig = buildOperationSignature([
       'submitAdditionalService',
       user?.id || '',
       selectedService.service_key,
-      servicePrice,
+      selectedProviderId || '',
+      effectiveCharge,
       cleanFields,
       docIds,
     ]);
@@ -458,6 +513,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     try {
       const res = await api.submitAdditionalServiceRequest({
         service_key: selectedService.service_key,
+        ...(isAdminOps && selectedProviderId ? { provider_id: selectedProviderId } : {}),
         fields: cleanFields,
         document_ids: docIds,
         supporting_documents: supportingDocs,
@@ -482,7 +538,8 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
       setUploadedDocs({});
       setConsentChecked(false);
       setNonRefundableAck(false);
-      await Promise.all([loadHistory(), refreshUser()]);
+      const nextBal = (res as any).balance_after ?? (res as any).newBalance;
+      await Promise.all([loadHistory(), refreshActiveWallet(nextBal)]);
       if (onRequestUpdated) onRequestUpdated();
       if (res.request) {
         setDetailReq(res.request);
@@ -505,7 +562,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                 `Connection interrupted, but your request (${matched.request_number}) was received safely without a duplicate charge.`
               );
               setDetailReq(matched);
-              void refreshUser();
+              void refreshActiveWallet();
               if (onRequestUpdated) onRequestUpdated();
               return;
             }
@@ -539,7 +596,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
           setDetailReq(res.request);
         }
         if (res.refund?.refunded) {
-          await refreshUser();
+          await refreshActiveWallet();
         }
       }
       setSuccessMsg(res.message || 'Status refreshed.');
@@ -774,7 +831,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
           }}
           onOpenHistoryTab={onOpenHistoryTab}
           onBatchSubmitted={async () => {
-            await Promise.all([loadHistory(), refreshUser()]);
+            await Promise.all([loadHistory(), refreshActiveWallet()]);
             if (onRequestUpdated) onRequestUpdated();
           }}
           onUpsertRequest={updated => {
@@ -803,7 +860,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                     </span>
                     {selectedService && (
                       <span className="px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/30 font-mono text-[11px] font-bold text-blue-800 dark:text-blue-300 tabular-nums">
-                        ₦{Number(selectedService.selling_price ?? selectedService.price ?? 0).toLocaleString('en-NG')}
+                        ₦{effectiveCharge.toLocaleString('en-NG')}
                       </span>
                     )}
                   </div>
@@ -838,7 +895,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                     ? 'Enter the exact 15-character NIMC Tracking ID to run IPE clearance audit and recover cleared identity records.'
                     : selectedService.service_key.startsWith('nin_personalization')
                     ? `Choose your preferred Personalisation processing tier (${visibleCatalogServices
-                        .map(s => `${s.name}: ₦${Number(s.selling_price ?? s.price ?? 0).toLocaleString('en-NG')}`)
+                        .map(s => `${s.name}: ₦${getEffectiveAdditionalCharge(s).toLocaleString('en-NG')}`)
                         .join(' · ')}) and enter the 15-character Tracking ID.`
                     : selectedService.description || 'Complete every required field carefully before authorizing your request.'
                 }
@@ -874,7 +931,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {visibleCatalogServices.map(srv => {
                         const active = selectedService?.service_key === srv.service_key;
-                        const price = Number(srv.selling_price ?? srv.price ?? 0);
+                        const price = getEffectiveAdditionalCharge(srv);
                         return (
                           <button
                             key={srv.service_key}
@@ -935,7 +992,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-bold text-slate-900 dark:text-white">{selectedService.name}</span>
                         <span className="font-mono tabular-nums text-xs font-extrabold text-blue-700 dark:text-blue-400">
-                          ₦{Number(selectedService.selling_price ?? selectedService.price ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                          ₦{effectiveCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -947,6 +1004,47 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                         </p>
                       )}
                     </div>
+
+                    {isAdminOps && (selectedService.provider_options?.length ?? 0) > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="add-ops-provider-select"
+                            className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200"
+                          >
+                            API Provider
+                          </label>
+                          <span className="text-[11px] font-mono font-bold text-blue-700 dark:text-emerald-400 tabular-nums">
+                            ₦{effectiveCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                        <select
+                          id="add-ops-provider-select"
+                          value={selectedProviderId || ''}
+                          onChange={e => {
+                            const nextPid = e.target.value;
+                            setSelectedProviderByService(prev => ({
+                              ...prev,
+                              [selectedService.service_key]: nextPid,
+                            }));
+                            setError(null);
+                          }}
+                          className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        >
+                          {(selectedService.provider_options || []).map(opt => (
+                            <option key={opt.provider_id} value={opt.provider_id}>
+                              {opt.provider_name} — ₦{Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                              {!opt.executable ? ` (${opt.unavailable_reason || 'Unavailable'})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                        {selectedProviderOption && !selectedProviderOption.executable && (
+                          <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                            {selectedProviderOption.unavailable_reason || 'Provider API cost is not configured for this route.'}
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                     {/* Non-Refundable Warning Banner for NIN Personalisation 1 & 2 */}
                     {!selectedService.is_refundable && (
@@ -1076,23 +1174,23 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                        <span>Service Charge</span>
+                        <span>{isAdminOps ? 'Admin Operations Charge' : 'Service Charge'}</span>
                         <span className="font-mono tabular-nums font-bold text-blue-700 dark:text-emerald-400">
-                          ₦{Number(selectedService.selling_price ?? selectedService.price ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                          ₦{effectiveCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                         </span>
                       </div>
                       <div className="pt-1.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between font-semibold">
                         <span className="text-slate-700 dark:text-slate-300">Balance After Debit</span>
                         <span
                           className={`font-mono tabular-nums ${
-                            walletBalance < Number(selectedService.selling_price ?? selectedService.price ?? 0)
+                            walletBalance < effectiveCharge
                               ? 'text-rose-600 dark:text-rose-400'
                               : 'text-emerald-700 dark:text-emerald-400'
                           }`}
                         >
-                          {walletBalance < Number(selectedService.selling_price ?? selectedService.price ?? 0)
+                          {walletBalance < effectiveCharge
                             ? 'Insufficient Balance'
-                            : `₦${(walletBalance - Number(selectedService.selling_price ?? selectedService.price ?? 0)).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
+                            : `₦${(walletBalance - effectiveCharge).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
                         </span>
                       </div>
                     </div>
@@ -1131,7 +1229,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                     >
                       <Lock className="w-4 h-4" />
                       <span>
-                        Authorize &amp; Submit · ₦{Number(selectedService.selling_price ?? selectedService.price ?? 0).toLocaleString('en-NG')}
+                        Authorize &amp; Submit · ₦{effectiveCharge.toLocaleString('en-NG')}
                       </span>
                       <ArrowRight className="w-4 h-4" />
                     </button>
@@ -1471,7 +1569,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
             <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
               <span className="text-slate-600 dark:text-slate-400">Wallet Debit Amount</span>
               <span className="font-mono tabular-nums font-extrabold text-slate-900 dark:text-white">
-                ₦{Number(selectedService.selling_price ?? selectedService.price ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                ₦{effectiveCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
               </span>
             </div>
 

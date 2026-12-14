@@ -149,34 +149,56 @@ class AdminOpsWalletService
      * FulfilmentRouterService and provider_service_mappings.
      * NEVER accepts client-supplied values and NEVER falls back to customer selling price.
      */
-    public function resolveStrictProviderCost(string $serviceKey): array
+    public function resolveStrictProviderCost(string $serviceKey, ?string $providerIdOverride = null): array
     {
         $cleanKey = strtolower(trim($serviceKey));
         if ($cleanKey === '') {
             throw new RuntimeException('Service key is required to resolve provider API cost.', 422);
         }
 
+        $ovPid = ($providerIdOverride !== null && trim($providerIdOverride) !== '')
+            ? strtolower(trim($providerIdOverride))
+            : null;
+
         $router = new FulfilmentRouterService($this->db);
-        $route = $router->resolveRoute($cleanKey);
+        $route = $router->resolveRoute($cleanKey, $ovPid);
         if (!$route) {
             throw new RuntimeException("Provider routing for '{$cleanKey}' is not configured.", 422);
         }
 
-        $providerId = strtolower(trim((string)($route['primary_provider_id'] ?? $route['provider_id'] ?? '')));
+        $providerId = strtolower(trim((string)($route['provider_id'] ?? $route['primary_provider_id'] ?? '')));
         $fulfilmentMode = strtolower(trim((string)($route['fulfilment_mode'] ?? '')));
+        $catCode = strtolower(trim((string)($route['category_code'] ?? '')));
+
+        if ($ovPid !== null) {
+            if (FulfilmentRouterService::isManualOnlyService($cleanKey, $catCode) && $providerId !== 'hambak_manual') {
+                throw new RuntimeException("Service '{$cleanKey}' uses internal manual fulfilment only.", 422);
+            }
+            if ($providerId === 'hambak_manual' && empty($route['internal_manual_eligible'])) {
+                throw new RuntimeException("Service '{$cleanKey}' is not eligible for internal manual fulfilment.", 422);
+            }
+            if ($providerId === 'veripine' && in_array($catCode, ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'additional_services'], true)) {
+                throw new RuntimeException("Provider 'veripine' does not support '{$cleanKey}'.", 422);
+            }
+            if ($providerId === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome($cleanKey, $catCode)) {
+                throw new RuntimeException("Provider 'thegreendome' does not support '{$cleanKey}'.", 422);
+            }
+            if ($cleanKey === 'bvn_retrieval' && !in_array($providerId, ['2sureverify', 'hambak_manual'], true)) {
+                throw new RuntimeException("Provider '{$providerId}' does not support BVN Retrieval.", 422);
+            }
+        }
 
         if ($fulfilmentMode === 'internal_manual' || $providerId === 'hambak_manual') {
             $manualCost = round(max(0.0, (float)($route['internal_fulfilment_cost'] ?? 0)), 2);
+            $cat = null;
             if ($manualCost <= 0) {
                 $cat = $this->db->fetchOne(
                     'SELECT name, internal_fulfilment_cost FROM service_catalogue WHERE service_key = :sk LIMIT 1',
                     ['sk' => $cleanKey]
                 );
                 $manualCost = round(max(0.0, (float)($cat['internal_fulfilment_cost'] ?? 0)), 2);
-                $serviceName = (string)($cat['name'] ?? $cleanKey);
-            } else {
-                $serviceName = (string)($route['service_name'] ?? $cleanKey);
             }
+            $serviceName = (string)($route['name'] ?? $route['service_name'] ?? $cat['name'] ?? $cleanKey);
             if ($manualCost <= 0) {
                 throw new RuntimeException("Internal fulfilment cost for '{$cleanKey}' cannot be reliably determined.", 422);
             }
@@ -185,6 +207,7 @@ class AdminOpsWalletService
                 'service_key' => $cleanKey,
                 'service_name' => $serviceName,
                 'provider_id' => 'hambak_manual',
+                'provider_name' => (string)($route['provider_name'] ?? 'HAMBAK Manual Fulfilment Desk'),
                 'provider_service_id' => 'internal://manual/' . $cleanKey,
                 'provider_endpoint' => 'internal://manual/' . $cleanKey,
                 'unit_cost' => $manualCost,
@@ -206,8 +229,8 @@ class AdminOpsWalletService
         $mapping = $this->db->fetchOne(
             'SELECT psm.provider_id, psm.service_key, psm.provider_endpoint, psm.provider_plan_code, psm.wholesale_cost, p.name AS provider_name
              FROM provider_service_mappings psm
-             LEFT JOIN providers p ON p.id = psm.provider_id
-             WHERE psm.provider_id = :pid AND psm.service_key = :sk AND psm.is_active = 1
+             LEFT JOIN providers p ON LOWER(p.id) = LOWER(psm.provider_id)
+             WHERE LOWER(psm.provider_id) = :pid AND psm.service_key = :sk AND psm.is_active = 1
              LIMIT 1',
             ['pid' => $providerId, 'sk' => $cleanKey]
         );
@@ -231,11 +254,11 @@ class AdminOpsWalletService
         $markup = $this->computeMarkupForCost($cleanKey, $mappingCost);
         return [
             'service_key' => $cleanKey,
-            'service_name' => (string)($cat['name'] ?? $route['service_name'] ?? $cleanKey),
+            'service_name' => (string)($cat['name'] ?? $route['name'] ?? $route['service_name'] ?? $cleanKey),
             'provider_id' => $providerId,
-            'provider_name' => (string)($mapping['provider_name'] ?? $providerId),
-            'provider_service_id' => (string)($mapping['provider_endpoint'] ?? $route['provider_endpoint'] ?? $cleanKey),
-            'provider_endpoint' => (string)($mapping['provider_endpoint'] ?? $route['provider_endpoint'] ?? ''),
+            'provider_name' => (string)($mapping['provider_name'] ?? $route['provider_name'] ?? $providerId),
+            'provider_service_id' => (string)($mapping['provider_endpoint'] ?? $route['endpoint'] ?? $cleanKey),
+            'provider_endpoint' => (string)($mapping['provider_endpoint'] ?? $route['endpoint'] ?? ''),
             'unit_cost' => $mappingCost,
             'base_provider_cost' => $mappingCost,
             'markup_type' => $markup['markup_type'],
@@ -442,6 +465,134 @@ class AdminOpsWalletService
     }
 
     /**
+     * Lists all compatible mapped providers (plus internal_manual when eligible) and their actual API cost
+     * for a given service_key. Used for dynamic Admin Operations Workbench provider selection.
+     */
+    public function listProviderCostOptions(string $serviceKey, bool $isSuperAdmin = false, ?string $defaultProviderId = null): array
+    {
+        $cleanKey = strtolower(trim($serviceKey));
+        if ($cleanKey === '') {
+            return [];
+        }
+
+        $router = new FulfilmentRouterService($this->db);
+        $baseRoute = $router->resolveRoute($cleanKey);
+        if (!$baseRoute) {
+            return [];
+        }
+
+        $catCode = strtolower(trim((string)($baseRoute['category_code'] ?? '')));
+        $defaultPidLower = strtolower(trim((string)($defaultProviderId ?? $baseRoute['provider_id'] ?? '')));
+        $manualOnly = FulfilmentRouterService::isManualOnlyService($cleanKey, $catCode);
+
+        $options = [];
+        $seen = [];
+
+        if (!$manualOnly) {
+            try {
+                $mappings = $this->db->fetchAll(
+                    'SELECT psm.provider_id, psm.provider_endpoint, psm.wholesale_cost, p.name AS provider_name
+                     FROM provider_service_mappings psm
+                     LEFT JOIN providers p ON LOWER(p.id) = LOWER(psm.provider_id)
+                     WHERE psm.service_key = :sk AND psm.is_active = 1
+                     ORDER BY psm.provider_id ASC',
+                    ['sk' => $cleanKey]
+                );
+            } catch (Throwable) {
+                $mappings = [];
+            }
+
+            foreach ($mappings as $m) {
+                $pid = strtolower(trim((string)($m['provider_id'] ?? '')));
+                if ($pid === '' || $pid === 'hambak_manual' || isset($seen[$pid])) {
+                    continue;
+                }
+                if ($pid === 'veripine' && in_array($catCode, ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'additional_services'], true)) {
+                    continue;
+                }
+                if ($pid === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome($cleanKey, $catCode)) {
+                    continue;
+                }
+                if ($cleanKey === 'bvn_retrieval' && $pid !== '2sureverify') {
+                    continue;
+                }
+
+                $baseCost = round((float)($m['wholesale_cost'] ?? 0), 2);
+                if ($baseCost <= 0) {
+                    continue;
+                }
+
+                $seen[$pid] = true;
+                $candRoute = $router->resolveRoute($cleanKey, $pid);
+                $canRun = $candRoute ? $router->canDispatchExternal($candRoute) : ['allowed' => false, 'reason' => 'Route unavailable'];
+                $markup = $this->computeMarkupForCost($cleanKey, $baseCost);
+
+                $opt = [
+                    'provider_id' => $pid,
+                    'provider_name' => (string)($m['provider_name'] ?? $candRoute['provider_name'] ?? $pid),
+                    'provider_endpoint' => (string)($m['provider_endpoint'] ?? $candRoute['endpoint'] ?? ''),
+                    'fulfilment_mode' => (string)($candRoute['fulfilment_mode'] ?? 'provider_instant'),
+                    'cost_source' => 'provider_service_mapping',
+                    'provider_cost' => $isSuperAdmin ? $baseCost : $markup['total_charge'],
+                    'price' => $markup['total_charge'],
+                    'currency' => 'NGN',
+                    'is_default' => ($pid === $defaultPidLower),
+                    'executable' => !empty($canRun['allowed']),
+                    'unavailable_reason' => !empty($canRun['allowed']) ? null : (string)($canRun['reason'] ?? 'Provider unavailable'),
+                ];
+                if ($isSuperAdmin) {
+                    $opt['base_provider_cost'] = $baseCost;
+                    $opt['markup_type'] = $markup['markup_type'];
+                    $opt['markup_rate'] = $markup['markup_rate'];
+                    $opt['markup_amount'] = $markup['markup_amount'];
+                    $opt['total_charge'] = $markup['total_charge'];
+                }
+                $options[] = $opt;
+            }
+        }
+
+        $internalCost = round(max(0.0, (float)($baseRoute['internal_fulfilment_cost'] ?? 0)), 2);
+        if (!empty($baseRoute['internal_manual_eligible']) && $internalCost > 0 && !isset($seen['hambak_manual'])) {
+            $manualRoute = $router->resolveRoute($cleanKey, 'hambak_manual');
+            $canManual = $manualRoute ? $router->canRouteManual($manualRoute) : ['allowed' => false, 'reason' => 'Manual desk unavailable'];
+            $markup = $this->computeMarkupForCost($cleanKey, $internalCost);
+            $opt = [
+                'provider_id' => 'hambak_manual',
+                'provider_name' => (string)($manualRoute['provider_name'] ?? 'HAMBAK Manual Fulfilment Desk'),
+                'provider_endpoint' => 'internal://manual/' . $cleanKey,
+                'fulfilment_mode' => 'internal_manual',
+                'cost_source' => 'internal_manual_cost',
+                'provider_cost' => $isSuperAdmin ? $internalCost : $markup['total_charge'],
+                'price' => $markup['total_charge'],
+                'currency' => 'NGN',
+                'is_default' => ($defaultPidLower === 'hambak_manual'),
+                'executable' => !empty($canManual['allowed']),
+                'unavailable_reason' => !empty($canManual['allowed']) ? null : (string)($canManual['reason'] ?? 'Manual desk unavailable'),
+            ];
+            if ($isSuperAdmin) {
+                $opt['base_provider_cost'] = $internalCost;
+                $opt['markup_type'] = $markup['markup_type'];
+                $opt['markup_rate'] = $markup['markup_rate'];
+                $opt['markup_amount'] = $markup['markup_amount'];
+                $opt['total_charge'] = $markup['total_charge'];
+            }
+            $options[] = $opt;
+        }
+
+        usort($options, static function (array $a, array $b): int {
+            if ($a['is_default'] !== $b['is_default']) {
+                return $a['is_default'] ? -1 : 1;
+            }
+            if ($a['executable'] !== $b['executable']) {
+                return $a['executable'] ? -1 : 1;
+            }
+            return ($a['price'] ?? 0) <=> ($b['price'] ?? 0);
+        });
+
+        return $options;
+    }
+
+    /**
      * Lists authoritative server-resolved costs for all active NIN & BVN services.
      * STRICT CONFIDENTIALITY: When $isSuperAdmin is false, markup fields and base provider cost
      * are NEVER exposed — standard admins only see their effective charge rate.
@@ -462,6 +613,7 @@ class AdminOpsWalletService
             if (!self::isNinBvnServiceKey($sk)) {
                 continue;
             }
+            $providerOptions = $this->listProviderCostOptions($sk, $isSuperAdmin, (string)($row['provider_id'] ?? ''));
             try {
                 $resolved = $this->resolveStrictProviderCost($sk);
                 $entry = [
@@ -475,6 +627,7 @@ class AdminOpsWalletService
                     'provider_cost' => $isSuperAdmin ? $resolved['base_provider_cost'] : $resolved['total_charge'],
                     'currency' => 'NGN',
                     'cost_source' => $resolved['cost_source'],
+                    'provider_options' => $providerOptions,
                     'executable' => true,
                     'error' => null,
                 ];
@@ -497,6 +650,7 @@ class AdminOpsWalletService
                     'provider_cost' => null,
                     'currency' => 'NGN',
                     'cost_source' => 'unavailable',
+                    'provider_options' => $providerOptions,
                     'executable' => false,
                     'error' => $e->getMessage(),
                 ];
@@ -543,6 +697,36 @@ class AdminOpsWalletService
             'status' => (string)$wallet['status'],
             'ledger_version' => (int)$wallet['ledger_version'],
             'updated_at' => $wallet['updated_at'],
+        ];
+    }
+
+    /**
+     * Returns an Admin Operations Wallet overview formatted cleanly for the shared HAMBAK workbench
+     * without leaking any customer wallet balance or Paystack DVA details.
+     */
+    public function getOpsWalletSummaryForUi(string $userId): array
+    {
+        $summary = $this->getWalletSummary($userId);
+        return [
+            'success' => true,
+            'wallet_id' => (string)$summary['id'],
+            'wallet_code' => (string)$summary['wallet_code'],
+            'balance' => $summary['balance'],
+            'currency' => $summary['currency'],
+            'status' => $summary['status'],
+            'totalSpent' => $summary['total_expenditure'],
+            'totalFunded' => $summary['total_approved_funding'],
+            'pendingFunding' => $summary['pending_funding_amount'],
+            'transactionCount' => $summary['total_transactions'],
+            'recentTransactions' => [],
+            'activeGateway' => 'admin_ops_wallet',
+            'availableGateways' => [],
+            'bankDetails' => [
+                'accountName' => 'Admin Operations Wallet',
+                'bank' => 'Internal Operations Ledger',
+                'accountNumber' => (string)$summary['wallet_code'],
+            ],
+            'execution_context' => 'ADMIN_INTERNAL',
         ];
     }
 

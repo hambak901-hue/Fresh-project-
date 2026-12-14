@@ -368,7 +368,14 @@ $router->get('/api/admin/overview', [AdminController::class, 'overview']);
 
 // Private Admin NIN & BVN Operations Wallet & Cost-Mode Execution Module
 $router->get('/api/admin/ops/wallet', [AdminOpsController::class, 'walletSummary']);
+$router->get('/api/admin/ops/wallet/summary', [AdminOpsController::class, 'opsWalletSummary']);
 $router->get('/api/admin/ops/pricing', [AdminOpsController::class, 'pricingCatalog']);
+$router->get('/api/admin/ops/verification/services', [AdminOpsController::class, 'verificationServices']);
+$router->get('/api/admin/ops/banks/modification', [AdminOpsController::class, 'modificationBanks']);
+$router->get('/api/admin/ops/modifications/services', [AdminOpsController::class, 'modificationServices']);
+$router->get('/api/admin/ops/modifications/bvn-types', [AdminOpsController::class, 'modificationBvnTypes']);
+$router->get('/api/admin/ops/enrolments/services', [AdminOpsController::class, 'enrolmentServices']);
+$router->get('/api/admin/ops/additional-services/catalog', [AdminOpsController::class, 'additionalCatalog']);
 $router->get('/api/admin/ops/ledger', [AdminOpsController::class, 'ledger']);
 $router->get('/api/admin/ops/transactions', [AdminOpsController::class, 'transactions']);
 $router->get('/api/admin/ops/funding-requests', [AdminOpsController::class, 'listFundingRequests']);
