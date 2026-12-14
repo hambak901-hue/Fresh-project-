@@ -900,22 +900,80 @@ export function verifyPassword(plainText: string, hash?: string, _email?: string
 }
 
 export function hashPin(plainPin: string): string {
-  return bcrypt.hashSync(String(plainPin), 10);
+  return bcrypt.hashSync(String(plainPin).trim(), 10);
 }
 
-export function verifyPin(plainPin: string, hash?: string): boolean {
+export function isValidPinHash(hash?: string | null): boolean {
+  const cleanHash = String(hash ?? '').trim();
+  if (!cleanHash) return false;
+  if (['null', 'none', 'undefined', 'false', '0'].includes(cleanHash.toLowerCase())) return false;
+  if ((cleanHash.startsWith('$2a$') || cleanHash.startsWith('$2b$') || cleanHash.startsWith('$2y$')) && cleanHash.length >= 59) {
+    return true;
+  }
+  if (/^[a-f0-9]{64}$/i.test(cleanHash)) {
+    return true;
+  }
+  return false;
+}
+
+export function pinNeedsRehash(hash?: string | null): boolean {
+  const cleanHash = String(hash ?? '').trim();
+  if (!isValidPinHash(cleanHash)) return true;
+  return !(cleanHash.startsWith('$2a$') || cleanHash.startsWith('$2b$') || cleanHash.startsWith('$2y$'));
+}
+
+function safeTimingEqualHex(a: string, b: string): boolean {
+  try {
+    const ba = Buffer.from(a.toLowerCase(), 'utf8');
+    const bb = Buffer.from(b.toLowerCase(), 'utf8');
+    return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+  } catch {
+    return false;
+  }
+}
+
+export function verifyPin(plainPin: string, hash?: string | null): boolean {
   if (!plainPin || !hash) return false;
-  if (hash.startsWith('$2a$') || hash.startsWith('$2b$') || hash.startsWith('$2y$')) {
+  const plainPinStr = String(plainPin);
+  const cleanPinStr = plainPinStr.trim();
+  const hashStr = String(hash).trim();
+  if (!cleanPinStr || !hashStr) return false;
+
+  if (hashStr.startsWith('$2a$') || hashStr.startsWith('$2b$') || hashStr.startsWith('$2y$')) {
+    const normalizedBcrypt = hashStr.startsWith('$2y$') ? `$2b$${hashStr.slice(4)}` : hashStr;
     try {
-      return bcrypt.compareSync(String(plainPin), hash);
+      if (bcrypt.compareSync(plainPinStr, normalizedBcrypt) || bcrypt.compareSync(cleanPinStr, normalizedBcrypt)) {
+        return true;
+      }
+      if (normalizedBcrypt !== hashStr && (bcrypt.compareSync(plainPinStr, hashStr) || bcrypt.compareSync(cleanPinStr, hashStr))) {
+        return true;
+      }
     } catch {
       return false;
     }
+    return false;
   }
-  const salt = process.env.APP_SALT || '';
-  if (!salt) return false;
-  const legacyHash = crypto.createHash('sha256').update(String(plainPin) + salt).digest('hex');
-  return legacyHash === hash;
+
+  if (/^[a-f0-9]{64}$/i.test(hashStr)) {
+    const lowerHash = hashStr.toLowerCase();
+    const salt = process.env.APP_SALT || '';
+    if (salt) {
+      const candidates = [
+        crypto.createHash('sha256').update(plainPinStr + salt).digest('hex'),
+        crypto.createHash('sha256').update(cleanPinStr + salt).digest('hex'),
+        crypto.createHash('sha256').update(salt + plainPinStr).digest('hex'),
+        crypto.createHash('sha256').update(salt + cleanPinStr).digest('hex'),
+      ];
+      if (candidates.some((c) => safeTimingEqualHex(c, lowerHash))) {
+        return true;
+      }
+    }
+    const plainDigest = crypto.createHash('sha256').update(plainPinStr).digest('hex');
+    const cleanDigest = crypto.createHash('sha256').update(cleanPinStr).digest('hex');
+    return safeTimingEqualHex(plainDigest, lowerHash) || safeTimingEqualHex(cleanDigest, lowerHash);
+  }
+
+  return false;
 }
 
 function getDefaultData(): DatabaseSchema {

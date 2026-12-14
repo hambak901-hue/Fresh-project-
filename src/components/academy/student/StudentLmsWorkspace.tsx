@@ -34,6 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../../../lib/api';
+import { useAuth } from '../../../context/AuthContext';
 import {
   AcademyAnnouncement,
   AcademyAssessment,
@@ -114,6 +115,8 @@ export const StudentLmsWorkspace: React.FC<StudentLmsWorkspaceProps> = ({
   onRefreshWallet,
   initialStudentId,
 }) => {
+  const { pinPolicy } = useAuth();
+  const pinLength = pinPolicy?.pin_length || 4;
   const [selectedStudentRecordId, setSelectedStudentRecordId] = useState<string>(initialStudentId || '');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -425,8 +428,8 @@ export const StudentLmsWorkspace: React.FC<StudentLmsWorkspaceProps> = ({
       setFeedback({ type: 'error', message: 'Enter a valid tuition payment amount.' });
       return;
     }
-    if (!/^\d{4}$/.test(walletPin)) {
-      setFeedback({ type: 'error', message: 'Enter your 4-digit HAMBAK Wallet transaction PIN.' });
+    if (!new RegExp(`^\\d{${pinLength}}$`).test(walletPin)) {
+      setFeedback({ type: 'error', message: `Enter your ${pinLength}-digit HAMBAK Wallet transaction PIN.` });
       return;
     }
     setPayingBusy(true);
@@ -1515,17 +1518,24 @@ export const StudentLmsWorkspace: React.FC<StudentLmsWorkspaceProps> = ({
                             />
                           </div>
                           <div>
-                            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                              4-Digit Wallet Transaction PIN
+                            <label htmlFor="academy-wallet-tx-pin" className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                              {pinLength}-Digit Wallet Transaction PIN
                             </label>
                             <input
+                              id="academy-wallet-tx-pin"
+                              name="hambak_academy_tx_pin"
                               type="password"
                               inputMode="numeric"
-                              maxLength={4}
+                              autoComplete="one-time-code"
+                              data-lpignore="true"
+                              data-1p-ignore="true"
+                              data-bwignore="true"
+                              data-form-type="other"
+                              maxLength={pinLength}
                               required
                               value={walletPin}
-                              onChange={(e) => setWalletPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                              placeholder="••••"
+                              onChange={(e) => setWalletPin(e.target.value.replace(/\D/g, '').slice(0, pinLength))}
+                              placeholder={'•'.repeat(pinLength)}
                               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
                             />
                           </div>

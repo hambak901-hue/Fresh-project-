@@ -11,7 +11,7 @@
  */
 
 import { Router } from 'express';
-import { db, User, KycSubmission, ServiceSecurityRule, VirtualAccountItem } from '../db/database.js';
+import { db, User, KycSubmission, ServiceSecurityRule, VirtualAccountItem, isValidPinHash } from '../db/database.js';
 import { parseToken, hasUserPermission, requireVerifiedEmail, verifyCustomerTransactionPin } from './auth.js';
 import { validateUploadFile } from '../services/security.js';
 import { sendEmail } from '../services/mailer.js';
@@ -89,7 +89,7 @@ kycRouter.get('/status', requireAuth, (req: any, res) => {
     level_info: levelInfo,
     submission: submission || null,
     active_submission: submission || null,
-    has_transaction_pin: Boolean(user.transaction_pin_hash),
+    has_transaction_pin: isValidPinHash(user.transaction_pin_hash),
     virtual_account: virtualAccountState.virtual_account || virtualAccount || null,
     virtual_account_state: virtualAccountState,
     service_security_rules: rules,

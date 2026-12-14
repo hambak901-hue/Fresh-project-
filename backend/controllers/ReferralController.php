@@ -231,7 +231,7 @@ class ReferralController
     public function confirmPinResetOtp(Request $request): void
     {
         $user = Auth::requireAuth($request);
-        $otp = trim((string)($request->input('otp_code') ?? $request->input('otp') ?? ''));
+        $otp = preg_replace('/\D+/', '', trim((string)($request->input('otp_code') ?? $request->input('otp') ?? ''))) ?? '';
         $newPin = trim((string)($request->input('new_pin') ?? $request->input('pin') ?? ''));
 
         try {

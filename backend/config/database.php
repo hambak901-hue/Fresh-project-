@@ -45,6 +45,10 @@ class DatabaseConfig
 
         try {
             self::$connection = new PDO($dsn, $db['username'], $db['password'], $options);
+            try {
+                self::$connection->exec("SET time_zone = '+00:00'");
+            } catch (PDOException) {
+            }
             return self::$connection;
         } catch (PDOException $e) {
             error_log('[HambakTech DB Connection Failed]: ' . $e->getMessage());

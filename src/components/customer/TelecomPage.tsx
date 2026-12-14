@@ -12,7 +12,7 @@ import { useCms } from '../../context/CmsContext';
 import { BrandLogo } from '../common/BrandLogo';
 import { TransactionPinModal } from './TransactionPinModal';
 import { getInitialsAvatar } from '../../lib/avatar';
-import referralFriendsImg from '../../assets/images/referral_promo_friends_1797214713429.jpg';
+const referralFriendsImg = '/assets/images/referral_promo_friends_1797214713429.jpg';
 import {
   AirtimePinDenomination,
   AirtimeSwapConfigItem,

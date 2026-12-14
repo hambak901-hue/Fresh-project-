@@ -267,7 +267,17 @@ class PinSecurityService
             Response::forbidden('Account is not active for protected operations.');
         }
 
-        if (empty($row['transaction_pin_hash'])) {
+        $storedHash = (string)($row['transaction_pin_hash'] ?? '');
+        if (!Security::isValidPinHash($storedHash)) {
+            if (trim($storedHash) !== '') {
+                try {
+                    $this->db->execute(
+                        'UPDATE users SET transaction_pin_hash = NULL, pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = :id',
+                        ['id' => $user['id']]
+                    );
+                } catch (\Throwable) {
+                }
+            }
             Response::error(
                 'Compulsory Transaction PIN activation is required before performing this operation. Please set your Transaction PIN.',
                 403,
@@ -311,7 +321,7 @@ class PinSecurityService
             );
         }
 
-        if (!Security::verifyPin($suppliedPin, (string)$row['transaction_pin_hash'])) {
+        if (!Security::verifyPin($suppliedPin, $storedHash)) {
             $attempts = ((int)($row['pin_failed_attempts'] ?? 0)) + 1;
             if ($attempts >= $maxAttempts) {
                 $lockUntil = date('Y-m-d H:i:s', time() + ($lockoutMinutes * 60));
@@ -359,8 +369,16 @@ class PinSecurityService
             );
         }
 
-        // Success: reset failure counters cleanly
-        if ((int)($row['pin_failed_attempts'] ?? 0) > 0 || !empty($row['pin_locked_until'])) {
+        // Success: transparently upgrade legacy hashes to standard bcrypt and reset failure counters
+        if (Security::pinNeedsRehash($storedHash)) {
+            try {
+                $this->db->execute(
+                    'UPDATE users SET transaction_pin_hash = :h, pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = :id',
+                    ['h' => Security::hashPin($suppliedPin), 'id' => $user['id']]
+                );
+            } catch (\Throwable) {
+            }
+        } elseif ((int)($row['pin_failed_attempts'] ?? 0) > 0 || !empty($row['pin_locked_until'])) {
             $this->db->execute(
                 'UPDATE users SET pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = :id',
                 ['id' => $user['id']]
@@ -371,6 +389,7 @@ class PinSecurityService
     public function setOrUpdatePin(string $userId, string $newPin, ?string $currentPin = null, bool $requireCurrentIfSet = true): array
     {
         $policy = $this->getPolicy();
+        $newPin = trim($newPin);
         $row = $this->db->fetchOne(
             'SELECT id, email, phone_number, phone_normalized, transaction_pin_hash, pin_failed_attempts, pin_locked_until FROM users WHERE id = :id LIMIT 1',
             ['id' => $userId]
@@ -388,20 +407,22 @@ class PinSecurityService
             }
         }
 
-        $hasExisting = !empty($row['transaction_pin_hash']);
+        $storedHash = (string)($row['transaction_pin_hash'] ?? '');
+        $hasExisting = Security::isValidPinHash($storedHash);
         if ($hasExisting && $requireCurrentIfSet) {
             // Check lockout before checking current PIN
-            if (!empty($row['pin_locked_until']) && strtotime((string)$row['pin_locked_until']) > time()) {
-                Response::error('Your Transaction PIN is currently locked. Please use Forgot PIN (OTP reset) or wait until lockout expires.', 423, null, 'PIN_LOCKED');
+            $lockedUntilTs = !empty($row['pin_locked_until']) ? strtotime((string)$row['pin_locked_until']) : false;
+            if ($lockedUntilTs !== false && $lockedUntilTs > time()) {
+                Response::error('Your Transaction PIN is currently locked. Please use Forgot PIN (OTP reset) or wait until lockout expires.', 423, ['pin_locked' => true], 'PIN_LOCKED');
             }
             $curr = trim((string)$currentPin);
             if ($curr === '') {
-                Response::error('Your current Transaction PIN is required before setting a new PIN.', 422);
+                Response::error('Your current Transaction PIN is required before setting a new PIN.', 422, ['requires_pin' => true], 'PIN_REQUIRED');
             }
-            if (!Security::verifyPin($curr, (string)$row['transaction_pin_hash'])) {
-                Response::error('Current Transaction PIN is incorrect.', 401);
+            if (!Security::verifyPin($curr, $storedHash)) {
+                Response::error('Current Transaction PIN is incorrect.', 401, ['invalid_pin' => true], 'INVALID_PIN');
             }
-            if (Security::verifyPin($newPin, (string)$row['transaction_pin_hash'])) {
+            if (Security::verifyPin($newPin, $storedHash)) {
                 Response::error('New Transaction PIN must be different from your current PIN.', 422);
             }
         }
@@ -411,6 +432,10 @@ class PinSecurityService
             'UPDATE users SET transaction_pin_hash = :h, pin_failed_attempts = 0, pin_locked_until = NULL, pin_set_at = NOW(), updated_at = NOW() WHERE id = :id',
             ['h' => $hash, 'id' => $userId]
         );
+        try {
+            $this->db->execute('UPDATE pin_reset_requests SET is_used = 1 WHERE user_id = :uid AND is_used = 0', ['uid' => $userId]);
+        } catch (\Throwable) {
+        }
 
         $this->logPinAudit($userId, $row['email'], $userId, $hasExisting ? 'PIN_CHANGED' : 'PIN_ACTIVATED', [
             'pin_length' => strlen($newPin),
@@ -419,6 +444,9 @@ class PinSecurityService
         return [
             'has_transaction_pin' => true,
             'pin_length' => (int)$policy['pin_length'],
+            'pin_is_locked' => false,
+            'pin_failed_attempts' => 0,
+            'action' => $hasExisting ? 'changed' : 'activated',
         ];
     }
 
@@ -521,11 +549,17 @@ class PinSecurityService
             'SELECT * FROM pin_reset_requests WHERE user_id = :uid AND is_used = 0 ORDER BY created_at DESC LIMIT 1',
             ['uid' => $userId]
         );
-        if (!$req || strtotime((string)$req['expires_at']) < time()) {
+        $expTs = $req ? strtotime((string)$req['expires_at']) : false;
+        if (!$req || $expTs === false || $expTs < time()) {
             Response::error('PIN reset OTP is invalid or has expired. Please request a new code.', 400);
         }
+        if ((int)($req['attempts'] ?? 0) >= (int)($req['max_attempts'] ?? 5)) {
+            $this->db->execute('UPDATE pin_reset_requests SET is_used = 1 WHERE id = :id', ['id' => $req['id']]);
+            Response::error('Too many incorrect OTP attempts. Please request a new verification code.', 400);
+        }
 
-        $cleanOtp = trim($otp);
+        $cleanOtp = preg_replace('/\D+/', '', trim($otp)) ?? '';
+        $newPin = trim($newPin);
         if ($cleanOtp === '' || !password_verify($cleanOtp, (string)$req['otp_hash'])) {
             $att = ((int)$req['attempts']) + 1;
             $usedFlag = $att >= (int)$req['max_attempts'] ? 1 : 0;
@@ -555,7 +589,12 @@ class PinSecurityService
 
         $this->logPinAudit($userId, $user['email'], $userId, 'PIN_OTP_RESET_COMPLETED', []);
 
-        return ['has_transaction_pin' => true, 'pin_length' => (int)$policy['pin_length']];
+        return [
+            'has_transaction_pin' => true,
+            'pin_length' => (int)$policy['pin_length'],
+            'pin_is_locked' => false,
+            'pin_failed_attempts' => 0,
+        ];
     }
 
     public function adminUnlockUserPin(string $targetUserId, array $admin, string $ip = ''): array
@@ -572,7 +611,7 @@ class PinSecurityService
 
         $this->logPinAudit($admin['id'], $admin['email'], $targetUserId, 'ADMIN_PIN_UNLOCKED', ['ip' => $ip]);
 
-        return ['user_id' => $targetUserId, 'email' => $target['email'], 'unlocked' => true];
+        return ['user_id' => $targetUserId, 'email' => $target['email'], 'unlocked' => true, 'pin_is_locked' => false];
     }
 
     public function adminResetUserPin(string $targetUserId, array $admin, string $mode = 'force_reactivate', ?string $newPin = null, string $ip = ''): array

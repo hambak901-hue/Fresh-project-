@@ -1039,7 +1039,10 @@ class AuthController
                 'Your HAMBAKTECH wallet transaction PIN was updated. If you did not authorize this change, lock your account or contact support immediately.',
                 'TRANSACTION_PIN_UPDATED_ALERT'
             );
-            Response::success($res, 'Transaction PIN activated successfully');
+            $message = ($res['action'] ?? '') === 'changed'
+                ? 'Transaction PIN updated successfully'
+                : 'Transaction PIN activated successfully';
+            Response::success($res, $message);
         } catch (Throwable $e) {
             Security::logPrivateError('AuthSetPin', $e, ['user_id' => $currentUser['id'] ?? null]);
             AdminAuditService::record(
@@ -1102,7 +1105,7 @@ class AuthController
     public function verifyPin(Request $request): void
     {
         $currentUser = Auth::requireAuth($request);
-        $pin = trim((string)$request->input('pin', ''));
+        $pin = trim((string)($request->input('pin') ?? $request->input('transaction_pin') ?? ''));
         $pinService = new PinSecurityService($this->db);
         $pinService->requireValidPin($currentUser, ['transaction_pin' => $pin], 'verify_check');
         Response::success(['valid' => true, 'verified' => true], 'Transaction PIN verified');
@@ -1724,11 +1727,14 @@ class AuthController
         $user['wallet_balance'] = (float)($user['live_balance'] ?? $user['wallet_balance'] ?? 0);
         $user['kyc_level'] = (int)($user['kyc_level'] ?? $user['tier'] ?? 1);
         $user['tier'] = (int)($user['tier'] ?? $user['kyc_level']);
-        $user['has_transaction_pin'] = (bool)($user['has_transaction_pin'] ?? false);
+        $user['has_transaction_pin'] = Security::isValidPinHash(
+            isset($user['transaction_pin_hash']) ? (string)$user['transaction_pin_hash'] : null
+        );
         $user['email_verified'] = (bool)($user['email_verified'] ?? false);
         $user['email_verification_required'] = (bool)($user['email_verification_required'] ?? false);
         $user['mfa_enabled'] = (bool)($user['mfa_enabled'] ?? false);
-        $user['pin_is_locked'] = false;
+        $lockedUntilTs = !empty($user['pin_locked_until']) ? strtotime((string)$user['pin_locked_until']) : false;
+        $user['pin_is_locked'] = ($lockedUntilTs !== false && $lockedUntilTs > time());
         $perms = [];
         $hasExplicitPerms = false;
         foreach ([$user['assigned_permissions'] ?? null, $user['profile_permissions'] ?? null] as $rawP) {

@@ -162,9 +162,15 @@ export const MandatoryPinSetupModal: React.FC<MandatoryPinSetupModalProps> = ({
               </button>
             </div>
             <input
+              id="mandatory-setup-pin"
+              name="hambak_mandatory_pin"
               type={showPins ? 'text' : 'password'}
               inputMode="numeric"
-              autoComplete="new-password"
+              autoComplete="one-time-code"
+              data-lpignore="true"
+              data-1p-ignore="true"
+              data-bwignore="true"
+              data-form-type="other"
               maxLength={expectedLength}
               value={pin}
               onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, expectedLength))}
@@ -176,13 +182,19 @@ export const MandatoryPinSetupModal: React.FC<MandatoryPinSetupModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+            <label htmlFor="mandatory-confirm-pin" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Confirm {expectedLength}-Digit PIN
             </label>
             <input
+              id="mandatory-confirm-pin"
+              name="hambak_mandatory_pin_confirm"
               type={showPins ? 'text' : 'password'}
               inputMode="numeric"
-              autoComplete="new-password"
+              autoComplete="one-time-code"
+              data-lpignore="true"
+              data-1p-ignore="true"
+              data-bwignore="true"
+              data-form-type="other"
               maxLength={expectedLength}
               value={confirmPin}
               onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, expectedLength))}

@@ -191,7 +191,8 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
   onBatchSubmitted,
   onUpsertRequest,
 }) => {
-  const { user } = useAuth();
+  const { user, pinPolicy } = useAuth();
+  const pinLength = pinPolicy?.pin_length || 4;
   const opsCtx = useAdminOpsWorkbench();
   const isAdminOps = Boolean(opsCtx?.active);
   const [selectedProviderId, setSelectedProviderId] = useState<string>(
@@ -471,8 +472,9 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
   };
 
   const handleConfirmBatchSubmit = async () => {
-    if (!pinValue.trim()) {
-      setError('Please enter your transaction PIN.');
+    const cleanPin = pinValue.replace(/\D/g, '');
+    if (cleanPin.length !== pinLength) {
+      setError(`Please enter your ${pinLength}-digit Transaction PIN.`);
       return;
     }
     if (!batchIdemp.tryEnterFlight()) return;
@@ -1431,17 +1433,23 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
                 htmlFor="batch-tx-pin"
                 className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
               >
-                Transaction PIN
+                {pinLength}-Digit Transaction PIN
               </label>
               <input
                 id="batch-tx-pin"
+                name="hambak_batch_tx_pin"
                 type="password"
                 inputMode="numeric"
-                maxLength={6}
+                autoComplete="one-time-code"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                data-form-type="other"
+                maxLength={pinLength}
                 autoFocus
                 value={pinValue}
-                onChange={e => setPinValue(e.target.value)}
-                placeholder="Enter 4–6 digit PIN"
+                onChange={e => setPinValue(e.target.value.replace(/\D/g, '').slice(0, pinLength))}
+                placeholder={'•'.repeat(pinLength)}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-mono text-center tracking-widest text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
               />
             </div>
@@ -1457,7 +1465,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => void handleConfirmBatchSubmit()}
-                disabled={submittingBatch || !pinValue.trim()}
+                disabled={submittingBatch || pinValue.replace(/\D/g, '').length !== pinLength}
                 className="flex-1 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 {submittingBatch ? (

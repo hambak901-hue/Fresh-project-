@@ -6,7 +6,7 @@
 
 import { Router } from 'express';
 import crypto from 'crypto';
-import { db, verifyPin } from '../db/database.js';
+import { db, verifyPin, isValidPinHash } from '../db/database.js';
 import { parseToken } from './auth.js';
 import { verificationManager } from '../adapters/verification/VerificationAdapter.js';
 import { sanitizeCustomerError } from '../services/errorSanitizer.js';
@@ -1114,7 +1114,7 @@ adminOpsRouter.get('/additional-services/catalog', requireOpsActor, (req: any, r
 // EXECUTION ROUTES (strictly debit/refund Operations Wallet at provider cost)
 // ---------------------------------------------------------------------------
 function checkPin(user: any, pin: any): string | null {
-  if (!user?.transaction_pin_hash) return null;
+  if (!isValidPinHash(user?.transaction_pin_hash)) return null;
   const clean = String(pin || '').trim();
   if (!clean) return 'Transaction PIN is required.';
   if (!verifyPin(clean, user.transaction_pin_hash)) return 'Invalid transaction PIN.';

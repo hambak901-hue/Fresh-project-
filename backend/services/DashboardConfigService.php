@@ -182,12 +182,17 @@ class DashboardConfigService
         $user['wallet_balance'] = (float)($user['live_balance'] ?? $user['live_wallet_balance'] ?? $user['wallet_balance'] ?? 0);
         $user['kyc_level'] = (int)($user['kyc_level'] ?? $user['tier'] ?? 1);
         $user['tier'] = (int)($user['tier'] ?? $user['kyc_level']);
-        $user['has_transaction_pin'] = (bool)($user['has_transaction_pin'] ?? false);
+        if (array_key_exists('transaction_pin_hash', $user)) {
+            $user['has_transaction_pin'] = Security::isValidPinHash($user['transaction_pin_hash'] !== null ? (string)$user['transaction_pin_hash'] : null);
+        } else {
+            $user['has_transaction_pin'] = (bool)($user['has_transaction_pin'] ?? false);
+        }
         $user['email_verified'] = (bool)($user['email_verified'] ?? false);
         $user['email_verification_required'] = (bool)($user['email_verification_required'] ?? false);
         $user['mfa_enabled'] = (bool)($user['mfa_enabled'] ?? false);
         $user['pin_failed_attempts'] = (int)($user['pin_failed_attempts'] ?? 0);
-        $user['pin_is_locked'] = !empty($user['pin_locked_until']) && strtotime((string)$user['pin_locked_until']) > time();
+        $lockedUntilTs = !empty($user['pin_locked_until']) ? strtotime((string)$user['pin_locked_until']) : false;
+        $user['pin_is_locked'] = ($lockedUntilTs !== false && $lockedUntilTs > time());
         $user['must_change_password'] = !empty($user['must_change_password']);
         $user['password_reset_required_at'] = $user['password_reset_required_at'] ?? null;
         $user['password_last_changed_at'] = $user['password_last_changed_at'] ?? null;

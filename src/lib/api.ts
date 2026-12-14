@@ -62,13 +62,16 @@ function sanitizeClientFacingError(rawMessage: string, endpoint: string, payload
   if (
     payload?.code === 'EMAIL_VERIFICATION_REQUIRED' ||
     payload?.code === 'PIN_SETUP_REQUIRED' ||
+    payload?.code === 'PIN_LOCKED' ||
+    payload?.code === 'INVALID_PIN' ||
+    payload?.code === 'PIN_REQUIRED' ||
     payload?.code === 'VERIFICATION_COOLDOWN' ||
     payload?.code === 'VERIFICATION_EXPIRED' ||
     payload?.code === 'VERIFICATION_ATTEMPTS_EXCEEDED' ||
     payload?.code === 'VERIFICATION_ALREADY_USED' ||
     payload?.code === 'INVALID_VERIFICATION_CODE' ||
     payload?.code === 'EMAIL_DELIVERY_FAILED' ||
-    /insufficient wallet balance|transaction pin|verify your email|verification (?:code|link)|attempt\(s\) remaining/i.test(msg)
+    /insufficient wallet balance|transaction pin|incorrect.*pin|invalid.*pin|weak pin|verify your email|verification (?:code|link)|otp|attempt\(s\) remaining/i.test(msg)
   ) {
     return msg;
   }
@@ -461,6 +464,8 @@ export const api = {
     success: boolean;
     message?: string;
     has_transaction_pin?: boolean;
+    pin_is_locked?: boolean;
+    pin_failed_attempts?: number;
   }> {
     return request('/api/auth/set-pin', {
       method: 'POST',
@@ -483,6 +488,8 @@ export const api = {
     success: boolean;
     message: string;
     has_transaction_pin?: boolean;
+    pin_is_locked?: boolean;
+    pin_failed_attempts?: number;
   }> {
     return request('/api/auth/pin/reset-otp', {
       method: 'POST',

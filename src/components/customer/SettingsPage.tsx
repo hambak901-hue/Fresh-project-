@@ -16,6 +16,8 @@ import {
   LogOut,
   Copy,
   RefreshCw,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { api } from '../../lib/api';
@@ -58,11 +60,12 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [currentPin, setCurrentPin] = useState('');
+  const [showPinDigits, setShowPinDigits] = useState(false);
   const [pinLoading, setPinLoading] = useState(false);
   const [pinMsg, setPinMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Inline Forgot PIN via OTP state
-  const [showOtpReset, setShowOtpReset] = useState(false);
+  const [showOtpReset, setShowOtpReset] = useState(() => Boolean(user.pin_is_locked));
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [otpNewPin, setOtpNewPin] = useState('');
@@ -106,7 +109,10 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
     if (activeTab === 'security') {
       void loadSecurityData();
     }
-  }, [activeTab, loadSecurityData]);
+    if (activeTab === 'pin' && user.pin_is_locked) {
+      setShowOtpReset(true);
+    }
+  }, [activeTab, loadSecurityData, user.pin_is_locked]);
 
   const handlePasswordUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -249,26 +255,47 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
 
   const handlePinUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pin.length !== pinLength) {
-      setPinMsg({ type: 'error', text: `PIN must be exactly ${pinLength} digits` });
+    const cleanCurr = currentPin.replace(/\D/g, '');
+    const cleanPin = pin.replace(/\D/g, '');
+    const cleanConfirm = confirmPin.replace(/\D/g, '');
+
+    if (user.has_transaction_pin && cleanCurr.length !== pinLength) {
+      setPinMsg({ type: 'error', text: `Current Transaction PIN must be exactly ${pinLength} digits.` });
       return;
     }
-    if (pin !== confirmPin) {
-      setPinMsg({ type: 'error', text: 'PIN confirmation does not match' });
+    if (cleanPin.length !== pinLength) {
+      setPinMsg({ type: 'error', text: `New Transaction PIN must be exactly ${pinLength} digits.` });
+      return;
+    }
+    if (cleanPin !== cleanConfirm) {
+      setPinMsg({ type: 'error', text: 'PIN confirmation does not match.' });
+      return;
+    }
+    if (user.has_transaction_pin && cleanCurr === cleanPin) {
+      setPinMsg({ type: 'error', text: 'New Transaction PIN must be different from your current PIN.' });
       return;
     }
     setPinLoading(true);
     setPinMsg(null);
     try {
-      const res = await api.setTransactionPin(pin, user.has_transaction_pin ? currentPin : undefined);
+      const res = await api.setTransactionPin(cleanPin, user.has_transaction_pin ? cleanCurr : undefined);
       setPinMsg({ type: 'success', text: res.message || 'Transaction PIN updated successfully.' });
-      onUpdateUser({ ...user, has_transaction_pin: true });
+      onUpdateUser({
+        ...user,
+        has_transaction_pin: true,
+        pin_is_locked: false,
+        pin_failed_attempts: 0,
+      });
       await refreshUser();
       setPin('');
       setConfirmPin('');
       setCurrentPin('');
     } catch (err: any) {
-      setPinMsg({ type: 'error', text: err.message || 'Failed to set transaction PIN' });
+      const isLocked = err?.payload?.code === 'PIN_LOCKED' || err?.statusCode === 423;
+      if (isLocked) {
+        setShowOtpReset(true);
+      }
+      setPinMsg({ type: 'error', text: err.message || 'Failed to update transaction PIN.' });
     } finally {
       setPinLoading(false);
     }
@@ -290,19 +317,32 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
 
   const handleConfirmPinOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (otpNewPin.length !== pinLength) {
+    const cleanOtp = otpCode.replace(/\D/g, '');
+    const cleanNew = otpNewPin.replace(/\D/g, '');
+    const cleanConfirm = otpConfirmPin.replace(/\D/g, '');
+    if (cleanOtp.length < 4) {
+      setPinMsg({ type: 'error', text: 'Please enter the 6-digit verification code sent to your email.' });
+      return;
+    }
+    if (cleanNew.length !== pinLength) {
       setPinMsg({ type: 'error', text: `New PIN must be exactly ${pinLength} digits.` });
       return;
     }
-    if (otpNewPin !== otpConfirmPin) {
+    if (cleanNew !== cleanConfirm) {
       setPinMsg({ type: 'error', text: 'PIN confirmation does not match.' });
       return;
     }
     setPinLoading(true);
     setPinMsg(null);
     try {
-      const res = await api.confirmPinResetOtp(otpCode.trim(), otpNewPin);
+      const res = await api.confirmPinResetOtp(cleanOtp, cleanNew);
       setPinMsg({ type: 'success', text: res.message || 'Transaction PIN reset successfully.' });
+      onUpdateUser({
+        ...user,
+        has_transaction_pin: true,
+        pin_is_locked: false,
+        pin_failed_attempts: 0,
+      });
       setShowOtpReset(false);
       setOtpSent(false);
       setOtpCode('');
@@ -469,11 +509,14 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
               )}
 
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                <label htmlFor="settings-current-password" className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                   Current Password
                 </label>
                 <input
+                  id="settings-current-password"
+                  name="current_password"
                   type="password"
+                  autoComplete="current-password"
                   required
                   value={currentPassword}
                   onChange={e => setCurrentPassword(e.target.value)}
@@ -483,11 +526,14 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                  <label htmlFor="settings-new-password" className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                     New Password
                   </label>
                   <input
+                    id="settings-new-password"
+                    name="new_password"
                     type="password"
+                    autoComplete="new-password"
                     required
                     minLength={8}
                     value={newPassword}
@@ -497,11 +543,14 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                  <label htmlFor="settings-confirm-password" className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                     Confirm New Password
                   </label>
                   <input
+                    id="settings-confirm-password"
+                    name="confirm_password"
                     type="password"
+                    autoComplete="new-password"
                     required
                     value={confirmPassword}
                     onChange={e => setConfirmPassword(e.target.value)}
@@ -671,7 +720,10 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
                   </p>
                   <div className="flex gap-2">
                     <input
+                      id="settings-disable-mfa-password"
+                      name="disable_mfa_password"
                       type="password"
+                      autoComplete="current-password"
                       required
                       value={disableMfaPassword}
                       onChange={e => setDisableMfaPassword(e.target.value)}
@@ -808,8 +860,22 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
             </div>
 
             {user.pin_is_locked && (
-              <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-300">
-                Your Transaction PIN is temporarily locked due to repeated failed attempts. Use Email OTP reset below or wait for lockout expiry.
+              <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-300 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Your Transaction PIN is temporarily locked due to repeated failed attempts. Reset via Email OTP below or wait for lockout expiry.
+                </span>
+                {!showOtpReset && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowOtpReset(true);
+                      setPinMsg(null);
+                    }}
+                    className="font-bold underline hover:opacity-80"
+                  >
+                    Open Email OTP Reset
+                  </button>
+                )}
               </div>
             )}
 
@@ -831,19 +897,41 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
             )}
 
             {!showOtpReset ? (
-              <form onSubmit={handlePinUpdate} className="space-y-5">
+              <form onSubmit={handlePinUpdate} autoComplete="off" className="space-y-5">
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowPinDigits(v => !v)}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                  >
+                    {showPinDigits ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    <span>{showPinDigits ? 'Hide PIN digits' : 'Show PIN digits'}</span>
+                  </button>
+                </div>
+
                 {user.has_transaction_pin && (
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                    <label htmlFor="tx-current-pin" className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                       Current {pinLength}-Digit PIN
                     </label>
                     <input
-                      type="password"
+                      id="tx-current-pin"
+                      name="hambak_tx_current_pin"
+                      type={showPinDigits ? 'text' : 'password'}
                       inputMode="numeric"
+                      autoComplete="one-time-code"
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-bwignore="true"
+                      data-form-type="other"
                       maxLength={pinLength}
                       required
                       value={currentPin}
-                      onChange={e => setCurrentPin(e.target.value.replace(/\D/g, '').slice(0, pinLength))}
+                      onChange={e => {
+                        setCurrentPin(e.target.value.replace(/\D/g, '').slice(0, pinLength));
+                        if (pinMsg?.type === 'error') setPinMsg(null);
+                      }}
+                      placeholder={'•'.repeat(pinLength)}
                       className="w-44 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 text-center text-sm font-mono tracking-widest text-slate-900 dark:text-white focus:outline-none focus:border-blue-600"
                     />
                   </div>
@@ -851,31 +939,53 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                    <label htmlFor="tx-new-pin" className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                       New {pinLength}-Digit PIN
                     </label>
                     <input
-                      type="password"
+                      id="tx-new-pin"
+                      name="hambak_tx_new_pin"
+                      type={showPinDigits ? 'text' : 'password'}
                       inputMode="numeric"
+                      autoComplete="one-time-code"
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-bwignore="true"
+                      data-form-type="other"
                       maxLength={pinLength}
                       required
                       value={pin}
-                      onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, pinLength))}
+                      onChange={e => {
+                        setPin(e.target.value.replace(/\D/g, '').slice(0, pinLength));
+                        if (pinMsg?.type === 'error') setPinMsg(null);
+                      }}
+                      placeholder={'•'.repeat(pinLength)}
                       className="w-44 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 text-center text-sm font-mono tracking-widest text-slate-900 dark:text-white focus:outline-none focus:border-blue-600"
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                    <label htmlFor="tx-confirm-pin" className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                       Confirm {pinLength}-Digit PIN
                     </label>
                     <input
-                      type="password"
+                      id="tx-confirm-pin"
+                      name="hambak_tx_confirm_pin"
+                      type={showPinDigits ? 'text' : 'password'}
                       inputMode="numeric"
+                      autoComplete="one-time-code"
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-bwignore="true"
+                      data-form-type="other"
                       maxLength={pinLength}
                       required
                       value={confirmPin}
-                      onChange={e => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, pinLength))}
+                      onChange={e => {
+                        setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, pinLength));
+                        if (pinMsg?.type === 'error') setPinMsg(null);
+                      }}
+                      placeholder={'•'.repeat(pinLength)}
                       className="w-44 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 text-center text-sm font-mono tracking-widest text-slate-900 dark:text-white focus:outline-none focus:border-blue-600"
                     />
                   </div>
@@ -912,57 +1022,92 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
                     <span>Send Reset OTP to Email</span>
                   </button>
                 ) : (
-                  <form onSubmit={handleConfirmPinOtp} className="space-y-3">
+                  <form onSubmit={handleConfirmPinOtp} autoComplete="off" className="space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        <label htmlFor="tx-otp-code" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                           Email OTP
                         </label>
                         <input
+                          id="tx-otp-code"
+                          name="hambak_tx_otp_code"
                           type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          data-lpignore="true"
+                          data-1p-ignore="true"
+                          data-bwignore="true"
+                          data-form-type="other"
+                          maxLength={6}
                           required
                           value={otpCode}
-                          onChange={e => setOtpCode(e.target.value.trim())}
+                          onChange={e => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                           placeholder="6-digit OTP"
                           className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono tracking-widest"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        <label htmlFor="tx-otp-new-pin" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                           New {pinLength}-Digit PIN
                         </label>
                         <input
-                          type="password"
+                          id="tx-otp-new-pin"
+                          name="hambak_tx_otp_new_pin"
+                          type={showPinDigits ? 'text' : 'password'}
                           inputMode="numeric"
+                          autoComplete="one-time-code"
+                          data-lpignore="true"
+                          data-1p-ignore="true"
+                          data-bwignore="true"
+                          data-form-type="other"
                           maxLength={pinLength}
                           required
                           value={otpNewPin}
                           onChange={e => setOtpNewPin(e.target.value.replace(/\D/g, '').slice(0, pinLength))}
+                          placeholder={'•'.repeat(pinLength)}
                           className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono tracking-widest"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        <label htmlFor="tx-otp-confirm-pin" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                           Confirm PIN
                         </label>
                         <input
-                          type="password"
+                          id="tx-otp-confirm-pin"
+                          name="hambak_tx_otp_confirm_pin"
+                          type={showPinDigits ? 'text' : 'password'}
                           inputMode="numeric"
+                          autoComplete="one-time-code"
+                          data-lpignore="true"
+                          data-1p-ignore="true"
+                          data-bwignore="true"
+                          data-form-type="other"
                           maxLength={pinLength}
                           required
                           value={otpConfirmPin}
                           onChange={e => setOtpConfirmPin(e.target.value.replace(/\D/g, '').slice(0, pinLength))}
+                          placeholder={'•'.repeat(pinLength)}
                           className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono tracking-widest"
                         />
                       </div>
                     </div>
-                    <button
-                      type="submit"
-                      disabled={pinLoading}
-                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold"
-                    >
-                      {pinLoading ? 'Resetting PIN...' : 'Verify OTP & Reset PIN'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="submit"
+                        disabled={pinLoading}
+                        className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold"
+                      >
+                        {pinLoading ? 'Resetting PIN...' : 'Verify OTP & Reset PIN'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pinLoading}
+                        onClick={handleRequestPinOtp}
+                        className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+                      >
+                        Resend OTP
+                      </button>
+                    </div>
                   </form>
                 )}
               </div>

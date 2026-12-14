@@ -27,6 +27,8 @@ export function TransactionPinModal({
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [isLockedError, setIsLockedError] = useState(false);
+
   // Inline Forgot PIN OTP reset flow
   const [resetMode, setResetMode] = useState<'pin' | 'reset'>('pin');
   const [otpSent, setOtpSent] = useState(false);
@@ -39,6 +41,7 @@ export function TransactionPinModal({
     if (isOpen) {
       setPin('');
       setError(null);
+      setIsLockedError(false);
       setResetMode('pin');
       setOtpSent(false);
       setOtpCode('');
@@ -48,35 +51,14 @@ export function TransactionPinModal({
     }
   }, [isOpen]);
 
-  if (!isOpen) return null;
-
   const effectiveDesc =
     description || `Enter your ${pinLength}-digit security PIN to authorize this transaction.`;
 
-  const handleKeyPress = (num: string) => {
-    if (pin.length < pinLength) {
-      const nextPin = pin + num;
-      setPin(nextPin);
-      setError(null);
-      if (nextPin.length === pinLength) {
-        verify(nextPin);
-      }
-    }
-  };
-
-  const handleDelete = () => {
-    setPin(prev => prev.slice(0, -1));
-    setError(null);
-  };
-
-  const handleClear = () => {
-    setPin('');
-    setError(null);
-  };
-
   const verify = async (pinToVerify: string) => {
+    if (loading) return;
     setLoading(true);
     setError(null);
+    setIsLockedError(false);
     try {
       const res = await api.verifyPin(pinToVerify);
       if (res.success && res.verified) {
@@ -87,6 +69,8 @@ export function TransactionPinModal({
         setPin('');
       }
     } catch (err: any) {
+      const locked = err?.payload?.code === 'PIN_LOCKED' || err?.statusCode === 423;
+      setIsLockedError(locked);
       setError(err.message || `PIN verification failed. Please check your ${pinLength}-digit PIN.`);
       setPin('');
     } finally {
@@ -94,7 +78,55 @@ export function TransactionPinModal({
     }
   };
 
+  const handleKeyPress = (num: string) => {
+    if (loading) return;
+    if (pin.length < pinLength) {
+      const nextPin = pin + num;
+      setPin(nextPin);
+      setError(null);
+      if (nextPin.length === pinLength) {
+        void verify(nextPin);
+      }
+    }
+  };
+
+  const handleDelete = () => {
+    if (loading) return;
+    setPin(prev => prev.slice(0, -1));
+    setError(null);
+  };
+
+  const handleClear = () => {
+    if (loading) return;
+    setPin('');
+    setError(null);
+  };
+
+  useEffect(() => {
+    if (!isOpen || resetMode !== 'pin') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (loading) return;
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea') return;
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        handleKeyPress(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleDelete();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  if (!isOpen) return null;
+
   const handleRequestOtp = async () => {
+    if (loading) return;
     setLoading(true);
     setError(null);
     setResetSuccess(null);
@@ -111,8 +143,14 @@ export function TransactionPinModal({
 
   const handleConfirmReset = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
+    const cleanOtp = otpCode.replace(/\D/g, '');
     const cleanNew = newPin.replace(/\D/g, '');
+    if (cleanOtp.length < 4) {
+      setError('Please enter the 6-digit verification code sent to your email.');
+      return;
+    }
     if (cleanNew.length !== pinLength) {
       setError(`New PIN must be exactly ${pinLength} digits.`);
       return;
@@ -123,9 +161,10 @@ export function TransactionPinModal({
     }
     setLoading(true);
     try {
-      const res = await api.confirmPinResetOtp(otpCode.trim(), cleanNew);
+      const res = await api.confirmPinResetOtp(cleanOtp, cleanNew);
       await refreshUser();
       setResetSuccess(res.message || 'Transaction PIN reset successfully!');
+      setIsLockedError(false);
       setTimeout(() => {
         setResetMode('pin');
         setOtpSent(false);
@@ -193,9 +232,23 @@ export function TransactionPinModal({
             </div>
 
             {error && (
-              <div className="mb-4 p-3 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 flex items-center gap-2 text-xs text-red-700 dark:text-red-400">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <p className="flex-1">{error}</p>
+              <div className="mb-4 p-3 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 space-y-2 text-xs text-red-700 dark:text-red-400">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <p className="flex-1">{error}</p>
+                </div>
+                {isLockedError && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetMode('reset');
+                      setError(null);
+                    }}
+                    className="font-bold underline text-blue-700 dark:text-blue-400"
+                  >
+                    Reset PIN via Email OTP
+                  </button>
+                )}
               </div>
             )}
 
@@ -309,45 +362,70 @@ export function TransactionPinModal({
                 <span>Send Email OTP</span>
               </button>
             ) : (
-              <form onSubmit={handleConfirmReset} className="space-y-3">
+              <form onSubmit={handleConfirmReset} autoComplete="off" className="space-y-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  <label htmlFor="modal-otp-code" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     Email OTP Code
                   </label>
                   <input
+                    id="modal-otp-code"
+                    name="hambak_modal_otp_code"
                     type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
+                    maxLength={6}
                     required
                     value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value.trim())}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="Enter 6-digit OTP"
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-mono tracking-widest"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  <label htmlFor="modal-otp-new-pin" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     New {pinLength}-Digit PIN
                   </label>
                   <input
+                    id="modal-otp-new-pin"
+                    name="hambak_modal_otp_new_pin"
                     type="password"
                     inputMode="numeric"
+                    autoComplete="one-time-code"
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
                     maxLength={pinLength}
                     required
                     value={newPin}
                     onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, pinLength))}
+                    placeholder={'•'.repeat(pinLength)}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-mono tracking-widest"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  <label htmlFor="modal-otp-confirm-pin" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     Confirm New PIN
                   </label>
                   <input
+                    id="modal-otp-confirm-pin"
+                    name="hambak_modal_otp_confirm_pin"
                     type="password"
                     inputMode="numeric"
+                    autoComplete="one-time-code"
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
                     maxLength={pinLength}
                     required
                     value={confirmNewPin}
                     onChange={(e) => setConfirmNewPin(e.target.value.replace(/\D/g, '').slice(0, pinLength))}
+                    placeholder={'•'.repeat(pinLength)}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-mono tracking-widest"
                   />
                 </div>
