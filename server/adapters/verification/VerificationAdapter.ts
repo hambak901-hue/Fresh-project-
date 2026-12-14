@@ -781,7 +781,59 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
     this.baseUrl = String(url || '').replace(/\/+$/, '');
   }
 
+  static extractJsonFromRaw(raw: string): any {
+    const text = String(raw || '').trim();
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      // Upstream endpoints (e.g. POST /phone/) may prepend PHP HTML <br /><b>Warning</b> lines before JSON.
+    }
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (ch !== '{' && ch !== '[') continue;
+      const openCh = ch;
+      const closeCh = ch === '{' ? '}' : ']';
+      let depth = 0;
+      let inStr = false;
+      let escapeNext = false;
+      for (let j = i; j < text.length; j++) {
+        const c = text[j];
+        if (escapeNext) {
+          escapeNext = false;
+          continue;
+        }
+        if (c === '\\') {
+          if (inStr) escapeNext = true;
+          continue;
+        }
+        if (c === '"') {
+          inStr = !inStr;
+          continue;
+        }
+        if (inStr) continue;
+        if (c === openCh) depth++;
+        else if (c === closeCh) {
+          depth--;
+          if (depth === 0) {
+            const candidate = text.slice(i, j + 1);
+            try {
+              return JSON.parse(candidate);
+            } catch {
+              break;
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   static isUpstreamOutageText(raw: string, statusCode?: number): boolean {
+    const parsed = TheGreenDomeAdapter.extractJsonFromRaw(raw);
+    if (parsed && (!statusCode || statusCode < 500)) {
+      return false;
+    }
     const clean = String(raw || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     if (!clean) return true;
     if (
@@ -791,23 +843,85 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
     ) {
       return true;
     }
-    if (statusCode && statusCode >= 500) return true;
+    if (statusCode && statusCode >= 500 && !parsed) return true;
     return false;
+  }
+
+  static normalizeDobToDmy(raw: any): string {
+    const val = String(raw || '').trim();
+    if (!val) return '';
+    const iso = val.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (iso) return `${iso[3]}-${iso[2]}-${iso[1]}`;
+    const dmy = val.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+    if (dmy) return val;
+    const slash = val.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (slash) return `${slash[1]}-${slash[2]}-${slash[3]}`;
+    const parsed = new Date(val);
+    if (!Number.isNaN(parsed.getTime())) {
+      const dd = String(parsed.getUTCDate()).padStart(2, '0');
+      const mm = String(parsed.getUTCMonth() + 1).padStart(2, '0');
+      const yyyy = String(parsed.getUTCFullYear());
+      return `${dd}-${mm}-${yyyy}`;
+    }
+    return val;
+  }
+
+  static normalizeNigerianPhone(raw: any): string {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (digits.startsWith('234') && digits.length === 13) {
+      return `0${digits.slice(3)}`;
+    }
+    return digits;
+  }
+
+  static normalizePhotoValue(raw: any): string | null {
+    const val = String(raw || '').trim();
+    if (!val) return null;
+    if (/^(data:image\/|https?:\/\/)/i.test(val)) return val;
+    const compact = val.replace(/\s+/g, '');
+    if (compact.length > 32) {
+      return `data:image/jpeg;base64,${compact}`;
+    }
+    return null;
+  }
+
+  static normalizeRecord(rawRec: any, reportId?: string): Record<string, any> {
+    const rec: Record<string, any> = rawRec && typeof rawRec === 'object' ? { ...rawRec } : {};
+    const photoNorm = TheGreenDomeAdapter.normalizePhotoValue(rec.photo ?? rec.base64Image ?? rec.image);
+    if (photoNorm) {
+      rec.photo = photoNorm;
+    }
+    if (!rec.firstname && rec.firstName) rec.firstname = rec.firstName;
+    if (!rec.firstName && rec.firstname) rec.firstName = rec.firstname;
+    if (!rec.surname && rec.lastName) rec.surname = rec.lastName;
+    if (!rec.lastName && rec.surname) rec.lastName = rec.surname;
+    if (!rec.middlename && rec.middleName) rec.middlename = rec.middleName;
+    if (!rec.middleName && rec.middlename) rec.middleName = rec.middlename;
+    if (!rec.birthdate && rec.dateOfBirth) rec.birthdate = rec.dateOfBirth;
+    if (!rec.dateOfBirth && rec.birthdate) rec.dateOfBirth = rec.birthdate;
+    if (!rec.telephoneno && rec.phoneNumber1) rec.telephoneno = rec.phoneNumber1;
+    if (!rec.trackingId && rec.tracking_id) rec.trackingId = rec.tracking_id;
+    if (reportId && !rec.reportID) rec.reportID = reportId;
+    rec.provider = 'thegreendome';
+    rec.verified_at = rec.verified_at || new Date().toISOString();
+    return rec;
   }
 
   private resolveEndpoint(serviceKey: string, endpoint: string): string {
     const sk = String(serviceKey || '').toLowerCase().trim();
-    const ep = String(endpoint || '').trim();
-    if (ep && !ep.includes('/api/v1/') && ep !== 'internal://hambak-manual-desk') {
-      return ep.startsWith('/') ? ep : `/${ep}`;
-    }
-    if (sk.startsWith('bvn_')) return '/bvn/';
+    if (sk.startsWith('bvn_') && sk !== 'bvn_retrieval') return '/bvn/';
     if (sk.startsWith('phone_')) return '/phone/';
     if (sk.startsWith('demo_')) return '/demographic/';
-    if (sk === 'ipe_clearance') return '/ipe/';
+    if (sk === 'ipe_clearance' || sk === 'ipe') return '/ipe/';
     if (sk === 'nin_validation' || sk === 'validation') return '/validation/';
     if (sk === 'personalization' || sk === 'personalization_2' || sk === 'nin_personalization' || sk === 'nin_personalization_2') {
       return '/personalization/';
+    }
+    if (sk.startsWith('nin_') || sk === 'vnin_verification') return '/nin/';
+
+    const ep = String(endpoint || '').trim();
+    if (ep && !ep.includes('/api/v1/') && ep !== 'internal://hambak-manual-desk') {
+      return ep.startsWith('/') ? ep : `/${ep}`;
     }
     return '/nin/';
   }
@@ -832,62 +946,102 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
         failover_recommended: true,
       };
     }
-    try {
-      const controller = new AbortController();
-      const t = setTimeout(() => controller.abort(), 12000);
-      const response = await fetch(`${base}/personalization/personalization_check.php`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${key}`,
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: JSON.stringify({ tracking_id: 'PING_HEALTH_CHECK' }),
-        signal: controller.signal,
-      });
-      clearTimeout(t);
-      const latency_ms = Date.now() - start;
-      const raw = await response.text();
-      if (TheGreenDomeAdapter.isUpstreamOutageText(raw, response.status)) {
-        const snippet = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140) || 'Empty upstream response';
-        return {
-          success: false,
-          upstream_unavailable: true,
-          failover_recommended: true,
-          message: `TheGreenDome gateway upstream error: ${snippet}`,
-          latency_ms,
-        };
+    const probes = [
+      { endpoint: '/ipe/ipe-webhook.php', body: { tracking_id: 'PING_HEALTH_CHECK' } },
+      { endpoint: '/validation/val-webhook.php', body: { nin: '00000000000' } },
+    ];
+    let lastError = 'Connection failed';
+    let lastHttp = 0;
+
+    for (const probe of probes) {
+      try {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 12000);
+        const response = await fetch(`${base}${probe.endpoint}`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${key}`,
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: JSON.stringify(probe.body),
+          signal: controller.signal,
+        });
+        clearTimeout(t);
+        const latency_ms = Date.now() - start;
+        const raw = await response.text();
+        const parsed = TheGreenDomeAdapter.extractJsonFromRaw(raw);
+        lastHttp = response.status;
+
+        if (response.status === 401 || response.status === 403) {
+          return { success: false, message: `TheGreenDome unauthorized (HTTP ${response.status})`, latency_ms };
+        }
+        if (parsed && response.status < 500) {
+          return {
+            success: true,
+            message: `TheGreenDome gateway reachable & authenticated via ${probe.endpoint} (HTTP ${response.status})`,
+            latency_ms,
+          };
+        }
+        if (TheGreenDomeAdapter.isUpstreamOutageText(raw, response.status)) {
+          lastError = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140) || `HTTP ${response.status}`;
+        } else {
+          lastError = (parsed?.message as string) || `HTTP ${response.status}`;
+        }
+      } catch (err: any) {
+        lastError = err?.message || 'Connection failed';
       }
-      if (response.status === 401 || response.status === 403) {
-        return { success: false, message: `TheGreenDome unauthorized (HTTP ${response.status})`, latency_ms };
-      }
-      return {
-        success: response.status < 500,
-        message: response.status < 500
-          ? `TheGreenDome gateway reachable (HTTP ${response.status})`
-          : `TheGreenDome gateway error (HTTP ${response.status})`,
-        latency_ms,
-      };
-    } catch (err: any) {
-      return {
-        success: false,
-        upstream_unavailable: true,
-        failover_recommended: true,
-        message: `TheGreenDome gateway upstream error: ${err?.message || 'Connection failed'}`,
-        latency_ms: Date.now() - start,
-      };
     }
+
+    return {
+      success: false,
+      upstream_unavailable: lastHttp === 0 || lastHttp >= 500,
+      failover_recommended: true,
+      message: `TheGreenDome gateway upstream error: ${lastError}`,
+      latency_ms: Date.now() - start,
+    };
   }
 
-  async checkStatus(reference: string, serviceKey: string = 'ipe_clearance'): Promise<VerificationResponse> {
+  async checkStatus(
+    reference: string,
+    serviceKey: string = 'ipe_clearance',
+    _transactionId?: string,
+    submittedFields?: Record<string, any>
+  ): Promise<VerificationResponse> {
     const cfg = (db.data.provider_configs || []).find((p: any) => p.id === 'thegreendome');
     const key = (cfg?.api_key || this.apiKey || '').trim();
     const base = (cfg?.base_url || this.baseUrl || 'https://thegreendome.com.ng/api').replace(/\/+$/, '');
-    const sk = String(serviceKey || '').toLowerCase();
-    const ep = (sk === 'nin_validation' || sk === 'validation')
+    const sk = String(serviceKey || '').toLowerCase().trim();
+    const isValidation = sk === 'nin_validation' || sk === 'validation';
+    const isPersonalization = sk.includes('personaliz');
+    const ep = isValidation
       ? '/validation/val-webhook.php'
-      : (sk.includes('personaliz') ? '/personalization/personalization_check.php' : '/ipe/ipe-webhook.php');
-    const bodyPayload = (sk === 'nin_validation' || sk === 'validation') ? { nin: reference } : { tracking_id: reference };
+      : (isPersonalization ? '/personalization/personalization_check.php' : '/ipe/ipe-webhook.php');
+
+    const validationNinCandidate = String(
+      submittedFields?.nin ||
+      submittedFields?.search_value ||
+      (/^\d{11}$/.test(String(reference || '').trim()) ? reference : '')
+    ).replace(/\D/g, '');
+    const trackingCandidate = String(
+      submittedFields?.tracking_id ||
+      submittedFields?.ticket_id ||
+      submittedFields?.search_value ||
+      reference ||
+      ''
+    ).trim();
+
+    if (isValidation && validationNinCandidate.length !== 11) {
+      return {
+        success: false,
+        pending: true,
+        message: '11-digit NIN is required for TheGreenDome validation status check.',
+        reference,
+        provider: this.getName(),
+      };
+    }
+
+    const bodyPayload = isValidation ? { nin: validationNinCandidate } : { tracking_id: trackingCandidate };
     if (!key) {
       return {
         success: false,
@@ -914,12 +1068,27 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
       });
       clearTimeout(t);
       const raw = await res.text();
-      const json: any = (() => { try { return JSON.parse(raw); } catch { return null; } })();
-      if (!json || TheGreenDomeAdapter.isUpstreamOutageText(raw, res.status)) {
+      const json: any = TheGreenDomeAdapter.extractJsonFromRaw(raw);
+
+      const upstreamConfigMsg = String(json?.message || '');
+      if (isPersonalization && (res.status >= 500 || /s8v credentials|service configuration error/i.test(upstreamConfigMsg))) {
+        return {
+          success: false,
+          pending: true,
+          upstream_unavailable: true,
+          failover_recommended: false,
+          message: 'Personalization status checker returned upstream configuration error; order preserved as pending in queue.',
+          reference: trackingCandidate || reference,
+          provider: this.getName(),
+          raw_response: json || { raw },
+        };
+      }
+
+      if (!json || (!res.ok && TheGreenDomeAdapter.isUpstreamOutageText(raw, res.status))) {
         const snippet = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140) || 'Connection failed. Please try again later.';
         return {
           success: false,
-          pending: false,
+          pending: true,
           upstream_unavailable: true,
           failover_recommended: true,
           message: `TheGreenDome gateway upstream error: ${snippet}`,
@@ -927,20 +1096,27 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
           provider: this.getName(),
         };
       }
+
       const nested = json.data && typeof json.data === 'object' ? json.data : {};
-      const st = String(nested.status || json.status || '').toLowerCase();
-      const msg = String(json.message || nested.message || json.remarks || nested.remarks || '');
+      const deepResp = nested.response && typeof nested.response === 'object' ? nested.response : {};
+      const st = String(deepResp.status || nested.status || json.status || '').toLowerCase().trim();
+      const msg = String(
+        json.message ||
+        json.reply ||
+        (typeof json.response === 'string' ? json.response : '') ||
+        nested.message ||
+        nested.reply ||
+        (typeof nested.response === 'string' ? nested.response : '') ||
+        json.remarks ||
+        nested.remarks ||
+        ''
+      ).trim();
       const msgLower = msg.toLowerCase();
       const isPending = Boolean(
         json.pending ||
         nested.pending ||
-        ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'waiting', 'in_review'].includes(st) ||
-        msgLower.includes('pending') ||
-        msgLower.includes('processing') ||
-        msgLower.includes('queued') ||
-        msgLower.includes('in progress') ||
-        msgLower.includes('try again') ||
-        msgLower.includes('not ready')
+        ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'inprogress', 'new', 'waiting', 'in_review'].includes(st) ||
+        /pending|processing|queued|in\s*progress|try again|not ready|saved/.test(msgLower)
       );
       const isFailed = !isPending && (
         json.success === false ||
@@ -954,8 +1130,8 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
       return {
         success: isCompleted,
         pending: isPending || (!isCompleted && !isFailed && res.ok),
-        message: msg || (isCompleted ? 'Status retrieved' : 'Verification in progress.'),
-        reference: json.reportID || reference,
+        message: msg || (isCompleted ? 'Status retrieved' : (isFailed ? 'Request failed upstream' : 'Verification in progress.')),
+        reference: json.reportID || trackingCandidate || reference,
         provider: this.getName(),
         data: json.data ?? json,
         raw_response: json,
@@ -963,7 +1139,7 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
     } catch (err: any) {
       return {
         success: false,
-        pending: false,
+        pending: true,
         upstream_unavailable: true,
         failover_recommended: true,
         message: `TheGreenDome gateway upstream error: ${err?.message || 'Status check failed'}`,
@@ -986,23 +1162,31 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
         provider: this.getName(),
       };
     }
-    const targetEp = this.resolveEndpoint(serviceKey, endpoint);
+    const sk = String(serviceKey || '').toLowerCase().trim();
+    const targetEp = this.resolveEndpoint(sk, endpoint);
     let bodyObj: Record<string, any> = {};
-    if (targetEp === '/bvn/' || targetEp === '/nin/') {
-      bodyObj = { number: payload.number || payload.bvn || payload.nin || '' };
+    if (targetEp === '/bvn/') {
+      bodyObj = { number: String(payload.number || payload.bvn || payload.search_value || '').replace(/\D/g, '') };
+    } else if (targetEp === '/nin/') {
+      const rawNum = String(payload.number || payload.nin || payload.vnin || payload.search_value || '').trim();
+      bodyObj = { number: sk === 'vnin_verification' ? rawNum.replace(/[^A-Za-z0-9]/g, '') : rawNum.replace(/\D/g, '') };
     } else if (targetEp === '/phone/') {
-      bodyObj = { number: payload.number || payload.phone || '' };
+      bodyObj = {
+        number: TheGreenDomeAdapter.normalizeNigerianPhone(
+          payload.number || payload.phone || payload.phone_number || payload.telephoneno || payload.search_value || ''
+        ),
+      };
     } else if (targetEp === '/demographic/') {
       bodyObj = {
-        firstName: payload.firstName || payload.firstname || '',
-        lastName: payload.lastName || payload.lastname || '',
+        firstName: String(payload.firstName || payload.firstname || payload.first_name || '').trim(),
+        lastName: String(payload.lastName || payload.lastname || payload.surname || payload.last_name || '').trim(),
         gender: String(payload.gender || '').toLowerCase().startsWith('f') ? 'f' : 'm',
-        dob: payload.dob || payload.birthdate || '',
+        dob: TheGreenDomeAdapter.normalizeDobToDmy(payload.dob || payload.birthdate || ''),
       };
     } else if (targetEp === '/validation/' || targetEp === '/validation/val-webhook.php') {
-      bodyObj = { nin: payload.nin || payload.number || '' };
+      bodyObj = { nin: String(payload.nin || payload.number || payload.search_value || '').replace(/\D/g, '') };
     } else {
-      bodyObj = { tracking_id: payload.tracking_id || payload.ticket_id || '' };
+      bodyObj = { tracking_id: String(payload.tracking_id || payload.ticket_id || payload.search_value || '').trim() };
     }
 
     const start = Date.now();
@@ -1021,7 +1205,7 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
       });
       clearTimeout(t);
       const raw = await res.text();
-      const json: any = (() => { try { return JSON.parse(raw); } catch { return null; } })();
+      const json: any = TheGreenDomeAdapter.extractJsonFromRaw(raw);
       const latency = Date.now() - start;
 
       if (!db.data.provider_logs) db.data.provider_logs = [];
@@ -1050,47 +1234,137 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
           provider: this.getName(),
         };
       }
-      const st = String(json.status || '').toLowerCase();
+
+      const st = String(json.status || '').toLowerCase().trim();
       const nested = json.data && typeof json.data === 'object' && !Array.isArray(json.data) ? json.data : {};
-      const innerStatus = String(nested.status || '').toLowerCase();
+      const deepResp = nested.response && typeof nested.response === 'object' ? nested.response : {};
+      const innerStatus = String(nested.status || '').toLowerCase().trim();
+      const deepRespStatus = String(deepResp.status || '').toLowerCase().trim();
       const msgLower = String(json.message || '').toLowerCase();
 
-      if (targetEp === '/personalization/' && res.ok && (st === 'success' || /accepted|queued|pending/i.test(String(json.message || '')))) {
+      // POST /personalization/ returns { success: true, id, tracking_id, status: "In-Progress", message: "Personalization saved..." }
+      if (targetEp === '/personalization/') {
+        if (
+          res.ok &&
+          json.success !== false &&
+          (json.success === true ||
+            ['success', 'in-progress', 'in_progress', 'inprogress', 'pending', 'queued', 'submitted'].includes(st) ||
+            /accepted|queued|pending|saved|in-progress/i.test(msgLower))
+        ) {
+          const refKey = String(json.tracking_id || bodyObj.tracking_id || json.id || json.reportID || `TGD_${Date.now()}`);
+          return {
+            success: true,
+            pending: true,
+            message: json.message || 'Personalization accepted',
+            reference: refKey,
+            transaction_id: String(json.reportID || json.id || '') || undefined,
+            provider: this.getName(),
+            data: { ...nested, id: json.id, tracking_id: bodyObj.tracking_id, status: 'pending', pending: true },
+            raw_response: json,
+          };
+        }
         return {
-          success: true,
-          pending: true,
-          message: json.message || 'Personalization accepted',
-          reference: String(bodyObj.tracking_id || json.reportID || `TGD_${Date.now()}`),
-          transaction_id: json.reportID || undefined,
+          success: false,
+          message: json.message || `TheGreenDome personalization failed (HTTP ${res.status})`,
           provider: this.getName(),
-          data: { ...(nested || {}), tracking_id: bodyObj.tracking_id, status: 'pending', pending: true },
           raw_response: json,
         };
       }
 
-      if ((targetEp === '/ipe/' || targetEp === '/validation/') && res.ok && (
-        Boolean(json.pending) ||
-        Boolean(nested.pending) ||
-        ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'accepted'].includes(st) ||
-        ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'accepted'].includes(innerStatus) ||
-        (st === 'success' && !nested.firstname && !nested.first_name && !nested.surname && !nested.nin) ||
-        /accepted|queued|pending|in progress/.test(msgLower)
-      )) {
+      // POST /ipe/ duplicate tracking ID automatically resolves via FREE /ipe/ipe-webhook.php
+      if (targetEp === '/ipe/' && (st === 'duplicate' || json.duplicate === true)) {
+        const trk = String(nested.tracking_id || bodyObj.tracking_id || '').trim();
+        const polled = await this.checkStatus(trk, 'ipe_clearance');
+        if (polled.success || polled.pending) {
+          return {
+            ...polled,
+            reference: trk || polled.reference,
+            transaction_id: json.reportID || polled.transaction_id,
+            message: polled.message || json.message || 'Tracking ID already submitted; status fetched from IPE webhook.',
+            raw_response: { submit: json, webhook: polled.raw_response },
+          };
+        }
+        return {
+          success: false,
+          pending: false,
+          reference: trk,
+          transaction_id: json.reportID || undefined,
+          message: polled.message || json.message || 'Tracking ID duplicate check returned failed status.',
+          provider: this.getName(),
+          raw_response: { submit: json, webhook: polled.raw_response },
+        };
+      }
+
+      // Async /ipe/ and /validation/ handling (e.g. Validation returns message: "Validation inprogress", data.response.status: "New")
+      if (
+        (targetEp === '/ipe/' || targetEp === '/validation/') &&
+        res.ok &&
+        json.success !== false &&
+        !['failed', 'error', 'rejected', 'declined', 'not_found'].includes(st) &&
+        (Boolean(json.pending) ||
+          Boolean(nested.pending) ||
+          ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'inprogress', 'new', 'accepted'].includes(st) ||
+          ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'inprogress', 'new', 'accepted'].includes(innerStatus) ||
+          ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'inprogress', 'new', 'accepted'].includes(deepRespStatus) ||
+          /accepted|queued|pending|in\s*progress/.test(msgLower) ||
+          targetEp === '/validation/' ||
+          targetEp === '/ipe/')
+      ) {
         const lookupKey = String(bodyObj.tracking_id || bodyObj.nin || json.reportID || `TGD_${Date.now()}`);
+        const isExplicitDone =
+          ['completed', 'complete', 'cleared', 'validated', 'ready', 'done', 'delivered', 'approved'].includes(innerStatus) ||
+          ['completed', 'complete', 'cleared', 'validated', 'ready', 'done', 'delivered', 'approved'].includes(deepRespStatus);
         return {
           success: true,
-          pending: true,
+          pending: !isExplicitDone,
           message: json.message || 'Request accepted and queued for processing.',
           reference: lookupKey,
           transaction_id: json.reportID || undefined,
           provider: this.getName(),
-          data: { ...(nested || {}), status: 'pending', pending: true },
+          data: { ...nested, status: isExplicitDone ? 'completed' : 'pending', pending: !isExplicitDone },
           raw_response: json,
         };
       }
 
       if (res.ok && st === 'success') {
-        const recData = Array.isArray(json.data) ? (json.data[0] || {}) : (json.data || {});
+        if (Array.isArray(json.data)) {
+          if (json.data.length === 0) {
+            return {
+              success: false,
+              message: json.message || 'No matching identity record found.',
+              provider: this.getName(),
+              raw_response: json,
+            };
+          }
+          const normalizedList = json.data.map((item: any) => TheGreenDomeAdapter.normalizeRecord(item, json.reportID));
+          const primary = { ...normalizedList[0] };
+          if (json.multiple_results || normalizedList.length > 1) {
+            primary.multiple_results = Boolean(json.multiple_results ?? (normalizedList.length > 1));
+            primary.results_count = Number(json.results_count ?? normalizedList.length);
+            primary.matched_records = normalizedList;
+          } else if (targetEp === '/demographic/') {
+            primary.multiple_results = false;
+            primary.results_count = 1;
+            primary.matched_records = normalizedList;
+          }
+          return {
+            success: true,
+            pending: false,
+            message: json.message || 'Verified successfully',
+            reference: json.reportID || `TGD_${Date.now()}`,
+            transaction_id: json.reportID || undefined,
+            provider: this.getName(),
+            data: primary,
+            raw_response: json,
+          };
+        }
+
+        const primary = TheGreenDomeAdapter.normalizeRecord(json.data || {}, json.reportID);
+        if (targetEp === '/demographic/') {
+          primary.multiple_results = Boolean(json.multiple_results ?? false);
+          primary.results_count = Number(json.results_count ?? 1);
+          primary.matched_records = [TheGreenDomeAdapter.normalizeRecord(json.data || {}, json.reportID)];
+        }
         return {
           success: true,
           pending: false,
@@ -1098,10 +1372,11 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
           reference: json.reportID || `TGD_${Date.now()}`,
           transaction_id: json.reportID || undefined,
           provider: this.getName(),
-          data: recData,
+          data: primary,
           raw_response: json,
         };
       }
+
       return {
         success: false,
         message: json.message || `TheGreenDome returned status ${res.status}`,

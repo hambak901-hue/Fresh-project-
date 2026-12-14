@@ -644,6 +644,10 @@ export interface TelecomOrder {
   metadata?: any;
   voucher_count?: number;
   vouchers?: TelecomVoucherItem[];
+  face_value?: number;
+  discount_saved?: number;
+  token?: string;
+  units?: string;
   customer_name?: string;
   customer_email?: string;
   created_at: string;

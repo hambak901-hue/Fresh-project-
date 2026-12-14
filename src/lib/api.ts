@@ -1232,7 +1232,11 @@ export const api = {
     return request(`/api/telecom/plans${qs}`);
   },
 
-  async validateTelecomPhone(network: string, phone: string): Promise<{
+  async validateTelecomPhone(
+    network: string,
+    phone: string,
+    ported?: boolean
+  ): Promise<{
     success: boolean;
     valid: boolean;
     matches_network: boolean;
@@ -1243,7 +1247,11 @@ export const api = {
   }> {
     return request('/api/telecom/validate-phone', {
       method: 'POST',
-      body: JSON.stringify({ network, phone }),
+      body: JSON.stringify({
+        network,
+        phone,
+        ...(typeof ported === 'boolean' ? { ported } : {}),
+      }),
     });
   },
 
@@ -2052,6 +2060,22 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(updates),
     });
+  },
+
+  async uploadAvatar(file: File): Promise<{ success: boolean; avatar_url: string; file_name?: string; user: User; message?: string }> {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await request<any>('/api/customer/avatar', {
+      method: 'POST',
+      body: fd,
+    });
+    return {
+      success: Boolean(res.success ?? true),
+      avatar_url: res.avatar_url || res.data?.avatar_url || res.user?.avatar_url || res.data?.user?.avatar_url || '',
+      file_name: res.file_name || res.data?.file_name,
+      user: res.user || res.data?.user,
+      message: res.message,
+    };
   },
 
   async updateCustomerPassword(passwords: { current_password: string; new_password: string }): Promise<{ success: boolean; message: string; token?: string }> {
@@ -8698,6 +8722,97 @@ export const api = {
     reports: import('../types').AcademyReportSummary;
   }> {
     return request('/api/admin/academy/lms/reports');
+  },
+  async getDeveloperPortalOverview(): Promise<any> {
+    return request('/api/developer-portal/overview');
+  },
+  async getDeveloperPortalBilling(): Promise<any> {
+    return request('/api/developer-portal/billing');
+  },
+  async saveDeveloperPortalProfile(payload: {
+    organization_name: string;
+    website_url: string;
+    primary_use_case: string;
+    technical_contact_email: string;
+    webhook_default_url: string;
+    accept_terms: boolean;
+  }): Promise<any> {
+    return request('/api/developer-portal/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+  async createDeveloperPortalApp(payload: {
+    app_name: string;
+    description: string;
+    environment: 'sandbox' | 'production';
+    allowed_scopes: string[];
+    ip_allowlist: string[];
+  }): Promise<any> {
+    return request('/api/developer-portal/apps', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async issueDeveloperPortalKey(payload: {
+    app_id: string;
+    key_label: string;
+    rotate_from_key_id?: string;
+  }): Promise<any> {
+    return request('/api/developer-portal/keys', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async revokeDeveloperPortalKey(keyId: string): Promise<any> {
+    return request(`/api/developer-portal/keys/${encodeURIComponent(keyId)}`, {
+      method: 'DELETE',
+    });
+  },
+  async submitDeveloperPortalFeedback(payload: {
+    endpoint_key: string;
+    category: string;
+    rating: number;
+    comment: string;
+  }): Promise<any> {
+    return request('/api/developer-portal/feedback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async runDeveloperSandboxExplorer(params: {
+    method: string;
+    path: string;
+    apiKey?: string;
+    idempotencyKey?: string;
+    body?: string;
+  }): Promise<{ status: number; requestId: string; body: string }> {
+    const cleanPath = params.path.startsWith('/') ? params.path : `/${params.path}`;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Api-Environment': 'sandbox',
+    };
+    if (params.apiKey?.trim()) headers['X-Api-Key'] = params.apiKey.trim();
+    if (params.method === 'POST' && params.idempotencyKey?.trim()) {
+      headers['Idempotency-Key'] = params.idempotencyKey.trim();
+    }
+    const r = await fetch(cleanPath, {
+      method: params.method,
+      headers,
+      body: params.method === 'POST' ? params.body : undefined,
+    });
+    const text = await r.text();
+    let formatted = text;
+    try {
+      formatted = JSON.stringify(JSON.parse(text), null, 2);
+    } catch {
+      // leave raw
+    }
+    return {
+      status: r.status,
+      requestId: r.headers.get('x-request-id') || '—',
+      body: formatted,
+    };
   },
 };
 

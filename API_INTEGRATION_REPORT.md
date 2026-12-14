@@ -21,9 +21,10 @@ HambakTech utilizes a dual-tier provider adapter pattern with automatic failover
 ┌───────────────────────┐     ┌───────────────────────┐    ┌───────────────────────┐
 │   Identity Adapter    │     │    Telecom Adapter    │    │    Payment Adapter    │
 ├───────────────────────┤     ├───────────────────────┤    ├───────────────────────┤
-│ Primary: 2SureVerify  │     │ Primary: Ulamadata    │    │ Primary: Paystack     │
-│ Failover: Veripine    │     │ Failover: VTpass      │    │ Staged: Flutterwave   │
-└───────────────────────┘     └───────────────────────┘    └───────────────────────┘
+│ 2SureVerify (Primary) │     │ Primary: Ulamadata    │    │ Primary: Paystack     │
+│ Veripine / TheGreen-  │     │ Failover: VTpass      │    │ Staged: Flutterwave   │
+│ Dome / HAMBAK Manual  │     └───────────────────────┘    └───────────────────────┘
+└───────────────────────┘
 ```
 
 ---
@@ -45,12 +46,38 @@ HambakTech utilizes a dual-tier provider adapter pattern with automatic failover
 - **Telemetry Latency**: 185ms average response time
 - **Status**: Operational & Verified
 
-### 2.2 Veripine Identity API (Secondary Failover)
-- **Base URL**: `https://api.veripine.com/v1`
-- **Authentication**: Bearer API Token
-- **Failover Trigger**: Triggered when 2SureVerify returns status >= 500 or exceeds 8000ms socket timeout.
+### 2.2 Veripine Identity API (Instant Verification Failover)
+- **Base URL**: `https://veripine.com/api`
+- **Authentication**: `Authorization: Bearer <VERIPINE_API_KEY>`
+- **Services Supported**: Instant NIN, Phone-to-NIN, Demographic, VNIN, and BVN lookups (`nin_v1..v3`, `phone_v1..v3`, `demo_v1..v3`, `vnin_verification`, `bvn_v1..v3`).
+- **Failover Trigger**: Triggered when primary verification returns HTTP >= 500 or exceeds socket timeout.
 - **Telemetry Latency**: 210ms average response time
 - **Status**: Operational Standby
+
+### 2.3 TheGreenDome Identity & NIMC Gateway (OpenAPI 3.0)
+- **Base URL**: `https://thegreendome.com.ng/api`
+- **Authentication**: `Authorization: Bearer <THEGREENDOME_API_KEY>` (`Content-Type: application/json`)
+- **Supported Endpoints (10 Official OpenAPI 3.0 Routes)**:
+  - `POST /bvn/` (`₦55` wholesale): `{ number }` → `{ status, reportID, message, price: 55, data: { bvn, firstName, middleName, lastName, nameOnCard, dateOfBirth, gender, phoneNumber1, watchListed, nationality, base64Image, ... } }`
+  - `POST /nin/` (`₦90` wholesale): `{ number }` → `{ status, reportID, message, price: 90, data: RecordObject }` or HTTP `404 { status: "error", message: "No record found" }`
+  - `POST /phone/` (`₦80` wholesale): `{ number }` → `{ status, reportID, message, price: 80, data: RecordObject }`
+  - `POST /demographic/` (`₦90` wholesale): `{ firstName, lastName, gender: "m"|"f", dob: "DD-MM-YYYY" }` → `MultiResultResponse` (`multiple_results`, `results_count`, `data: RecordObject | RecordObject[]`) or HTTP `404`
+  - `POST /ipe/` (`₦295` wholesale): `{ tracking_id }` → Queued acceptance OR HTTP `200 { status: "duplicate", duplicate: true, message, reportID, price: 295, data: { tracking_id } }` (triggers automatic webhook check on duplicate)
+  - `POST /ipe/ipe-webhook.php` (`FREE`): `{ tracking_id }` → `{ tracking_id, response, status }`
+  - `POST /validation/` (`₦350` wholesale): `{ nin }` → `{ status: "success", message: "Validation inprogress", reportID, price: 350, data: { nin, response: { user_id, nin, error, status: "New", api, id } } }`
+  - `POST /validation/val-webhook.php` (`FREE`): `{ nin }` → `{ nin, status, reply, tracking_id }`
+  - `POST /personalization/` (`₦140` wholesale): `{ tracking_id }` → `{ success: true, id, tracking_id, status: "In-Progress", message }`
+  - `POST /personalization/personalization_check.php` (`FREE`): `{ tracking_id }` → Status check endpoint (upstream may return HTTP `500 Missing s8v credentials.`; adapters preserve pending state cleanly without auto-failing active orders)
+- **Adapter Hardening Quirks**:
+  - Live `POST /phone/` responses may prepend HTML `<br /><b>Warning</b>` lines before valid JSON; adapters extract balanced JSON payloads safely before error classification.
+  - Demographic requests automatically convert `YYYY-MM-DD` dates to `DD-MM-YYYY` and normalize gender to `"m"` | `"f"`.
+  - Health checks probe `POST /ipe/ipe-webhook.php` (`{ tracking_id: "PING_HEALTH_CHECK" }`) to avoid upstream `s8v` 500 noise on `/personalization/personalization_check.php`.
+- **Status**: Operational & Selectable Per-SKU in Admin Routing & Service Matrix
+
+### 2.4 HAMBAK MANUAL (Internal Fulfilment Desk)
+- **Base URL**: `internal://hambak-manual-desk`
+- **Services Supported**: Manual fulfilment desk for NIMC modifications, BVN modifications, Enrolments, Personalisation, IPE, Validation, NECO NCEE, CAC, NPC, and manual verification overrides when assigned by Admin.
+- **Status**: Operational Internal Desk
 
 ### 2.3 Ulamadata Gateway (Primary Telecommunications)
 - **Base URL**: `https://ulamadata.com`

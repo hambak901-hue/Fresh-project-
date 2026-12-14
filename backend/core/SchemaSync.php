@@ -5851,14 +5851,19 @@ class SchemaSync
             ['psm_tgd_demo_v2', 'demo_v2', '/demographic/', 90.00],
             ['psm_tgd_demo_v3', 'demo_v3', '/demographic/', 90.00],
             ['psm_tgd_ipe', 'ipe_clearance', '/ipe/', 295.00],
+            ['psm_tgd_val_short', 'validation', '/validation/', 350.00],
             ['psm_tgd_validation', 'nin_validation', '/validation/', 350.00],
+            ['psm_tgd_pers_short', 'personalization', '/personalization/', 140.00],
+            ['psm_tgd_pers_2_short', 'personalization_2', '/personalization/', 140.00],
             ['psm_tgd_personalization', 'nin_personalization', '/personalization/', 140.00],
             ['psm_tgd_personalization_2', 'nin_personalization_2', '/personalization/', 140.00],
         ];
+        $supportedKeys = [];
         foreach ($mappings as [$id, $sk, $ep, $cost]) {
+            $supportedKeys[] = $sk;
             try {
                 $exists = $db->fetchOne(
-                    'SELECT id FROM provider_service_mappings WHERE provider_id = "thegreendome" AND service_key = :sk LIMIT 1',
+                    'SELECT id, provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = "thegreendome" AND service_key = :sk LIMIT 1',
                     ['sk' => $sk]
                 );
                 if (!$exists) {
@@ -5867,9 +5872,64 @@ class SchemaSync
                          VALUES (:id, "thegreendome", :sk, :ep, NULL, :wc, 1)',
                         ['id' => $id, 'sk' => $sk, 'ep' => $ep, 'wc' => $cost]
                     );
+                } else {
+                    $curEp = trim((string)($exists['provider_endpoint'] ?? ''));
+                    $curWc = (float)($exists['wholesale_cost'] ?? 0);
+                    $needEpRepair = ($curEp === '' || str_starts_with(strtolower($curEp), '/api/v1/'));
+                    $needBvnCostRepair = in_array($sk, ['bvn_v1', 'bvn_v2', 'bvn_v3'], true) && $curWc >= 1000.0;
+                    if ($needEpRepair || $needBvnCostRepair) {
+                        $db->execute(
+                            'UPDATE provider_service_mappings
+                             SET provider_endpoint = :ep,
+                                 wholesale_cost = :wc
+                             WHERE id = :id',
+                            [
+                                'ep' => $needEpRepair ? $ep : $curEp,
+                                'wc' => $needBvnCostRepair ? $cost : $curWc,
+                                'id' => $exists['id'],
+                            ]
+                        );
+                    }
+                }
+
+                // Repair matching service_catalogue rows currently assigned to thegreendome with stale /api/v1/* endpoints or corrupt BVN wholesale_cost
+                $catRow = $db->fetchOne(
+                    'SELECT id, endpoint, wholesale_cost FROM service_catalogue WHERE LOWER(COALESCE(provider_id, "")) = "thegreendome" AND service_key = :sk LIMIT 1',
+                    ['sk' => $sk]
+                );
+                if ($catRow) {
+                    $catEp = trim((string)($catRow['endpoint'] ?? ''));
+                    $catWc = (float)($catRow['wholesale_cost'] ?? 0);
+                    $fixCatEp = ($catEp === '' || str_starts_with(strtolower($catEp), '/api/v1/'));
+                    $fixCatBvn = in_array($sk, ['bvn_v1', 'bvn_v2', 'bvn_v3'], true) && $catWc >= 1000.0;
+                    if ($fixCatEp || $fixCatBvn) {
+                        $db->execute(
+                            'UPDATE service_catalogue
+                             SET endpoint = :ep,
+                                 wholesale_cost = :wc,
+                                 provider_schema_verified = 1,
+                                 updated_at = NOW()
+                             WHERE id = :id',
+                            [
+                                'ep' => $fixCatEp ? $ep : $catEp,
+                                'wc' => $fixCatBvn ? $cost : $catWc,
+                                'id' => $catRow['id'],
+                            ]
+                        );
+                    }
                 }
             } catch (Throwable) {
             }
+        }
+
+        // Remove unsupported legacy placeholder mappings under thegreendome (e.g., modification_clearance, nin_delinking, npc_attestation)
+        try {
+            $placeholders = implode(',', array_fill(0, count($supportedKeys), '?'));
+            $db->execute(
+                "DELETE FROM provider_service_mappings WHERE LOWER(provider_id) = 'thegreendome' AND service_key NOT IN ({$placeholders})",
+                $supportedKeys
+            );
+        } catch (Throwable) {
         }
     }
 
@@ -12031,7 +12091,7 @@ class SchemaSync
                 "INSERT IGNORE INTO `hacos_integration_contracts`
                  (`id`, `contract_code`, `tenant_id`, `country_code`, `business_unit`, `service_category`, `adapter_class`, `provider_key`, `config_json`, `rate_limit_rpm`, `pricing_config_json`, `health_status`, `approval_required`, `status`)
                  VALUES
-                 ('hic_ng_telecom_vtu', 'CTR-NG-TELECOM-VTU', 'tnt_hambaktech', 'NG', 'telecom_vtu', 'telecom', 'HambakTech\\\\Services\\\\Hacos\\\\Outbound\\\\TelecomVtuAdapter', 'thegreendome', '{\"timeout_ms\":15000,\"retry_max\":2,\"supports_sandbox\":true}', 120, '{\"upstream_cost_tracked_separately\":true,\"currency\":\"NGN\"}', 'healthy', 1, 'active')"
+                 ('hic_ng_telecom_vtu', 'CTR-NG-TELECOM-VTU', 'tnt_hambaktech', 'NG', 'telecom_vtu', 'telecom', 'HambakTech\\\\Services\\\\Hacos\\\\Outbound\\\\TelecomVtuAdapter', 'ulamadata', '{\"timeout_ms\":15000,\"retry_max\":2,\"supports_sandbox\":true}', 120, '{\"upstream_cost_tracked_separately\":true,\"currency\":\"NGN\"}', 'healthy', 1, 'active')"
             );
         } catch (Throwable) {
         }

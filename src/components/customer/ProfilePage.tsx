@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { User as UserIcon, Mail, Phone, MapPin, Shield, Copy, Check, CheckCircle2, AlertCircle, Loader2, Sparkles, Camera } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { User as UserIcon, Shield, Copy, Check, CheckCircle2, AlertCircle, Loader2, Camera, Upload, Calendar } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useCms } from '../../context/CmsContext';
 import { User } from '../../types';
@@ -23,6 +23,7 @@ export function ProfilePage({ user, onUpdateUser }: ProfilePageProps) {
   const airtimeDiscountPercent = rates?.airtime_discount_percent ?? 2.5;
   const [fullName, setFullName] = useState(user.full_name || '');
   const [phoneNumber, setPhoneNumber] = useState(user.phone_number || '');
+  const [dateOfBirth, setDateOfBirth] = useState(user.date_of_birth || user.dob || '');
   const [address, setAddress] = useState(user.address || '');
   const [state, setState] = useState(user.state || 'Lagos');
   const [lga, setLga] = useState(user.lga || 'Lekki LCDA');
@@ -30,9 +31,47 @@ export function ProfilePage({ user, onUpdateUser }: ProfilePageProps) {
   const [avatarUrl, setAvatarUrl] = useState(user.avatar_url || getInitialsAvatar(user.full_name));
 
   const [saving, setSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedRef, setCopiedRef] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setErrorMsg('Please select a JPEG, PNG, or WEBP image file.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setErrorMsg('Profile image size must not exceed 2MB.');
+      return;
+    }
+
+    setUploadingAvatar(true);
+    try {
+      const res = await api.uploadAvatar(file);
+      if (res.avatar_url) {
+        setAvatarUrl(res.avatar_url);
+      }
+      if (res.user) {
+        onUpdateUser(res.user);
+      } else if (res.avatar_url) {
+        onUpdateUser({ ...user, avatar_url: res.avatar_url });
+      }
+      setSuccessMsg(res.message || 'Profile photo uploaded and saved successfully.');
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Unable to upload profile photo.');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
 
   const handleCopyReferral = () => {
     navigator.clipboard.writeText(user.referral_code);
@@ -50,6 +89,7 @@ export function ProfilePage({ user, onUpdateUser }: ProfilePageProps) {
       const res = await api.updateCustomerProfile({
         full_name: fullName,
         phone_number: phoneNumber,
+        date_of_birth: dateOfBirth || undefined,
         address,
         state,
         lga,
@@ -74,14 +114,32 @@ export function ProfilePage({ user, onUpdateUser }: ProfilePageProps) {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
           <div className="flex items-center gap-5">
             <div className="relative group">
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleAvatarFileChange}
+                className="hidden"
+              />
               <img
                 src={avatarUrl}
                 alt={user.full_name}
                 className="w-20 h-20 rounded-2xl object-cover border-2 border-indigo-300 dark:border-indigo-500/40 shadow-xl"
               />
-              <div className="absolute inset-0 bg-black/40 rounded-2xl opacity-0 group-hover:opacity-100 transition flex items-center justify-center cursor-pointer">
-                <Camera className="w-5 h-5 text-slate-900 dark:text-white" />
-              </div>
+              <button
+                type="button"
+                onClick={() => avatarInputRef.current?.click()}
+                disabled={uploadingAvatar}
+                title="Upload profile photo"
+                aria-label="Upload profile photo"
+                className="absolute inset-0 bg-black/50 rounded-2xl opacity-0 group-hover:opacity-100 focus:opacity-100 transition flex items-center justify-center cursor-pointer text-white disabled:opacity-75"
+              >
+                {uploadingAvatar ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <Camera className="w-5 h-5" />
+                )}
+              </button>
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -223,6 +281,21 @@ export function ProfilePage({ user, onUpdateUser }: ProfilePageProps) {
 
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                Date of Birth
+              </label>
+              <div className="relative">
+                <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-3 pointer-events-none" />
+                <input
+                  type="date"
+                  value={dateOfBirth}
+                  onChange={e => setDateOfBirth(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 py-2.5 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                 NIN Record
               </label>
               <input
@@ -280,10 +353,28 @@ export function ProfilePage({ user, onUpdateUser }: ProfilePageProps) {
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Camera className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
-              <span>Choose Profile Avatar</span>
+              <span>Profile Photo &amp; Avatar</span>
             </h3>
+            <button
+              type="button"
+              onClick={() => avatarInputRef.current?.click()}
+              disabled={uploadingAvatar}
+              className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-2 transition shadow-sm"
+            >
+              {uploadingAvatar ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Uploading Photo...</span>
+                </>
+              ) : (
+                <>
+                  <Upload className="w-4 h-4" />
+                  <span>Upload Profile Photo (JPEG/PNG/WEBP, max 2MB)</span>
+                </>
+              )}
+            </button>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Select one of the official avatar presets or input a custom image URL:
+              Or select an official HAMBAKTECH preset avatar or HTTPS image URL:
             </p>
             <div className="grid grid-cols-5 gap-2">
               {PRESET_AVATARS.map((url, i) => (

@@ -179,7 +179,6 @@ export function isSupportedByTheGreenDome(serviceKey: string, categoryCode = '')
     'enrolment',
     'nin_enrolment',
     'bvn_enrolment',
-    'personalisation',
     'printing',
   ]);
   if (blockedCats.has(cat)) return false;

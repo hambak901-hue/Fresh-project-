@@ -3611,6 +3611,7 @@ class AdminController
         Auth::requirePermission($request, 'services');
         \HambakTech\Core\SchemaSync::syncModificationCatalog($this->db);
         \HambakTech\Core\SchemaSync::syncEnrolmentCatalog($this->db);
+        \HambakTech\Core\SchemaSync::syncTheGreenDomeMappings($this->db);
 
         $rows = $this->db->fetchAll(
             'SELECT s.id, s.category_id, s.service_key as `key`, s.service_key, s.name, s.description,

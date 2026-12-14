@@ -316,6 +316,8 @@ $router->post('/api/customer/push/test', [CustomerController::class, 'pushTest']
 $router->get('/api/customer/statement', [WalletController::class, 'statement']);
 $router->post('/api/customer/upload', [CustomerController::class, 'uploadDocument']);
 $router->get('/api/customer/document/:id', [CustomerController::class, 'getDocument']);
+$router->post('/api/customer/avatar', [CustomerController::class, 'uploadAvatar']);
+$router->get('/api/customer/avatar/:filename', [CustomerController::class, 'serveAvatar']);
 $router->get('/api/customer/store', [CustomerController::class, 'storeItems']);
 $router->post('/api/customer/store/waitlist', [CustomerController::class, 'subscribeStoreWaitlist']);
 $router->get('/api/customer/academy', [AcademyController::class, 'customerAcademy']);

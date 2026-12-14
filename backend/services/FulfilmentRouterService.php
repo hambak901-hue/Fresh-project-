@@ -59,7 +59,6 @@ class FulfilmentRouterService
             'enrolment',
             'nin_enrolment',
             'bvn_enrolment',
-            'personalisation',
             'printing',
         ];
         if (in_array($cat, $blockedCategories, true)) {
@@ -70,7 +69,8 @@ class FulfilmentRouterService
             'nin_v1', 'nin_v2', 'nin_v3', 'vnin_verification',
             'phone_v1', 'phone_v2', 'phone_v3',
             'demo_v1', 'demo_v2', 'demo_v3',
-            'ipe_clearance', 'nin_validation', 'nin_personalization', 'nin_personalization_2',
+            'ipe_clearance', 'validation', 'nin_validation',
+            'personalization', 'personalization_2', 'nin_personalization', 'nin_personalization_2',
         ];
         return in_array($sk, $allowedKeys, true);
     }

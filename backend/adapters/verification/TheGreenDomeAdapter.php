@@ -101,6 +101,18 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 ],
                 'files' => [],
             ],
+            'validation' => [
+                'endpoint' => '/validation/',
+                'status_endpoint' => '/validation/val-webhook.php',
+                'method' => 'POST',
+                'json_only' => true,
+                'is_refundable' => true,
+                'wholesale_cost' => 350.00,
+                'fields' => [
+                    'nin' => 'nin',
+                ],
+                'files' => [],
+            ],
             'nin_validation' => [
                 'endpoint' => '/validation/',
                 'status_endpoint' => '/validation/val-webhook.php',
@@ -110,6 +122,30 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'wholesale_cost' => 350.00,
                 'fields' => [
                     'nin' => 'nin',
+                ],
+                'files' => [],
+            ],
+            'personalization' => [
+                'endpoint' => '/personalization/',
+                'status_endpoint' => '/personalization/personalization_check.php',
+                'method' => 'POST',
+                'json_only' => true,
+                'is_refundable' => false,
+                'wholesale_cost' => 140.00,
+                'fields' => [
+                    'tracking_id' => 'tracking_id',
+                ],
+                'files' => [],
+            ],
+            'personalization_2' => [
+                'endpoint' => '/personalization/',
+                'status_endpoint' => '/personalization/personalization_check.php',
+                'method' => 'POST',
+                'json_only' => true,
+                'is_refundable' => false,
+                'wholesale_cost' => 140.00,
+                'fields' => [
+                    'tracking_id' => 'tracking_id',
                 ],
                 'files' => [],
             ],
@@ -157,7 +193,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
     }
 
     /**
-     * Health ping using documented FREE endpoint POST /personalization/personalization_check.php
+     * Health ping using documented FREE endpoints (IPE webhook primary, Validation webhook fallback).
      */
     public function ping(): array
     {
@@ -171,9 +207,24 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             ];
         }
 
-        $endpoint = '/personalization/personalization_check.php';
-        $reqBody = ['tracking_id' => 'PING_HEALTH_CHECK'];
-        $res = $this->executeJsonPost($endpoint, $reqBody, 'TGD_PING_' . time(), min($this->timeout, 15), true);
+        $probes = [
+            ['/ipe/ipe-webhook.php', ['tracking_id' => 'PING_HEALTH_CHECK']],
+            ['/validation/val-webhook.php', ['nin' => '00000000000']],
+        ];
+        $res = null;
+        $endpoint = '/ipe/ipe-webhook.php';
+        foreach ($probes as [$ep, $reqBody]) {
+            $endpoint = $ep;
+            $attempt = $this->executeJsonPost($ep, $reqBody, 'TGD_PING_' . time(), min($this->timeout, 15), true);
+            $res = $attempt;
+            $code = (int)($attempt['code'] ?? 0);
+            if ($code === 401 || $code === 403) {
+                break;
+            }
+            if (empty($attempt['transport_error']) && empty($attempt['upstream_failed_text']) && empty($attempt['invalid_json']) && $code < 500) {
+                break;
+            }
+        }
 
         $diagnostics = [
             'endpoint' => $endpoint,
@@ -240,7 +291,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             'http_code' => $code,
             'latency_ms' => $res['latency_ms'],
             'diagnostics' => $diagnostics,
-            'message' => "TheGreenDome gateway reachable & authenticated (HTTP {$code}).",
+            'message' => "TheGreenDome gateway reachable & authenticated via {$endpoint} (HTTP {$code}).",
             'timestamp' => date('c'),
         ];
     }
@@ -296,6 +347,44 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         $statusLower = strtolower(trim((string)($decoded['status'] ?? '')));
         $reportId = trim((string)($decoded['reportID'] ?? $decoded['report_id'] ?? $decoded['reference'] ?? ''));
 
+        if ($resolvedEndpoint === '/ipe/' && ($statusLower === 'duplicate' || !empty($decoded['duplicate']))) {
+            $nested = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
+            $lookupKey = trim((string)($nested['tracking_id'] ?? $requestBody['tracking_id'] ?? ''));
+            $polled = $this->checkStatus($lookupKey, 'ipe_clearance', $reportId);
+            $price = $this->resolveReportedCost($decoded, $resolvedEndpoint);
+            if (!empty($polled['success']) || !empty($polled['pending'])) {
+                return [
+                    'status' => !empty($polled['pending']) ? 'pending' : 'success',
+                    'provider_status' => (string)($polled['provider_status'] ?? 'pending'),
+                    'success' => true,
+                    'accepted' => true,
+                    'pending' => !empty($polled['pending']),
+                    'code' => $code,
+                    'message' => (string)($polled['message'] ?? $decoded['message'] ?? 'IPE status checked from webhook.'),
+                    'reference' => $lookupKey !== '' ? $lookupKey : ($reportId !== '' ? $reportId : $reference),
+                    'provider_transaction_id' => $reportId !== '' ? $reportId : null,
+                    'provider_cost' => $price,
+                    'actual_cost_available' => $price !== null,
+                    'data' => is_array($polled['data'] ?? null) ? $polled['data'] : $nested,
+                    'raw' => ['submit' => $decoded, 'webhook' => $polled['raw'] ?? null],
+                ];
+            }
+            return [
+                'status' => 'failed',
+                'success' => false,
+                'accepted' => true,
+                'pending' => false,
+                'code' => 422,
+                'message' => (string)($polled['message'] ?? $decoded['message'] ?? 'Duplicate tracking ID check returned failed status.'),
+                'reference' => $lookupKey !== '' ? $lookupKey : ($reportId !== '' ? $reportId : $reference),
+                'provider_transaction_id' => $reportId !== '' ? $reportId : null,
+                'provider_cost' => $price,
+                'actual_cost_available' => $price !== null,
+                'raw_error' => ['submit' => $decoded, 'webhook' => $polled['raw'] ?? null],
+                'raw' => $decoded,
+            ];
+        }
+
         if ($code === 401 || $code === 403 || $code === 402 || $code === 400 || $code === 404 || $code >= 500 || ($code >= 200 && $code < 300 && $statusLower !== 'success' && empty($decoded['success']) && $resolvedEndpoint !== '/personalization/')) {
             $errMsg = trim((string)($decoded['message'] ?? $decoded['error'] ?? ''));
             if ($errMsg === '') {
@@ -348,18 +437,14 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
         if ($resolvedEndpoint === '/ipe/' || $resolvedEndpoint === '/validation/') {
             $nested = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
-            $innerStatus = strtolower(trim((string)($nested['status'] ?? $decoded['status'] ?? '')));
+            $deepResp = is_array($nested['response'] ?? null) ? $nested['response'] : [];
+            $innerStatus = strtolower(trim((string)($deepResp['status'] ?? $nested['status'] ?? $decoded['status'] ?? '')));
             $msgLower = strtolower(trim((string)($decoded['message'] ?? '')));
-            $isPending = !empty($decoded['pending'])
-                || !empty($nested['pending'])
-                || in_array($innerStatus, ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'accepted'], true)
-                || str_contains($msgLower, 'accepted')
-                || str_contains($msgLower, 'queued')
-                || str_contains($msgLower, 'pending');
+            $isDone = in_array($innerStatus, ['completed', 'complete', 'cleared', 'validated', 'ready', 'done', 'delivered', 'approved'], true);
             $price = $this->resolveReportedCost($decoded, $resolvedEndpoint);
             $lookupKey = trim((string)($requestBody['tracking_id'] ?? $requestBody['nin'] ?? ''));
 
-            if ($isPending) {
+            if (!$isDone) {
                 return [
                     'status' => 'pending',
                     'provider_status' => $innerStatus !== '' ? $innerStatus : 'pending',
@@ -547,19 +632,60 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         $code = (int)$http['code'];
         $decoded = $http['decoded'];
         $nested = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
-        $statusLower = strtolower(trim((string)($decoded['status'] ?? $nested['status'] ?? '')));
+        $deepResp = is_array($nested['response'] ?? null) ? $nested['response'] : [];
+        $statusLower = strtolower(trim((string)($deepResp['status'] ?? $nested['status'] ?? $decoded['status'] ?? '')));
+        $outerStatusLower = strtolower(trim((string)($decoded['status'] ?? '')));
         $msg = trim((string)($decoded['message'] ?? $nested['message'] ?? $decoded['error'] ?? ''));
         $msgLower = strtolower($msg);
         $reportId = trim((string)($decoded['reportID'] ?? $decoded['report_id'] ?? $decoded['reference'] ?? $nested['reference'] ?? ''));
+        $lookupValue = trim((string)($requestBody['tracking_id'] ?? $requestBody['nin'] ?? ''));
+        $provRefToStore = $lookupValue !== '' ? $lookupValue : ($reportId !== '' ? $reportId : $ref);
+        $price = $this->resolveReportedCost($decoded, $resolvedEndpoint);
+
+        // /ipe/ duplicate tracking ID automatically resolves via /ipe/ipe-webhook.php
+        if ($resolvedEndpoint === '/ipe/' && ($outerStatusLower === 'duplicate' || !empty($decoded['duplicate']))) {
+            $polled = $this->checkStatus($provRefToStore, 'ipe_clearance', $reportId, $fields);
+            if (!empty($polled['success']) || !empty($polled['pending'])) {
+                $mappedSt = !empty($polled['pending']) ? 'pending' : 'completed';
+                return [
+                    'success' => true,
+                    'accepted' => true,
+                    'pending' => $mappedSt !== 'completed',
+                    'status' => $mappedSt,
+                    'provider_status' => (string)($polled['provider_status'] ?? $mappedSt),
+                    'reference' => $provRefToStore,
+                    'provider_reference' => $provRefToStore,
+                    'provider_transaction_id' => $reportId !== '' ? $reportId : ($polled['provider_transaction_id'] ?? null),
+                    'provider_cost' => $price ?? 295.00,
+                    'actual_cost_available' => $price !== null,
+                    'provider_refunded' => null,
+                    'message' => (string)($polled['message'] ?? $msg ?: 'Duplicate tracking ID resolved from IPE webhook.'),
+                    'data' => $polled['data'] ?? $nested,
+                    'raw' => ['submit' => $decoded, 'webhook' => $polled['raw'] ?? null],
+                ];
+            }
+            return [
+                'success' => false,
+                'accepted' => true,
+                'pending' => false,
+                'status' => 'failed',
+                'code' => 422,
+                'reference' => $provRefToStore,
+                'provider_transaction_id' => $reportId !== '' ? $reportId : null,
+                'provider_cost' => $price ?? 295.00,
+                'provider_refunded' => null,
+                'message' => (string)($polled['message'] ?? $msg ?: 'Duplicate tracking ID failed upstream.'),
+                'raw' => ['submit' => $decoded, 'webhook' => $polled['raw'] ?? null],
+            ];
+        }
 
         $explicitSuccess = $decoded['success'] ?? null;
         $isHttpErr = $code < 200 || $code >= 300;
         $isRejected = $isHttpErr
             || $explicitSuccess === false
             || strtolower((string)$explicitSuccess) === 'false'
+            || in_array($outerStatusLower, ['failed', 'error', 'rejected', 'declined', 'not_found'], true)
             || in_array($statusLower, ['failed', 'error', 'rejected', 'declined', 'not_found'], true);
-
-        $price = $this->resolveReportedCost($decoded, $resolvedEndpoint);
 
         if ($isRejected) {
             $errMsg = $msg !== '' ? $msg : "TheGreenDome returned HTTP {$code}";
@@ -579,40 +705,35 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             ];
         }
 
-        // Documented rule: /personalization/ returns 200 "Personalization accepted" async -> MUST stay pending
-        $lookupValue = trim((string)($requestBody['tracking_id'] ?? $requestBody['nin'] ?? ''));
-        $provRefToStore = $lookupValue !== '' ? $lookupValue : ($reportId !== '' ? $reportId : $ref);
-
         if ($resolvedEndpoint === '/personalization/') {
             return [
                 'success' => true,
                 'accepted' => true,
                 'pending' => true,
                 'status' => 'pending',
-                'provider_status' => 'pending',
+                'provider_status' => $outerStatusLower !== '' ? $outerStatusLower : 'pending',
                 'reference' => $provRefToStore,
                 'provider_reference' => $provRefToStore,
-                'provider_transaction_id' => $reportId !== '' ? $reportId : null,
+                'provider_transaction_id' => $reportId !== '' ? $reportId : (string)($decoded['id'] ?? ''),
                 'provider_cost' => $price ?? 140.00,
                 'actual_cost_available' => $price !== null,
                 'provider_refunded' => null,
                 'message' => $msg !== '' ? $msg : 'Personalization accepted',
-                'data' => array_merge($nested, ['tracking_id' => $lookupValue, 'pending' => true]),
+                'data' => array_merge($nested, ['id' => $decoded['id'] ?? null, 'tracking_id' => $lookupValue, 'pending' => true]),
                 'raw' => $decoded,
             ];
         }
 
+        // /validation/ returns status: "success", message: "Validation inprogress", data: { nin, response: { status: "New" } }
         $isExplicitPending = !empty($decoded['pending'])
             || !empty($nested['pending'])
-            || in_array($statusLower, ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'accepted'], true)
-            || str_contains($msgLower, 'accepted')
-            || str_contains($msgLower, 'pending')
-            || str_contains($msgLower, 'queued')
-            || str_contains($msgLower, 'processing');
+            || in_array($statusLower, ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'inprogress', 'new', 'accepted'], true)
+            || in_array($outerStatusLower, ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'inprogress', 'new', 'accepted'], true)
+            || preg_match('/accepted|pending|queued|processing|in\s*progress|saved/i', $msgLower) === 1;
 
         $isExplicitCompleted = !$isExplicitPending && (
             in_array($statusLower, ['completed', 'complete', 'cleared', 'validated', 'ready', 'done', 'delivered', 'approved'], true)
-            || ($statusLower === 'success' && !empty($nested))
+            || ($resolvedEndpoint !== '/validation/' && $resolvedEndpoint !== '/ipe/' && $outerStatusLower === 'success' && !empty($nested))
         );
 
         $mappedStatus = $isExplicitCompleted ? 'completed' : 'pending';
@@ -703,6 +824,20 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         }
 
         $http = $this->executeJsonPost($statusEndpoint, $reqBody, $providerReference, $this->timeout, true);
+        $decodedRaw = is_array($http['decoded'] ?? null) ? $http['decoded'] : null;
+        $upstreamCfgMsg = strtolower(trim((string)($decodedRaw['message'] ?? '')));
+        if ($statusEndpoint === '/personalization/personalization_check.php' && (((int)($http['code'] ?? 0) >= 500) || str_contains($upstreamCfgMsg, 's8v credentials') || str_contains($upstreamCfgMsg, 'service configuration error'))) {
+            return [
+                'success' => false,
+                'code' => (int)($http['code'] ?: 500),
+                'status' => 'pending',
+                'pending' => true,
+                'upstream_unavailable' => true,
+                'message' => 'Personalization status checker returned upstream configuration error; order preserved as pending in queue.',
+                'raw' => $decodedRaw ?? ($http['raw_body'] ?? null),
+            ];
+        }
+
         if (!empty($http['transport_error']) || !empty($http['upstream_failed_text']) || !empty($http['invalid_json'])) {
             return [
                 'success' => false,
@@ -718,8 +853,19 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         $code = (int)$http['code'];
         $decoded = $http['decoded'];
         $nested = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
-        $rawStatus = strtolower(trim((string)($nested['status'] ?? $decoded['status'] ?? '')));
-        $msg = trim((string)($decoded['message'] ?? $nested['message'] ?? $decoded['remarks'] ?? $nested['remarks'] ?? ''));
+        $deepResp = is_array($nested['response'] ?? null) ? $nested['response'] : [];
+        $rawStatus = strtolower(trim((string)($deepResp['status'] ?? $nested['status'] ?? $decoded['status'] ?? '')));
+        $msg = trim((string)(
+            $decoded['message']
+            ?? $decoded['reply']
+            ?? (is_string($decoded['response'] ?? null) ? $decoded['response'] : null)
+            ?? $nested['message']
+            ?? $nested['reply']
+            ?? (is_string($nested['response'] ?? null) ? $nested['response'] : null)
+            ?? $decoded['remarks']
+            ?? $nested['remarks']
+            ?? ''
+        ));
         $msgLower = strtolower($msg);
         $reportId = trim((string)($decoded['reportID'] ?? $decoded['report_id'] ?? $transactionId ?? ''));
 
@@ -736,11 +882,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
         $isPending = !empty($decoded['pending'])
             || !empty($nested['pending'])
-            || in_array($rawStatus, ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'waiting', 'in_review'], true)
-            || str_contains($msgLower, 'pending')
-            || str_contains($msgLower, 'processing')
-            || str_contains($msgLower, 'queued')
-            || str_contains($msgLower, 'not ready');
+            || in_array($rawStatus, ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'inprogress', 'new', 'waiting', 'in_review'], true)
+            || preg_match('/pending|processing|queued|in\s*progress|not ready|saved/i', $msgLower) === 1;
 
         $isFailed = !$isPending && (
             ($decoded['success'] ?? null) === false
@@ -786,13 +929,13 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             if (str_starts_with($serviceKey, 'demo_')) {
                 return '/demographic/';
             }
-            if ($serviceKey === 'ipe_clearance') {
+            if ($serviceKey === 'ipe_clearance' || $serviceKey === 'ipe') {
                 return '/ipe/';
             }
-            if ($serviceKey === 'nin_validation') {
+            if ($serviceKey === 'nin_validation' || $serviceKey === 'validation') {
                 return '/validation/';
             }
-            if ($serviceKey === 'nin_personalization' || $serviceKey === 'nin_personalization_2') {
+            if (in_array($serviceKey, ['personalization', 'personalization_2', 'nin_personalization', 'nin_personalization_2'], true)) {
                 return '/personalization/';
             }
         }
@@ -997,34 +1140,28 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             }
 
             $rawStr = trim((string)$raw);
-            $isPlainUpstreamOutage = !str_starts_with($rawStr, '{') && !str_starts_with($rawStr, '[')
-                && preg_match('/connection\s+failed|sqlstate|too\s+many\s+connections|server\s+has\s+gone\s+away|service\s+unavailable|bad\s+gateway|gateway\s+time-?out/i', $rawStr) === 1;
+            $decoded = $this->extractJsonPayload($rawStr);
 
-            if ($isPlainUpstreamOutage) {
+            if (!is_array($decoded)) {
+                $isPlainUpstreamOutage = preg_match('/connection\s+failed|sqlstate|too\s+many\s+connections|server\s+has\s+gone\s+away|service\s+unavailable|bad\s+gateway|gateway\s+time-?out/i', $rawStr) === 1;
                 if ($attempt < $maxAttempts) {
                     usleep(250000);
                     continue;
                 }
-                return [
-                    'transport_error' => false,
-                    'upstream_failed_text' => true,
-                    'invalid_json' => false,
-                    'upstream_unavailable' => true,
-                    'failure_stage' => 'upstream_application_db',
-                    'curl_errno' => $errno,
-                    'code' => $code >= 400 ? $code : 503,
-                    'latency_ms' => $latencyMs,
-                    'error_message' => 'TheGreenDome gateway upstream error: ' . mb_substr($rawStr, 0, 180),
-                    'raw_body' => $rawStr,
-                    'decoded' => null,
-                ];
-            }
-
-            $decoded = json_decode($rawStr, true);
-            if (!is_array($decoded)) {
-                if ($attempt < $maxAttempts) {
-                    usleep(250000);
-                    continue;
+                if ($isPlainUpstreamOutage) {
+                    return [
+                        'transport_error' => false,
+                        'upstream_failed_text' => true,
+                        'invalid_json' => false,
+                        'upstream_unavailable' => true,
+                        'failure_stage' => 'upstream_application_db',
+                        'curl_errno' => $errno,
+                        'code' => $code >= 400 ? $code : 503,
+                        'latency_ms' => $latencyMs,
+                        'error_message' => 'TheGreenDome gateway upstream error: ' . mb_substr($rawStr, 0, 180),
+                        'raw_body' => $rawStr,
+                        'decoded' => null,
+                    ];
                 }
                 return [
                     'transport_error' => false,
@@ -1096,6 +1233,67 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             'raw_body' => '',
             'decoded' => null,
         ];
+    }
+
+    /**
+     * Safely extracts JSON payloads even when upstream endpoints prepend HTML PHP warning lines.
+     */
+    private function extractJsonPayload(string $raw): ?array
+    {
+        $text = trim($raw);
+        if ($text === '') {
+            return null;
+        }
+        $direct = json_decode($text, true);
+        if (is_array($direct)) {
+            return $direct;
+        }
+        $len = strlen($text);
+        for ($i = 0; $i < $len; $i++) {
+            $ch = $text[$i];
+            if ($ch !== '{' && $ch !== '[') {
+                continue;
+            }
+            $open = $ch;
+            $close = $ch === '{' ? '}' : ']';
+            $depth = 0;
+            $inStr = false;
+            $escapeNext = false;
+            for ($j = $i; $j < $len; $j++) {
+                $c = $text[$j];
+                if ($escapeNext) {
+                    $escapeNext = false;
+                    continue;
+                }
+                if ($c === '\\') {
+                    if ($inStr) {
+                        $escapeNext = true;
+                    }
+                    continue;
+                }
+                if ($c === '"') {
+                    $inStr = !$inStr;
+                    continue;
+                }
+                if ($inStr) {
+                    continue;
+                }
+                if ($c === $open) {
+                    $depth++;
+                } elseif ($c === $close) {
+                    $depth--;
+                    if ($depth === 0) {
+                        $candidate = substr($text, $i, $j - $i + 1);
+                        $parsed = json_decode($candidate, true);
+                        if (is_array($parsed)) {
+                            return $parsed;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     private function logTransaction(

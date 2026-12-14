@@ -122,23 +122,196 @@ function base64UrlDecode(str: string): string {
   return Buffer.from(base64, 'base64').toString('utf-8');
 }
 
-export function getPublicPinPolicy() {
+export function getEffectivePinPolicy() {
+  const sec = (db.data as any).settings || {};
+  const pol = (db.data as any).pin_policy_settings || {};
+  const pinLen = Math.max(4, Math.min(6, Number(pol.pin_length || 4)));
+  const maxAttempts = Math.max(3, Math.min(10, Number(pol.pin_max_attempts ?? sec.pin_max_attempts ?? MAX_PIN_ATTEMPTS)));
+  const lockoutMinutes = Math.max(5, Math.min(120, Number(pol.pin_lockout_minutes ?? sec.pin_lockout_minutes ?? 15)));
+  const enforce = pol.enforce_transaction_pin ?? sec.enforce_transaction_pin ?? true;
+  const requireActivation = pol.require_pin_activation_for_all_customers ?? true;
+  const protectedCategories = pol.protected_categories || {};
   return {
-    pin_length: 4,
-    allow_weak_pins: false,
-    max_attempts: MAX_PIN_ATTEMPTS,
-    lockout_minutes: Math.round(PIN_LOCKOUT_MS / 60000),
-    required_for_transactions: true,
+    enforce_transaction_pin: Boolean(enforce),
+    require_pin_activation_for_all_customers: Boolean(requireActivation),
+    pin_length: pinLen,
+    allow_weak_pins: Boolean(pol.allow_weak_pins),
+    pin_max_attempts: maxAttempts,
+    pin_lockout_minutes: lockoutMinutes,
+    max_attempts: maxAttempts,
+    lockout_minutes: lockoutMinutes,
+    lockout_ms: lockoutMinutes * 60 * 1000,
+    protected_categories: protectedCategories,
+    required_for_transactions: Boolean(enforce),
   };
 }
 
-function isWeakPin(pin: string): boolean {
+export function getPublicPinPolicy() {
+  const p = getEffectivePinPolicy();
+  return {
+    enforce_transaction_pin: p.enforce_transaction_pin,
+    require_pin_activation_for_all_customers: p.require_pin_activation_for_all_customers,
+    pin_length: p.pin_length,
+    allow_weak_pins: p.allow_weak_pins,
+    pin_max_attempts: p.pin_max_attempts,
+    pin_lockout_minutes: p.pin_lockout_minutes,
+    max_attempts: p.max_attempts,
+    lockout_minutes: p.lockout_minutes,
+    required_for_transactions: p.required_for_transactions,
+    protected_categories: p.protected_categories,
+  };
+}
+
+export function isWeakPin(pin: string): boolean {
   if (/^(\d)\1+$/.test(pin)) return true;
   if ('01234567890'.includes(pin) || '9876543210'.includes(pin)) return true;
   const common = new Set([
     '0000', '1111', '1234', '4321', '1122', '1212', '2000', '2020', '2024', '2025', '2026', '2580',
+    '12345', '54321', '123456', '654321',
   ]);
   return common.has(pin);
+}
+
+export function verifyCustomerTransactionPin(
+  req: any,
+  res: any,
+  user: User,
+  rawPin: unknown,
+  categoryKey?: string
+): boolean {
+  const policy = getEffectivePinPolicy();
+  if (!policy.enforce_transaction_pin) {
+    return true;
+  }
+  if (
+    categoryKey &&
+    policy.protected_categories &&
+    Object.prototype.hasOwnProperty.call(policy.protected_categories, categoryKey) &&
+    policy.protected_categories[categoryKey] === false
+  ) {
+    return true;
+  }
+
+  if (!user.transaction_pin_hash) {
+    res.status(403).json({
+      success: false,
+      error: `Please set your ${policy.pin_length}-digit Transaction PIN in Security Settings before completing transactions.`,
+      code: 'PIN_SETUP_REQUIRED',
+      requires_pin_setup: true,
+      pin_length: policy.pin_length,
+    });
+    return false;
+  }
+
+  const pinLock = checkLockout(pinAttemptsByUser, user.id, policy.max_attempts, policy.lockout_ms);
+  if (pinLock.locked) {
+    const mins = Math.max(1, Math.ceil((pinLock.waitSeconds || 60) / 60));
+    db.logAudit('PIN_LOCKED_OUT', { userId: user.id, category: categoryKey || 'general' }, user.id, user.email, getClientIp(req));
+    res.status(423).json({
+      success: false,
+      error: `Too many incorrect Transaction PIN attempts. Locked for ${mins} minute(s). Use Forgot PIN to reset via OTP.`,
+      code: 'PIN_LOCKED',
+      pin_locked: true,
+      remaining_seconds: pinLock.waitSeconds || 60,
+    });
+    return false;
+  }
+
+  const cleanPin = String(rawPin ?? '').trim();
+  const pinRegex = new RegExp(`^\\d{${policy.pin_length}}$`);
+  if (!cleanPin || !pinRegex.test(cleanPin)) {
+    res.status(422).json({
+      success: false,
+      error: `Please enter your ${policy.pin_length}-digit Transaction PIN to authorize this transaction.`,
+      code: 'PIN_REQUIRED',
+      requires_pin: true,
+      pin_length: policy.pin_length,
+    });
+    return false;
+  }
+
+  if (!verifyPin(cleanPin, user.transaction_pin_hash)) {
+    recordFailedAttempt(pinAttemptsByUser, user.id, policy.max_attempts, policy.lockout_ms);
+    const rec = pinAttemptsByUser.get(user.id);
+    if (rec?.lockedUntil && rec.lockedUntil > Date.now()) {
+      db.logAudit('PIN_LOCKED_OUT', { userId: user.id, category: categoryKey || 'general' }, user.id, user.email, getClientIp(req));
+      res.status(423).json({
+        success: false,
+        error: `Too many failed Transaction PIN attempts. Your PIN has been locked for ${policy.lockout_minutes} minutes.`,
+        code: 'PIN_LOCKED',
+        pin_locked: true,
+        remaining_seconds: policy.lockout_minutes * 60,
+      });
+      return false;
+    }
+    const remaining = Math.max(0, policy.max_attempts - (rec?.count || 1));
+    db.logAudit('PIN_VERIFICATION_FAILED', { userId: user.id, category: categoryKey || 'general', attempts_remaining: remaining }, user.id, user.email, getClientIp(req));
+    res.status(401).json({
+      success: false,
+      error: `Incorrect Transaction PIN. ${remaining} attempt(s) remaining before temporary lockout.`,
+      code: 'INVALID_PIN',
+      invalid_pin: true,
+      attempts_remaining: remaining,
+      pin_length: policy.pin_length,
+    });
+    return false;
+  }
+
+  clearAttempts(pinAttemptsByUser, user.id);
+  return true;
+}
+
+export function setOrUpdateCustomerPin(req: any, res: any, user: User) {
+  const policy = getEffectivePinPolicy();
+  const pinLen = policy.pin_length;
+  const pinRegex = new RegExp(`^\\d{${pinLen}}$`);
+  const pin = String(req.body?.pin ?? req.body?.new_pin ?? req.body?.newPin ?? '').trim();
+  const currentPassword = typeof req.body?.current_password === 'string' ? req.body.current_password : '';
+  const currentPin = typeof (req.body?.current_pin ?? req.body?.currentPin) === 'string'
+    ? String(req.body?.current_pin ?? req.body?.currentPin).trim()
+    : '';
+
+  if (!pin || !pinRegex.test(pin)) {
+    return res.status(422).json({ error: `PIN must be exactly ${pinLen} numeric digits` });
+  }
+  if (!policy.allow_weak_pins && isWeakPin(pin)) {
+    return res.status(422).json({ error: `Please choose a stronger ${pinLen}-digit PIN (avoid repeated or sequential digits).` });
+  }
+
+  if (user.transaction_pin_hash) {
+    const pinLock = checkLockout(pinAttemptsByUser, user.id, policy.max_attempts, policy.lockout_ms);
+    if (pinLock.locked) {
+      return res.status(423).json({
+        error: 'Your Transaction PIN is currently locked. Please use Forgot PIN (OTP reset) or wait until lockout expires.',
+        code: 'PIN_LOCKED',
+      });
+    }
+    if (currentPin) {
+      if (!verifyPin(currentPin, user.transaction_pin_hash)) {
+        return res.status(401).json({ error: 'Incorrect current transaction PIN' });
+      }
+    } else if (currentPassword) {
+      if (!verifyPassword(currentPassword, user.password_hash, user.email)) {
+        return res.status(401).json({ error: 'Incorrect account password' });
+      }
+    } else {
+      return res.status(400).json({ error: 'Current transaction PIN or account password is required to update PIN' });
+    }
+  }
+
+  user.transaction_pin_hash = hashPin(pin);
+  user.updated_at = new Date().toISOString();
+  db.saveDatabase();
+
+  clearAttempts(pinAttemptsByUser, user.id);
+  db.logAudit('TRANSACTION_PIN_CONFIGURED', { userId: user.id, pin_length: pinLen }, user.id, user.email, getClientIp(req));
+
+  return res.json({
+    success: true,
+    has_transaction_pin: true,
+    pin_length: pinLen,
+    message: 'Transaction PIN configured securely',
+  });
 }
 
 function describeUserAgent(ua: string): string {
@@ -435,6 +608,11 @@ export function sanitizeUser(user: any, includeDashboardConfig: boolean = false)
   safe.password_last_changed_at = safe.password_last_changed_at || null;
   safe.mfa_enabled = Boolean(safe.mfa_enabled);
   safe.mfa_method = safe.mfa_enabled ? (safe.mfa_method || 'email') : null;
+  const syncedDob = safe.date_of_birth || safe.dob || '';
+  if (syncedDob) {
+    safe.date_of_birth = syncedDob;
+    safe.dob = syncedDob;
+  }
   safe.permissions = resolveUserPermissions(safe);
   if (includeDashboardConfig) {
     safe.dashboard_config = getDashboardConfig(safe.assigned_dashboard, 'published');
@@ -1021,8 +1199,22 @@ authRouter.put('/profile', (req, res) => {
   if (req.body.lga !== undefined) updates.lga = String(req.body.lga).trim();
   if (req.body.bio !== undefined) updates.bio = String(req.body.bio).trim();
   const dob = req.body.date_of_birth ?? req.body.dob;
-  if (dob !== undefined) updates.date_of_birth = String(dob).trim();
-  if (req.body.avatar_url !== undefined) updates.avatar_url = String(req.body.avatar_url).trim();
+  if (dob !== undefined) {
+    const cleanDob = String(dob).trim();
+    updates.date_of_birth = cleanDob;
+    updates.dob = cleanDob;
+  }
+  if (req.body.avatar_url !== undefined) {
+    const rawAv = String(req.body.avatar_url || '').trim();
+    if (
+      rawAv === '' ||
+      /^\/api\/customer\/avatar\/ht_av_[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(rawAv) ||
+      /^data:image\/svg\+xml[;,]/i.test(rawAv) ||
+      /^https:\/\/[^\s<>"']+$/i.test(rawAv)
+    ) {
+      updates.avatar_url = rawAv;
+    }
+  }
 
   const updated = db.updateUser(user.id, updates) || user;
   db.logAudit('CUSTOMER_PROFILE_UPDATED', updates, user.id, user.email, getClientIp(req));
@@ -1576,45 +1768,7 @@ authRouter.post('/set-pin', (req, res) => {
     return res.status(404).json({ error: 'User not found' });
   }
 
-  const pin = String(req.body?.pin ?? req.body?.new_pin ?? req.body?.newPin ?? '').trim();
-  const currentPassword = typeof req.body?.current_password === 'string' ? req.body.current_password : '';
-  const currentPin = typeof (req.body?.current_pin ?? req.body?.currentPin) === 'string'
-    ? String(req.body?.current_pin ?? req.body?.currentPin).trim()
-    : '';
-
-  if (!pin || !/^\d{4}$/.test(pin)) {
-    return res.status(422).json({ error: 'PIN must be exactly 4 numeric digits' });
-  }
-  if (isWeakPin(pin)) {
-    return res.status(422).json({ error: 'Please choose a stronger 4-digit PIN (avoid repeated or sequential digits).' });
-  }
-
-  if (user.transaction_pin_hash) {
-    if (currentPin) {
-      if (!verifyPin(currentPin, user.transaction_pin_hash)) {
-        return res.status(401).json({ error: 'Incorrect current transaction PIN' });
-      }
-    } else if (currentPassword) {
-      if (!verifyPassword(currentPassword, user.password_hash, user.email)) {
-        return res.status(401).json({ error: 'Incorrect account password' });
-      }
-    } else {
-      return res.status(400).json({ error: 'Current transaction PIN or account password is required to update PIN' });
-    }
-  }
-
-  user.transaction_pin_hash = hashPin(pin);
-  user.updated_at = new Date().toISOString();
-  db.saveDatabase();
-
-  clearAttempts(pinAttemptsByUser, user.id);
-  db.logAudit('TRANSACTION_PIN_CONFIGURED', { userId: user.id }, user.id, user.email, getClientIp(req));
-
-  return res.json({
-    success: true,
-    has_transaction_pin: true,
-    message: 'Transaction PIN configured securely',
-  });
+  return setOrUpdateCustomerPin(req, res, user);
 });
 
 // POST /api/auth/verify-pin
@@ -1629,28 +1783,9 @@ authRouter.post('/verify-pin', (req, res) => {
     return res.status(404).json({ error: 'User not found' });
   }
 
-  if (!user.transaction_pin_hash) {
-    return res.status(400).json({ error: 'Transaction PIN has not been configured for this account' });
+  if (!verifyCustomerTransactionPin(req, res, user, req.body?.pin ?? req.body?.transaction_pin)) {
+    return;
   }
-
-  const pinLock = checkLockout(pinAttemptsByUser, user.id, MAX_PIN_ATTEMPTS, PIN_LOCKOUT_MS);
-  if (pinLock.locked) {
-    db.logAudit('PIN_LOCKED_OUT', { userId: user.id }, user.id, user.email, getClientIp(req));
-    return res.status(429).json({
-      error: `Too many incorrect PIN attempts. Security lockout active for ${pinLock.waitSeconds} seconds.`,
-    });
-  }
-
-  const { pin } = req.body;
-  const isMatch = verifyPin(String(pin || ''), user.transaction_pin_hash);
-
-  if (!isMatch) {
-    recordFailedAttempt(pinAttemptsByUser, user.id, MAX_PIN_ATTEMPTS, PIN_LOCKOUT_MS);
-    db.logAudit('PIN_VERIFICATION_FAILED', { userId: user.id }, user.id, user.email, getClientIp(req));
-    return res.status(401).json({ error: 'Incorrect transaction PIN' });
-  }
-
-  clearAttempts(pinAttemptsByUser, user.id);
 
   return res.json({
     success: true,
@@ -1700,14 +1835,16 @@ authRouter.post('/pin/reset-otp', (req, res) => {
   if (!user) {
     return res.status(404).json({ error: 'User not found' });
   }
+  const policy = getEffectivePinPolicy();
+  const pinLen = policy.pin_length;
   const otpCode = String(req.body?.otp_code ?? req.body?.otp ?? '').replace(/\s+/g, '').trim();
   const newPin = String(req.body?.new_pin ?? req.body?.pin ?? '').trim();
 
-  if (!otpCode || !/^\d{4}$/.test(newPin)) {
-    return res.status(422).json({ error: 'Valid 6-digit OTP code and 4-digit PIN are required.' });
+  if (!otpCode || !new RegExp(`^\\d{${pinLen}}$`).test(newPin)) {
+    return res.status(422).json({ error: `Valid 6-digit OTP code and ${pinLen}-digit PIN are required.` });
   }
-  if (isWeakPin(newPin)) {
-    return res.status(422).json({ error: 'Please choose a stronger 4-digit PIN.' });
+  if (!policy.allow_weak_pins && isWeakPin(newPin)) {
+    return res.status(422).json({ error: `Please choose a stronger ${pinLen}-digit PIN.` });
   }
   if (!user.pin_reset_otp_hash || !user.pin_reset_otp_expires || new Date(user.pin_reset_otp_expires).getTime() < Date.now()) {
     return res.status(400).json({ error: 'PIN reset code has expired or was not requested.' });

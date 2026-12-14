@@ -1215,6 +1215,159 @@ class CustomerController
     }
 
     /**
+     * POST /api/customer/avatar
+     * Restricted secure customer profile avatar upload (JPEG, PNG, WEBP only, max 2MB).
+     */
+    public function uploadAvatar(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        $bytes = null;
+        $ext = null;
+
+        $uploadedFile = null;
+        if (isset($_FILES['file']) && ($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            $uploadedFile = $_FILES['file'];
+        } elseif (isset($_FILES['avatar']) && ($_FILES['avatar']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            $uploadedFile = $_FILES['avatar'];
+        }
+
+        if ($uploadedFile !== null) {
+            if (($uploadedFile['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+                Response::error('Avatar upload failed during transfer. Please try a smaller image (max 2MB).', 422);
+            }
+            $validation = ResultDocumentService::validateSupportingDocumentFile(
+                $uploadedFile,
+                2 * 1024 * 1024,
+                ['jpg', 'jpeg', 'png', 'webp']
+            );
+            if (empty($validation['ok']) || !is_string($validation['bytes'])) {
+                Response::error((string)($validation['error'] ?? 'Invalid avatar image upload.'), 422);
+            }
+            $bytes = $validation['bytes'];
+            $ext = ($validation['ext'] === 'jpeg') ? 'jpg' : (string)$validation['ext'];
+        } else {
+            $rawData = (string)($request->input('file_data') ?? $request->input('fileData') ?? '');
+            if ($rawData === '') {
+                Response::error('Please select a JPEG, PNG, or WEBP image (max 2MB).', 422);
+            }
+            if (preg_match('/^data:[^;]+;base64,(.+)$/', $rawData, $m)) {
+                $decoded = base64_decode($m[1], true);
+            } else {
+                $decoded = base64_decode($rawData, true);
+            }
+            if (!is_string($decoded) || $decoded === '' || strlen($decoded) > 2 * 1024 * 1024) {
+                Response::error('Avatar image must be non-empty and at most 2MB.', 422);
+            }
+            $finfo = new \finfo(FILEINFO_MIME_TYPE);
+            $detectedMime = (string)$finfo->buffer($decoded);
+            $extMap = [
+                'image/jpeg' => 'jpg',
+                'image/png' => 'png',
+                'image/webp' => 'webp',
+            ];
+            if (!isset($extMap[$detectedMime])) {
+                Response::error('Only authentic JPEG, PNG, or WEBP images are allowed.', 422);
+            }
+            $bytes = $decoded;
+            $ext = $extMap[$detectedMime];
+        }
+
+        $storageDir = dirname(__DIR__) . '/storage/avatars';
+        if (!is_dir($storageDir) && !@mkdir($storageDir, 0750, true) && !is_dir($storageDir)) {
+            Response::error('Failed to initialize avatar storage directory.', 500);
+        }
+        if (is_link($storageDir)) {
+            Response::error('Unsafe avatar storage directory configuration.', 500);
+        }
+        @chmod($storageDir, 0750);
+        if (!is_file($storageDir . '/.htaccess')) {
+            @file_put_contents(
+                $storageDir . '/.htaccess',
+                "Options -Indexes\n<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n"
+            );
+            @chmod($storageDir . '/.htaccess', 0640);
+        }
+        if (!is_file($storageDir . '/index.php')) {
+            @file_put_contents($storageDir . '/index.php', "<?php http_response_code(403); exit;\n");
+            @chmod($storageDir . '/index.php', 0640);
+        }
+
+        $storedName = 'ht_av_' . bin2hex(random_bytes(16)) . '.' . $ext;
+        $destPath = $storageDir . DIRECTORY_SEPARATOR . $storedName;
+        if (@file_put_contents($destPath, $bytes, LOCK_EX) === false) {
+            Response::error('Failed to store profile avatar securely.', 500);
+        }
+        @chmod($destPath, 0640);
+
+        $oldAvatar = (string)($user['avatar_url'] ?? '');
+        if (preg_match('/^\/api\/customer\/avatar\/(ht_av_[a-f0-9]{32}\.(?:jpg|png|webp))$/', $oldAvatar, $oldMatch)) {
+            $oldFile = $storageDir . DIRECTORY_SEPARATOR . basename($oldMatch[1]);
+            if (is_file($oldFile) && !is_link($oldFile)) {
+                @unlink($oldFile);
+            }
+        }
+
+        $avatarUrl = '/api/customer/avatar/' . $storedName;
+        $this->db->execute(
+            'UPDATE users SET avatar_url = :avatar, updated_at = NOW() WHERE id = :id',
+            ['avatar' => $avatarUrl, 'id' => $user['id']]
+        );
+
+        $updatedUser = Auth::user($request);
+        Response::success([
+            'avatar_url' => $avatarUrl,
+            'file_name' => $storedName,
+            'user' => $updatedUser,
+        ], 'Profile photo updated successfully.');
+    }
+
+    /**
+     * GET /api/customer/avatar/:filename
+     * Safe confined avatar image serving handler.
+     */
+    public function serveAvatar(Request $request, array $params): void
+    {
+        $filename = basename((string)($params['filename'] ?? ''));
+        if ($filename === '' || !preg_match('/^ht_av_[a-f0-9]{32}\.(jpg|png|webp)$/', $filename)) {
+            Response::notFound('Avatar image not found.');
+        }
+
+        $rawBaseDir = dirname(__DIR__) . '/storage/avatars';
+        if (is_link($rawBaseDir)) {
+            Response::notFound('Avatar storage unavailable.');
+        }
+        $baseDir = realpath($rawBaseDir);
+        if ($baseDir === false || is_link($baseDir)) {
+            Response::notFound('Avatar storage unavailable.');
+        }
+
+        $rawTarget = $baseDir . DIRECTORY_SEPARATOR . $filename;
+        if (is_link($rawTarget)) {
+            Response::notFound('Avatar image not found.');
+        }
+        $targetPath = realpath($rawTarget);
+        if ($targetPath === false || is_link($targetPath) || !str_starts_with($targetPath, $baseDir . DIRECTORY_SEPARATOR) || !is_file($targetPath)) {
+            Response::notFound('Avatar image not found.');
+        }
+
+        $ext = strtolower(pathinfo($targetPath, PATHINFO_EXTENSION));
+        $mime = match ($ext) {
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+            default => 'image/jpeg',
+        };
+
+        header('Content-Type: ' . $mime);
+        header('Content-Length: ' . filesize($targetPath));
+        header('Content-Disposition: inline; filename="' . $filename . '"');
+        header('Cache-Control: private, max-age=86400');
+        header('X-Content-Type-Options: nosniff');
+        header('X-Frame-Options: SAMEORIGIN');
+        readfile($targetPath);
+        exit;
+    }
+
+    /**
      * GET /api/customer/document/:id
      */
     public function getDocument(Request $request, array $params): void

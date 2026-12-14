@@ -729,7 +729,19 @@ class AuthController
         $lga = (string)$request->input('lga', $currentUser['lga'] ?? '');
         $bio = (string)$request->input('bio', $currentUser['bio'] ?? '');
         $dob = (string)($request->input('date_of_birth') ?? $request->input('dob', $currentUser['date_of_birth'] ?? ''));
-        $avatarUrl = (string)$request->input('avatar_url', $currentUser['avatar_url'] ?? '');
+        $existingAvatar = (string)($currentUser['avatar_url'] ?? '');
+        $rawAvatarUrl = trim((string)$request->input('avatar_url', $existingAvatar));
+        $avatarUrl = $existingAvatar;
+        if ($rawAvatarUrl === '') {
+            $avatarUrl = '';
+        } elseif (
+            $rawAvatarUrl === $existingAvatar ||
+            preg_match('/^\/api\/customer\/avatar\/ht_av_[a-f0-9]{32}\.(jpg|png|webp)$/', $rawAvatarUrl) ||
+            preg_match('/^data:image\/svg\+xml[;,]/i', $rawAvatarUrl) ||
+            preg_match('/^https:\/\/[^\s<>"\']+$/i', $rawAvatarUrl)
+        ) {
+            $avatarUrl = $rawAvatarUrl;
+        }
 
         $this->db->execute(
             'UPDATE users SET full_name = :name, phone_number = :phone, avatar_url = :avatar, updated_at = NOW() WHERE id = :id',

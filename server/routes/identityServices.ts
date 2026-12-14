@@ -13,8 +13,8 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { db, verifyPin } from '../db/database.js';
-import { parseToken } from './auth.js';
+import { db } from '../db/database.js';
+import { parseToken, verifyCustomerTransactionPin } from './auth.js';
 import { isConsoleRole } from '../services/dashboardConfig.js';
 import {
   ensureCommercialDefaults,
@@ -165,12 +165,8 @@ function createMinimalPdfBuffer(title: string, lines: string[]): Buffer {
   return Buffer.from(body, 'utf8');
 }
 
-function checkTransactionPinIfRequired(user: any, pin: any): string | null {
-  if (!user?.transaction_pin_hash) return null;
-  const clean = String(pin || '').trim();
-  if (!clean) return 'Transaction PIN is required to authorize payment.';
-  if (!verifyPin(clean, user.transaction_pin_hash)) return 'Invalid transaction PIN.';
-  return null;
+function enforceIdentityTransactionPin(req: any, res: any, user: any, pin: any, categoryKey?: string): boolean {
+  return verifyCustomerTransactionPin(req, res, user, pin, categoryKey);
 }
 
 function maskIdValue(val?: string | null): string {
@@ -702,8 +698,7 @@ modificationsRouter.post('/submit', async (req: any, res) => {
       return res.json({ success: true, message: 'Request already processed.', request: existing, status: existing.status, idempotent_replay: true });
     }
   }
-  const pinErr = checkTransactionPinIfRequired(req.user, b.pin || b.transaction_pin);
-  if (pinErr) return res.status(400).json({ success: false, message: pinErr });
+  if (!enforceIdentityTransactionPin(req, res, req.user, b.pin || b.transaction_pin, 'identity_modification')) return;
 
   const serviceKey = String(b.service_key || '').trim();
   const srv = (db.data.identity_services || []).find((s: any) => s.key === serviceKey || s.service_key === serviceKey);
@@ -1062,8 +1057,7 @@ enrolmentsRouter.post('/submit', async (req: any, res) => {
       return res.json({ success: true, message: 'Order already processed.', order: existing, status: existing.status, idempotent_replay: true });
     }
   }
-  const pinErr = checkTransactionPinIfRequired(req.user, b.pin || b.transaction_pin);
-  if (pinErr) return res.status(400).json({ success: false, message: pinErr });
+  if (!enforceIdentityTransactionPin(req, res, req.user, b.pin || b.transaction_pin, 'identity_enrolment')) return;
 
   const srvList = buildEnrolmentServiceList();
   const aliasMap: Record<string, string> = {
@@ -1367,8 +1361,7 @@ additionalServicesRouter.post('/submit', async (req: any, res) => {
       return res.json({ success: true, message: 'Request already processed.', request: existing, status: existing.status, idempotent_replay: true });
     }
   }
-  const pinErr = checkTransactionPinIfRequired(req.user, b.pin || b.transaction_pin);
-  if (pinErr) return res.status(400).json({ success: false, message: pinErr });
+  if (!enforceIdentityTransactionPin(req, res, req.user, b.pin || b.transaction_pin, 'identity_modification')) return;
 
   const srv = (db.data.identity_services || []).find((s: any) => s.key === b.service_key || s.service_key === b.service_key);
   if (!srv || srv.enabled === false) {
@@ -1445,8 +1438,7 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
   if (!b.consent) {
     return res.status(422).json({ success: false, message: 'Customer authorization consent is required.' });
   }
-  const pinErr = checkTransactionPinIfRequired(req.user, b.pin || b.transaction_pin);
-  if (pinErr) return res.status(400).json({ success: false, message: pinErr });
+  if (!enforceIdentityTransactionPin(req, res, req.user, b.pin || b.transaction_pin, 'identity_modification')) return;
 
   const srv = (db.data.identity_services || []).find((s: any) => s.key === 'nin_validation' || s.service_key === 'nin_validation');
   if (!srv || srv.enabled === false) {
@@ -2297,8 +2289,7 @@ necoRouter.post('/applications/:idOrRef/pay', (req: any, res) => {
     const existingPay = (db.data.neco_payments || []).find((p: any) => p.payment_reference === c.payment_reference);
     return res.json({ success: true, message: 'Payment already confirmed.', payment: existingPay, application: c, wallet_balance_after: req.user.wallet_balance, idempotent_replay: true });
   }
-  const pinErr = checkTransactionPinIfRequired(req.user, req.body?.transaction_pin);
-  if (pinErr) return res.status(400).json({ success: false, message: pinErr });
+  if (!enforceIdentityTransactionPin(req, res, req.user, req.body?.transaction_pin ?? req.body?.pin, 'neco_ncee_registration')) return;
 
   const amount = Number(c.unit_price || 8500);
   if (req.user.wallet_balance < amount) {
@@ -2803,8 +2794,7 @@ necoRouter.post('/batches/:idOrRef/checkout-quote', (req: any, res) => {
 necoRouter.post('/batches/:idOrRef/pay', (req: any, res) => {
   const batch = (db.data.neco_batches || []).find((b: any) => (b.id === req.params.idOrRef || b.batch_reference === req.params.idOrRef) && b.user_id === req.user.id);
   if (!batch) return res.status(404).json({ success: false, message: 'Batch not found' });
-  const pinErr = checkTransactionPinIfRequired(req.user, req.body?.transaction_pin);
-  if (pinErr) return res.status(400).json({ success: false, message: pinErr });
+  if (!enforceIdentityTransactionPin(req, res, req.user, req.body?.transaction_pin ?? req.body?.pin, 'neco_ncee_registration')) return;
   const all = (db.data.neco_candidates || []).filter((c: any) => c.batch_id === batch.id);
   const reqIds: string[] | null = Array.isArray(req.body?.candidate_ids) ? req.body.candidate_ids : null;
   const toPay = (reqIds ? all.filter((c: any) => reqIds.includes(c.id)) : all).filter((c: any) => c.payment_status !== 'paid');

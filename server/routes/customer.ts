@@ -5,13 +5,26 @@
  * wallet statements, manual payment proof, and notifications.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { db, hashPassword, verifyPassword, hashPin, verifyPin, User } from '../db/database.js';
-import { parseToken, sanitizeUser, requireVerifiedEmail, generateToken, recordExpressSession, revokeAllExpressSessionsForUser } from './auth.js';
+import {
+  parseToken,
+  sanitizeUser,
+  requireVerifiedEmail,
+  generateToken,
+  recordExpressSession,
+  revokeAllExpressSessionsForUser,
+  verifyCustomerTransactionPin,
+  setOrUpdateCustomerPin,
+} from './auth.js';
 import { getDashboardConfig, normalizeDashboardKey } from '../services/dashboardConfig.js';
 import { sendEmail } from '../services/mailer.js';
 import { validateUploadFile, validateUploadBuffer, generateSecureFilename } from '../services/security.js';
 import { sanitizeCustomerError } from '../services/errorSanitizer.js';
+import { parseRawMultipart } from './routingAndManual.js';
 
 export const customerRouter = Router();
 
@@ -129,7 +142,7 @@ customerRouter.get('/summary', requireCustomer, (req: any, res) => {
 
 // PUT /api/customer/profile - Edit customer profile
 customerRouter.put('/profile', requireCustomer, (req: any, res) => {
-  const { full_name, phone_number, address, state, lga, bio, avatar_url } = req.body;
+  const { full_name, phone_number, address, state, lga, bio, avatar_url, date_of_birth, dob } = req.body;
 
   const updates: Partial<User> = {};
   if (full_name !== undefined) updates.full_name = String(full_name).trim();
@@ -138,7 +151,22 @@ customerRouter.put('/profile', requireCustomer, (req: any, res) => {
   if (state !== undefined) updates.state = String(state).trim();
   if (lga !== undefined) updates.lga = String(lga).trim();
   if (bio !== undefined) updates.bio = String(bio).trim();
-  if (avatar_url !== undefined) updates.avatar_url = String(avatar_url).trim();
+  if (date_of_birth !== undefined || dob !== undefined) {
+    const cleanDob = String(date_of_birth ?? dob ?? '').trim();
+    updates.date_of_birth = cleanDob;
+    updates.dob = cleanDob;
+  }
+  if (avatar_url !== undefined) {
+    const rawAv = String(avatar_url || '').trim();
+    if (
+      rawAv === '' ||
+      /^\/api\/customer\/avatar\/ht_av_[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(rawAv) ||
+      /^data:image\/svg\+xml[;,]/i.test(rawAv) ||
+      /^https:\/\/[^\s<>"']+$/i.test(rawAv)
+    ) {
+      updates.avatar_url = rawAv;
+    }
+  }
 
   const updated = db.updateUser(req.user.id, updates);
   if (!updated) {
@@ -190,61 +218,17 @@ customerRouter.put('/password', requireCustomer, (req: any, res) => {
   });
 });
 
-// PUT /api/customer/pin - Set or update 4-digit transaction PIN
+// PUT /api/customer/pin - Set or update transaction PIN (unified dynamic length + weak PIN protection)
 customerRouter.put('/pin', requireCustomer, (req: any, res) => {
-  const { pin, current_pin } = req.body;
-
-  if (!pin || !/^\d{4}$/.test(String(pin))) {
-    return res.status(400).json({ error: 'PIN must be exactly 4 digits' });
-  }
-
-  // If user already has PIN, verify current_pin
-  if (req.user.transaction_pin_hash) {
-    if (!current_pin || !verifyPin(String(current_pin), req.user.transaction_pin_hash)) {
-      return res.status(401).json({ error: 'Current transaction PIN is incorrect' });
-    }
-  }
-
-  const updated = db.updateUser(req.user.id, {
-    transaction_pin_hash: hashPin(String(pin)),
-  });
-
-  db.logAudit('TRANSACTION_PIN_UPDATED', {}, req.user.id, req.user.email);
-
-  db.addNotification(
-    req.user.id,
-    'Security PIN Configured',
-    'Your 4-digit transaction security PIN has been set.',
-    'info'
-  );
-
-  res.json({
-    success: true,
-    message: 'Transaction PIN set successfully',
-    has_transaction_pin: true,
-  });
+  return setOrUpdateCustomerPin(req, res, req.user);
 });
 
-// POST /api/customer/verify-pin - Validate transaction PIN before sensitive operations
+// POST /api/customer/verify-pin - Validate transaction PIN before sensitive operations (with lockout)
 customerRouter.post('/verify-pin', requireCustomer, (req: any, res) => {
-  const { pin } = req.body;
-  if (!pin || !/^\d{4}$/.test(String(pin))) {
-    return res.status(400).json({ error: 'Please enter a valid 4-digit PIN' });
+  if (!verifyCustomerTransactionPin(req, res, req.user, req.body?.pin ?? req.body?.transaction_pin)) {
+    return;
   }
-
-  // If user hasn't set custom PIN yet, allow default 1234 for initial verification
-  if (!req.user.transaction_pin_hash) {
-    if (String(pin) === '1234') {
-      return res.json({ success: true, verified: true });
-    }
-    return res.status(400).json({ error: 'Transaction PIN has not been configured. Please configure your 4-digit PIN in Security Settings before transacting.' });
-  }
-
-  if (!verifyPin(String(pin), req.user.transaction_pin_hash)) {
-    return res.status(401).json({ error: 'Incorrect 4-digit transaction PIN' });
-  }
-
-  res.json({ success: true, verified: true });
+  return res.json({ success: true, verified: true, valid: true });
 });
 
 // PUT /api/customer/preferences - Update notification and security preferences
@@ -345,6 +329,110 @@ customerRouter.post('/upload', requireCustomer, (req: any, res) => {
   }
 });
 
+const AVATAR_UPLOAD_DIR = path.resolve(process.cwd(), 'server', 'db', 'avatar_uploads');
+const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+
+function detectStrictImageMagic(buffer: Buffer): { mime: string; ext: 'jpg' | 'png' | 'webp' } | null {
+  if (!buffer || buffer.length === 0) return null;
+  const hex = buffer.subarray(0, 12).toString('hex').toLowerCase();
+  if (hex.startsWith('ffd8ff')) return { mime: 'image/jpeg', ext: 'jpg' };
+  if (hex.startsWith('89504e470d0a1a0a')) return { mime: 'image/png', ext: 'png' };
+  if (hex.startsWith('52494646') && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return { mime: 'image/webp', ext: 'webp' };
+  }
+  return null;
+}
+
+// POST /api/customer/avatar - Restricted secure avatar photo upload (JPEG, PNG, WEBP only, <= 2MB)
+customerRouter.post('/avatar', requireCustomer, (req: any, res) => {
+  try {
+    let buffer: Buffer | null = null;
+    if (Buffer.isBuffer(req.body)) {
+      const parsed = parseRawMultipart(req);
+      const file = parsed.files.find(f => f.fieldName === 'file') || parsed.files[0];
+      if (file?.buffer) {
+        buffer = file.buffer;
+      }
+    } else {
+      const raw = String(req.body?.file_data ?? req.body?.fileData ?? '').trim();
+      if (raw) {
+        const match = raw.match(/^data:[^;]+;base64,(.+)$/);
+        buffer = Buffer.from(match ? match[1] : raw, 'base64');
+      }
+    }
+
+    if (!buffer || buffer.length === 0) {
+      return res.status(422).json({ error: 'Please select a JPEG, PNG, or WEBP image (max 2MB).' });
+    }
+    if (buffer.length > AVATAR_MAX_BYTES) {
+      return res.status(422).json({ error: 'Profile image size exceeds the 2MB limit.' });
+    }
+
+    const detected = detectStrictImageMagic(buffer);
+    if (!detected) {
+      return res.status(422).json({ error: 'Only authentic JPEG, PNG, or WEBP images are permitted.' });
+    }
+
+    if (!fs.existsSync(AVATAR_UPLOAD_DIR)) {
+      fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
+    }
+
+    const filename = `ht_av_${crypto.randomBytes(16).toString('hex')}.${detected.ext}`;
+    const targetPath = path.resolve(AVATAR_UPLOAD_DIR, filename);
+    if (!targetPath.startsWith(AVATAR_UPLOAD_DIR + path.sep)) {
+      return res.status(500).json({ error: 'Invalid avatar storage destination.' });
+    }
+
+    fs.writeFileSync(targetPath, buffer);
+
+    const prevAvatar = String(req.user.avatar_url || '');
+    const prevMatch = prevAvatar.match(/^\/api\/customer\/avatar\/(ht_av_[a-f0-9]{32}\.(?:jpg|png|webp))$/);
+    if (prevMatch) {
+      const prevPath = path.resolve(AVATAR_UPLOAD_DIR, prevMatch[1]);
+      if (prevPath.startsWith(AVATAR_UPLOAD_DIR + path.sep) && fs.existsSync(prevPath)) {
+        try {
+          fs.unlinkSync(prevPath);
+        } catch {
+          // ignore cleanup failures
+        }
+      }
+    }
+
+    const avatarUrl = `/api/customer/avatar/${filename}`;
+    const updated = db.updateUser(req.user.id, { avatar_url: avatarUrl });
+    db.logAudit('CUSTOMER_AVATAR_UPDATED', { filename, mime: detected.mime, sizeBytes: buffer.length }, req.user.id, req.user.email);
+
+    return res.json({
+      success: true,
+      avatar_url: avatarUrl,
+      file_name: filename,
+      user: updated ? safeUserResponse(updated) : safeUserResponse(req.user),
+      message: 'Profile photo updated successfully.',
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: sanitizeCustomerError(err?.message) });
+  }
+});
+
+// GET /api/customer/avatar/:filename - Safe confined image serving handler
+customerRouter.get('/avatar/:filename', (req: any, res) => {
+  const filename = path.basename(String(req.params.filename || ''));
+  if (!/^ht_av_[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(filename)) {
+    return res.status(404).json({ error: 'Avatar image not found' });
+  }
+  const targetPath = path.resolve(AVATAR_UPLOAD_DIR, filename);
+  if (!targetPath.startsWith(AVATAR_UPLOAD_DIR + path.sep) || !fs.existsSync(targetPath)) {
+    return res.status(404).json({ error: 'Avatar image not found' });
+  }
+  const ext = path.extname(filename).toLowerCase();
+  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  return res.sendFile(targetPath);
+});
+
 // GET /api/customer/document/:id - Protected document retrieval (Requires ownership or admin)
 customerRouter.get('/document/:id', requireCustomer, (req: any, res) => {
   const docs = (db.data as any).uploaded_documents || [];
@@ -393,7 +481,7 @@ customerRouter.post('/kyc-submit', requireCustomer, (req: any, res) => {
     id: `kyc_${Date.now()}`,
     id_type,
     id_number,
-    doc_url: doc_url || '/public/assets/aistudio/IMG_0484_0fb633df.png',
+    doc_url: doc_url ? String(doc_url).trim() : '',
     submitted_at: new Date().toISOString(),
     status: 'pending' as const,
     review_notes: notes || 'Pending admin compliance review',

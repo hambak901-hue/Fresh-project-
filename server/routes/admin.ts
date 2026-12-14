@@ -2219,8 +2219,13 @@ adminRouter.post('/verification/:idOrRef/poll', requireAdmin, requirePermission(
     });
   }
 
-  const adapter = verificationManager.getProvider(record.provider || '2sureverify');
-  const statusRes = await adapter.checkStatus(record.reference || record.id);
+  const adapter = verificationManager.getProvider(record.provider || '2sureverify') as any;
+  const statusRes = await adapter.checkStatus(
+    record.reference || record.id,
+    record.service_key,
+    (record as any).transaction_id,
+    { search_value: record.search_value, ...((record as any).demographic_data || {}) }
+  );
   let updated = false;
   if (statusRes.success && statusRes.data) {
     record.status = statusRes.pending ? 'pending' : 'completed';

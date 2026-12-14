@@ -982,7 +982,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     const cat = String(srv.category || srv.category_code || '').trim().toLowerCase();
     if (!sk) return true;
     if (pid === 'thegreendome') {
-      const blockedCats = new Set(['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'bvn_enrolment', 'personalisation', 'printing']);
+      const blockedCats = new Set(['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'bvn_enrolment', 'printing']);
       if (blockedCats.has(cat)) return false;
       return THEGREENDOME_SUPPORTED_KEYS.has(sk);
     }
@@ -1031,16 +1031,25 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
         optionsMap.set(fb.id.toLowerCase(), fb);
       }
     }
-    const cur = String(currentProviderId || '').trim();
-    if (cur && !optionsMap.has(cur.toLowerCase())) {
-      optionsMap.set(cur.toLowerCase(), {
+    const cur = String(currentProviderId || '').trim().toLowerCase();
+    if (cur && !optionsMap.has(cur)) {
+      optionsMap.set(cur, {
         id: cur,
         label: formatProviderOptionLabel(cur),
       });
     }
-    const list = Array.from(optionsMap.values()).filter(
-      opt => opt.id.toLowerCase() === cur.toLowerCase() || isProviderSupportedForService(opt.id, srv)
-    );
+    const list: Array<{ id: string; label: string; disabled: boolean }> = Array.from(optionsMap.values()).map(opt => {
+      const optLower = opt.id.toLowerCase();
+      const supported = optLower === cur || isProviderSupportedForService(opt.id, srv);
+      const suffix = !supported
+        ? (optLower === 'thegreendome' ? ' (Verif/IPE/Val/Pers only)' : optLower === 'veripine' ? ' (Instant Lookup only)' : ' (Unsupported)')
+        : '';
+      return {
+        id: opt.id,
+        label: `${opt.label}${suffix}`,
+        disabled: !supported,
+      };
+    });
     list.sort((a, b) => {
       if (a.id.toLowerCase() === 'hambak_manual') return 1;
       if (b.id.toLowerCase() === 'hambak_manual') return -1;
@@ -1768,7 +1777,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                                     className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1 text-slate-700 dark:text-slate-300 text-xs focus:outline-none focus:border-indigo-500 disabled:opacity-60"
                                   >
                                     {getAvailableIdentityProviders(isManualRow ? 'hambak_manual' : (srv.provider_id || srv.provider), srv).map(opt => (
-                                      <option key={opt.id} value={opt.id}>
+                                      <option key={opt.id} value={opt.id} disabled={opt.disabled}>
                                         {opt.label}
                                       </option>
                                     ))}
@@ -2490,7 +2499,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                           {is2Sure
                             ? 'X-Api-Key'
                             : provider.id === 'veripine'
-                            ? 'x-api-key'
+                            ? 'Authorization: Bearer'
+                            : provider.id === 'thegreendome'
+                            ? 'Authorization: Bearer'
                             : provider.id === 'vtpass'
                             ? 'api-key + public/secret'
                             : provider.id === 'ulamadata'
@@ -2501,6 +2512,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         </p>
                       </div>
                     </div>
+                    {provider.id === 'thegreendome' && (
+                      <div className="bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-500/20 rounded-xl p-3 text-[11px] text-slate-700 dark:text-slate-300 space-y-1">
+                        <div className="font-semibold text-indigo-800 dark:text-indigo-300">Supported TheGreenDome Endpoints (OpenAPI 3.0)</div>
+                        <div className="font-mono text-[10px] text-slate-600 dark:text-slate-400">
+                          /bvn/ (₦55) &bull; /nin/ (₦90) &bull; /phone/ (₦80) &bull; /demographic/ (₦90) &bull; /ipe/ (₦295) &bull; /validation/ (₦350) &bull; /personalization/ (₦140) + 3 Free Webhooks
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Test Connection, Edit & Set Primary Actions */}
@@ -4788,7 +4807,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                           key: catalogForm.service_key,
                           category: catalogForm.category_code,
                         }).map(opt => (
-                          <option key={opt.id} value={opt.id}>
+                          <option key={opt.id} value={opt.id} disabled={opt.disabled}>
                             {opt.label}
                           </option>
                         ))}

@@ -191,6 +191,11 @@ class DashboardConfigService
         $user['must_change_password'] = !empty($user['must_change_password']);
         $user['password_reset_required_at'] = $user['password_reset_required_at'] ?? null;
         $user['password_last_changed_at'] = $user['password_last_changed_at'] ?? null;
+        $syncedDob = trim((string)($user['date_of_birth'] ?? $user['dob'] ?? ''));
+        if ($syncedDob !== '') {
+            $user['date_of_birth'] = $syncedDob;
+            $user['dob'] = $syncedDob;
+        }
 
         if (isset($user['notification_preferences']) && is_string($user['notification_preferences'])) {
             $user['notification_preferences'] = json_decode($user['notification_preferences'], true);

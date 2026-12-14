@@ -22,7 +22,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import { getStoredToken } from '../../lib/api';
+import { api } from '../../lib/api';
 
 type PortalTab = 'onboarding' | 'apps_keys' | 'docs' | 'explorer' | 'analytics_feedback' | 'billing';
 
@@ -55,14 +55,6 @@ interface PortalData {
     openapi: string;
     info: { title: string; version: string; description: string };
     paths: Record<string, Record<string, any>>;
-  };
-}
-
-function authHeaders() {
-  const token = getStoredToken();
-  return {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
 }
 
@@ -129,9 +121,8 @@ export function DeveloperPortalPage() {
     setLoading(true);
     setError(null);
     try {
-      const r = await fetch('/api/developer-portal/overview', { headers: authHeaders() });
-      const json = await r.json();
-      if (!r.ok || !json.success) {
+      const json = await api.getDeveloperPortalOverview();
+      if (!json.success) {
         throw new Error(json.error || 'Unable to load developer portal.');
       }
       setData(json);
@@ -161,9 +152,9 @@ export function DeveloperPortalPage() {
 
   useEffect(() => {
     if (activeTab !== 'billing') return;
-    fetch('/api/developer-portal/billing', { headers: authHeaders() })
-      .then(r => r.json())
-      .then(json => {
+    api
+      .getDeveloperPortalBilling()
+      .then((json: any) => {
         if (json?.success) setBilling(json);
       })
       .catch(() => undefined);
@@ -185,13 +176,8 @@ export function DeveloperPortalPage() {
     setBusy('profile');
     setNotice(null);
     try {
-      const r = await fetch('/api/developer-portal/profile', {
-        method: 'PUT',
-        headers: authHeaders(),
-        body: JSON.stringify(profileForm),
-      });
-      const json = await r.json();
-      if (!r.ok || !json.success) throw new Error(json.error || 'Failed to save developer profile.');
+      const json = await api.saveDeveloperPortalProfile(profileForm);
+      if (!json.success) throw new Error(json.error || 'Failed to save developer profile.');
       setNotice({ type: 'success', text: 'Developer profile and terms status saved.' });
       await loadPortal();
     } catch (err: any) {
@@ -207,19 +193,14 @@ export function DeveloperPortalPage() {
     setNotice(null);
     try {
       const ips = appForm.ip_allowlist_text.split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
-      const r = await fetch('/api/developer-portal/apps', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({
-          app_name: appForm.app_name,
-          description: appForm.description,
-          environment: appForm.environment,
-          allowed_scopes: appForm.allowed_scopes,
-          ip_allowlist: ips,
-        }),
+      const json = await api.createDeveloperPortalApp({
+        app_name: appForm.app_name,
+        description: appForm.description,
+        environment: appForm.environment,
+        allowed_scopes: appForm.allowed_scopes,
+        ip_allowlist: ips,
       });
-      const json = await r.json();
-      if (!r.ok || !json.success) throw new Error(json.error || 'Unable to register app.');
+      if (!json.success) throw new Error(json.error || 'Unable to register app.');
       setNotice({
         type: 'success',
         text:
@@ -242,17 +223,12 @@ export function DeveloperPortalPage() {
     setBusy('issue_key');
     setNotice(null);
     try {
-      const r = await fetch('/api/developer-portal/keys', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({
-          app_id: keyForm.app_id,
-          key_label: keyForm.key_label,
-          rotate_from_key_id: keyForm.rotate_from_key_id || undefined,
-        }),
+      const json = await api.issueDeveloperPortalKey({
+        app_id: keyForm.app_id,
+        key_label: keyForm.key_label,
+        rotate_from_key_id: keyForm.rotate_from_key_id || undefined,
       });
-      const json = await r.json();
-      if (!r.ok || !json.success) throw new Error(json.error || 'Unable to issue API key.');
+      if (!json.success) throw new Error(json.error || 'Unable to issue API key.');
       setCopied(false);
       setOneTimeKey({
         label: json.api_key.key_label,
@@ -274,12 +250,8 @@ export function DeveloperPortalPage() {
     setBusy(`revoke:${keyId}`);
     setNotice(null);
     try {
-      const r = await fetch(`/api/developer-portal/keys/${encodeURIComponent(keyId)}`, {
-        method: 'DELETE',
-        headers: authHeaders(),
-      });
-      const json = await r.json();
-      if (!r.ok || !json.success) throw new Error(json.error || 'Failed to revoke key.');
+      const json = await api.revokeDeveloperPortalKey(keyId);
+      if (!json.success) throw new Error(json.error || 'Failed to revoke key.');
       setNotice({ type: 'success', text: 'API key revoked permanently.' });
       await loadPortal();
     } catch (err: any) {
@@ -295,29 +267,14 @@ export function DeveloperPortalPage() {
     setExplorerResult(null);
     try {
       const [method, rawPath] = explorerPath.split(' ');
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Api-Environment': 'sandbox',
-      };
-      if (explorerKey.trim()) headers['X-Api-Key'] = explorerKey.trim();
-      if (method === 'POST' && explorerIdem.trim()) headers['Idempotency-Key'] = explorerIdem.trim();
-      const r = await fetch(rawPath, {
+      const result = await api.runDeveloperSandboxExplorer({
         method,
-        headers,
-        body: method === 'POST' ? explorerBody : undefined,
+        path: rawPath,
+        apiKey: explorerKey,
+        idempotencyKey: explorerIdem,
+        body: explorerBody,
       });
-      const text = await r.text();
-      let formatted = text;
-      try {
-        formatted = JSON.stringify(JSON.parse(text), null, 2);
-      } catch {
-        // leave raw
-      }
-      setExplorerResult({
-        status: r.status,
-        requestId: r.headers.get('x-request-id') || '—',
-        body: formatted,
-      });
+      setExplorerResult(result);
       await loadPortal();
     } catch (err: any) {
       setExplorerResult({
@@ -335,13 +292,8 @@ export function DeveloperPortalPage() {
     setBusy('feedback');
     setNotice(null);
     try {
-      const r = await fetch('/api/developer-portal/feedback', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify(fbForm),
-      });
-      const json = await r.json();
-      if (!r.ok || !json.success) throw new Error(json.error || 'Failed to submit feedback.');
+      const json = await api.submitDeveloperPortalFeedback(fbForm);
+      if (!json.success) throw new Error(json.error || 'Failed to submit feedback.');
       setFbForm(prev => ({ ...prev, comment: '' }));
       setNotice({ type: 'success', text: 'Documentation feedback submitted. Thank you!' });
       await loadPortal();

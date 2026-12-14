@@ -6,9 +6,9 @@
  */
 
 import { Router } from 'express';
-import { db, verifyPin, VerificationRecord, IdentityServiceConfig } from '../db/database.js';
+import { db, VerificationRecord, IdentityServiceConfig } from '../db/database.js';
 import { CREDENTIALS } from '../config/credentials.js';
-import { parseToken, requireVerifiedEmail } from './auth.js';
+import { parseToken, requireVerifiedEmail, verifyCustomerTransactionPin } from './auth.js';
 import { isConsoleRole } from '../services/dashboardConfig.js';
 import { verificationManager } from '../adapters/verification/VerificationAdapter.js';
 import { sanitizeCustomerError } from '../services/errorSanitizer.js';
@@ -239,20 +239,9 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
       }
     }
 
-    // Enforce Transaction PIN when configured on user account
-    if (req.user.transaction_pin_hash) {
-      if (!submittedPin) {
-        return res.status(400).json({
-          error: 'Transaction PIN is required to authorize verification.',
-          requires_pin: true,
-        });
-      }
-      if (!verifyPin(submittedPin, req.user.transaction_pin_hash)) {
-        return res.status(400).json({
-          error: 'Invalid transaction PIN.',
-          requires_pin: true,
-        });
-      }
+    // Enforce Transaction PIN policy (with lockout & dynamic length)
+    if (!verifyCustomerTransactionPin(req, res, req.user, submittedPin, 'identity_verification')) {
+      return;
     }
 
     // Enforce consent per regulatory compliance
@@ -661,7 +650,12 @@ async function handlePollVerification(req: any, res: any) {
       });
     }
     const provider = verificationManager.getProvider(record?.provider || '2sureverify');
-    const result = await (provider as any).checkStatus(record?.reference || idOrRef, record?.service_key);
+    const result = await (provider as any).checkStatus(
+      record?.reference || idOrRef,
+      record?.service_key,
+      (record as any)?.transaction_id,
+      record ? { search_value: record.search_value, ...((record as any).demographic_data || {}) } : undefined
+    );
 
     if (record && result.success) {
       record.status = result.pending ? 'pending' : 'completed';

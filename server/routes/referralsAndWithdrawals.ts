@@ -8,8 +8,8 @@
 
 import { Router } from 'express';
 import crypto from 'crypto';
-import { db, verifyPin } from '../db/database.js';
-import { parseToken, getPublicPinPolicy, hasAnyUserPermission } from './auth.js';
+import { db } from '../db/database.js';
+import { parseToken, getPublicPinPolicy, hasAnyUserPermission, verifyCustomerTransactionPin } from './auth.js';
 import { isConsoleRole } from '../services/dashboardConfig.js';
 import { ensureCommercialDefaults } from '../services/commercialDefaults.js';
 
@@ -426,11 +426,7 @@ referralsRouter.post('/convert-to-wallet', requireAuth, async (req: any, res) =>
   }
   const amount = Number(req.body?.amount || 0);
   const pin = String(req.body?.transaction_pin || req.body?.pin || '');
-  if (user.transaction_pin_hash) {
-    if (!pin || !(await verifyPin(pin, user.transaction_pin_hash))) {
-      return res.status(403).json({ success: false, message: 'Invalid transaction PIN.' });
-    }
-  }
+  if (!verifyCustomerTransactionPin(req, res, user, pin, 'referral_wallet_conversion')) return;
   if (!Number.isFinite(amount) || amount < program.min_wallet_conversion_naira) {
     return res.status(400).json({
       success: false,
@@ -473,11 +469,7 @@ referralsRouter.post('/convert-points', requireAuth, async (req: any, res) => {
   const program = normalizeProgramConfig(d.referral_config);
   const points = Number(req.body?.points || 0);
   const pin = String(req.body?.transaction_pin || req.body?.pin || '');
-  if (user.transaction_pin_hash) {
-    if (!pin || !(await verifyPin(pin, user.transaction_pin_hash))) {
-      return res.status(403).json({ success: false, message: 'Invalid transaction PIN.' });
-    }
-  }
+  if (!verifyCustomerTransactionPin(req, res, user, pin, 'referral_wallet_conversion')) return;
   if (!Number.isFinite(points) || points < program.min_points_conversion) {
     return res.status(400).json({
       success: false,
@@ -550,11 +542,7 @@ referralsRouter.post('/withdrawals', requireAuth, async (req: any, res) => {
   }
 
   const pin = String(req.body?.transaction_pin || req.body?.pin || '');
-  if (user.transaction_pin_hash) {
-    if (!pin || !(await verifyPin(pin, user.transaction_pin_hash))) {
-      return res.status(403).json({ success: false, message: 'Invalid transaction PIN.' });
-    }
-  }
+  if (!verifyCustomerTransactionPin(req, res, user, pin, 'referral_withdrawal')) return;
 
   const amount = Number(req.body?.amount || 0);
   const bankName = String(req.body?.bank_name || '').trim();

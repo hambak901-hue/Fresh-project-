@@ -11,8 +11,8 @@
  */
 
 import { Router } from 'express';
-import { db, User, KycSubmission, ServiceSecurityRule, VirtualAccountItem, verifyPin } from '../db/database.js';
-import { parseToken, hasUserPermission, requireVerifiedEmail } from './auth.js';
+import { db, User, KycSubmission, ServiceSecurityRule, VirtualAccountItem } from '../db/database.js';
+import { parseToken, hasUserPermission, requireVerifiedEmail, verifyCustomerTransactionPin } from './auth.js';
 import { validateUploadFile } from '../services/security.js';
 import { sendEmail } from '../services/mailer.js';
 import { verificationManager } from '../adapters/verification/VerificationAdapter.js';
@@ -232,7 +232,7 @@ kycRouter.post('/submit', requireAuth, async (req: any, res) => {
       bvn: bvn ? String(bvn).trim() : undefined,
       id_type: id_type || 'nin_slip',
       id_number: id_number ? String(id_number).trim() : 'N/A',
-      id_document_url: id_document_url || '/public/assets/aistudio/IMG_0484_0fb633df.png',
+      id_document_url: id_document_url ? String(id_document_url).trim() : undefined,
       selfie_url,
       proof_of_address_url,
       consent_obtained: true,
@@ -355,28 +355,10 @@ kycRouter.post('/authorize-purchase', requireAuth, (req: any, res) => {
     });
   }
 
-  // 3. Check Transaction PIN requirement
+  // 3. Check Transaction PIN requirement (unified lockout + dynamic length)
   if (requiresPin) {
-    if (!user.transaction_pin_hash) {
-      return res.status(400).json({
-        error: 'Transaction PIN required. You have not configured a 4-digit security PIN yet. Please configure your PIN in Security Settings before proceeding.',
-        code: 'PIN_NOT_CONFIGURED',
-      });
-    }
-
-    if (!pin) {
-      return res.status(400).json({
-        error: 'Please enter your 4-digit transaction PIN to authorize this transaction.',
-        code: 'PIN_REQUIRED',
-      });
-    }
-
-    if (!verifyPin(String(pin), user.transaction_pin_hash)) {
-      db.logAudit('PIN_AUTH_FAILED', { serviceKey, amount: numAmount }, user.id, user.email);
-      return res.status(401).json({
-        error: 'Incorrect transaction PIN. Please try again.',
-        code: 'INCORRECT_PIN',
-      });
+    if (!verifyCustomerTransactionPin(req, res, user, pin)) {
+      return;
     }
   }
 

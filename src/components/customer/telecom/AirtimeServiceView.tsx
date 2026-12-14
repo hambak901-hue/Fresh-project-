@@ -32,6 +32,7 @@ interface AirtimeServiceViewProps {
   customerName: string;
   customerEmail: string;
   discountPercent: number;
+  allowedNetworks?: CarrierCode[];
   onAuthorizePin: (
     title: string,
     description: string,
@@ -49,12 +50,21 @@ export const AirtimeServiceView: React.FC<AirtimeServiceViewProps> = ({
   customerName,
   customerEmail,
   discountPercent,
+  allowedNetworks,
   onAuthorizePin,
   onTransactionComplete,
   onOpenHistory,
 }) => {
+  const visibleCarriers = React.useMemo(
+    () =>
+      allowedNetworks && allowedNetworks.length > 0
+        ? CARRIERS.filter((c) => allowedNetworks.includes(c.code))
+        : CARRIERS,
+    [allowedNetworks]
+  );
+
   const [step, setStep] = useState<WorkflowStep>('form');
-  const [network, setNetwork] = useState<CarrierCode>('MTN');
+  const [network, setNetwork] = useState<CarrierCode>(visibleCarriers[0]?.code || 'MTN');
   const [phone, setPhone] = useState('');
   const [ported, setPorted] = useState(false);
   const [amount, setAmount] = useState<number>(1000);
@@ -62,6 +72,12 @@ export const AirtimeServiceView: React.FC<AirtimeServiceViewProps> = ({
   const [reviewDraft, setReviewDraft] = useState<ReviewDraft | null>(null);
   const [execResult, setExecResult] = useState<TransactionExecutionResult | null>(null);
   const [requerying, setRequerying] = useState(false);
+
+  React.useEffect(() => {
+    if (visibleCarriers.length > 0 && !visibleCarriers.some((c) => c.code === network)) {
+      setNetwork(visibleCarriers[0].code);
+    }
+  }, [visibleCarriers, network]);
 
   const safeAmount = Math.max(0, Number(amount) || 0);
   const discountSaved = Math.round(((safeAmount * discountPercent) / 100) * 100) / 100;
@@ -287,7 +303,7 @@ export const AirtimeServiceView: React.FC<AirtimeServiceViewProps> = ({
                 Select Mobile Network
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                {CARRIERS.map((carrier) => {
+                {visibleCarriers.map((carrier) => {
                   const selected = network === carrier.code;
                   return (
                     <button

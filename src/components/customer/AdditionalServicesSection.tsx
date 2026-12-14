@@ -37,6 +37,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useAdminOpsWorkbench } from '../../context/AdminOpsWorkbenchContext';
 import { ServiceSubmissionCallout } from './nin/ServiceSubmissionCallout';
 import { NinValidationWorkspace } from './nin/NinValidationWorkspace';
+import { TransactionPinModal } from './TransactionPinModal';
 import {
   AdditionalServiceCatalogItem,
   AdditionalServiceRequest,
@@ -169,7 +170,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   onRequestUpdated,
   onOpenHistoryTab,
 }) => {
-  const { user, refreshUser } = useAuth();
+  const { user, refreshUser, openPinSetupModal } = useAuth();
   const opsCtx = useAdminOpsWorkbench();
   const isAdminOps = Boolean(opsCtx?.active);
   const walletBalance = isAdminOps ? Number(opsCtx?.opsBalance ?? 0) : Number(user?.wallet_balance ?? 0);
@@ -197,7 +198,6 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   const [nonRefundableAck, setNonRefundableAck] = useState(false);
 
   const [pinModalOpen, setPinModalOpen] = useState(false);
-  const [pinValue, setPinValue] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const addSvcIdemp = useIdempotentOperation('ADD');
   const [error, setError] = useState<string | null>(null);
@@ -468,13 +468,17 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
       setError(err);
       return;
     }
-    setPinValue('');
+    if (!user?.has_transaction_pin) {
+      openPinSetupModal();
+      return;
+    }
     setPinModalOpen(true);
   };
 
-  const handleConfirmSubmit = async () => {
+  const handleConfirmSubmit = async (verifiedPin?: string) => {
     if (!selectedService) return;
-    if (!pinValue.trim()) {
+    const cleanPin = String(verifiedPin || '').trim();
+    if (!cleanPin) {
       setError('Please enter your transaction PIN.');
       return;
     }
@@ -518,13 +522,12 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         document_ids: docIds,
         supporting_documents: supportingDocs,
         consent: consentChecked,
-        pin: pinValue.trim(),
+        pin: cleanPin,
         idempotency_key: idempotencyKey,
       });
 
       addSvcIdemp.retireKey(opSig);
       setPinModalOpen(false);
-      setPinValue('');
       setSuccessMsg(res.message || `Submitted ${res.request?.request_number || ''} successfully.`);
       setFormValues(prev => {
         const reset: Record<string, any> = {};
@@ -557,7 +560,6 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
             const matched = hist.requests.find((r: any) => r?.idempotency_key === idempotencyKey);
             if (matched) {
               addSvcIdemp.retireKey(opSig);
-              setPinValue('');
               setSuccessMsg(
                 `Connection interrupted, but your request (${matched.request_number}) was received safely without a duplicate charge.`
               );
@@ -1544,79 +1546,21 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
       )}
 
       {/* Transaction PIN Modal */}
-      {pinModalOpen && selectedService && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-2xl bg-blue-600/15 text-blue-600 dark:text-emerald-400 flex items-center justify-center">
-                  <Lock className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">Authorize Request</h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">{selectedService.name}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPinModalOpen(false)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
-              <span className="text-slate-600 dark:text-slate-400">Wallet Debit Amount</span>
-              <span className="font-mono tabular-nums font-extrabold text-slate-900 dark:text-white">
-                ₦{effectiveCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
-              </span>
-            </div>
-
-            {!selectedService.is_refundable && (
-              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300">
-                Reminder: This service is non-refundable once accepted upstream.
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <label htmlFor="add-tx-pin" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Transaction PIN
-              </label>
-              <input
-                id="add-tx-pin"
-                type="password"
-                inputMode="numeric"
-                maxLength={6}
-                autoFocus
-                value={pinValue}
-                onChange={e => setPinValue(e.target.value)}
-                placeholder="Enter 4–6 digit PIN"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-mono text-center tracking-widest text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            <div className="flex items-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setPinModalOpen(false)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmSubmit()}
-                disabled={submitting || !pinValue.trim()}
-                className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5"
-              >
-                {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                <span>{submitting ? 'Submitting...' : 'Confirm & Pay'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <TransactionPinModal
+        isOpen={Boolean(pinModalOpen && selectedService)}
+        onClose={() => setPinModalOpen(false)}
+        title="Authorize Service Request"
+        description={
+          selectedService
+            ? `${selectedService.name}${!selectedService.is_refundable ? ' (Non-refundable once accepted upstream)' : ''}`
+            : undefined
+        }
+        amount={effectiveCharge}
+        onSuccess={async (verifiedPin?: string) => {
+          setPinModalOpen(false);
+          await handleConfirmSubmit(verifiedPin);
+        }}
+      />
 
       {/* Request Detail, Document Checklist & Clarification Modal */}
       {detailReq && (

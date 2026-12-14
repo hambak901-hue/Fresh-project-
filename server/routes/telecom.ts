@@ -19,7 +19,7 @@
 import { Router } from 'express';
 import { db } from '../db/database.js';
 import { telecomManager } from '../adapters/telecom/TelecomAdapter.js';
-import { parseToken, hasUserPermission, requireVerifiedEmail } from './auth.js';
+import { parseToken, hasUserPermission, requireVerifiedEmail, verifyCustomerTransactionPin } from './auth.js';
 import { sanitizeCustomerError } from '../services/errorSanitizer.js';
 
 export const telecomRouter = Router();
@@ -95,6 +95,64 @@ telecomRouter.post('/providers/switch', requireAdmin, (req: any, res) => {
 // 1. DATA PLANS & VENDING
 // -------------------------------------------------------------
 
+// GET /api/telecom/config - runtime customer telecom configuration
+telecomRouter.get('/config', (req, res) => {
+  const settings: any = db.data.settings || {};
+  res.json({
+    success: true,
+    airtime_discount_percent: Number(settings.airtime_discount_percent ?? 2),
+    airtime_swap_enabled: settings.airtime_swap_enabled !== false,
+    bulksms: {
+      enabled: settings.bulksms_enabled !== false,
+      unit_price: Number(settings.bulksms_unit_price ?? 3.5),
+      max_recipients: Number(settings.bulksms_max_recipients ?? 500),
+      default_sender: String(settings.bulksms_sender_id || 'HAMBAK'),
+    },
+    bulksms_unit_price: Number(settings.bulksms_unit_price ?? 3.5),
+    bulksms_sender_id: String(settings.bulksms_sender_id || 'HAMBAK'),
+  });
+});
+
+// POST /api/telecom/validate-phone - Nigerian phone normalization & prefix check
+telecomRouter.post('/validate-phone', requireAuth, (req, res) => {
+  const rawPhone = String(req.body?.phone || '').replace(/\D+/g, '');
+  const selectedNetwork = String(req.body?.network || 'MTN').toUpperCase();
+  let formatted = rawPhone;
+  if (rawPhone.startsWith('234') && rawPhone.length === 13) formatted = `0${rawPhone.slice(3)}`;
+  else if (rawPhone.startsWith('2340') && rawPhone.length === 14) formatted = `0${rawPhone.slice(4)}`;
+  else if (/^[789][01]\d{8}$/.test(rawPhone)) formatted = `0${rawPhone}`;
+
+  const valid = /^0[789][01]\d{8}$/.test(formatted);
+  const p4 = formatted.slice(0, 4);
+  const p5 = formatted.slice(0, 5);
+  let detected: string | null = null;
+  if (['07025', '07026'].includes(p5) || ['0803', '0806', '0703', '0706', '0813', '0816', '0810', '0814', '0903', '0906', '0913', '0916', '0704'].includes(p4)) {
+    detected = 'MTN';
+  } else if (['0802', '0808', '0708', '0812', '0701', '0902', '0901', '0904', '0907', '0912', '0911'].includes(p4)) {
+    detected = 'AIRTEL';
+  } else if (['0805', '0807', '0705', '0815', '0811', '0905', '0915'].includes(p4)) {
+    detected = 'GLO';
+  } else if (['0809', '0818', '0817', '0909', '0908'].includes(p4)) {
+    detected = '9MOBILE';
+  }
+
+  const ported = Boolean(req.body?.ported);
+  const matchesNetwork = !detected || detected === selectedNetwork || ported;
+  res.json({
+    success: true,
+    valid,
+    matches_network: matchesNetwork,
+    formatted_phone: formatted,
+    detected_network: detected,
+    selected_network: selectedNetwork,
+    message: !valid
+      ? 'Enter a valid 11-digit Nigerian mobile number.'
+      : matchesNetwork
+      ? `Validated ${formatted} for ${selectedNetwork}.`
+      : `${formatted} belongs to ${detected}, while ${selectedNetwork} is selected.`,
+  });
+});
+
 // GET /api/telecom/plans - dynamic data plans from DB
 telecomRouter.get('/plans', (req, res) => {
   const plans = (db.data.telecom_plans || []).filter(p => p.enabled !== false);
@@ -102,8 +160,22 @@ telecomRouter.get('/plans', (req, res) => {
     const { wholesale_cost, ...safe } = p;
     return safe;
   });
+  const categoriesByNetwork: Record<string, string[]> = {};
+  for (const p of safePlans) {
+    if (!categoriesByNetwork[p.network]) categoriesByNetwork[p.network] = [];
+    if (p.type && !categoriesByNetwork[p.network].includes(p.type)) {
+      categoriesByNetwork[p.network].push(p.type);
+    }
+  }
+  const settings: any = db.data.settings || {};
   res.json({
+    activeProvider: 'sovereign',
     plans: safePlans,
+    categories_by_network: categoriesByNetwork,
+    available_categories: ['airtime', 'data', 'cable', 'electricity', 'exam', 'bulksms', 'airtime_swap', 'airtime_pin', 'data_pin'],
+    available_airtime_networks: ['MTN', 'AIRTEL', 'GLO', '9MOBILE'],
+    available_data_networks: ['MTN', 'AIRTEL', 'GLO', '9MOBILE'],
+    airtime_discount_percent: Number(settings.airtime_discount_percent ?? 2),
   });
 });
 
@@ -112,6 +184,7 @@ telecomRouter.post('/purchase-data', requireAuth, async (req: any, res) => {
   if (!requireVerifiedEmail(req, res)) return;
   try {
     const { planId, phone, bypassValidation = false } = req.body;
+    if (!verifyCustomerTransactionPin(req, res, req.user, req.body?.transaction_pin ?? req.body?.pin, 'telecom_data')) return;
 
     if (!planId || !phone) {
       return res.status(400).json({ error: 'Plan and recipient phone number are required' });
@@ -233,6 +306,7 @@ telecomRouter.post('/purchase-airtime', requireAuth, async (req: any, res) => {
   if (!requireVerifiedEmail(req, res)) return;
   try {
     const { network, phone, amount } = req.body;
+    if (!verifyCustomerTransactionPin(req, res, req.user, req.body?.transaction_pin ?? req.body?.pin, 'telecom_airtime')) return;
     const numAmount = Number(amount);
 
     if (!network || !phone || !numAmount || numAmount < 50) {
@@ -346,6 +420,7 @@ telecomRouter.post('/purchase-airtime-pin', requireAuth, async (req: any, res) =
   if (!requireVerifiedEmail(req, res)) return;
   try {
     const { network, denomination, quantity = 1, businessName } = req.body;
+    if (!verifyCustomerTransactionPin(req, res, req.user, req.body?.transaction_pin ?? req.body?.pin, 'telecom_pins')) return;
     const denomVal = Number(denomination);
     const qtyVal = Math.max(1, Math.min(50, Number(quantity)));
 
@@ -458,6 +533,7 @@ telecomRouter.post('/airtime-swap', requireAuth, async (req: any, res) => {
   if (!requireVerifiedEmail(req, res)) return;
   try {
     const { network, phone, amount, bankName, accountNumber, accountName } = req.body;
+    if (!verifyCustomerTransactionPin(req, res, req.user, req.body?.transaction_pin ?? req.body?.pin, 'telecom_swap')) return;
     const numAmount = Number(amount);
 
     if (!network || !phone || !numAmount || numAmount < 500) {
@@ -564,6 +640,7 @@ telecomRouter.post('/purchase-cable', requireAuth, async (req: any, res) => {
   if (!requireVerifiedEmail(req, res)) return;
   try {
     const { provider, smartcardNumber, packageId, phone } = req.body;
+    if (!verifyCustomerTransactionPin(req, res, req.user, req.body?.transaction_pin ?? req.body?.pin, 'telecom_bills')) return;
     if (!provider || !smartcardNumber || !packageId) {
       return res.status(400).json({ error: 'Provider, smartcard number, and package selection are required' });
     }
@@ -688,6 +765,7 @@ telecomRouter.post('/purchase-data-pin', requireAuth, async (req: any, res) => {
   if (!requireVerifiedEmail(req, res)) return;
   try {
     const { network, planId, quantity = 1, businessName } = req.body;
+    if (!verifyCustomerTransactionPin(req, res, req.user, req.body?.transaction_pin ?? req.body?.pin, 'telecom_pins')) return;
     const qtyVal = Math.max(1, Math.min(50, Number(quantity)));
 
     const pinConfig = (db.data.data_pin_denominations || []).find(d => d.id === planId);
@@ -788,6 +866,7 @@ telecomRouter.post('/send-bulksms', requireAuth, async (req: any, res) => {
   if (!requireVerifiedEmail(req, res)) return;
   try {
     const { senderId, recipients, message } = req.body;
+    if (!verifyCustomerTransactionPin(req, res, req.user, req.body?.transaction_pin ?? req.body?.pin, 'telecom_bulksms')) return;
     if (!senderId || !recipients || !message) {
       return res.status(400).json({ error: 'Sender ID, recipients, and message body are required' });
     }
@@ -920,6 +999,7 @@ telecomRouter.post('/purchase-electricity', requireAuth, async (req: any, res) =
   if (!requireVerifiedEmail(req, res)) return;
   try {
     const { discoId, meterNumber, meterType = 'prepaid', amount, phone } = req.body;
+    if (!verifyCustomerTransactionPin(req, res, req.user, req.body?.transaction_pin ?? req.body?.pin, 'telecom_bills')) return;
     const numAmount = Number(amount);
 
     if (!discoId || !meterNumber || !numAmount || numAmount < 1000) {
@@ -1035,6 +1115,7 @@ telecomRouter.post('/purchase-exam-pin', requireAuth, async (req: any, res) => {
   if (!requireVerifiedEmail(req, res)) return;
   try {
     const { examId, quantity = 1, phone } = req.body;
+    if (!verifyCustomerTransactionPin(req, res, req.user, req.body?.transaction_pin ?? req.body?.pin, 'telecom_bills')) return;
     const qtyVal = Math.max(1, Math.min(20, Number(quantity)));
 
     const pkg = (db.data.exam_packages || []).find(p => p.id === examId);
@@ -1265,5 +1346,34 @@ telecomRouter.get('/history', (req: any, res) => {
     success: true,
     count: safeOrders.length,
     orders: safeOrders,
+  });
+});
+
+// GET /api/telecom/orders (alias for /history)
+telecomRouter.get('/orders', (req: any, res) => {
+  const session = parseToken(req.headers.authorization);
+  const user = session ? db.findUserById(session.userId) : null;
+  if (!user) {
+    return res.json({ success: true, count: 0, orders: [] });
+  }
+  const list = (db.data.telecom_orders || []).filter(o => o.user_id === user.id).map(o => {
+    const { cost_price, profit, provider, ...safe } = o;
+    return safe;
+  });
+  res.json({ success: true, count: list.length, orders: list });
+});
+
+// GET /api/telecom/vouchers/:id
+telecomRouter.get('/vouchers/:id', requireAuth, (req: any, res) => {
+  const order = (db.data.telecom_orders || []).find(o => o.id === req.params.id && o.user_id === req.user.id);
+  if (!order) {
+    return res.status(404).json({ error: 'Order not found' });
+  }
+  const vouchers = Array.isArray((order as any).vouchers) ? (order as any).vouchers : [];
+  res.json({
+    success: true,
+    order,
+    vouchers,
+    voucher_count: vouchers.length,
   });
 });

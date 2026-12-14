@@ -34,6 +34,7 @@ interface DataServiceViewProps {
   customerEmail: string;
   plans: TelecomPlanItem[];
   categoriesByNetwork: Record<string, string[]>;
+  allowedNetworks?: CarrierCode[];
   onAuthorizePin: (
     title: string,
     description: string,
@@ -50,12 +51,21 @@ export const DataServiceView: React.FC<DataServiceViewProps> = ({
   customerEmail,
   plans,
   categoriesByNetwork,
+  allowedNetworks,
   onAuthorizePin,
   onTransactionComplete,
   onOpenHistory,
 }) => {
+  const visibleCarriers = React.useMemo(
+    () =>
+      allowedNetworks && allowedNetworks.length > 0
+        ? CARRIERS.filter((c) => allowedNetworks.includes(c.code))
+        : CARRIERS,
+    [allowedNetworks]
+  );
+
   const [step, setStep] = useState<WorkflowStep>('form');
-  const [network, setNetwork] = useState<CarrierCode>('MTN');
+  const [network, setNetwork] = useState<CarrierCode>(visibleCarriers[0]?.code || 'MTN');
   const [category, setCategory] = useState<string>('');
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
@@ -64,6 +74,12 @@ export const DataServiceView: React.FC<DataServiceViewProps> = ({
   const [reviewDraft, setReviewDraft] = useState<ReviewDraft | null>(null);
   const [execResult, setExecResult] = useState<TransactionExecutionResult | null>(null);
   const [requerying, setRequerying] = useState<boolean>(false);
+
+  React.useEffect(() => {
+    if (visibleCarriers.length > 0 && !visibleCarriers.some((c) => c.code === network)) {
+      setNetwork(visibleCarriers[0].code);
+    }
+  }, [visibleCarriers, network]);
 
   const availableCategories = useMemo(() => {
     const listed = categoriesByNetwork[network];
@@ -314,7 +330,7 @@ export const DataServiceView: React.FC<DataServiceViewProps> = ({
                 1. Select Mobile Network
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                {CARRIERS.map((carrier) => {
+                {visibleCarriers.map((carrier) => {
                   const active = network === carrier.code;
                   return (
                     <button

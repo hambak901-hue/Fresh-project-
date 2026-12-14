@@ -32,6 +32,8 @@ interface OrdersReceiptsViewProps {
   customerEmail: string;
   orders: TelecomOrder[];
   onRefreshOrders: () => Promise<void>;
+  initialOrderToInspect?: TelecomOrder | null;
+  onConsumeInitialOrder?: () => void;
 }
 
 const SERVICE_FILTER_OPTIONS: Array<{ value: string; label: string }> = [
@@ -52,6 +54,8 @@ export const OrdersReceiptsView: React.FC<OrdersReceiptsViewProps> = ({
   customerEmail,
   orders,
   onRefreshOrders,
+  initialOrderToInspect,
+  onConsumeInitialOrder,
 }) => {
   const [serviceFilter, setServiceFilter] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -60,6 +64,19 @@ export const OrdersReceiptsView: React.FC<OrdersReceiptsViewProps> = ({
   const [queryFeedback, setQueryFeedback] = useState<string | null>(null);
   const [loadingOrderId, setLoadingOrderId] = useState<string | null>(null);
   const [activeReceipt, setActiveReceipt] = useState<TransactionExecutionResult | null>(null);
+
+  React.useEffect(() => {
+    if (!initialOrderToInspect) return;
+    if (String(initialOrderToInspect.status || '').toLowerCase() === 'successful') {
+      void handleOpenOfficialReceipt(initialOrderToInspect);
+    } else {
+      const ref = initialOrderToInspect.reference || initialOrderToInspect.provider_ref || initialOrderToInspect.id;
+      setQueryRef(ref);
+      setSearchTerm(ref);
+    }
+    onConsumeInitialOrder?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialOrderToInspect?.id]);
 
   const filteredOrders = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();

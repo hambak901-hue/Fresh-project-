@@ -23,7 +23,7 @@ use HambakTech\Services\AcademyLmsService;
 use HambakTech\Services\AcademyPdfService;
 use HambakTech\Services\AcademyService;
 use HambakTech\Services\FootprintService;
-use HambakTech\Services\SecurityControlService;
+use HambakTech\Services\PinSecurityService;
 use HambakTech\Services\WalletService;
 use Throwable;
 
@@ -865,7 +865,7 @@ class AcademyLmsController
             Response::error(sprintf('Minimum initial installment is NGN %s.', number_format((float)$invoice['min_initial_amount'], 2)), 422);
         }
 
-        SecurityControlService::verifyTransactionPin($this->db, $user, $pin, 'academy_tuition', $request);
+        (new PinSecurityService($this->db))->requireValidPin($user, ['transaction_pin' => $pin], 'academy_tuition');
 
         $payRef = 'HTDA-PAY-' . date('YmdHis') . '-' . strtoupper(bin2hex(random_bytes(3)));
         $receiptNo = AcademyLmsService::nextReceiptNo($this->db);

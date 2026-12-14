@@ -974,17 +974,22 @@ export function CustomerDashboard({
 
             {/* User Info & Logout */}
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between px-2">
-              <div className="flex items-center gap-2.5 truncate">
+              <button
+                type="button"
+                onClick={() => allowedPageIds.has('profile') && handleSelectPage('profile')}
+                className="flex items-center gap-2.5 truncate text-left hover:opacity-85 transition"
+                title="Open My Profile"
+              >
                 <img
                   src={user.avatar_url || getInitialsAvatar(user.full_name)}
                   alt={user.full_name}
-                  className="w-8 h-8 rounded-lg object-cover border border-slate-200 dark:border-slate-700"
+                  className="w-8 h-8 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                 />
                 <div className="truncate text-left">
                   <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{user.full_name}</p>
                   <p className="text-[10px] text-slate-500 font-mono truncate">{user.email}</p>
                 </div>
-              </div>
+              </button>
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -1061,6 +1066,23 @@ export function CustomerDashboard({
               <ExternalLink className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
               <span>Public Site</span>
             </button>
+
+            {/* Profile Avatar Shortcut */}
+            {allowedPageIds.has('profile') && (
+              <button
+                type="button"
+                onClick={() => handleSelectPage('profile')}
+                className="p-0.5 rounded-full border-2 border-slate-200 dark:border-slate-700 hover:border-blue-500 transition shrink-0"
+                title="My Profile"
+                aria-label="Open My Profile"
+              >
+                <img
+                  src={user.avatar_url || getInitialsAvatar(user.full_name)}
+                  alt={user.full_name}
+                  className="w-8 h-8 rounded-full object-cover"
+                />
+              </button>
+            )}
           </div>
         </header>
 
@@ -1320,7 +1342,12 @@ export function CustomerDashboard({
 
               {safeCurrentPage === 'neco_ncee' && <NecoNceeHub />}
 
-              {safeCurrentPage === 'telecom' && <TelecomPage />}
+              {safeCurrentPage === 'telecom' && (
+                <TelecomPage
+                  onNavigateToPage={(page) => handleSelectPage(page)}
+                  onOpenFundModal={handleOpenFundSafe}
+                />
+              )}
 
               {safeCurrentPage === 'printing' && (
                 <PrintingServicesPage
@@ -1330,7 +1357,10 @@ export function CustomerDashboard({
               )}
 
               {safeCurrentPage === 'wallet' && (
-                <WalletPage onOpenFundModal={handleOpenFundSafe} />
+                <WalletPage
+                  onOpenFundModal={handleOpenFundSafe}
+                  onNavigateToPage={(page) => handleSelectPage(page)}
+                />
               )}
 
               {safeCurrentPage === 'referrals' && <ReferralCentrePage />}

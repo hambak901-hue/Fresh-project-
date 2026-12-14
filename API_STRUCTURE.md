@@ -64,15 +64,19 @@ Every API response follows a consistent contract:
 * `GET /api/services/categories`:
   * Returns active service categories (Identity, Telecom, Utilities, Academy, Store).
 
-### 2.4 Identity Verification (Phase 05 Ready)
+### 2.4 Identity Verification & NIMC Services (Phase 05 Ready)
 * `GET /api/verification/services`:
-  * Returns verification types (NIN Standard, NIN by Phone, BVN, CAC).
+  * Returns active verification, modification, personalisation, and additional identity services (`nin_v1..v3`, `phone_v1..v3`, `demo_v1..v3`, `vnin_verification`, `bvn_v1..v3`, `ipe_clearance`, `validation`, `personalization`).
 * `POST /api/verification/verify`:
   * **Headers**: `Authorization: Bearer <token>`
-  * **Body**: `{ type: "NIN"|"BVN", identifier: "12345678901", provider: "2sureverify"|"veripine" }`
-  * **Actions**: Checks wallet, debits fee, invokes provider adapter, returns verified biodata slip.
+  * **Body**: `{ service_key: "nin_v1"|"bvn_v1"|"phone_v1"|"demo_v1"|"vnin_verification", search_value: "...", provider?: "2sureverify"|"veripine"|"thegreendome"|"hambak_manual", demographic_data?: { firstName, lastName, gender, dob } }`
+  * **Actions**: Validates NDPR consent & wallet balance, debits retail fee, routes to the admin-assigned provider (`2sureverify`, `veripine`, `thegreendome`, or `hambak_manual`), normalizes single/multi-result biodata slips (`matched_records` when `multiple_results: true`), and issues automatic atomic refund if an external instant lookup fails cleanly.
+* `POST /api/verification/:idOrRef/poll` & `GET /api/verification/status/:reference`:
+  * Polls upstream status for async provider transactions (`/ipe/ipe-webhook.php`, `/validation/val-webhook.php`, `/personalization/personalization_check.php` for `thegreendome`; `/api/v1/status.php` for `2sureverify`).
 * `GET /api/verification/history`:
-  * Returns user's past verification records and generated slips.
+  * Returns user's past verification records, multi-result slices, and generated slips.
+* `PUT /api/admin/services/verification/:key` & `PUT /api/admin/routing/services/:key`:
+  * Admin endpoints for assigning providers (`2sureverify`, `veripine`, `thegreendome`, `hambak_manual`), configuring retail tier pricing, and validating upstream endpoint compatibility.
 
 ### 2.5 Telecommunications & Bills (Phase 06 Ready)
 * `GET /api/telecom/plans`:

@@ -11,8 +11,15 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { db, verifyPin } from '../db/database.js';
-import { parseToken, hasUserPermission, hasAnyUserPermission, requireVerifiedEmail } from './auth.js';
+import { db } from '../db/database.js';
+import {
+  parseToken,
+  hasUserPermission,
+  hasAnyUserPermission,
+  requireVerifiedEmail,
+  verifyCustomerTransactionPin,
+} from './auth.js';
+import { PaystackAdapter } from '../adapters/payment/PaymentAdapter.js';
 
 export const printingRouter = Router();
 export const adminPrintingRouter = Router();
@@ -893,7 +900,7 @@ printingRouter.post('/orders/:id/quote-response', requireAuthUser, (req: any, re
   });
 });
 
-printingRouter.post('/orders/:id/pay', requireAuthUser, (req: any, res) => {
+printingRouter.post('/orders/:id/pay', requireAuthUser, async (req: any, res) => {
   if (!requireVerifiedEmail(req, res)) return;
   const id = String(req.params.id || '').trim();
   const body = req.body || {};
@@ -961,20 +968,8 @@ printingRouter.post('/orders/:id/pay', requireAuthUser, (req: any, res) => {
   if (!db.data.printing_payments) db.data.printing_payments = [];
 
   if (gateway === 'wallet') {
-    if (req.user.transaction_pin_hash) {
-      const pin = String(body.transaction_pin ?? body.pin ?? '').trim();
-      if (!pin) {
-        return res.status(400).json({ error: 'Transaction PIN is required for wallet payment.' });
-      }
-      if (!verifyPin(pin, req.user.transaction_pin_hash)) {
-        return res.status(401).json({ error: 'Incorrect transaction PIN.' });
-      }
-    } else if (req.user.role === 'customer' || req.user.role === 'agent') {
-      return res.status(403).json({
-        error: 'Please configure your 4-digit Transaction PIN in Security Settings before paying from wallet.',
-        code: 'PIN_SETUP_REQUIRED',
-        requires_pin_setup: true,
-      });
+    if (!verifyCustomerTransactionPin(req, res, req.user, body.transaction_pin ?? body.pin, 'printing')) {
+      return;
     }
 
     let walletRes: any;
@@ -1021,7 +1016,7 @@ printingRouter.post('/orders/:id/pay', requireAuthUser, (req: any, res) => {
   }
 
   // Paystack checkout initialization
-  db.data.printing_payments.unshift({
+  const pendingPayment = {
     id: paymentId,
     order_id: order.id,
     user_id: req.user.id,
@@ -1032,23 +1027,57 @@ printingRouter.post('/orders/:id/pay', requireAuthUser, (req: any, res) => {
     status: 'pending',
     payer_name: req.user.full_name || req.user.email,
     created_at: nowIso(),
-  });
+  } as any;
+  db.data.printing_payments.unshift(pendingPayment);
   db.saveDatabase();
 
-  const checkoutUrl = `/#printing?printing_order=${encodeURIComponent(order.id)}&gateway=${gateway}&reference=${payRef}`;
+  const paystack = new PaystackAdapter();
+  const callbackUrl =
+    typeof body.callback_url === 'string' && /^https?:\/\//i.test(body.callback_url.trim())
+      ? body.callback_url.trim()
+      : undefined;
+  const initResult = await paystack.initializePayment({
+    email: req.user.email,
+    amount: amountToPay,
+    reference: payRef,
+    callback_url: callbackUrl,
+    metadata: {
+      user_id: req.user.id,
+      order_id: order.id,
+      order_reference: order.order_reference,
+      payment_id: paymentId,
+      payment_scope: scope,
+    },
+  });
+
+  if (!initResult.success || !initResult.authorization_url) {
+    pendingPayment.status = 'failed';
+    pendingPayment.remarks = initResult.message || 'Paystack initialization failed';
+    db.saveDatabase();
+    return res.status(400).json({
+      success: false,
+      error: initResult.message || 'Unable to initialize Paystack checkout right now.',
+    });
+  }
+
+  pendingPayment.authorization_url = initResult.authorization_url;
+  pendingPayment.access_code = initResult.access_code;
+  db.saveDatabase();
+
   return res.json({
     success: true,
-    message: 'Payment gateway checkout initialized.',
+    message: 'Paystack checkout initialized.',
     payment_id: paymentId,
     reference: payRef,
     amount: amountToPay,
     gateway,
-    authorization_url: checkoutUrl,
-    link: checkoutUrl,
+    authorization_url: initResult.authorization_url,
+    link: initResult.authorization_url,
+    access_code: initResult.access_code,
   });
 });
 
-printingRouter.post('/orders/:id/pay/verify', requireAuthUser, (req: any, res) => {
+printingRouter.post('/orders/:id/pay/verify', requireAuthUser, async (req: any, res) => {
   const id = String(req.params.id || '').trim();
   const reference = String(req.body?.reference || '').trim();
   if (!reference) return res.status(422).json({ error: 'Payment reference is required.' });
@@ -1066,24 +1095,59 @@ printingRouter.post('/orders/:id/pay/verify', requireAuthUser, (req: any, res) =
   if (payment.status === 'confirmed') {
     return res.json({
       success: true,
+      settled: true,
       already_confirmed: true,
       message: 'Payment already verified.',
       order: sanitizeOrderForCustomer(order),
     });
   }
 
-  if (String(payment.gateway).toLowerCase() === 'flutterwave') {
-    return res.status(410).json({ error: 'Flutterwave checkout has been discontinued. Please use Paystack or Direct Bank Transfer.' });
+  if (String(payment.gateway || '').toLowerCase() !== 'paystack') {
+    return res.status(410).json({
+      error: 'Legacy payment gateways have been discontinued. Please complete payment via Paystack or your Wallet.',
+    });
+  }
+
+  const paystack = new PaystackAdapter();
+  const verifyResult = await paystack.verifyPayment(reference);
+  const upstreamStatus = String(verifyResult.raw_response?.status || '').trim().toLowerCase();
+
+  if (!verifyResult.verified) {
+    if (['pending', 'ongoing', 'processing', 'queued', 'abandoned'].includes(upstreamStatus)) {
+      return res.json({
+        success: true,
+        settled: false,
+        pending: true,
+        status: 'pending',
+        message: 'Payment is still awaiting confirmation from Paystack. Complete checkout and click Verify again.',
+      });
+    }
+    payment.status = 'failed';
+    payment.remarks = verifyResult.message || 'Paystack verification failed';
+    db.saveDatabase();
+    return res.status(400).json({
+      success: false,
+      error: verifyResult.message || 'Unable to verify this payment with Paystack.',
+    });
+  }
+
+  const verifiedCurrency = String(verifyResult.currency || 'NGN').toUpperCase();
+  if (verifiedCurrency !== 'NGN' || Math.abs(Number(verifyResult.amount || 0) - Number(payment.amount || 0)) >= 1) {
+    return res.status(400).json({
+      success: false,
+      error: 'Paystack verified amount or currency does not match the printing payment record.',
+    });
   }
 
   payment.status = 'confirmed';
   payment.confirmed_by = req.user.id;
-  payment.confirmed_by_name = `${String(payment.gateway).toUpperCase()} Gateway`;
+  payment.confirmed_by_name = 'PAYSTACK Gateway';
   payment.confirmed_at = nowIso();
 
-  const updated = applyConfirmedPayment(order, Number(payment.amount), payment.payment_scope, req.user, `${payment.gateway} payment verified (${reference})`);
-  res.json({
+  const updated = applyConfirmedPayment(order, Number(payment.amount), payment.payment_scope, req.user, `paystack payment verified (${reference})`);
+  return res.json({
     success: true,
+    settled: true,
     message: 'Payment verified and confirmed!',
     order: sanitizeOrderForCustomer(updated),
   });

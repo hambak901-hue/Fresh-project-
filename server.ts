@@ -134,6 +134,7 @@ async function startServer() {
   app.use('/api/admin/additional-services', multipartRaw);
   app.use('/api/neco', multipartRaw);
   app.use('/api/admin/neco', multipartRaw);
+  app.use('/api/customer/avatar', multipartRaw);
 
   // Security Headers & XSS Prevention
   app.use((req, res, next) => {
@@ -165,6 +166,7 @@ async function startServer() {
   app.use('/api/auth/register', rateLimiter('auth', 20, 60000));
   app.use('/api/verification/verify', rateLimiter('financial', 50, 60000));
   app.use('/api/customer/upload', rateLimiter('upload', 20, 60000));
+  app.use('/api/customer/avatar', rateLimiter('upload', 20, 60000));
   app.use('/api/printing/upload', rateLimiter('upload', 30, 60000));
 
   // Mount API modules

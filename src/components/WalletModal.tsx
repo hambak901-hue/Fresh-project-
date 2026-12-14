@@ -244,21 +244,21 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-sm animate-fade-in font-sans">
       <div className="relative w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden text-slate-900 dark:text-slate-100 flex flex-col max-h-[92vh]">
         {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-slate-200 dark:border-slate-800 shrink-0">
+        <div className="flex items-center justify-between p-5 bg-gradient-to-r from-[#061244] via-[#0a1c66] to-[#040c30] text-white shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shadow-sm">
+            <div className="w-10 h-10 rounded-2xl bg-white/10 border border-white/20 text-emerald-300 flex items-center justify-center shadow-sm">
               <Wallet className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-white tracking-tight">Fund Wallet</h3>
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                Available: <span className="text-emerald-700 dark:text-emerald-400 font-mono font-bold">₦{Number(user?.wallet_balance ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}</span>
+              <h3 className="text-base font-bold text-white tracking-tight">Fund HAMBAKTECH Wallet</h3>
+              <p className="text-xs text-blue-200">
+                Available: <span className="text-emerald-300 font-mono font-bold">₦{Number(user?.wallet_balance ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}</span>
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 transition"
+            className="p-1.5 rounded-xl text-blue-100 hover:text-white hover:bg-white/15 transition"
           >
             <X className="w-5 h-5" />
           </button>

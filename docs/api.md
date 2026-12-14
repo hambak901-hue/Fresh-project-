@@ -48,3 +48,25 @@ All HACOS endpoints enforce JWT (`Auth::requireAuth`), `must_change_password` bl
 - **Developer Portal (`/api/v1/developer-portal/*`):** Self-service profile onboarding, sandbox apps/keys, sandbox request explorer, analytics, feedback (`HacosDevPortalController`).
 - **Inbound Public API (`/api/v1/public/openapi.json`, `/api/v1/public/v1/*`):** Dynamically generated OpenAPI 3.1 specification + fail-closed consumer gateway (`customer_api_access_enabled = false`, `PublicApiGatewayController`).
 - **Mobile API v1 (`/api/v1/mobile/v1/bootstrap`, `/devices/register`, `/devices/:id/revoke`):** Client version `426` enforcement (`>= 1.0.0`), `X-API-Version: mobile/v1` + rate-limit headers, masked push tokens, strict tenant + anti-IDOR device ownership (`HacosScaleMultiTenantController`).
+
+---
+
+## 4. Upstream Identity Provider Contract: TheGreenDome API Gateway
+
+- **Base URL:** `https://thegreendome.com.ng/api`
+- **Authorization:** `Authorization: Bearer <THEGREENDOME_API_KEY>` (`Content-Type: application/json`, `Accept: application/json`)
+- **Adapter Implementations:** `TheGreenDomeAdapter` in `server/adapters/verification/VerificationAdapter.ts` (Express TS) and `backend/adapters/verification/TheGreenDomeAdapter.php` (PHP `8.3.37`).
+
+| Service / Action | Method & Endpoint | Request Payload | Wholesale Cost | Response / Behavior Notes |
+|---|---|---|---|---|
+| **BVN Verification** (`bvn_v1..v3`) | `POST /bvn/` | `{ "number": "22123456789" }` | `₦55` | Returns `{ status, reportID, message, price: 55, data: { bvn, firstName, middleName, lastName, nameOnCard, dateOfBirth, gender, phoneNumber1, watchListed, nationality, base64Image, ... } }` |
+| **NIN Verification** (`nin_v1..v3`, `vnin_verification`) | `POST /nin/` | `{ "number": "12345678901" }` | `₦90` | Returns `RecordObject` or `404 { status: "error", message: "No record found" }` |
+| **Phone to NIN** (`phone_v1..v3`) | `POST /phone/` | `{ "number": "08012345678" }` | `₦80` | Normalizes `234...` to `0...`; extracts balanced JSON cleanly if PHP warning lines precede response body |
+| **Demographic Lookup** (`demo_v1..v3`) | `POST /demographic/` | `{ "firstName": "...", "lastName": "...", "gender": "m" \| "f", "dob": "DD-MM-YYYY" }` | `₦90` | Auto-formats ISO dates to `DD-MM-YYYY`; handles `MultiResultResponse` (`multiple_results`, `results_count`, array `data`) and preserves all `matched_records` |
+| **IPE Clearance** (`ipe_clearance`) | `POST /ipe/` | `{ "tracking_id": "..." }` | `₦295` | Queued async response OR `{ status: "duplicate", duplicate: true, ... }` (auto-queries `/ipe/ipe-webhook.php` to resolve latest status) |
+| **IPE Status Check** | `POST /ipe/ipe-webhook.php` | `{ "tracking_id": "..." }` | Free | Returns `{ tracking_id, response, status }` |
+| **NIN Validation** (`validation`, `nin_validation`) | `POST /validation/` | `{ "nin": "12345678901" }` | `₦350` | Returns `{ status: "success", message: "Validation inprogress", reportID, price: 350, data: { nin, response: { user_id, nin, error, status: "New", api, id } } }` (treated strictly as `pending`) |
+| **Validation Status Check** | `POST /validation/val-webhook.php` | `{ "nin": "12345678901" }` | Free | Returns `{ nin, status, reply, tracking_id }` |
+| **Personalisation** (`personalization`, `personalization_2`, `nin_personalization`, `nin_personalization_2`) | `POST /personalization/` | `{ "tracking_id": "..." }` | `₦140` | Returns `{ success: true, id, tracking_id, status: "In-Progress", message }` (treated strictly as `pending`) |
+| **Personalisation Status Check** | `POST /personalization/personalization_check.php` | `{ "tracking_id": "..." }` | Free | Checks live personalisation status; treats HTTP `500 Missing s8v credentials.` cleanly as `pending` (`upstream_unavailable: true`) without false failure/refund |
+

@@ -18,6 +18,7 @@ import {
   useIdempotentOperation,
 } from '../../lib/idempotency';
 import { useAuth } from '../../context/AuthContext';
+import { TransactionPinModal } from './TransactionPinModal';
 import {
   PrintingCategory,
   PrintingDeliveryZone,
@@ -138,7 +139,7 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
   initialOrderRef,
   onNavigateToSecurity,
 }) => {
-  const { user, refreshUser } = useAuth();
+  const { user, refreshUser, openPinSetupModal } = useAuth();
   const [activeTab, setActiveTab] = useState<PrintingTab>(initialOrderRef ? 'orders' : 'submit');
   const createOrderIdemp = useIdempotentOperation('PRTORD');
   const payOrderIdemp = useIdempotentOperation('PRTPAY');
@@ -203,7 +204,7 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
   const [actionBusy, setActionBusy] = useState<boolean>(false);
   const [payScope, setPayScope] = useState<'full' | 'deposit' | 'balance' | 'delivery'>('full');
   const [payGateway, setPayGateway] = useState<'wallet' | 'paystack'>('wallet');
-  const [txPin, setTxPin] = useState<string>('');
+  const [pinModalOpen, setPinModalOpen] = useState<boolean>(false);
   const [pendingVerifyRef, setPendingVerifyRef] = useState<string | null>(null);
   const [pendingCheckoutUrl, setPendingCheckoutUrl] = useState<string | null>(null);
   const [chatMessage, setChatMessage] = useState<string>('');
@@ -584,8 +585,7 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
     }
   };
 
-  const handlePayOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executePayOrder = async (verifiedPin?: string) => {
     if (!selectedOrder) return;
     if (!payOrderIdemp.tryEnterFlight()) return;
 
@@ -608,7 +608,7 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
         {
           gateway: payGateway,
           payment_scope: payScope,
-          transaction_pin: payGateway === 'wallet' ? txPin : undefined,
+          transaction_pin: payGateway === 'wallet' ? verifiedPin : undefined,
           callback_url: typeof window !== 'undefined' ? `${window.location.origin}/#printing` : undefined,
           idempotency_key: idempotencyKey,
         },
@@ -616,7 +616,6 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
       );
       if (res.success) {
         payOrderIdemp.retireKey(opSig);
-        setTxPin('');
         if (payGateway === 'paystack') {
           const checkoutLink = res.authorization_url || res.link || null;
           setPendingVerifyRef(res.reference || null);
@@ -642,7 +641,6 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
           const prevPaid = Number(orderSnap.amount_paid ?? 0);
           if (detail?.success && refreshedPaid > prevPaid) {
             payOrderIdemp.retireKey(opSig);
-            setTxPin('');
             setGlobalSuccess(
               `Connection was interrupted, but your payment for ${orderSnap.order_reference} was already confirmed without any duplicate charge.`
             );
@@ -667,12 +665,36 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
     }
   };
 
+  const handlePayOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedOrder) return;
+    setGlobalError(null);
+
+    if (payGateway === 'wallet') {
+      if (!user?.has_transaction_pin) {
+        openPinSetupModal();
+        if (onNavigateToSecurity) {
+          setGlobalError('Please configure your Transaction PIN first before paying from wallet.');
+        }
+        return;
+      }
+      setPinModalOpen(true);
+      return;
+    }
+
+    await executePayOrder();
+  };
+
   const handleVerifyGatewayPayment = async () => {
     if (!selectedOrder || !pendingVerifyRef) return;
     setActionBusy(true);
     setGlobalError(null);
     try {
-      const res = await api.verifyPrintingPayment(selectedOrder.id, pendingVerifyRef);
+      const res: any = await api.verifyPrintingPayment(selectedOrder.id, pendingVerifyRef);
+      if (res.pending || res.settled === false) {
+        setGlobalSuccess(res.message || 'Payment is still awaiting confirmation from Paystack.');
+        return;
+      }
       if (res.success) {
         setPendingVerifyRef(null);
         setPendingCheckoutUrl(null);
@@ -2196,31 +2218,24 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
                       </div>
 
                       {payGateway === 'wallet' && (
-                        <div className="space-y-2">
-                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                            4-Digit Transaction PIN *
-                          </label>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <input
-                              type="password"
-                              maxLength={6}
-                              required
-                              placeholder="Enter Transaction PIN"
-                              value={txPin}
-                              onChange={e => setTxPin(e.target.value)}
-                              className="px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono w-48"
-                            />
-                            {!user?.has_transaction_pin && onNavigateToSecurity && (
-                              <button
-                                type="button"
-                                onClick={onNavigateToSecurity}
-                                className="text-[11px] text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-1"
-                              >
-                                <Lock className="w-3 h-3" />
-                                <span>Set Transaction PIN first</span>
-                              </button>
-                            )}
-                          </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px]">
+                          <span className="text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                            <Lock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                            <span>
+                              {user?.has_transaction_pin
+                                ? 'Protected by your Transaction PIN keypad'
+                                : 'Configure your Transaction PIN to pay from wallet'}
+                            </span>
+                          </span>
+                          {!user?.has_transaction_pin && (
+                            <button
+                              type="button"
+                              onClick={() => (onNavigateToSecurity ? onNavigateToSecurity() : openPinSetupModal())}
+                              className="text-amber-600 dark:text-amber-400 hover:underline font-semibold"
+                            >
+                              Set Transaction PIN
+                            </button>
+                          )}
                         </div>
                       )}
 
@@ -2417,6 +2432,29 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
           </div>
         </div>
       )}
+      <TransactionPinModal
+        isOpen={pinModalOpen}
+        onClose={() => setPinModalOpen(false)}
+        title="Authorize Printing Payment"
+        description={
+          selectedOrder
+            ? `Enter your Transaction PIN to settle ${selectedOrder.order_reference} from your wallet.`
+            : 'Enter your Transaction PIN to authorize wallet payment.'
+        }
+        amount={
+          selectedOrder
+            ? payScope === 'deposit' && selectedOrder.deposit_amount
+              ? Number(selectedOrder.deposit_amount)
+              : payScope === 'delivery' && selectedOrder.delivery_charge
+                ? Number(selectedOrder.delivery_charge)
+                : Number(selectedOrder.balance_due ?? selectedOrder.total_amount ?? 0)
+            : undefined
+        }
+        onSuccess={async (verifiedPin?: string) => {
+          setPinModalOpen(false);
+          await executePayOrder(verifiedPin);
+        }}
+      />
     </div>
   );
 };

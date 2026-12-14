@@ -226,6 +226,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   const [pinModalOpen, setPinModalOpen] = useState<boolean>(false);
   const [downloadingPdf, setDownloadingPdf] = useState<boolean>(false);
   const [photoLoadError, setPhotoLoadError] = useState<boolean>(false);
+  const [matchedRecordIdx, setMatchedRecordIdx] = useState<number>(0);
 
   const [history, setHistory] = useState<VerificationRecord[]>([]);
   const [modHistory, setModHistory] = useState<ModificationRequestItem[]>([]);
@@ -274,6 +275,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
 
   useEffect(() => {
     setPhotoLoadError(false);
+    setMatchedRecordIdx(0);
   }, [verifiedRecord]);
 
   useEffect(() => {
@@ -1381,7 +1383,23 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
     }
   };
 
-  const report = verifiedRecord ? extractVerificationReport(verifiedRecord) : null;
+  const matchedRecordsList: any[] = Array.isArray(verifiedRecord?.result?.matched_records)
+    ? verifiedRecord.result.matched_records
+    : Array.isArray(verifiedRecord?.data?.matched_records)
+    ? verifiedRecord.data.matched_records
+    : [];
+  const safeMatchedIdx =
+    matchedRecordsList.length > 0 ? Math.min(Math.max(matchedRecordIdx, 0), matchedRecordsList.length - 1) : 0;
+  const activeMatchedSlice = matchedRecordsList.length > 1 ? matchedRecordsList[safeMatchedIdx] : null;
+  const activeDisplayRecord =
+    verifiedRecord && activeMatchedSlice
+      ? {
+          ...verifiedRecord,
+          result: { ...(verifiedRecord.result || {}), ...activeMatchedSlice },
+          data: { ...(verifiedRecord.data || {}), ...activeMatchedSlice },
+        }
+      : verifiedRecord;
+  const report = activeDisplayRecord ? extractVerificationReport(activeDisplayRecord) : null;
   const reportFields = report
     ? [
         { label: 'First Name', value: report.firstName },
@@ -2899,7 +2917,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setActiveSlipRecord(verifiedRecord);
+                          setActiveSlipRecord(activeDisplayRecord);
                           setSlipModalOpen(true);
                         }}
                         className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs whitespace-nowrap"
@@ -2911,7 +2929,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     {(report.hasOriginalPdf || report.isBvnReport) && (
                       <button
                         type="button"
-                        onClick={() => handleDirectDownloadPdf(verifiedRecord)}
+                        onClick={() => handleDirectDownloadPdf(activeDisplayRecord)}
                         disabled={downloadingPdf}
                         className="px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs whitespace-nowrap"
                       >
@@ -2936,7 +2954,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveSlipRecord(verifiedRecord);
+                        setActiveSlipRecord(activeDisplayRecord);
                         setSlipModalOpen(true);
                       }}
                       className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap"
@@ -2946,6 +2964,33 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {matchedRecordsList.length > 1 && (
+                  <div className="no-print rounded-2xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/60 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="text-xs text-blue-900 dark:text-blue-200 font-medium">
+                      Multiple demographic matches found ({matchedRecordsList.length} records). Select a record to preview or print:
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {matchedRecordsList.map((mRec, idx) => (
+                        <button
+                          key={`match-${idx}`}
+                          type="button"
+                          onClick={() => {
+                            setPhotoLoadError(false);
+                            setMatchedRecordIdx(idx);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                            safeMatchedIdx === idx
+                              ? 'bg-blue-700 text-white'
+                              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          Record {idx + 1}{mRec?.nin ? ` (${String(mRec.nin).slice(-4)})` : ''}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {!report.hasOriginalPdf && !report.isBvnReport && (
                   <div className="no-print rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
