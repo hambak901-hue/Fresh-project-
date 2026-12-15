@@ -221,19 +221,158 @@ function saveIdentityUpload(userId: string, docKey: string, serviceKey: string, 
   return meta;
 }
 
+function detectDocumentMagic(buf: Buffer): { mime: string; ext: string } | null {
+  if (!buf || buf.length < 12) return null;
+  if (buf.subarray(0, 5).toString('ascii') === '%PDF-') {
+    return { mime: 'application/pdf', ext: '.pdf' };
+  }
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { mime: 'image/jpeg', ext: '.jpg' };
+  }
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { mime: 'image/png', ext: '.png' };
+  }
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return { mime: 'image/webp', ext: '.webp' };
+  }
+  return null;
+}
+
+function resolveDownloadPrefixForOrder(rec: any): string {
+  const sk = String(rec?.service_key || '').toLowerCase();
+  const cat = String(rec?.category || rec?.category_code || '').toLowerCase();
+  if (cat.includes('enrol') || sk.startsWith('bvn_enroll')) return 'enrolments';
+  if (cat.includes('mod') || sk.startsWith('nin_mod') || sk === 'bvn_modification' || sk === 'bvn_generated_modification') {
+    return 'modifications';
+  }
+  return 'additional-services';
+}
+
+function extractAndSaveProviderDocument(rec: any, statusRes: any): any | null {
+  if (!rec || rec.has_result_document && rec.result_document_id) return rec.result_document || null;
+  const raw = statusRes?.raw_response && typeof statusRes.raw_response === 'object' ? statusRes.raw_response : {};
+  const data = statusRes?.data && typeof statusRes.data === 'object' ? statusRes.data : {};
+  const rawData = raw?.data && typeof raw.data === 'object' ? raw.data : {};
+  const pools = [
+    data,
+    data?.response && typeof data.response === 'object' ? data.response : null,
+    data?.result && typeof data.result === 'object' ? data.result : null,
+    rawData,
+    rawData?.response && typeof rawData.response === 'object' ? rawData.response : null,
+    rawData?.result && typeof rawData.result === 'object' ? rawData.result : null,
+    raw?.result && typeof raw.result === 'object' ? raw.result : null,
+    raw,
+  ].filter(Boolean) as Record<string, any>[];
+
+  const priorityKeys = [
+    'report_pdf_base64',
+    'premium_slip_base64',
+    'certificate_base64',
+    'publication_base64',
+    'slip_pdf_base64',
+    'pdf_base64',
+    'document_base64',
+    'result_pdf_base64',
+    'nin_slip_base64',
+    'bvn_slip_base64',
+    'report_image_base64',
+    'slip_image_base64',
+    'result_image_base64',
+    'certificate_image_base64',
+    'publication_image_base64',
+    'image_base64',
+  ];
+  const bareKeys = ['pdf', 'slip', 'slip_pdf', 'report_pdf', 'document', 'certificate', 'publication', 'file'];
+
+  const tryDecode = (rawVal: any): { buf: Buffer; mime: string; ext: string } | null => {
+    if (typeof rawVal !== 'string') return null;
+    const trimmed = rawVal.trim();
+    if (trimmed.length < 64) return null;
+    const b64 = trimmed.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+    if (b64.length > 16 * 1024 * 1024) return null;
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.length < 16 || buf.length > 12 * 1024 * 1024) return null;
+    const magic = detectDocumentMagic(buf);
+    if (!magic) return null;
+    return { buf, ...magic };
+  };
+
+  let picked: { key: string; buf: Buffer; mime: string; ext: string } | null = null;
+  for (const pool of pools) {
+    for (const k of priorityKeys) {
+      const dec = tryDecode(pool[k]);
+      if (dec) {
+        picked = { key: k, ...dec };
+        break;
+      }
+    }
+    if (picked) break;
+    for (const k of bareKeys) {
+      const v = pool[k];
+      if (typeof v !== 'string') continue;
+      if (/^(data:application\/pdf;base64,|data:image\/|JVBERi|\/9j\/|iVBOR|UklGR)/.test(v.trimStart())) {
+        const dec = tryDecode(v);
+        if (dec) {
+          picked = { key: k, ...dec };
+          break;
+        }
+      }
+    }
+    if (picked) break;
+  }
+
+  if (!picked) return null;
+  const safeRef = String(rec.provider_tracking_id || rec.provider_reference || rec.reference || rec.id || 'result')
+    .replace(/[^A-Za-z0-9_-]/g, '_')
+    .slice(0, 48);
+  const meta = saveIdentityUpload(
+    rec.user_id || 'system',
+    'provider_result',
+    rec.service_key || 'identity',
+    {
+      originalName: `${safeRef}_${picked.key.replace(/_base64$/, '')}${picked.ext}`,
+      mimeType: picked.mime,
+      buffer: picked.buf,
+    },
+    resolveDownloadPrefixForOrder(rec)
+  );
+  rec.result_document_id = meta.id;
+  rec.result_document = {
+    id: meta.id,
+    original_name: meta.original_name,
+    mime_type: meta.mime_type,
+    file_size: meta.file_size,
+    download_url: meta.download_url,
+    source: 'provider',
+    field_key: picked.key,
+    created_at: meta.created_at,
+  };
+  rec.has_result_document = true;
+  rec.result_availability_state = 'ready';
+  return rec.result_document;
+}
+
 function serveProtectedIdentityFile(req: any, res: any, id: string) {
   const doc = (db.data.identity_documents || []).find((d: any) => d.id === id);
   if (!doc) return res.status(404).json({ success: false, message: 'Document not found' });
   if (!isConsoleRole(req.user.role) && doc.user_id !== req.user.id) {
     return res.status(403).json({ success: false, message: 'Access denied' });
   }
+  const safeFileName = String(doc.original_name || doc.stored_name || 'document.pdf')
+    .replace(/[\r\n"\\/]+/g, '_')
+    .slice(0, 120);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   if (doc.file_path && fs.existsSync(doc.file_path)) {
     res.setHeader('Content-Type', doc.mime_type || 'application/octet-stream');
-    res.setHeader('Content-Disposition', `inline; filename="${doc.original_name || doc.stored_name}"`);
+    res.setHeader('Content-Disposition', `inline; filename="${safeFileName}"`);
     return fs.createReadStream(doc.file_path).pipe(res);
   }
-  const pdf = createMinimalPdfBuffer('HambakTech Protected Document', [`Document: ${doc.original_name || doc.id}`, `Generated: ${new Date().toISOString()}`]);
+  const pdf = createMinimalPdfBuffer('HambakTech Protected Document', [`Document: ${safeFileName}`, `Generated: ${new Date().toISOString()}`]);
   res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${safeFileName}"`);
   res.send(pdf);
 }
 
@@ -355,14 +494,36 @@ async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
   }
   const adapter = verificationManager.getProvider(rec.provider_id || '2sureverify') as any;
   try {
-    const statusRes = await adapter.checkStatus(refToCheck, rec.service_key, rec.provider_transaction_id);
+    const statusRes = await adapter.checkStatus(
+      refToCheck,
+      rec.service_key,
+      rec.provider_transaction_id,
+      rec.submitted_fields
+    );
     const now = new Date().toISOString();
     let updated = false;
     let refund: any = null;
 
+    const normalizedStatus = String(
+      statusRes.status ||
+      statusRes.raw_response?.data?.status ||
+      statusRes.raw_response?.status ||
+      ''
+    ).toLowerCase().trim();
+
+    // Never change status or trigger a refund when the upstream provider merely reports not_found
+    if (statusRes.lookup_not_found || normalizedStatus === 'not_found') {
+      return {
+        updated: false,
+        message: `Current status: ${rec.status} (provider lookup pending synchronization).`,
+        refund: null,
+      };
+    }
+
     const nested = (statusRes.data && typeof statusRes.data === 'object') ? statusRes.data : {};
     const rawNested = (statusRes.raw_response?.data && typeof statusRes.raw_response.data === 'object') ? statusRes.raw_response.data : {};
-    const merged: Record<string, any> = { ...(statusRes.raw_response || {}), ...rawNested, ...nested };
+    const deepResp = (nested.response && typeof nested.response === 'object') ? nested.response : {};
+    const merged: Record<string, any> = { ...(statusRes.raw_response || {}), ...rawNested, ...nested, ...deepResp };
     const fullName = String(
       merged.name ||
       merged.full_name ||
@@ -373,8 +534,8 @@ async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
         .join(' ')
     ).trim();
     const dobVal = String(merged.dob || merged.birthdate || merged.date_of_birth || '').trim();
-    const trkVal = String(merged.tracking_id || merged.trackingId || merged.nimc_tracking_id || rec.provider_tracking_id || '').trim();
-    const replyVal = String(merged.reply || merged.remarks || merged.remark || merged.admin_note || statusRes.message || '').trim();
+    const trkVal = String(merged.tracking_id || merged.trackingId || merged.nimc_tracking_id || merged.new_tracking_id || rec.provider_tracking_id || '').trim();
+    const replyVal = String(merged.reply || merged.remarks || merged.remark || merged.note || merged.admin_note || statusRes.message || '').trim();
 
     if (fullName || dobVal || trkVal || replyVal) {
       rec.result_details = {
@@ -382,6 +543,8 @@ async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
         ...(fullName ? { name: fullName } : {}),
         ...(dobVal ? { dob: dobVal } : {}),
         ...(trkVal ? { tracking_id: trkVal } : {}),
+        ...(merged.old_tracking_id ? { old_tracking_id: String(merged.old_tracking_id).trim() } : {}),
+        ...(merged.new_tracking_id ? { new_tracking_id: String(merged.new_tracking_id).trim() } : {}),
         ...(replyVal ? { reply: sanitizeCustomerError(replyVal) } : {}),
       };
       if (trkVal) rec.provider_tracking_id = trkVal;
@@ -389,11 +552,21 @@ async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
       updated = true;
     }
 
+    if (statusRes.refunded_amount !== undefined && Number.isFinite(statusRes.refunded_amount)) {
+      rec.provider_refunded_amount = statusRes.refunded_amount;
+      updated = true;
+    }
+
+    const savedDoc = extractAndSaveProviderDocument(rec, statusRes);
+    if (savedDoc) {
+      updated = true;
+    }
+
     if (statusRes.success && !statusRes.pending) {
       if (rec.status !== 'completed') {
         rec.status = 'completed';
         rec.provider_status = 'completed';
-        rec.result_availability_state = 'ready';
+        rec.result_availability_state = savedDoc || rec.has_result_document ? 'ready' : (rec.result_availability_state || 'ready');
         updated = true;
       }
       if (statusRes.data) {
@@ -408,7 +581,7 @@ async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
       }
     } else if (
       !statusRes.upstream_unavailable &&
-      ['failed', 'rejected', 'refunded'].includes(String(statusRes.raw_response?.status || '').toLowerCase())
+      ['failed', 'rejected', 'refunded', 'cancelled'].includes(normalizedStatus)
     ) {
       if (!rec.refund_reference && rec.is_refundable !== false) {
         refund = performSingleAtomicManualRefund(rec, actorEmail, statusRes.message || 'Upstream provider rejected request');

@@ -743,66 +743,60 @@ class CustomerController
         // External provider auto-verification executes strictly outside DB transaction (free for customer)
         if ($needsAutoLookup) {
             try {
-                $veripine = new VeripineAdapter();
-                $twoSure = new TwoSureVerifyAdapter();
-                $theGreenDome = new TheGreenDomeAdapter();
                 $isBvnLookup = ($nin === '' && $bvn !== '');
-                if ($isBvnLookup) {
-                    $settingRows = $this->db->fetchAll(
-                        'SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ("active_verification_provider", "bvn_primary_provider", "bvn_fallback_provider", "bvn_auto_fallback")'
+                $idKind = $isBvnLookup ? 'BVN' : 'NIN';
+
+                // Use ONLY the Admin-selected automated KYC provider (default: veripine) — zero automatic fallback.
+                $selectedProv = 'veripine';
+                try {
+                    $cfgRow = $this->db->fetchOne(
+                        'SELECT setting_value FROM system_settings WHERE setting_key = "kyc_auto_verify_provider" LIMIT 1'
                     );
-                    $cfg = [];
-                    foreach ($settingRows as $sr) {
-                        $cfg[(string)$sr['setting_key']] = (string)$sr['setting_value'];
+                    $cand = strtolower(trim((string)($cfgRow['setting_value'] ?? '')));
+                    if (in_array($cand, ['veripine', '2sureverify', 'thegreendome'], true)) {
+                        $selectedProv = $cand;
                     }
-                    $primary = strtolower(trim((string)($cfg['bvn_primary_provider'] ?? $cfg['active_verification_provider'] ?? '2sureverify')));
-                    if (!in_array($primary, ['2sureverify', 'veripine', 'thegreendome'], true)) {
-                        $primary = '2sureverify';
-                    }
-                    $autoFbRaw = $cfg['bvn_auto_fallback'] ?? '1';
-                    $autoFb = filter_var($autoFbRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
-                    $autoFb = ($autoFb === null) ? true : $autoFb;
-                    $fallback = strtolower(trim((string)($cfg['bvn_fallback_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
-                    $order = [$primary];
-                    if ($autoFb && in_array($fallback, ['2sureverify', 'veripine', 'thegreendome'], true) && $fallback !== $primary) {
-                        $order[] = $fallback;
-                    }
-                } else {
-                    $actRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "active_verification_provider"');
-                    $primary = strtolower(trim((string)($actRow['setting_value'] ?? '2sureverify')));
-                    if ($primary === 'veripine') {
-                        $order = ['veripine', '2sureverify'];
-                    } elseif ($primary === 'thegreendome') {
-                        $order = ['thegreendome', '2sureverify'];
-                    } else {
-                        $order = ['2sureverify', 'veripine'];
+                } catch (Throwable) {
+                }
+
+                $adapter = match ($selectedProv) {
+                    '2sureverify' => new TwoSureVerifyAdapter(),
+                    'thegreendome' => new TheGreenDomeAdapter(),
+                    default => new VeripineAdapter(),
+                };
+                $usedProv = $selectedProv;
+                $res = null;
+                $preErrorType = null;
+
+                if (!$adapter->hasCredentials()) {
+                    $preErrorType = 'provider_unconfigured';
+                } elseif (method_exists($adapter, 'checkBalance')) {
+                    $balRes = $adapter->checkBalance();
+                    $balErr = IdentityNormalizationService::classifyProviderError(
+                        (string)($balRes['message'] ?? ''),
+                        (int)($balRes['code'] ?? 0),
+                        $balRes['raw'] ?? null
+                    );
+                    if ((!empty($balRes['success']) && (float)($balRes['balance'] ?? 0) <= 0) || (empty($balRes['success']) && $balErr === 'insufficient_funds')) {
+                        $preErrorType = 'insufficient_funds';
                     }
                 }
 
-                $res = null;
-                $usedProv = $primary;
-                foreach ($order as $prov) {
-                    if ($prov === 'veripine' && $veripine->hasCredentials()) {
-                        $endpoint = $nin ? '/nin-verification' : '/bvn-verification';
-                        $payload = $nin ? ['nin' => $nin] : ['bvn' => $bvn];
-                        $attempt = $veripine->verify($endpoint, $payload);
-                    } elseif ($prov === '2sureverify' && $twoSure->hasCredentials()) {
-                        $endpoint = $nin ? 'api/v1/nin_v1.php' : 'api/v1/bvn_v1.php';
-                        $payload = $nin ? ['nin' => $nin, 'slip_type' => 'ninStandard'] : ['bvn' => $bvn, 'slip_type' => 'bvnBasic'];
-                        $attempt = $twoSure->verify($endpoint, $payload);
-                    } elseif ($prov === 'thegreendome' && $theGreenDome->hasCredentials()) {
-                        $endpoint = $nin ? '/nin/' : '/bvn/';
-                        $payload = $nin ? ['nin' => $nin] : ['bvn' => $bvn];
-                        $attempt = $theGreenDome->verify($endpoint, $payload);
-                    } else {
-                        continue;
-                    }
-                    if (!empty($attempt['success']) && empty($attempt['is_simulated'])) {
-                        $res = $attempt;
-                        $usedProv = $prov;
-                        break;
-                    }
-                    $res = $res ?? $attempt;
+                if ($preErrorType === null) {
+                    $res = match ($selectedProv) {
+                        '2sureverify' => $adapter->verify(
+                            $nin !== '' ? 'api/v1/nin_v1.php' : 'api/v1/bvn_v1.php',
+                            $nin !== '' ? ['nin' => $nin, 'slip_type' => 'ninStandard'] : ['bvn' => $bvn, 'slip_type' => 'bvnBasic']
+                        ),
+                        'thegreendome' => $adapter->verify(
+                            $nin !== '' ? '/nin/' : '/bvn/',
+                            $nin !== '' ? ['nin' => $nin] : ['bvn' => $bvn]
+                        ),
+                        default => $adapter->verify(
+                            $nin !== '' ? '/nin-verification' : '/bvn-verification',
+                            $nin !== '' ? ['nin' => $nin] : ['bvn' => $bvn]
+                        ),
+                    };
                 }
 
                 if (is_array($res) && !empty($res['success']) && empty($res['is_simulated'])) {
@@ -821,10 +815,12 @@ class CustomerController
                     $safeSummary = [
                         'verified' => $identityMatched,
                         'provider' => $usedProv,
+                        'id_type_checked' => $idKind,
                         'legal_name_matched' => !empty($match['legal_name_matched']),
                         'account_name_matched' => !empty($match['account_name_matched']),
-                        'dob_matched' => !empty($match['dob_matched']),
-                        'reason_code' => (string)($match['reason_code'] ?? ($identityMatched ? 'matched' : 'mismatch')),
+                        'dob_checked' => !empty($match['dob_checked']),
+                        'dob_matched' => $match['dob_matched'],
+                        'reason_code' => (string)($match['reason_code'] ?? ($identityMatched ? 'matched' : 'name_mismatch')),
                         'reference' => $verifRef,
                         'timestamp' => date('c'),
                     ];
@@ -838,19 +834,48 @@ class CustomerController
                     } else {
                         $status = 'pending';
                         $instantVerified = false;
-                        $reasonCode = (string)($match['reason_code'] ?? 'mismatch');
+                        $reasonCode = (string)($match['reason_code'] ?? 'name_mismatch');
                         $autoResult['reason'] = match ($reasonCode) {
-                            'incomplete_registry_data' => 'Registry response did not include full identity name details. Escalated for manual compliance review.',
-                            'dob_mismatch' => 'Submitted date of birth does not match registry record. Escalated for manual compliance review.',
-                            default => 'Identity details returned by registry do not match your account profile / submitted legal details. Escalated for manual compliance review.',
+                            'incomplete_registry_data' => 'Registry response did not include complete name details. Escalated for manual compliance review.',
+                            'dob_mismatch' => 'Submitted date of birth does not match the identity registry record. Escalated for manual compliance review.',
+                            default => "Identity details returned for your {$idKind} do not match your account profile / submitted legal name. Escalated for manual compliance review.",
                         };
                     }
                 } else {
-                    $autoResult = ['error' => 'Automated verification unavailable; routed to manual review', 'reason_code' => 'provider_unavailable'];
+                    $errorType = $preErrorType ?? (string)(
+                        $res['error_type'] ?? IdentityNormalizationService::classifyProviderError(
+                            (string)($res['message'] ?? ''),
+                            (int)($res['code'] ?? 0),
+                            $res['raw_error'] ?? null
+                        )
+                    );
+                    $customerReason = match ($errorType) {
+                        'no_record_found' => "No record was found for the submitted {$idKind} in the identity registry. Please double-check all 11 digits or wait for manual review.",
+                        'identifier_restricted' => "The submitted {$idKind} appears to be restricted for automated checks. Routed for manual compliance review.",
+                        'invalid_identifier' => "The submitted {$idKind} format could not be verified automatically. Please double-check all 11 digits.",
+                        'provider_timeout' => 'Automated verification timed out. Your submission has been routed to manual review.',
+                        default => 'Automated verification is temporarily unavailable. Your submission has been routed to manual review.',
+                    };
+                    $autoResult = [
+                        'verified' => false,
+                        'provider' => $usedProv,
+                        'id_type_checked' => $idKind,
+                        'reason_code' => $errorType,
+                        'error_type' => $errorType,
+                        'error' => $customerReason,
+                        'reason' => $customerReason,
+                        'timestamp' => date('c'),
+                    ];
                 }
             } catch (Throwable $e) {
                 Security::logPrivateError('KycAutoVerify', $e, ['user_id' => $user['id'], 'kyc_id' => $kycId]);
-                $autoResult = ['error' => 'Automated verification unavailable; routed to manual review.', 'reason_code' => 'provider_error'];
+                $autoResult = [
+                    'verified' => false,
+                    'reason_code' => 'provider_error',
+                    'error_type' => 'provider_error',
+                    'error' => 'Automated verification is temporarily unavailable due to a technical issue. Routed to manual review.',
+                    'timestamp' => date('c'),
+                ];
             }
 
             try {

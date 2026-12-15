@@ -11,6 +11,10 @@ import { db, ProviderLog } from '../../db/database.js';
 export interface VerificationResponse {
   success: boolean;
   pending?: boolean;
+  lookup_not_found?: boolean;
+  status?: string;
+  refunded?: boolean;
+  refunded_amount?: number;
   message: string;
   reference?: string;
   transaction_id?: string;
@@ -19,6 +23,7 @@ export interface VerificationResponse {
   failover_recommended?: boolean;
   data?: any;
   raw_response?: any;
+  http_status?: number;
   is_simulated?: boolean;
 }
 
@@ -52,8 +57,17 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
     return '2SureVerify Gateway';
   }
 
+  private getConfig(): { apiKey: string; baseUrl: string } {
+    const cfg = (db.data.provider_configs || []).find((p: any) => p.id === '2sureverify');
+    const rawUrl = String(cfg?.base_url || this.baseUrl || 'https://2sureverify.com').trim().replace(/\/+$/, '');
+    return {
+      apiKey: String(cfg?.api_key || this.apiKey || '').trim(),
+      baseUrl: rawUrl || 'https://2sureverify.com',
+    };
+  }
+
   getBaseUrl(): string {
-    return this.baseUrl;
+    return this.getConfig().baseUrl;
   }
 
   setApiKey(key: string): void {
@@ -66,11 +80,19 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
 
   async testConnection(): Promise<{ success: boolean; message: string; latency_ms: number; services_count?: number }> {
     const start = Date.now();
+    const { apiKey, baseUrl } = this.getConfig();
+    if (!apiKey) {
+      return {
+        success: false,
+        message: '2SureVerify API key is not configured.',
+        latency_ms: 0,
+      };
+    }
     try {
-      const response = await fetch(`${this.baseUrl}/api/v1/services.php`, {
+      const response = await fetch(`${baseUrl}/api/v1/services.php`, {
         method: 'GET',
         headers: {
-          'X-Api-Key': this.apiKey,
+          'X-Api-Key': apiKey,
           'Accept': 'application/json',
         },
       });
@@ -105,6 +127,7 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
     const sk = String(serviceKey || '').trim().toLowerCase();
     const map: Record<string, string> = {
       ipe_clearance: '/api/v1/ipe_status.php',
+      ipe: '/api/v1/ipe_status.php',
       nin_validation: '/api/v1/validation_status.php',
       validation: '/api/v1/validation_status.php',
       modification_clearance: '/api/v1/modification_clearance_status.php',
@@ -114,18 +137,27 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
       personalization_2: '/api/v1/personalization_status.php',
       npc_attestation: '/api/v1/npc_attestation_status.php',
       nin_delinking: '/api/v1/delinking_status.php',
+      delinking: '/api/v1/delinking_status.php',
       bvn_modification: '/api/v1/bvn_modification_status.php',
       bvn_retrieval: '/api/v1/bvn_retrieval_status.php',
       bvn_generated_modification: '/api/v1/bvn_generated_modification_status.php',
       bvn_crm: '/api/v1/bvn_crm_status.php',
       bvn_user_creation: '/api/v1/bvn_user_creation_status.php',
+      cac_business: '/api/v1/cac_status.php',
+      cac_company: '/api/v1/cac_status.php',
+      tin_registration: '/api/v1/tin_status.php',
+      newspaper: '/api/v1/newspaper_status.php',
+      newspaper_physical: '/api/v1/newspaper_status.php',
     };
     if (map[sk]) return map[sk];
-    if (sk.startsWith('nin_mod') || sk.includes('modification') || sk === 'nin_over_age') {
+    if (sk.startsWith('nin_mod') || sk === 'nin_over_age') {
       return '/api/v1/nin_modification_status.php';
     }
     if (sk.startsWith('bvn_enroll')) {
       return '/api/v1/bvn_enrollment_status.php';
+    }
+    if (sk.includes('modification')) {
+      return '/api/v1/nin_modification_status.php';
     }
     return '/api/v1/status.php';
   }
@@ -141,7 +173,7 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
     const slipType = String(payload.slip_type || 'ninStandard').trim();
     const bvnSlip = String(payload.slip_type || 'bvnStandard').trim();
 
-    if (ep.includes('nin_v1.php')) return { nin, slip_type: slipType };
+    if (ep.includes('nin_v1.php') || ep.includes('nin_verification.php')) return { nin, slip_type: slipType };
     if (ep.includes('phone_v1.php')) return { phone, slip_type: slipType };
     if (ep.includes('nin_v2.php')) return { nin, tier: payload.tier || 'standard' };
     if (ep.includes('phone_v2.php')) return { phone, tier: payload.tier || 'standard' };
@@ -174,7 +206,7 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
         slip_type: slipType,
       };
     }
-    if (ep.includes('bvn_v1.php')) return { bvn, slip_type: bvnSlip };
+    if (ep.includes('bvn_v1.php') || ep.includes('bvn_verification.php')) return { bvn, slip_type: bvnSlip };
     if (ep.includes('bvn_v2.php')) return { bvn, tier: payload.tier || (bvnSlip === 'bvnBasic' ? 'standard' : 'premium') };
     if (ep.includes('bvn_v3.php')) return { bvn, tier: payload.tier || 'v1', slip_type: bvnSlip };
     if (ep.includes('bvn_retrieval.php')) {
@@ -231,18 +263,34 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
 
   async checkStatus(reference: string, serviceKey?: string, transactionId?: string): Promise<VerificationResponse> {
     const start = Date.now();
+    const { apiKey, baseUrl } = this.getConfig();
+    if (!apiKey) {
+      return {
+        success: false,
+        pending: false,
+        upstream_unavailable: true,
+        message: '2SureVerify API key is not configured.',
+        reference,
+        transaction_id: transactionId || reference,
+        provider: this.getName(),
+        data: null,
+      };
+    }
+
+    const refClean = String(reference || '').trim();
+    const txClean = String(transactionId || '').trim();
     const primaryEp = this.getStatusEndpointForService(serviceKey);
     const qsParts: string[] = [];
-    if (reference) qsParts.push(`reference=${encodeURIComponent(reference)}`);
-    if (transactionId) qsParts.push(`transaction_id=${encodeURIComponent(transactionId)}`);
-    const qs = qsParts.join('&') || `reference=${encodeURIComponent(reference)}`;
+    if (refClean) qsParts.push(`reference=${encodeURIComponent(refClean)}`);
+    if (txClean && txClean !== refClean) qsParts.push(`transaction_id=${encodeURIComponent(txClean)}`);
+    const primaryQs = qsParts.join('&') || `reference=${encodeURIComponent(refClean)}`;
 
-    const fetchJson = async (epPath: string) => {
-      const response = await fetch(`${this.baseUrl}${epPath}?${qs}`, {
+    const fetchJson = async (epPath: string, qs: string) => {
+      const response = await fetch(`${baseUrl}${epPath}?${qs}`, {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${this.apiKey}`,
-          'X-Api-Key': this.apiKey,
+          'Authorization': `Bearer ${apiKey}`,
+          'X-Api-Key': apiKey,
           'Accept': 'application/json',
         },
       });
@@ -250,35 +298,75 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
       return { response, json };
     };
 
+    const isLookupNotFound = (status: number, payload: any): boolean => {
+      if (status === 404) return true;
+      const d = payload?.data && typeof payload.data === 'object' ? payload.data : {};
+      const s = String(d.status || payload?.status || '').toLowerCase().trim();
+      const msg = String(payload?.message || d.note || '').toLowerCase();
+      return s === 'not_found' || /no (matching )?request found|reference not found|not found on your account/.test(msg);
+    };
+
     try {
-      let { response, json } = await fetchJson(primaryEp);
-      if (response.status === 404 && primaryEp !== '/api/v1/status.php') {
-        ({ response, json } = await fetchJson('/api/v1/status.php'));
+      let usedEp = primaryEp;
+      let usedQs = primaryQs;
+      let { response, json } = await fetchJson(primaryEp, primaryQs);
+
+      // Retry using distinct transaction_id as reference if primary lookup returned not_found
+      if (isLookupNotFound(response.status, json) && txClean && txClean !== refClean) {
+        const retryQs = `reference=${encodeURIComponent(txClean)}`;
+        const retry = await fetchJson(primaryEp, retryQs);
+        if (!isLookupNotFound(retry.response.status, retry.json)) {
+          response = retry.response;
+          json = retry.json;
+          usedQs = retryQs;
+        }
+      }
+
+      // Fall back to unified status.php on 404/405 OR not_found
+      if (
+        primaryEp !== '/api/v1/status.php' &&
+        (response.status === 404 || response.status === 405 || isLookupNotFound(response.status, json))
+      ) {
+        const fallback = await fetchJson('/api/v1/status.php', primaryQs);
+        if (fallback.response.ok || !isLookupNotFound(fallback.response.status, fallback.json)) {
+          response = fallback.response;
+          json = fallback.json;
+          usedEp = '/api/v1/status.php';
+          usedQs = primaryQs;
+        }
       }
 
       const latency = Date.now() - start;
       this.logTransaction(
         'GET',
-        `${primaryEp}?${qs}`,
+        `${usedEp}?${usedQs}`,
         null,
         json,
         response.status,
         latency,
-        reference
+        refClean
       );
 
       const nested = json?.data && typeof json.data === 'object' ? json.data : {};
-      const st = String(nested.status || json?.status || '').toLowerCase();
-      const isPending = Boolean(json?.pending || nested?.pending || ['pending', 'processing', 'queued', 'submitted', 'in_progress'].includes(st));
-      const isFailed = !isPending && ['failed', 'error', 'rejected', 'declined', 'refunded', 'cancelled'].includes(st);
-      const isDone = !isPending && !isFailed && (st === 'success' || st === 'completed' || st === 'complete' || (Boolean(json?.success) && !isPending && st !== ''));
+      const st = String(nested.status || json?.status || '').toLowerCase().trim();
+      const notFound = isLookupNotFound(response.status, json);
+      const isPending = !notFound && Boolean(json?.pending || nested?.pending || ['pending', 'processing', 'queued', 'submitted', 'in_progress'].includes(st));
+      const isRefunded = !notFound && !isPending && st === 'refunded';
+      const isFailed = !notFound && !isPending && ['failed', 'error', 'rejected', 'declined', 'refunded', 'cancelled'].includes(st);
+      const isDone = !notFound && !isPending && !isFailed && (st === 'success' || st === 'completed' || st === 'complete' || (Boolean(json?.success) && st !== '' && st !== 'not_found'));
+      const rawRefundAmt = nested.refunded_amount ?? json?.refunded_amount ?? nested.refund_amount ?? json?.refund_amount;
+      const refundedAmount = rawRefundAmt !== undefined && rawRefundAmt !== null && rawRefundAmt !== '' ? Number(rawRefundAmt) : undefined;
 
       return {
         success: isDone,
         pending: isPending,
-        message: nested.remarks || json?.remarks || json?.message || (isDone ? 'Request completed' : isPending ? 'Request still in progress' : 'Status check completed'),
-        reference: json?.reference || reference,
-        transaction_id: json?.transaction_id || transactionId || reference,
+        lookup_not_found: notFound,
+        status: notFound ? 'not_found' : (isDone ? 'success' : (isRefunded ? 'refunded' : (isFailed ? (st || 'failed') : (isPending ? 'pending' : st)))),
+        refunded: isRefunded,
+        refunded_amount: Number.isFinite(refundedAmount as number) ? refundedAmount : undefined,
+        message: nested.remarks || nested.note || json?.remarks || json?.message || (notFound ? 'Request reference not found on provider account' : isDone ? 'Request completed' : isPending ? 'Request still in progress' : 'Status check completed'),
+        reference: json?.reference || nested.reference || refClean,
+        transaction_id: json?.transaction_id || txClean || refClean,
         provider: this.getName(),
         data: json?.data || null,
         raw_response: json,
@@ -289,8 +377,8 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
         pending: false,
         upstream_unavailable: true,
         message: err.message || 'Status check request failed',
-        reference,
-        transaction_id: transactionId || reference,
+        reference: refClean,
+        transaction_id: txClean || refClean,
         provider: this.getName(),
         data: null,
       };
@@ -299,15 +387,26 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
 
   async executeService(serviceKey: string, endpoint: string, payload: any, testMode: boolean = false): Promise<VerificationResponse> {
     const start = Date.now();
+    const { apiKey, baseUrl } = this.getConfig();
     let cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
     if (!cleanEndpoint.startsWith('/api/')) {
       cleanEndpoint = `/api/v1${cleanEndpoint}`;
     }
-    const url = `${this.baseUrl}${cleanEndpoint}`;
+    const url = `${baseUrl}${cleanEndpoint}`;
 
     // If sandbox testMode is active, return rich simulated response directly
     if (testMode) {
       return this.generateSimulatedResponse(serviceKey, payload);
+    }
+
+    if (!apiKey) {
+      return {
+        success: false,
+        upstream_unavailable: true,
+        failover_recommended: true,
+        message: '2SureVerify API key is not configured.',
+        provider: this.getName(),
+      };
     }
 
     const requestBody = this.buildRequestPayload(cleanEndpoint, payload);
@@ -316,8 +415,8 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
       const response = await fetch(url, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${this.apiKey}`,
-          'X-Api-Key': this.apiKey,
+          'Authorization': `Bearer ${apiKey}`,
+          'X-Api-Key': apiKey,
           'Content-Type': 'application/json',
           'Accept': 'application/json',
         },
@@ -632,6 +731,65 @@ export class VeripineAdapter implements VerificationProviderInterface {
     }
   }
 
+  hasCredentials(): boolean {
+    return Boolean(this.getConfig().apiKey);
+  }
+
+  async checkBalance(): Promise<{
+    success: boolean;
+    balance: number;
+    currency?: string;
+    http_status?: number;
+    message: string;
+    raw?: any;
+  }> {
+    const { apiKey, baseUrl } = this.getConfig();
+    if (!apiKey) {
+      return {
+        success: false,
+        balance: 0,
+        http_status: 503,
+        message: 'Veripine API key (x-api-key) is not configured.',
+      };
+    }
+    try {
+      const response = await fetch(`${baseUrl}/balance`, {
+        method: 'GET',
+        headers: {
+          'x-api-key': apiKey,
+          'Accept': 'application/json',
+        },
+      });
+      const json: any = await response.json().catch(() => null);
+      const ok = response.ok && String(json?.status || '').toLowerCase() === 'success';
+      if (ok) {
+        const rawBal = json?.data?.balance ?? json?.balance ?? 0;
+        const parsed = Number(rawBal);
+        return {
+          success: true,
+          balance: Number.isFinite(parsed) ? parsed : 0,
+          currency: 'NGN',
+          http_status: response.status,
+          message: 'Veripine wallet balance retrieved.',
+          raw: json,
+        };
+      }
+      return {
+        success: false,
+        balance: 0,
+        http_status: response.status,
+        message: String(json?.message || json?.error || `HTTP ${response.status}: Failed to check Veripine balance`),
+        raw: json,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        balance: 0,
+        message: err?.message || 'Veripine balance check failed',
+      };
+    }
+  }
+
   async checkStatus(reference: string): Promise<VerificationResponse> {
     const { apiKey, baseUrl } = this.getConfig();
     if (!apiKey) {
@@ -734,8 +892,9 @@ export class VeripineAdapter implements VerificationProviderInterface {
       }
       return {
         success: false,
-        message: data?.message || `Veripine returned status ${res.status}`,
+        message: data?.message || data?.error || `Veripine returned status ${res.status}`,
         provider: this.getName(),
+        http_status: res.status,
         raw_response: data,
       };
     } catch (err: any) {
@@ -1112,25 +1271,42 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
         ''
       ).trim();
       const msgLower = msg.toLowerCase();
-      const isPending = Boolean(
+      const isNotFoundLookup =
+        res.status === 404 ||
+        st === 'not_found' ||
+        /no record found|not found|does not exist|no matching/.test(msgLower);
+      const docKeys = [
+        'pdf_base64', 'report_pdf_base64', 'premium_slip_base64', 'slip_pdf_base64',
+        'document_base64', 'certificate_base64', 'publication_base64', 'report_image_base64',
+        'pdf_url', 'report_url', 'document_url', 'certificate_url', 'publication_url',
+        'slip_url', 'file_url', 'result_url', 'download_url',
+      ];
+      const hasDocumentPayload = docKeys.some(k => {
+        const val = deepResp[k] ?? nested[k] ?? json[k];
+        return typeof val === 'string' && val.trim().length > 16;
+      });
+      const isPending = isNotFoundLookup || Boolean(
         json.pending ||
         nested.pending ||
         ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'inprogress', 'new', 'waiting', 'in_review'].includes(st) ||
         /pending|processing|queued|in\s*progress|try again|not ready|saved/.test(msgLower)
       );
-      const isFailed = !isPending && (
+      const isFailed = !isNotFoundLookup && !isPending && (
         json.success === false ||
-        ['failed', 'error', 'rejected', 'declined', 'cancelled', 'canceled', 'not_found'].includes(st)
+        ['failed', 'error', 'rejected', 'declined', 'cancelled', 'canceled'].includes(st)
       );
-      const isCompleted = !isPending && !isFailed && (
+      const isCompleted = !isNotFoundLookup && !isPending && !isFailed && (
         ['completed', 'complete', 'cleared', 'validated', 'ready', 'done', 'delivered', 'approved'].includes(st) ||
+        (hasDocumentPayload && res.ok) ||
         (st === 'success' && (Object.keys(nested).length > 0 || /cleared|completed|verified|validated|retrieved/.test(msgLower)))
       );
 
       return {
         success: isCompleted,
         pending: isPending || (!isCompleted && !isFailed && res.ok),
-        message: msg || (isCompleted ? 'Status retrieved' : (isFailed ? 'Request failed upstream' : 'Verification in progress.')),
+        lookup_not_found: isNotFoundLookup,
+        status: isNotFoundLookup ? 'not_found' : (isCompleted ? 'completed' : (isFailed ? (st || 'failed') : (isPending ? 'pending' : st))),
+        message: msg || (isNotFoundLookup ? 'Record not yet available on provider.' : (isCompleted ? 'Status retrieved' : (isFailed ? 'Request failed upstream' : 'Verification in progress.'))),
         reference: json.reportID || trackingCandidate || reference,
         provider: this.getName(),
         data: json.data ?? json,

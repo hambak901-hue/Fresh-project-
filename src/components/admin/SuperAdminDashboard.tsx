@@ -148,6 +148,7 @@ interface SuperAdminDashboardProps {
   previewConfig?: RoleDashboardConfig | null;
   previewDashboardKey?: DashboardKey | null;
   isPreviewMode?: boolean;
+  sessionNotice?: string | null;
 }
 
 export type AdminTabKey =
@@ -651,6 +652,7 @@ export function SuperAdminDashboard({
   previewConfig,
   previewDashboardKey,
   isPreviewMode = false,
+  sessionNotice = null,
 }: SuperAdminDashboardProps) {
   const { user, loading: sessionLoading, login, completeMfaLogin, logout, refreshUser } = useAuth();
   const { branding } = useCms();
@@ -746,6 +748,17 @@ export function SuperAdminDashboard({
     }, 1000);
     return () => window.clearInterval(timer);
   }, [recoveryCooldown]);
+
+  const hadAdminUserRef = useRef<boolean>(Boolean(user));
+  useEffect(() => {
+    if (hadAdminUserRef.current && !user) {
+      setAdminPassword('');
+      setMfaChallenge(null);
+      setMfaCode('');
+      setAuthMode('login');
+    }
+    hadAdminUserRef.current = Boolean(user);
+  }, [user]);
 
   const handleAdminLogout = () => {
     setActiveTab('overview');
@@ -949,6 +962,13 @@ export function SuperAdminDashboard({
               >
                 Sign Out
               </button>
+            </div>
+          )}
+
+          {sessionNotice && !authError && !recoveryMsg && (
+            <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>{sessionNotice}</span>
             </div>
           )}
 

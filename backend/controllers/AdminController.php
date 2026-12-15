@@ -7465,6 +7465,151 @@ class AdminController
         Response::success(['submission' => $updated], "KYC submission marked as {$newStatus}");
     }
 
+    private function resolveSelectedKycAutoProvider(): string
+    {
+        $allowed = ['veripine', '2sureverify', 'thegreendome'];
+        try {
+            $row = $this->db->fetchOne(
+                'SELECT setting_value FROM system_settings WHERE setting_key = "kyc_auto_verify_provider" LIMIT 1'
+            );
+            $val = strtolower(trim((string)($row['setting_value'] ?? '')));
+            if (in_array($val, $allowed, true)) {
+                return $val;
+            }
+        } catch (Throwable) {
+        }
+        return 'veripine';
+    }
+
+    private function buildKycProviderConfigPayload(bool $checkBalances = false): array
+    {
+        $selected = $this->resolveSelectedKycAutoProvider();
+        $dbRows = [];
+        try {
+            $rows = $this->db->fetchAll('SELECT id, name, base_url, is_active FROM providers WHERE id IN ("veripine", "2sureverify", "thegreendome")');
+            foreach ($rows as $r) {
+                $dbRows[strtolower((string)$r['id'])] = $r;
+            }
+        } catch (Throwable) {
+        }
+
+        $catalog = [
+            'veripine' => [
+                'id' => 'veripine',
+                'label' => 'Veripine',
+                'default_name' => 'Veripine Identity API',
+                'default_url' => 'https://veripine.com/api',
+                'supports_balance_check' => true,
+                'adapter' => new VeripineAdapter(),
+            ],
+            '2sureverify' => [
+                'id' => '2sureverify',
+                'label' => '2SureVerify',
+                'default_name' => '2SureVerify Identity Gateway',
+                'default_url' => 'https://2sureverify.com',
+                'supports_balance_check' => false,
+                'adapter' => new TwoSureVerifyAdapter(),
+            ],
+            'thegreendome' => [
+                'id' => 'thegreendome',
+                'label' => 'TheGreenDome',
+                'default_name' => 'TheGreenDome Identity Gateway',
+                'default_url' => 'https://thegreendome.com.ng/api',
+                'supports_balance_check' => false,
+                'adapter' => new TheGreenDomeAdapter(),
+            ],
+        ];
+
+        $providers = [];
+        foreach ($catalog as $pid => $meta) {
+            $dbRow = $dbRows[$pid] ?? null;
+            $adapter = $meta['adapter'];
+            $hasCreds = $adapter->hasCredentials();
+            $walletBalance = null;
+            $balanceStatus = $meta['supports_balance_check'] ? 'not_checked' : 'unsupported';
+            $balanceMessage = null;
+
+            if ($checkBalances && $hasCreds && $meta['supports_balance_check'] && method_exists($adapter, 'checkBalance')) {
+                $bal = $adapter->checkBalance();
+                if (!empty($bal['success'])) {
+                    $walletBalance = (float)($bal['balance'] ?? 0);
+                    $balanceStatus = $walletBalance <= 0 ? 'insufficient' : 'ok';
+                    $balanceMessage = (string)($bal['message'] ?? 'Connected');
+                } else {
+                    $balanceStatus = 'error';
+                    $balanceMessage = (string)($bal['message'] ?? 'Balance check failed');
+                }
+            } elseif ($checkBalances && !$hasCreds) {
+                $balanceStatus = 'unconfigured';
+                $balanceMessage = "{$meta['label']} API credentials are not configured.";
+            }
+
+            $providers[] = [
+                'id' => $pid,
+                'label' => $meta['label'],
+                'name' => (string)($dbRow['name'] ?? $meta['default_name']),
+                'base_url' => (string)($dbRow['base_url'] ?? $meta['default_url']),
+                'is_active' => $dbRow !== null ? ((int)($dbRow['is_active'] ?? 0) === 1) : true,
+                'has_credentials' => $hasCreds,
+                'configured' => $hasCreds,
+                'selected' => ($pid === $selected),
+                'supports_balance_check' => $meta['supports_balance_check'],
+                'wallet_balance' => $walletBalance,
+                'currency' => $meta['supports_balance_check'] ? 'NGN' : null,
+                'balance_status' => $balanceStatus,
+                'balance_message' => $balanceMessage,
+            ];
+        }
+
+        return [
+            'selected_provider' => $selected,
+            'selected_provider_label' => IdentityNormalizationService::kycProviderLabel($selected),
+            'allow_fallback' => false,
+            'providers' => $providers,
+        ];
+    }
+
+    public function getKycProviderConfig(Request $request): void
+    {
+        Auth::requirePermission($request, 'kyc');
+        $checkBalances = filter_var($request->query('check_balance', '0'), FILTER_VALIDATE_BOOLEAN);
+        Response::success($this->buildKycProviderConfigPayload($checkBalances), 'KYC provider configuration loaded.');
+    }
+
+    public function updateKycProviderConfig(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'kyc');
+        $provider = strtolower(trim((string)$request->input('provider', '')));
+        $allowed = ['veripine', '2sureverify', 'thegreendome'];
+
+        if (!in_array($provider, $allowed, true)) {
+            Response::error('Invalid KYC verification provider selected. Choose Veripine, 2SureVerify, or TheGreenDome.', 422);
+            return;
+        }
+
+        $previous = $this->resolveSelectedKycAutoProvider();
+
+        // Persist strictly in dedicated kyc_auto_verify_provider key — never mutate active_verification_provider or other services.
+        $this->db->execute(
+            'INSERT INTO system_settings (setting_key, setting_value, description, updated_at)
+             VALUES ("kyc_auto_verify_provider", :val, "Dedicated provider for automated KYC verification (no automatic fallback)", NOW())
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()',
+            ['val' => $provider]
+        );
+
+        $this->recordAdminAudit($admin, 'ADMIN_KYC_PROVIDER_CHANGED', [
+            'previous_provider' => $previous,
+            'selected_provider' => $provider,
+            'allow_fallback' => false,
+        ], $request);
+
+        $label = IdentityNormalizationService::kycProviderLabel($provider);
+        Response::success(
+            $this->buildKycProviderConfigPayload(false),
+            "Automated KYC verification provider updated to {$label}. No automatic fallback is enabled."
+        );
+    }
+
     public function autoVerifyKycSubmission(Request $request, array $params): void
     {
         $admin = Auth::requirePermission($request, 'kyc');
@@ -7476,83 +7621,153 @@ class AdminController
             return;
         }
 
-        $nin = trim((string)($sub['nin'] ?? ''));
-        $bvn = trim((string)($sub['bvn'] ?? ''));
+        $nin = preg_replace('/\D/', '', trim((string)($sub['nin'] ?? '')));
+        $bvn = preg_replace('/\D/', '', trim((string)($sub['bvn'] ?? '')));
         if ($nin === '' && $bvn === '') {
             Response::error('No NIN or BVN present on this submission for automated lookup.', 422);
             return;
         }
 
         $isBvnLookup = ($nin === '' && $bvn !== '');
-        if ($isBvnLookup) {
-            $settingRows = $this->db->fetchAll(
-                'SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ("active_verification_provider", "bvn_primary_provider", "bvn_fallback_provider", "bvn_auto_fallback")'
+        $idKind = $isBvnLookup ? 'BVN' : 'NIN';
+        $providerName = $this->resolveSelectedKycAutoProvider();
+        $providerLabel = IdentityNormalizationService::kycProviderLabel($providerName);
+        $insufficientFundsMsg = "Insufficient funds in {$providerLabel} provider wallet. Please fund the provider wallet.";
+
+        // Strictly instantiate ONLY the Admin-selected provider — zero automatic fallback under any circumstances.
+        $adapter = match ($providerName) {
+            '2sureverify' => new TwoSureVerifyAdapter(),
+            'thegreendome' => new TheGreenDomeAdapter(),
+            default => new VeripineAdapter(),
+        };
+
+        if (!$adapter->hasCredentials()) {
+            $this->recordAdminAudit($admin, 'ADMIN_KYC_AUTO_VERIFY_FAILED', [
+                'submission_id' => $id,
+                'customer_id' => $sub['user_id'] ?? null,
+                'provider' => $providerName,
+                'reason' => 'provider_unconfigured',
+            ], $request);
+            Response::error(
+                "{$providerLabel} API key is not configured for automated KYC verification.",
+                503,
+                ['provider' => $providerName, 'error_type' => 'provider_unconfigured'],
+                'KYC_PROVIDER_UNCONFIGURED'
             );
-            $cfg = [];
-            foreach ($settingRows as $sr) {
-                $cfg[(string)$sr['setting_key']] = (string)$sr['setting_value'];
-            }
-            $providerName = strtolower(trim((string)($cfg['bvn_primary_provider'] ?? $cfg['active_verification_provider'] ?? '2sureverify')));
-            if (!in_array($providerName, ['2sureverify', 'veripine', 'thegreendome'], true)) {
-                $providerName = '2sureverify';
-            }
-            $autoFbRaw = $cfg['bvn_auto_fallback'] ?? '1';
-            $autoFb = filter_var($autoFbRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
-            $autoFb = ($autoFb === null) ? true : $autoFb;
-            $fallbackProv = strtolower(trim((string)($cfg['bvn_fallback_provider'] ?? ($providerName === '2sureverify' ? 'veripine' : '2sureverify'))));
-            $order = [$providerName];
-            if ($autoFb && in_array($fallbackProv, ['2sureverify', 'veripine', 'thegreendome'], true) && $fallbackProv !== $providerName) {
-                $order[] = $fallbackProv;
-            }
-        } else {
-            $activeSetting = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "active_verification_provider"');
-            $providerName = strtolower(trim((string)($activeSetting['setting_value'] ?? '2sureverify')));
-            if ($providerName === 'veripine') {
-                $order = ['veripine', '2sureverify'];
-            } elseif ($providerName === 'thegreendome') {
-                $order = ['thegreendome', '2sureverify'];
-            } else {
-                $order = ['2sureverify', 'veripine'];
+            return;
+        }
+
+        // Pre-check provider wallet balance when supported (Veripine).
+        if (method_exists($adapter, 'checkBalance')) {
+            $balRes = $adapter->checkBalance();
+            $balMsg = (string)($balRes['message'] ?? '');
+            $balRaw = $balRes['raw'] ?? null;
+            $balErrType = IdentityNormalizationService::classifyProviderError($balMsg, (int)($balRes['code'] ?? 0), $balRaw);
+            $balExhausted = (!empty($balRes['success']) && (float)($balRes['balance'] ?? 0) <= 0)
+                || (empty($balRes['success']) && $balErrType === 'insufficient_funds');
+
+            if ($balExhausted) {
+                $this->recordAdminAudit($admin, 'ADMIN_KYC_AUTO_VERIFY_FAILED', [
+                    'submission_id' => $id,
+                    'customer_id' => $sub['user_id'] ?? null,
+                    'provider' => $providerName,
+                    'reason' => 'insufficient_funds',
+                ], $request);
+                Response::error(
+                    $insufficientFundsMsg,
+                    402,
+                    ['provider' => $providerName, 'error_type' => 'insufficient_funds'],
+                    'KYC_PROVIDER_INSUFFICIENT_FUNDS'
+                );
+                return;
             }
         }
 
-        $veripine = new VeripineAdapter();
-        $twosure = new TwoSureVerifyAdapter();
-        $theGreenDome = new TheGreenDomeAdapter();
-
-        $providerRes = null;
-        foreach ($order as $candProv) {
-            if ($candProv === '2sureverify' && $twosure->hasCredentials()) {
-                $attempt = $twosure->verify(
-                    $nin !== '' ? 'api/v1/nin_v1.php' : 'api/v1/bvn_v1.php',
-                    $nin !== '' ? ['nin' => $nin, 'slip_type' => 'ninStandard'] : ['bvn' => $bvn, 'slip_type' => 'bvnBasic']
-                );
-            } elseif ($candProv === 'veripine' && $veripine->hasCredentials()) {
-                $attempt = $veripine->verify(
-                    $nin !== '' ? '/nin-verification' : '/bvn-verification',
-                    $nin !== '' ? ['nin' => $nin] : ['bvn' => $bvn]
-                );
-            } elseif ($candProv === 'thegreendome' && $theGreenDome->hasCredentials()) {
-                $attempt = $theGreenDome->verify(
-                    $nin !== '' ? '/nin/' : '/bvn/',
-                    $nin !== '' ? ['nin' => $nin] : ['bvn' => $bvn]
-                );
-            } else {
-                continue;
-            }
-            $isAttemptOk = !empty($attempt['success']) || (($attempt['status'] ?? '') === 'success');
-            if ($isAttemptOk) {
-                $providerName = $candProv;
-                $providerRes = $attempt;
-                break;
-            }
-            $providerRes = $providerRes ?? $attempt;
-        }
+        $providerRes = match ($providerName) {
+            '2sureverify' => $adapter->verify(
+                $nin !== '' ? 'api/v1/nin_v1.php' : 'api/v1/bvn_v1.php',
+                $nin !== '' ? ['nin' => $nin, 'slip_type' => 'ninStandard'] : ['bvn' => $bvn, 'slip_type' => 'bvnBasic']
+            ),
+            'thegreendome' => $adapter->verify(
+                $nin !== '' ? '/nin/' : '/bvn/',
+                $nin !== '' ? ['nin' => $nin] : ['bvn' => $bvn]
+            ),
+            default => $adapter->verify(
+                $nin !== '' ? '/nin-verification' : '/bvn-verification',
+                $nin !== '' ? ['nin' => $nin] : ['bvn' => $bvn]
+            ),
+        };
 
         $isOk = is_array($providerRes) && (!empty($providerRes['success']) || (($providerRes['status'] ?? '') === 'success'));
         if (!$isOk) {
             $code = (int)($providerRes['code'] ?? 502);
-            Response::error((string)($providerRes['message'] ?? 'Automated identity lookup failed.'), $code >= 400 ? $code : 502);
+            $errMsg = (string)($providerRes['message'] ?? 'Automated identity lookup failed.');
+            $errorType = (string)($providerRes['error_type'] ?? IdentityNormalizationService::classifyProviderError(
+                $errMsg,
+                $code,
+                $providerRes['raw_error'] ?? null
+            ));
+
+            $this->recordAdminAudit($admin, 'ADMIN_KYC_AUTO_VERIFY_FAILED', [
+                'submission_id' => $id,
+                'customer_id' => $sub['user_id'] ?? null,
+                'provider' => $providerName,
+                'reason' => $errorType,
+                'http_code' => $code,
+            ], $request);
+
+            if ($errorType === 'insufficient_funds') {
+                Response::error(
+                    $insufficientFundsMsg,
+                    402,
+                    ['provider' => $providerName, 'error_type' => 'insufficient_funds'],
+                    'KYC_PROVIDER_INSUFFICIENT_FUNDS'
+                );
+                return;
+            }
+            if ($errorType === 'no_record_found') {
+                Response::error(
+                    "No matching identity record was found for the submitted {$idKind} via {$providerLabel}. Please verify the {$idKind} digits or inspect the uploaded document manually.",
+                    404,
+                    ['provider' => $providerName, 'error_type' => 'no_record_found', 'id_type' => $idKind],
+                    'KYC_NO_RECORD_FOUND'
+                );
+                return;
+            }
+            if ($errorType === 'identifier_restricted') {
+                Response::error(
+                    "The submitted {$idKind} is restricted by the holder for automated checks via {$providerLabel}. Manual compliance review is required.",
+                    403,
+                    ['provider' => $providerName, 'error_type' => 'identifier_restricted', 'id_type' => $idKind],
+                    'KYC_IDENTIFIER_RESTRICTED'
+                );
+                return;
+            }
+            if ($errorType === 'invalid_identifier') {
+                Response::error(
+                    "The submitted {$idKind} was rejected as invalid by {$providerLabel}. Ensure it is a valid 11-digit {$idKind}.",
+                    422,
+                    ['provider' => $providerName, 'error_type' => 'invalid_identifier', 'id_type' => $idKind],
+                    'KYC_INVALID_IDENTIFIER'
+                );
+                return;
+            }
+            if ($errorType === 'provider_timeout') {
+                Response::error(
+                    "Technical timeout while querying {$providerLabel} for {$idKind} verification. Please retry shortly.",
+                    504,
+                    ['provider' => $providerName, 'error_type' => 'provider_timeout', 'id_type' => $idKind],
+                    'KYC_PROVIDER_TIMEOUT'
+                );
+                return;
+            }
+
+            Response::error(
+                "{$providerLabel} technical error: {$errMsg}",
+                $code >= 400 ? $code : 502,
+                ['provider' => $providerName, 'error_type' => 'provider_error', 'id_type' => $idKind],
+                'KYC_PROVIDER_ERROR'
+            );
             return;
         }
 
@@ -7566,15 +7781,19 @@ class AdminController
 
         $verifiedName = (string)($match['registry_name'] ?? '');
         $nameMatched = !empty($match['name_matched']);
-        $dobMatched = !empty($match['dob_matched']);
+        $dobChecked = !empty($match['dob_checked']);
+        $dobMatched = $match['dob_matched'];
         $identityMatched = !empty($match['verified']);
-        $reasonCode = (string)($match['reason_code'] ?? ($identityMatched ? 'matched' : 'mismatch'));
+        $reasonCode = (string)($match['reason_code'] ?? ($identityMatched ? 'matched' : 'name_mismatch'));
 
         $resultMeta = [
             'verified' => $identityMatched,
             'provider' => $providerName,
+            'provider_label' => $providerLabel,
+            'id_type_checked' => $idKind,
             'reference' => (string)($providerRes['reference'] ?? 'KYC_AUTO_' . time()),
             'name_matched' => $nameMatched,
+            'dob_checked' => $dobChecked,
             'dob_matched' => $dobMatched,
             'reason_code' => $reasonCode,
             'registry_name' => $verifiedName,
@@ -7584,10 +7803,10 @@ class AdminController
         $targetLevel = max(2, (int)($sub['target_level'] ?? 2));
         $newStatus = $identityMatched ? 'verified' : 'pending';
         $reviewNotes = match ($reasonCode) {
-            'matched' => "Automated verification passed via {$providerName} ({$resultMeta['reference']})",
-            'incomplete_registry_data' => "Automated lookup completed via {$providerName}, but registry returned incomplete name details for manual review.",
-            'dob_mismatch' => "Automated lookup via {$providerName} matched name, but Date of Birth differs from submission and requires manual review.",
-            default => "Automated lookup succeeded via {$providerName}, but legal name requires manual confirmation.",
+            'matched' => "Automated {$idKind} verification passed via {$providerLabel} ({$resultMeta['reference']})",
+            'incomplete_registry_data' => "Lookup succeeded via {$providerLabel}, but registry returned incomplete name details for manual review.",
+            'dob_mismatch' => "Lookup via {$providerLabel} matched legal name, but submitted Date of Birth differs from registry record.",
+            default => "Lookup succeeded via {$providerLabel}, but submitted legal name does not match the {$idKind} registry record (genuine mismatch).",
         };
 
         $this->db->execute(
@@ -7656,7 +7875,9 @@ class AdminController
             'submission_id' => $id,
             'customer_id' => $sub['user_id'] ?? null,
             'provider' => $providerName,
+            'id_type_checked' => $idKind,
             'verified' => $identityMatched,
+            'reason_code' => $reasonCode,
             'new_status' => $newStatus,
         ], $request);
 

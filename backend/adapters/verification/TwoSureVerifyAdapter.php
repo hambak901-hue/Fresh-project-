@@ -98,7 +98,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'ninSpecial' => 'premium',
         ];
 
-        if (str_contains($ep, 'nin_v1.php')) {
+        if (str_contains($ep, 'nin_v1.php') || str_contains($ep, 'nin_verification.php')) {
             return ['nin' => $nin, 'slip_type' => $safeNinSlip];
         }
         if (str_contains($ep, 'phone_v1.php')) {
@@ -164,7 +164,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 'phone_number' => $phone,
             ];
         }
-        if (str_contains($ep, 'bvn_v1.php')) {
+        if (str_contains($ep, 'bvn_v1.php') || str_contains($ep, 'bvn_verification.php')) {
             return ['bvn' => $bvn, 'slip_type' => $providerBvnSlip];
         }
         if (str_contains($ep, 'bvn_v2.php')) {
@@ -643,17 +643,30 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
     {
         $sk = strtolower(trim((string)$serviceKey));
         $map = [
-            'bvn_retrieval' => '/api/v1/bvn_retrieval_status.php',
-            'modification_clearance' => '/api/v1/modification_clearance_status.php',
-            'ipe_clearance' => '/api/v1/ipe_status.php',
-            'nin_validation' => '/api/v1/validation_status.php',
-            'nin_personalization' => '/api/v1/personalization_status.php',
-            'nin_personalization_2' => '/api/v1/personalization_status.php',
-            'npc_attestation' => '/api/v1/npc_attestation_status.php',
-            'nin_delinking' => '/api/v1/delinking_status.php',
             'bvn_modification' => '/api/v1/bvn_modification_status.php',
+            'bvn_retrieval' => '/api/v1/bvn_retrieval_status.php',
+            'bvn_crm' => '/api/v1/bvn_crm_status.php',
+            'bvn_user_creation' => '/api/v1/bvn_user_creation_status.php',
             'bvn_enroll_adult' => '/api/v1/bvn_enrollment_status.php',
             'bvn_enroll_child' => '/api/v1/bvn_enrollment_status.php',
+            'bvn_generated_modification' => '/api/v1/bvn_generated_modification_status.php',
+            'ipe_clearance' => '/api/v1/ipe_status.php',
+            'ipe' => '/api/v1/ipe_status.php',
+            'modification_clearance' => '/api/v1/modification_clearance_status.php',
+            'nin_validation' => '/api/v1/validation_status.php',
+            'validation' => '/api/v1/validation_status.php',
+            'nin_personalization' => '/api/v1/personalization_status.php',
+            'nin_personalization_2' => '/api/v1/personalization_status.php',
+            'personalization' => '/api/v1/personalization_status.php',
+            'personalization_2' => '/api/v1/personalization_status.php',
+            'npc_attestation' => '/api/v1/npc_attestation_status.php',
+            'nin_delinking' => '/api/v1/delinking_status.php',
+            'delinking' => '/api/v1/delinking_status.php',
+            'cac_business' => '/api/v1/cac_status.php',
+            'cac_company' => '/api/v1/cac_status.php',
+            'tin_registration' => '/api/v1/tin_status.php',
+            'newspaper' => '/api/v1/newspaper_status.php',
+            'newspaper_physical' => '/api/v1/newspaper_status.php',
         ];
         if (isset($map[$sk])) {
             return $map[$sk];
@@ -661,7 +674,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         if (
             str_starts_with($sk, 'nin_mod_')
             || str_starts_with($sk, 'second_nin_mod_')
-            || in_array($sk, ['gender_modification', 'suspended_modification', 'bvn_generated_modification', 'child_modification', 'nin_over_age'], true)
+            || in_array($sk, ['gender_modification', 'suspended_modification', 'child_modification', 'nin_over_age'], true)
         ) {
             return '/api/v1/nin_modification_status.php';
         }
@@ -752,31 +765,53 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         if ($cleanRef !== '') {
             $queryParts[] = 'reference=' . rawurlencode($cleanRef);
         }
-        if ($cleanTx !== '') {
+        if ($cleanTx !== '' && $cleanTx !== $cleanRef) {
             $queryParts[] = 'transaction_id=' . rawurlencode($cleanTx);
         }
 
         $res = $this->executeGet($primaryEndpoint . '?' . implode('&', $queryParts));
         $httpCode = (int)($res['code'] ?? 0);
+        $isNotFound = static function (array $payload): bool {
+            $nestedStatus = is_array($payload['data'] ?? null) ? strtolower(trim((string)($payload['data']['status'] ?? ''))) : '';
+            $outerStatus = strtolower(trim((string)($payload['status'] ?? '')));
+            $msg = strtolower(trim((string)($payload['message'] ?? '')));
+            return empty($payload['success']) && (
+                $nestedStatus === 'not_found'
+                || $outerStatus === 'not_found'
+                || str_contains($msg, 'no matching request found')
+                || str_contains($msg, 'no request found')
+            );
+        };
 
-        // If reference query missed but transaction_id exists, try transaction_id-only on primary endpoint
-        if (empty($res['success']) && $cleanRef !== '' && $cleanTx !== '' && in_array($httpCode, [400, 404, 422], true)) {
-            $txOnly = $this->executeGet($primaryEndpoint . '?transaction_id=' . rawurlencode($cleanTx));
-            if (!empty($txOnly['success']) || !empty($txOnly['data']) || !empty($txOnly['status'])) {
+        // If reference query missed but a distinct transaction_id exists, try transaction_id-only on primary endpoint
+        if (empty($res['success']) && $cleanRef !== '' && $cleanTx !== '' && $cleanTx !== $cleanRef && (in_array($httpCode, [400, 404, 422], true) || $isNotFound($res))) {
+            $txOnly = $this->executeGet($primaryEndpoint . '?reference=' . rawurlencode($cleanTx));
+            if (!empty($txOnly['success']) || (!empty($txOnly['data']) && !$isNotFound($txOnly))) {
                 $res = $txOnly;
                 $httpCode = (int)($res['code'] ?? 0);
             }
         }
 
-        // Safe fallback to generic /api/v1/status.php if per-service endpoint returns 404/unsupported
-        if (empty($res['success']) && $primaryEndpoint !== '/api/v1/status.php' && in_array($httpCode, [404, 405], true)) {
+        // Safe fallback to generic /api/v1/status.php if per-service endpoint returns 404/unsupported or not_found
+        if (empty($res['success']) && $primaryEndpoint !== '/api/v1/status.php' && (in_array($httpCode, [404, 405], true) || $isNotFound($res))) {
             $fallbackRes = $this->executeGet('/api/v1/status.php?' . implode('&', $queryParts));
-            if (!empty($fallbackRes['success']) || !empty($fallbackRes['data']) || !empty($fallbackRes['status'])) {
+            if (!empty($fallbackRes['success']) || (!empty($fallbackRes['data']) && !$isNotFound($fallbackRes))) {
                 $res = $fallbackRes;
+            } elseif ($cleanTx !== '' && $cleanTx !== $cleanRef) {
+                $fallbackTx = $this->executeGet('/api/v1/status.php?reference=' . rawurlencode($cleanTx));
+                if (!empty($fallbackTx['success']) || (!empty($fallbackTx['data']) && !$isNotFound($fallbackTx))) {
+                    $res = $fallbackTx;
+                }
             }
         }
 
         $nested = is_array($res['data'] ?? null) ? $res['data'] : [];
+        if ($isNotFound($res)) {
+            $res['lookup_not_found'] = true;
+            $res['upstream_status'] = 'not_found';
+            $res['status'] = 'not_found';
+        }
+
         $txId = trim((string)($res['transaction_id'] ?? $nested['transaction_id'] ?? $cleanTx));
         if ($txId !== '') {
             $res['provider_transaction_id'] = $txId;
@@ -786,12 +821,31 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         if ($rawRefunded !== null) {
             $res['provider_refunded'] = filter_var($rawRefunded, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
         }
-        $refundAmt = $res['refund_amount'] ?? $nested['refund_amount'] ?? null;
+        // Official 2SureVerify docs use `refunded_amount`; accept legacy `refund_amount` as fallback
+        $refundAmt = $res['refunded_amount'] ?? $nested['refunded_amount'] ?? $res['refund_amount'] ?? $nested['refund_amount'] ?? null;
         if (is_numeric($refundAmt)) {
             $res['provider_refunded_amount'] = (float)$refundAmt;
         }
 
         return $res;
+    }
+
+    /**
+     * Manage 2SureVerify webhook registration via official POST /api/v1/webhook.php.
+     */
+    public function manageWebhook(string $action, ?string $url = null, bool $regenerateSecret = false): array
+    {
+        if (empty($this->apiKey)) {
+            return ['success' => false, 'code' => 503, 'message' => '2SureVerify API key is not configured.'];
+        }
+        $payload = ['action' => strtolower(trim($action))];
+        if ($url !== null && trim($url) !== '') {
+            $payload['url'] = trim($url);
+        }
+        if ($regenerateSecret) {
+            $payload['regenerate_secret'] = true;
+        }
+        return $this->executeSingleCall('/api/v1/webhook.php', $payload, '2SV_WH_' . strtoupper($payload['action']));
     }
 
     public static function getAllModificationMappingSpecs(): array
@@ -2087,7 +2141,16 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
     public static function getAdditionalMappingSpec(string $serviceKey): ?array
     {
         $specs = self::getAllAdditionalMappingSpecs();
-        return $specs[strtolower(trim($serviceKey))] ?? null;
+        $sk = strtolower(trim($serviceKey));
+        $aliases = [
+            'ipe' => 'ipe_clearance',
+            'validation' => 'nin_validation',
+            'personalization' => 'nin_personalization',
+            'personalization_2' => 'nin_personalization_2',
+            'delinking' => 'nin_delinking',
+        ];
+        $resolved = $aliases[$sk] ?? $sk;
+        return $specs[$resolved] ?? null;
     }
 
     public function submitAdditionalService(string $serviceKey, array $fields, array $files = [], ?string $endpointOverride = null): array

@@ -2380,6 +2380,9 @@ class ModificationController
             : null;
         $provRefundedAmt = (float)($res['provider_refunded_amount'] ?? 0);
 
+        if (!empty($res['lookup_not_found']) || $rawStatus === 'not_found') {
+            return ['updated' => false, 'message' => 'Provider has not indexed this request reference yet. Order remains pending — please check again shortly.', 'row' => $row];
+        }
         if (!empty($res['upstream_unavailable']) || ($rawStatus === '' && empty($res['success']))) {
             Security::logPrivateError('ModificationPollStatus', $remarks ?: 'Empty status response', [
                 'request_id' => $row['id'] ?? null,

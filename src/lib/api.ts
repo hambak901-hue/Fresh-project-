@@ -3,9 +3,79 @@
  * Frontend HTTP client for HambakTech server APIs.
  */
 
-import { User, Transaction, VerificationRecord, TelecomOrder, SystemStatusResponse, KycSubmission, ServiceSecurityRule, VirtualAccountItem, VirtualAccountStateResponse, PaystackDvaAdminStatusResponse, ActivityFootprint, FootprintStats, AdminCreateCustomerPayload } from '../types';
+import { User, Transaction, VerificationRecord, TelecomOrder, SystemStatusResponse, KycSubmission, ServiceSecurityRule, VirtualAccountItem, VirtualAccountStateResponse, PaystackDvaAdminStatusResponse, ActivityFootprint, FootprintStats, AdminCreateCustomerPayload, SessionPolicy } from '../types';
 
 const TOKEN_KEY = 'hambaktech_auth_token';
+const LAST_ACTIVITY_KEY = 'hambaktech_last_activity_at';
+
+let lastSessionExpiredAt = 0;
+let lastExpiredTokenValue: string | null = null;
+
+const NON_EXPIRY_AUTH_ENDPOINTS = [
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/mfa/verify',
+  '/api/auth/mfa/disable',
+  '/api/auth/forgot-password',
+  '/api/auth/resend-otp',
+  '/api/auth/verify-otp',
+  '/api/auth/reset-password',
+  '/api/auth/verify-email',
+  '/api/auth/resend-verification',
+  '/api/auth/logout',
+  '/api/auth/pin-policy',
+  '/api/auth/pin/reset-otp',
+  '/api/auth/verify-pin',
+  '/api/auth/change-password',
+];
+
+export function shouldHandleSessionExpiry(
+  endpoint: string,
+  status: number,
+  hadToken: boolean,
+  payload?: any
+): boolean {
+  if (status !== 401 || !hadToken) return false;
+  const code = String(payload?.code || '').toUpperCase();
+  if (code === 'SESSION_EXPIRED') return true;
+  const cleanEndpoint = endpoint.split('?')[0].toLowerCase();
+  return !NON_EXPIRY_AUTH_ENDPOINTS.some(
+    (prefix) => cleanEndpoint === prefix || cleanEndpoint.startsWith(`${prefix}/`)
+  );
+}
+
+export function touchLastActivity(timestamp: number = Date.now()): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(LAST_ACTIVITY_KEY, String(timestamp));
+    }
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
+
+export function getLastActivity(): number | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(LAST_ACTIVITY_KEY);
+      const parsed = raw ? Number(raw) : NaN;
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return null;
+}
+
+export function clearLastActivity(): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(LAST_ACTIVITY_KEY);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -54,7 +124,11 @@ function sanitizeClientFacingError(rawMessage: string, endpoint: string, payload
   if (!msg) return GENERIC_SERVICE_UNAVAILABLE;
 
   // Never sanitize internal administrative/system diagnostic endpoints used by authorized console staff
-  if (endpoint.startsWith('/api/admin') || endpoint.startsWith('/api/system')) {
+  if (
+    endpoint.startsWith('/api/admin') ||
+    endpoint.startsWith('/api/system') ||
+    endpoint.startsWith('/api/kyc/admin')
+  ) {
     return msg;
   }
 
@@ -202,6 +276,34 @@ async function request<T>(endpoint: string, options: ApiRequestOptions = {}): Pr
   }
 
   if (!response.ok) {
+    const hadToken = Boolean(token && token !== 'undefined' && token !== 'null');
+    if (
+      typeof window !== 'undefined' &&
+      shouldHandleSessionExpiry(endpoint, response.status, hadToken, data)
+    ) {
+      const now = Date.now();
+      const shouldDispatch =
+        token !== lastExpiredTokenValue || now - lastSessionExpiredAt > 1500;
+      lastSessionExpiredAt = now;
+      lastExpiredTokenValue = token;
+      clearStoredToken();
+      clearLastActivity();
+      if (shouldDispatch) {
+        const expMsg =
+          data?.code === 'SESSION_EXPIRED' && (data?.message || data?.error)
+            ? String(data.message || data.error)
+            : 'Your session has expired. Please sign in again.';
+        window.dispatchEvent(
+          new CustomEvent('hambak:session-expired', {
+            detail: {
+              message: expMsg,
+              endpoint,
+              code: data?.code || 'SESSION_EXPIRED',
+            },
+          })
+        );
+      }
+    }
     if (
       response.status === 403 &&
       (data?.code === 'PIN_SETUP_REQUIRED' || data?.requires_pin_setup || data?.data?.requires_pin_setup) &&
@@ -250,6 +352,7 @@ export const api = {
     mfa_required?: boolean;
     challenge?: import('../types').MfaChallengeResponse;
     pin_policy?: import('../types').PinPolicy;
+    session_policy?: SessionPolicy;
   }> {
     const res = await request<any>('/api/auth/login', {
       method: 'POST',
@@ -267,6 +370,7 @@ export const api = {
     const dashboardConfig = res.dashboard_config || res.data?.dashboard_config || user?.dashboard_config;
     if (token && token !== 'undefined') {
       setStoredToken(token);
+      touchLastActivity();
     }
     return {
       success: true,
@@ -274,6 +378,7 @@ export const api = {
       user: user && dashboardConfig ? { ...user, dashboard_config: dashboardConfig } : user,
       dashboard_config: dashboardConfig,
       pin_policy: res.pin_policy || res.data?.pin_policy,
+      session_policy: res.session_policy || res.data?.session_policy,
     };
   },
 
@@ -283,6 +388,7 @@ export const api = {
     user: User;
     dashboard_config?: import('../types').RoleDashboardConfig;
     pin_policy?: import('../types').PinPolicy;
+    session_policy?: SessionPolicy;
   }> {
     const res = await request<any>('/api/auth/mfa/verify', {
       method: 'POST',
@@ -293,6 +399,7 @@ export const api = {
     const dashboardConfig = res.dashboard_config || res.data?.dashboard_config || user?.dashboard_config;
     if (token && token !== 'undefined') {
       setStoredToken(token);
+      touchLastActivity();
     }
     return {
       success: true,
@@ -300,6 +407,7 @@ export const api = {
       user: user && dashboardConfig ? { ...user, dashboard_config: dashboardConfig } : user,
       dashboard_config: dashboardConfig,
       pin_policy: res.pin_policy || res.data?.pin_policy,
+      session_policy: res.session_policy || res.data?.session_policy,
     };
   },
 
@@ -327,6 +435,7 @@ export const api = {
     user: User;
     dashboard_config?: import('../types').RoleDashboardConfig;
     pin_policy?: import('../types').PinPolicy;
+    session_policy?: SessionPolicy;
     email_verification_required?: boolean;
     verification_sent?: boolean;
     verification_expires_in_minutes?: number;
@@ -342,6 +451,7 @@ export const api = {
     const dashboardConfig = res.dashboard_config || res.data?.dashboard_config || user?.dashboard_config;
     if (token && token !== 'undefined') {
       setStoredToken(token);
+      touchLastActivity();
     }
     return {
       success: true,
@@ -349,6 +459,7 @@ export const api = {
       user: user && dashboardConfig ? { ...user, dashboard_config: dashboardConfig } : user,
       dashboard_config: dashboardConfig,
       pin_policy: res.pin_policy || res.data?.pin_policy,
+      session_policy: res.session_policy || res.data?.session_policy,
       email_verification_required: Boolean(res.email_verification_required ?? res.data?.email_verification_required ?? user?.email_verification_required),
       verification_sent: Boolean(res.verification_sent ?? res.data?.verification_sent),
       verification_expires_in_minutes: Number(res.verification_expires_in_minutes ?? res.data?.verification_expires_in_minutes ?? 60),
@@ -406,6 +517,7 @@ export const api = {
     user: User;
     dashboard_config?: import('../types').RoleDashboardConfig;
     pin_policy?: import('../types').PinPolicy;
+    session_policy?: SessionPolicy;
   }> {
     const res = await request<any>('/api/auth/me', {
       ...(typeof opts?.timeoutMs === 'number' ? { timeoutMs: opts.timeoutMs } : {}),
@@ -417,6 +529,7 @@ export const api = {
       user: user && dashboardConfig ? { ...user, dashboard_config: dashboardConfig } : user,
       dashboard_config: dashboardConfig,
       pin_policy: res.pin_policy || res.data?.pin_policy,
+      session_policy: res.session_policy || res.data?.session_policy,
     };
   },
 
@@ -438,6 +551,7 @@ export const api = {
       // Clear local session cleanly even if network call fails
     } finally {
       clearStoredToken();
+      clearLastActivity();
     }
   },
 
@@ -3547,14 +3661,83 @@ export const api = {
     });
   },
 
+  async getAdminKycProviderConfig(checkBalance: boolean = false): Promise<{
+    success: boolean;
+    message?: string;
+    selected_provider: string;
+    selected_provider_label: string;
+    allow_fallback: boolean;
+    providers: Array<{
+      id: string;
+      label: string;
+      name: string;
+      base_url: string;
+      is_active: boolean;
+      has_credentials: boolean;
+      configured: boolean;
+      selected: boolean;
+      supports_balance_check: boolean;
+      wallet_balance: number | null;
+      currency: string | null;
+      balance_status: string;
+      balance_message: string | null;
+    }>;
+  }> {
+    return request(`/api/kyc/admin/provider-config${checkBalance ? '?check_balance=1' : ''}`);
+  },
+
+  async updateAdminKycProviderConfig(provider: string): Promise<{
+    success: boolean;
+    message: string;
+    selected_provider: string;
+    selected_provider_label: string;
+    allow_fallback: boolean;
+    providers: Array<{
+      id: string;
+      label: string;
+      name: string;
+      base_url: string;
+      is_active: boolean;
+      has_credentials: boolean;
+      configured: boolean;
+      selected: boolean;
+      supports_balance_check: boolean;
+      wallet_balance: number | null;
+      currency: string | null;
+      balance_status: string;
+      balance_message: string | null;
+    }>;
+  }> {
+    return request('/api/kyc/admin/provider-config', {
+      method: 'PUT',
+      body: JSON.stringify({ provider }),
+    });
+  },
+
   async autoVerifyKycSubmission(id: string): Promise<{
     success: boolean;
     message: string;
+    error_type?: string;
+    provider?: string;
+    provider_label?: string;
+    id_type_checked?: string;
+    dob_checked?: boolean;
+    dob_matched?: boolean | null;
+    reason_code?: string;
+    verification_status?: string;
+    name_match?: boolean;
+    verified?: boolean;
     result: {
       verified: boolean;
       provider: string;
+      provider_label?: string;
+      id_type_checked?: string;
       reference: string;
       name_matched: boolean;
+      dob_checked?: boolean;
+      dob_matched?: boolean | null;
+      reason_code?: string;
+      registry_name?: string;
       timestamp: string;
     };
   }> {

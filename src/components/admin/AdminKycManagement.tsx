@@ -25,13 +25,53 @@ import {
   Sliders,
   Send,
   HelpCircle,
-  Building
+  Building,
+  Server,
+  Wallet
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { KycSubmission, ServiceSecurityRule } from '../../types';
 
+interface KycProviderItem {
+  id: string;
+  label: string;
+  name: string;
+  base_url: string;
+  is_active: boolean;
+  has_credentials: boolean;
+  configured: boolean;
+  selected: boolean;
+  supports_balance_check: boolean;
+  wallet_balance: number | null;
+  currency: string | null;
+  balance_status: string;
+  balance_message: string | null;
+}
+
+interface KycProviderConfigState {
+  selected_provider: string;
+  selected_provider_label: string;
+  allow_fallback: boolean;
+  providers: KycProviderItem[];
+}
+
+function getProviderLabel(id?: string): string {
+  switch (String(id || '').toLowerCase().trim()) {
+    case '2sureverify':
+      return '2SureVerify';
+    case 'thegreendome':
+      return 'TheGreenDome';
+    case 'veripine':
+      return 'Veripine';
+    default: {
+      const clean = String(id || '').trim();
+      return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : 'Veripine';
+    }
+  }
+}
+
 export function AdminKycManagement() {
-  const [activeTab, setActiveTab] = useState<'queue' | 'rules'>('queue');
+  const [activeTab, setActiveTab] = useState<'queue' | 'rules' | 'provider'>('queue');
   const [loading, setLoading] = useState<boolean>(true);
   const [submissions, setSubmissions] = useState<KycSubmission[]>([]);
   const [metrics, setMetrics] = useState({
@@ -57,6 +97,14 @@ export function AdminKycManagement() {
   const [submittingReview, setSubmittingReview] = useState<boolean>(false);
   const [autoVerifying, setAutoVerifying] = useState<boolean>(false);
   const [autoVerifyResult, setAutoVerifyResult] = useState<any | null>(null);
+  const [autoVerifyError, setAutoVerifyError] = useState<{ message: string; type: string; providerLabel?: string } | null>(null);
+
+  // Dedicated KYC Provider Configuration state
+  const [providerConfig, setProviderConfig] = useState<KycProviderConfigState | null>(null);
+  const [selectedProviderDraft, setSelectedProviderDraft] = useState<string>('veripine');
+  const [loadingProviderConfig, setLoadingProviderConfig] = useState<boolean>(false);
+  const [checkingBalances, setCheckingBalances] = useState<boolean>(false);
+  const [savingProvider, setSavingProvider] = useState<boolean>(false);
 
   // Selected Image for Preview
   const [previewImage, setPreviewImage] = useState<{ title: string; url: string } | null>(null);
@@ -98,11 +146,74 @@ export function AdminKycManagement() {
     }
   };
 
+  const loadProviderConfig = async (checkBalance: boolean = false) => {
+    if (checkBalance) {
+      setCheckingBalances(true);
+    } else {
+      setLoadingProviderConfig(true);
+    }
+    try {
+      const res: any = await api.getAdminKycProviderConfig(checkBalance);
+      const payload: KycProviderConfigState | null = res?.data?.providers
+        ? res.data
+        : res?.providers
+          ? res
+          : null;
+      if (payload) {
+        setProviderConfig(payload);
+        setSelectedProviderDraft(payload.selected_provider || 'veripine');
+      }
+    } catch (err: any) {
+      if (checkBalance) {
+        setFeedback({ type: 'error', message: err?.message || 'Failed to check provider wallet balances' });
+      }
+    } finally {
+      setLoadingProviderConfig(false);
+      setCheckingBalances(false);
+    }
+  };
+
+  const handleSaveProvider = async () => {
+    if (!selectedProviderDraft) return;
+    setSavingProvider(true);
+    try {
+      const res: any = await api.updateAdminKycProviderConfig(selectedProviderDraft);
+      const payload: KycProviderConfigState | null = res?.data?.providers
+        ? res.data
+        : res?.providers
+          ? res
+          : null;
+      if (payload) {
+        setProviderConfig(payload);
+        setSelectedProviderDraft(payload.selected_provider);
+      }
+      setFeedback({
+        type: 'success',
+        message:
+          res?.message ||
+          `Automated KYC verification provider updated to ${getProviderLabel(selectedProviderDraft)}. No automatic fallback is enabled.`,
+      });
+    } catch (err: any) {
+      setFeedback({
+        type: 'error',
+        message: err?.message || 'Failed to update KYC verification provider.',
+      });
+    } finally {
+      setSavingProvider(false);
+    }
+  };
+
+  useEffect(() => {
+    loadProviderConfig(false);
+  }, []);
+
   useEffect(() => {
     if (activeTab === 'queue') {
       loadSubmissions();
-    } else {
+    } else if (activeTab === 'rules') {
       loadRules();
+    } else if (activeTab === 'provider') {
+      loadProviderConfig(false);
     }
   }, [activeTab, statusFilter, levelFilter]);
 
@@ -111,29 +222,77 @@ export function AdminKycManagement() {
     loadSubmissions();
   };
 
-  // Automated 2SureVerify / NIMC Check
+  const classifyClientVerifyError = (errMsg: string, payload?: any, statusCode?: number): string => {
+    const rawType = String(payload?.error_type || payload?.errors?.error_type || '').toLowerCase();
+    if (rawType) return rawType;
+    const code = String(payload?.code || payload?.error_code || '').toUpperCase();
+    if (code.includes('INSUFFICIENT') || statusCode === 402 || /insufficient funds|wallet/i.test(errMsg)) return 'insufficient_funds';
+    if (code.includes('NO_RECORD') || statusCode === 404 || /no (matching )?(identity )?record/i.test(errMsg)) return 'no_record_found';
+    if (code.includes('RESTRICTED') || statusCode === 403 || /restricted/i.test(errMsg)) return 'identifier_restricted';
+    if (code.includes('INVALID_IDENTIFIER') || statusCode === 422) return 'invalid_identifier';
+    if (code.includes('TIMEOUT') || statusCode === 504 || /timeout|timed out/i.test(errMsg)) return 'provider_timeout';
+    if (code.includes('UNCONFIGURED')) return 'provider_unconfigured';
+    return 'provider_error';
+  };
+
+  // Automated Registry Check (strictly uses Admin-selected KYC provider — no fallback)
   const handleAutoVerify = async (id: string) => {
+    const activeLabel = providerConfig?.selected_provider_label || getProviderLabel(providerConfig?.selected_provider);
     setAutoVerifying(true);
     setAutoVerifyResult(null);
+    setAutoVerifyError(null);
     try {
       const res: any = await api.autoVerifyKycSubmission(id);
+      const body = res?.data && typeof res.data === 'object' && res.data.result ? res.data : res;
       if (res?.success) {
-        const verifyResult = res.result || {
-          verified: res.verified ?? res.verification_status === 'VERIFIED',
-          provider: res.provider || '2sureverify',
-          reference: res.reference || '',
-          name_matched: Boolean(res.name_match),
-          timestamp: new Date().toISOString(),
+        const rawResult = body?.result || {};
+        const verifyResult = {
+          verified: rawResult.verified ?? body?.verified ?? body?.verification_status === 'VERIFIED',
+          provider: rawResult.provider || body?.provider || providerConfig?.selected_provider || 'veripine',
+          provider_label: rawResult.provider_label || body?.provider_label || activeLabel,
+          id_type_checked: rawResult.id_type_checked || body?.id_type_checked || undefined,
+          reference: rawResult.reference || body?.reference || '',
+          name_matched: rawResult.name_matched ?? Boolean(body?.name_match),
+          dob_checked: rawResult.dob_checked ?? Boolean(body?.dob_checked),
+          dob_matched:
+            rawResult.dob_matched !== undefined
+              ? rawResult.dob_matched
+              : body?.dob_matched !== undefined
+                ? body.dob_matched
+                : null,
+          reason_code: rawResult.reason_code || body?.reason_code || undefined,
+          timestamp: rawResult.timestamp || new Date().toISOString(),
         };
         setAutoVerifyResult(verifyResult);
+        const statusSummary = verifyResult.verified
+          ? 'VERIFIED MATCH'
+          : verifyResult.reason_code === 'dob_mismatch'
+            ? 'DOB MISMATCH'
+            : verifyResult.reason_code === 'incomplete_registry_data'
+              ? 'INCOMPLETE REGISTRY DATA'
+              : 'NAME MISMATCH';
         setFeedback({
-          type: 'success',
-          message: `Automated registry match completed. Score verified: ${verifyResult.verified ? 'MATCH' : 'MISMATCH'}`
+          type: verifyResult.verified ? 'success' : 'error',
+          message:
+            body?.message ||
+            `Automated ${verifyResult.provider_label} check completed. Result: ${statusSummary}`,
         });
         loadSubmissions();
+      } else {
+        const errMsg = res?.message || res?.error || 'Automated verification check failed';
+        const errType = classifyClientVerifyError(errMsg, res);
+        setAutoVerifyError({ message: errMsg, type: errType, providerLabel: res?.provider_label || activeLabel });
+        setFeedback({ type: 'error', message: errMsg });
       }
     } catch (err: any) {
-      setFeedback({ type: 'error', message: err.message || 'Automated verification check failed' });
+      const errMsg = err?.message || 'Automated verification check failed';
+      const errType = classifyClientVerifyError(errMsg, err?.payload, err?.statusCode);
+      setAutoVerifyError({
+        message: errMsg,
+        type: errType,
+        providerLabel: err?.payload?.provider_label || activeLabel,
+      });
+      setFeedback({ type: 'error', message: errMsg });
     } finally {
       setAutoVerifying(false);
     }
@@ -165,6 +324,7 @@ export function AdminKycManagement() {
       if (res.success) {
         setFeedback({ type: 'success', message: res.message });
         setSelectedSubmission(null);
+        setAutoVerifyError(null);
         setReviewAction(null);
         setReviewNotes('');
         setRejectionReason('');
@@ -220,7 +380,7 @@ export function AdminKycManagement() {
         </div>
 
         {/* View Tabs */}
-        <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-1 rounded-2xl border border-slate-200 dark:border-slate-800">
+        <div className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-900 p-1 rounded-2xl border border-slate-200 dark:border-slate-800">
           <button
             onClick={() => setActiveTab('queue')}
             className={`px-4 py-2 rounded-xl text-xs font-semibold transition ${
@@ -242,6 +402,17 @@ export function AdminKycManagement() {
             <Sliders className="w-3.5 h-3.5" />
             <span>PIN &amp; KYC Policies</span>
           </button>
+          <button
+            onClick={() => setActiveTab('provider')}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 ${
+              activeTab === 'provider'
+                ? 'bg-emerald-500 text-slate-950 shadow-md font-bold'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Server className="w-3.5 h-3.5" />
+            <span>KYC Provider</span>
+          </button>
         </div>
       </div>
 
@@ -251,7 +422,7 @@ export function AdminKycManagement() {
           className={`p-4 rounded-2xl border flex items-center justify-between text-xs transition ${
             feedback.type === 'success'
               ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-              : 'bg-red-500/10 border-red-500/20 text-red-300'
+              : 'bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/20 text-red-700 dark:text-red-300'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -395,7 +566,11 @@ export function AdminKycManagement() {
                           </span>
                           {sub.automated_verification_result?.verified && (
                             <span className="block text-[10px] text-emerald-700 dark:text-emerald-400 font-mono">
-                              2SureVerify Match (100%)
+                              {sub.automated_verification_result.provider === '2sureverify'
+                                ? '2SureVerify'
+                                : sub.automated_verification_result.provider === 'thegreendome'
+                                ? 'TheGreenDome'
+                                : 'Veripine'} Match (100%)
                             </span>
                           )}
                         </td>
@@ -430,6 +605,7 @@ export function AdminKycManagement() {
                             onClick={() => {
                               setSelectedSubmission(sub);
                               setAutoVerifyResult(sub.automated_verification_result || null);
+                              setAutoVerifyError(null);
                             }}
                             className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition"
                           >
@@ -445,7 +621,7 @@ export function AdminKycManagement() {
             </div>
           </div>
         </>
-      ) : (
+      ) : activeTab === 'rules' ? (
         /* Service Security Rules Editor */
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-xl space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
@@ -528,6 +704,194 @@ export function AdminKycManagement() {
             </table>
           </div>
         </div>
+      ) : (
+        /* Dedicated KYC Provider Configuration Section */
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-xl space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Server className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
+                KYC Provider Configuration
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                Select the single identity provider used for automated KYC verification (both customer self-service and admin checks). Switching here does not alter other services or workflows.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={() => loadProviderConfig(true)}
+                disabled={checkingBalances || loadingProviderConfig}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {checkingBalances ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wallet className="w-3.5 h-3.5" />}
+                <span>{checkingBalances ? 'Checking Balances...' : 'Check Wallet Balances'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => loadProviderConfig(false)}
+                disabled={loadingProviderConfig}
+                className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition"
+                title="Refresh provider configuration"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingProviderConfig ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          {/* Active Provider & Strict Single-Provider Notice */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 flex items-center justify-between gap-3">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                  Active Automated KYC Provider
+                </span>
+                <p className="text-lg font-bold text-slate-900 dark:text-white mt-0.5">
+                  {providerConfig?.selected_provider_label || getProviderLabel(providerConfig?.selected_provider)}
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-600 text-white">
+                Active
+              </span>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="text-xs text-amber-900 dark:text-amber-200">
+                <p className="font-bold">Automatic Fallback: Disabled (Single-Provider Mode)</p>
+                <p className="text-[11px] mt-0.5 text-amber-800 dark:text-amber-300/90">
+                  Only the selected provider handles automated KYC verification. If its wallet has insufficient funds or it encounters an error, requests stop immediately without rerouting to another provider.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Provider Selection Cards */}
+          {loadingProviderConfig && !providerConfig ? (
+            <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Loading configured KYC providers...</span>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {(providerConfig?.providers || []).map((p) => {
+                const isDraftSelected = selectedProviderDraft === p.id;
+                const isSavedActive = providerConfig?.selected_provider === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setSelectedProviderDraft(p.id)}
+                    className={`text-left p-5 rounded-2xl border transition flex flex-col gap-3 ${
+                      isDraftSelected
+                        ? 'bg-emerald-50/50 dark:bg-emerald-500/10 border-emerald-500 ring-2 ring-emerald-500/25 shadow-sm'
+                        : 'bg-slate-50/60 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2 w-full">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm text-slate-900 dark:text-white">{p.label}</span>
+                          {isSavedActive && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white uppercase tracking-wider">
+                              In Use
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">{p.name}</p>
+                      </div>
+                      <div
+                        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                          isDraftSelected
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : 'border-slate-300 dark:border-slate-600'
+                        }`}
+                      >
+                        {isDraftSelected && <Check className="w-3 h-3" />}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                      <span
+                        className={`px-2 py-0.5 rounded-full border ${
+                          p.configured
+                            ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/20'
+                            : 'bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-300 border-red-200 dark:border-red-500/20'
+                        }`}
+                      >
+                        {p.configured ? 'API Credentials Ready' : 'Credentials Missing'}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full border ${
+                          p.is_active
+                            ? 'bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/20'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        {p.is_active ? 'Enabled' : 'Disabled in Registry'}
+                      </span>
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/80 text-[11px] space-y-1.5 w-full">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500 dark:text-slate-400">Endpoint:</span>
+                        <span className="font-mono text-slate-700 dark:text-slate-300 truncate max-w-[180px]" title={p.base_url}>
+                          {p.base_url}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500 dark:text-slate-400">Wallet Balance:</span>
+                        {p.supports_balance_check ? (
+                          p.wallet_balance !== null ? (
+                            <span
+                              className={`font-mono font-bold ${
+                                p.wallet_balance <= 0
+                                  ? 'text-red-600 dark:text-red-400'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                              }`}
+                            >
+                              ₦{p.wallet_balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          ) : p.balance_status === 'error' ? (
+                            <span className="text-red-600 dark:text-red-400 font-medium">Check failed</span>
+                          ) : p.balance_status === 'unconfigured' ? (
+                            <span className="text-slate-500 dark:text-slate-400">Not configured</span>
+                          ) : (
+                            <span className="text-slate-500 dark:text-slate-400">Click Check Balances</span>
+                          )
+                        ) : (
+                          <span className="text-slate-500 dark:text-slate-400">API does not expose balance</span>
+                        )}
+                      </div>
+                      {p.balance_status === 'error' && p.balance_message && (
+                        <p className="text-[10px] text-red-600 dark:text-red-400 truncate" title={p.balance_message}>
+                          {p.balance_message}
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              {selectedProviderDraft !== (providerConfig?.selected_provider || 'veripine')
+                ? `Unsaved change: switch automated KYC verification from ${providerConfig?.selected_provider_label || getProviderLabel(providerConfig?.selected_provider)} to ${getProviderLabel(selectedProviderDraft)}.`
+                : 'All existing KYC submissions, customer records, and other service configurations remain untouched.'}
+            </p>
+            <button
+              type="button"
+              onClick={handleSaveProvider}
+              disabled={savingProvider || loadingProviderConfig || selectedProviderDraft === (providerConfig?.selected_provider || 'veripine')}
+              className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-md shrink-0"
+            >
+              {savingProvider ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+              <span>{savingProvider ? 'Saving...' : 'Save Provider Selection'}</span>
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Submission Review & Audit Inspection Modal */}
@@ -556,6 +920,7 @@ export function AdminKycManagement() {
               <button
                 onClick={() => {
                   setSelectedSubmission(null);
+                  setAutoVerifyError(null);
                   setReviewAction(null);
                 }}
                 className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 transition"
@@ -655,44 +1020,121 @@ export function AdminKycManagement() {
             </div>
 
             {/* Automated Verification Section */}
-            <div className="p-4 rounded-2xl bg-slate-850/80 border border-slate-200 dark:border-slate-800 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-                    Automated Sovereign Registry Check (2SureVerify / NIMC)
-                  </h4>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                    Runs live cryptographic query against government repository to validate name and date of birth match.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleAutoVerify(selectedSubmission.id)}
-                  disabled={autoVerifying}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm"
-                >
-                  {autoVerifying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                  <span>{autoVerifying ? 'Querying NIMC...' : 'Run Automated Check'}</span>
-                </button>
-              </div>
+            {(() => {
+              const activeProviderLabel =
+                providerConfig?.selected_provider_label || getProviderLabel(providerConfig?.selected_provider);
+              const errType = autoVerifyError?.type || '';
+              const errBannerClass =
+                errType === 'no_record_found'
+                  ? 'bg-blue-50 dark:bg-blue-500/10 border-blue-200 dark:border-blue-500/20 text-blue-800 dark:text-blue-200'
+                  : errType === 'identifier_restricted'
+                    ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/20 text-amber-800 dark:text-amber-200'
+                    : 'bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/20 text-red-700 dark:text-red-300';
+              const errBadgeLabel =
+                errType === 'insufficient_funds'
+                  ? 'INSUFFICIENT WALLET FUNDS'
+                  : errType === 'no_record_found'
+                    ? 'NO RECORD FOUND'
+                    : errType === 'identifier_restricted'
+                      ? 'RESTRICTED IDENTIFIER'
+                      : errType === 'invalid_identifier'
+                        ? 'INVALID IDENTIFIER'
+                        : errType === 'provider_timeout'
+                          ? 'PROVIDER TIMEOUT'
+                          : errType === 'provider_unconfigured'
+                            ? 'PROVIDER UNCONFIGURED'
+                            : 'TECHNICAL / PROVIDER ERROR';
 
-              {autoVerifyResult && (
-                <div className={`p-3 rounded-xl border text-xs font-mono space-y-1 ${
-                  autoVerifyResult.verified
-                    ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-red-500/10 border-red-500/20 text-red-300'
-                }`}>
-                  <div className="font-bold flex items-center justify-between">
-                    <span>Registry Response: {autoVerifyResult.verified ? 'VERIFIED MATCH' : 'MISMATCH'}</span>
-                    <span>Provider: {autoVerifyResult.provider}</span>
+              const resultStatusLabel = autoVerifyResult?.verified
+                ? 'VERIFIED MATCH'
+                : autoVerifyResult?.reason_code === 'dob_mismatch'
+                  ? 'DOB MISMATCH'
+                  : autoVerifyResult?.reason_code === 'incomplete_registry_data'
+                    ? 'INCOMPLETE REGISTRY DATA'
+                    : autoVerifyResult?.reason_code === 'no_record_found'
+                      ? 'NO RECORD FOUND'
+                      : autoVerifyResult?.reason_code === 'identifier_restricted'
+                        ? 'RESTRICTED IDENTIFIER'
+                        : autoVerifyResult?.reason_code === 'provider_unavailable'
+                          ? 'PROVIDER UNAVAILABLE'
+                          : 'NAME MISMATCH';
+
+              const resultBoxClass = autoVerifyResult?.verified
+                ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/20 text-emerald-800 dark:text-emerald-300'
+                : ['dob_mismatch', 'name_mismatch', 'incomplete_registry_data'].includes(autoVerifyResult?.reason_code)
+                  ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/20 text-amber-800 dark:text-amber-200'
+                  : autoVerifyResult?.reason_code === 'no_record_found'
+                    ? 'bg-blue-50 dark:bg-blue-500/10 border-blue-200 dark:border-blue-500/20 text-blue-800 dark:text-blue-200'
+                    : 'bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/20 text-red-700 dark:text-red-300';
+
+              return (
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                        Automated Sovereign Registry Check ({activeProviderLabel})
+                      </h4>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                        Runs live verification query exclusively via {activeProviderLabel} (no provider fallback) to validate name and date of birth match.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAutoVerify(selectedSubmission.id)}
+                      disabled={autoVerifying}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm shrink-0 self-start sm:self-auto"
+                    >
+                      {autoVerifying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                      <span>{autoVerifying ? `Querying ${activeProviderLabel}...` : 'Run Automated Check'}</span>
+                    </button>
                   </div>
-                  <div>Reference: {autoVerifyResult.reference}</div>
-                  <div>Name Match Confirmed: {autoVerifyResult.name_matched ? '100% Match' : 'Mismatch'}</div>
-                  <div className="text-[10px] text-slate-600 dark:text-slate-400">Timestamp: {autoVerifyResult.timestamp}</div>
+
+                  {autoVerifyError && (
+                    <div
+                      role="alert"
+                      className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${errBannerClass}`}
+                    >
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        <div className="font-bold font-mono text-[11px] flex flex-wrap items-center gap-2">
+                          <span>{errBadgeLabel}</span>
+                          {autoVerifyError.providerLabel && (
+                            <span className="opacity-75">&bull; Provider: {autoVerifyError.providerLabel}</span>
+                          )}
+                        </div>
+                        <p className="font-medium">{autoVerifyError.message}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {autoVerifyResult && (
+                    <div className={`p-3 rounded-xl border text-xs font-mono space-y-1 ${resultBoxClass}`}>
+                      <div className="font-bold flex flex-wrap items-center justify-between gap-2">
+                        <span>Registry Response: {resultStatusLabel}</span>
+                        <span>Provider: {autoVerifyResult.provider_label || getProviderLabel(autoVerifyResult.provider)}</span>
+                      </div>
+                      {autoVerifyResult.id_type_checked && (
+                        <div>ID Checked: {autoVerifyResult.id_type_checked}</div>
+                      )}
+                      {autoVerifyResult.reference && (
+                        <div>Reference: {autoVerifyResult.reference}</div>
+                      )}
+                      <div>Name Match: {autoVerifyResult.name_matched ? 'Matched' : 'Mismatch'}</div>
+                      <div>
+                        DOB Match:{' '}
+                        {autoVerifyResult.dob_checked === false || autoVerifyResult.dob_matched === null || autoVerifyResult.dob_matched === undefined
+                          ? 'Not checked (DOB not provided)'
+                          : autoVerifyResult.dob_matched
+                            ? 'Matched'
+                            : 'Mismatch'}
+                      </div>
+                      <div className="text-[10px] opacity-75">Timestamp: {autoVerifyResult.timestamp}</div>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              );
+            })()}
 
             {/* Review Decision Form */}
             {reviewAction ? (

@@ -1898,6 +1898,9 @@ class AdditionalServicesController
             : null;
         $provRefundedAmt = (float)($res['provider_refunded_amount'] ?? 0);
 
+        if (!empty($res['lookup_not_found']) || $rawStatus === 'not_found') {
+            return ['updated' => false, 'message' => 'Provider has not indexed this request reference yet. Order remains pending — please check again shortly.', 'row' => $row];
+        }
         if ($rawStatus === '' && empty($res['success'])) {
             return ['updated' => false, 'message' => Security::ERR_PROVIDER_UNAVAILABLE, 'row' => $row];
         }

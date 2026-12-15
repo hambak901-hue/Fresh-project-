@@ -72,9 +72,9 @@ class IdentityNormalizationService
         $m = self::unwrapPayload($raw);
 
         $first = self::pickNonEmpty($m, ['firstname', 'firstName', 'first_name']);
-        $middle = self::pickNonEmpty($m, ['middlename', 'middleName', 'middle_name', 'othername', 'otherName', 'other_name']);
+        $middle = self::pickNonEmpty($m, ['middlename', 'middleName', 'middle_name', 'othername', 'otherName', 'other_name', 'otherNames', 'other_names']);
         $surname = self::pickNonEmpty($m, ['surname', 'lastName', 'last_name', 'lastname']);
-        $nameOnCard = self::pickNonEmpty($m, ['name_on_card', 'nameOnCard', 'full_name', 'fullName']);
+        $nameOnCard = self::pickNonEmpty($m, ['name_on_card', 'nameOnCard', 'full_name', 'fullName', 'full_legal_name']);
 
         $parts = array_values(array_filter([$first, $middle, $surname], static fn ($x) => $x !== null && $x !== ''));
         $fullName = !empty($parts) ? implode(' ', $parts) : $nameOnCard;
@@ -325,11 +325,72 @@ class IdentityNormalizationService
             'account_name_matched' => $accountMatched,
             'name_matched' => $legalMatched,
             'dob_checked' => $dobChecked,
-            'dob_matched' => $dobMatched,
+            'dob_matched' => $dobChecked ? $dobMatched : null,
             'registry_has_name' => $registryHasName,
             'registry_name' => $registryFullName !== '' ? $registryFullName : $nameOnCard,
             'reason_code' => $reasonCode,
         ];
+    }
+
+    /**
+     * Canonical human-readable provider label for admin UI and error messages.
+     */
+    public static function kycProviderLabel(string $providerId): string
+    {
+        return match (strtolower(trim($providerId))) {
+            'veripine' => 'Veripine',
+            '2sureverify' => '2SureVerify',
+            'thegreendome' => 'TheGreenDome',
+            default => ucfirst(trim($providerId)) ?: 'Selected Provider',
+        };
+    }
+
+    /**
+     * Distinguish genuine "no record found" / "restricted" / "invalid identifier" / "insufficient funds"
+     * responses from technical provider errors and timeouts.
+     */
+    public static function classifyProviderError(string $message, int $httpCode = 0, mixed $raw = null): string
+    {
+        $rawText = '';
+        if (is_string($raw)) {
+            $rawText = $raw;
+        } elseif (is_array($raw)) {
+            $rawText = (string)json_encode($raw);
+        }
+        $combined = trim($message . ' ' . $rawText);
+
+        if (
+            $httpCode === 402
+            || preg_match('/insufficient|low\s*balance|not\s+enough|no\s+funds|fund.*wallet|credit.*low|wallet.*balance/i', $combined)
+        ) {
+            return 'insufficient_funds';
+        }
+        if (preg_match('/restricted\s+by\s+the\s+user|user.?restricted|verification\s+type\s+restricted|blocked\s+by\s+user/i', $combined)) {
+            return 'identifier_restricted';
+        }
+        if (
+            $httpCode === 404
+            || preg_match('/no\s+records?\s+found|record\s+not\s+found|not\s+found|does\s+not\s+exist|no\s+matching\s+identity/i', $combined)
+        ) {
+            return 'no_record_found';
+        }
+        if (
+            $httpCode === 422
+            || preg_match('/valid\s+11[- ]digit|invalid\s+(?:nin|bvn)|must\s+be\s+(?:exactly\s+)?11/i', $combined)
+        ) {
+            return 'invalid_identifier';
+        }
+        if (
+            $httpCode === 0
+            || $httpCode === 504
+            || preg_match('/timed?\s*out|timeout/i', $combined)
+        ) {
+            return 'provider_timeout';
+        }
+        if ($httpCode === 503 && preg_match('/not\s+configured|api\s+key/i', $combined)) {
+            return 'provider_unconfigured';
+        }
+        return 'provider_error';
     }
 
     private static function pickNonEmpty(array $src, array $keys): ?string

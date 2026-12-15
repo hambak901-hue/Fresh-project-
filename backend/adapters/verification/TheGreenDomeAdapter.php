@@ -911,18 +911,36 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             ];
         }
 
+        $hasDocumentPayload = false;
+        foreach (['pdf_base64', 'report_pdf_base64', 'premium_slip_base64', 'slip_pdf_base64', 'certificate_base64', 'publication_base64', 'pdf_url', 'slip_url', 'report_url', 'document_url', 'file_url', 'download_url'] as $docKey) {
+            if (!empty($nested[$docKey]) && is_string($nested[$docKey])) {
+                $hasDocumentPayload = true;
+                break;
+            }
+            if (!empty($decoded[$docKey]) && is_string($decoded[$docKey])) {
+                $hasDocumentPayload = true;
+                break;
+            }
+        }
+
+        $isNotFoundLookup = $code === 404
+            || $rawStatus === 'not_found'
+            || preg_match('/\b(no record found|record not found|not found|does not exist|no matching record)\b/i', $msgLower) === 1;
+
         $isPending = !empty($decoded['pending'])
             || !empty($nested['pending'])
             || in_array($rawStatus, ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'inprogress', 'new', 'waiting', 'in_review'], true)
             || preg_match('/pending|processing|queued|in\s*progress|not ready|saved|not available at the moment|please check back later|check back later|try again later/i', $msgLower) === 1;
 
-        $isFailed = !$isPending && (
-            ($decoded['success'] ?? null) === false
-            || in_array($rawStatus, ['failed', 'error', 'rejected', 'declined', 'cancelled', 'canceled', 'not_found'], true)
+        $isFailed = !$isPending && !$isNotFoundLookup && !$hasDocumentPayload && (
+            in_array($rawStatus, ['failed', 'rejected', 'declined', 'cancelled', 'canceled'], true)
+            || (($decoded['success'] ?? null) === false && $code !== 404 && !str_contains($msgLower, 'not found'))
+            || ($rawStatus === 'error' && preg_match('/\b(rejected|declined|failed|invalid nin|invalid tracking|cannot process)\b/i', $msgLower) === 1)
         );
 
         $isCompleted = !$isPending && !$isFailed && $code >= 200 && $code < 300 && (
             in_array($rawStatus, ['completed', 'complete', 'cleared', 'validated', 'ready', 'done', 'delivered', 'approved'], true)
+            || $hasDocumentPayload
             || ($rawStatus === 'success' && (!empty($nested) || str_contains($msgLower, 'cleared') || str_contains($msgLower, 'completed') || str_contains($msgLower, 'verified') || str_contains($msgLower, 'validated') || str_contains($msgLower, 'retrieved')))
         );
 
@@ -933,7 +951,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             'code' => $code,
             'status' => $mappedStatus,
             'pending' => $mappedStatus === 'pending',
-            'provider_status' => $rawStatus !== '' ? $rawStatus : $mappedStatus,
+            'lookup_not_found' => $isNotFoundLookup && !$isCompleted && !$isFailed,
+            'provider_status' => $rawStatus !== '' ? $rawStatus : ($isNotFoundLookup ? 'not_found' : $mappedStatus),
             'provider_transaction_id' => $reportId !== '' ? $reportId : null,
             'message' => $msg !== '' ? $msg : ($isCompleted ? 'Request completed.' : ($isFailed ? 'Request failed.' : 'Request still pending.')),
             'data' => $nested ?: $decoded,

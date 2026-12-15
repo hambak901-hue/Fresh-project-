@@ -27,8 +27,8 @@ class SecurityControlService
     public const DEFAULT_POLICIES = [
         'require_mfa_for_superadmin' => true,
         'require_mfa_for_admin' => false,
-        'admin_session_timeout_minutes' => 60,
-        'customer_session_timeout_minutes' => 120,
+        'admin_session_timeout_minutes' => 120,
+        'customer_session_timeout_minutes' => 1440,
         'jwt_expiry_days' => 7,
         'max_concurrent_sessions_admin' => 3,
         'max_concurrent_sessions_customer' => 5,
@@ -215,13 +215,13 @@ class SecurityControlService
                     $policies['require_mfa_for_admin'] = filter_var($src['require_mfa_for_admin'], FILTER_VALIDATE_BOOLEAN);
                 }
                 if (isset($src['session_timeout_minutes']) && is_numeric($src['session_timeout_minutes'])) {
-                    $policies['admin_session_timeout_minutes'] = max(5, min(1440, (int)$src['session_timeout_minutes']));
+                    $policies['customer_session_timeout_minutes'] = max(15, min(10080, (int)$src['session_timeout_minutes']));
                 }
                 if (isset($src['admin_session_timeout_minutes']) && is_numeric($src['admin_session_timeout_minutes'])) {
-                    $policies['admin_session_timeout_minutes'] = max(5, min(1440, (int)$src['admin_session_timeout_minutes']));
+                    $policies['admin_session_timeout_minutes'] = max(10, min(720, (int)$src['admin_session_timeout_minutes']));
                 }
                 if (isset($src['customer_session_timeout_minutes']) && is_numeric($src['customer_session_timeout_minutes'])) {
-                    $policies['customer_session_timeout_minutes'] = max(5, min(1440, (int)$src['customer_session_timeout_minutes']));
+                    $policies['customer_session_timeout_minutes'] = max(15, min(10080, (int)$src['customer_session_timeout_minutes']));
                 }
                 if (isset($src['jwt_expiry_days']) && is_numeric($src['jwt_expiry_days'])) {
                     $policies['jwt_expiry_days'] = max(1, min(30, (int)$src['jwt_expiry_days']));
@@ -674,8 +674,8 @@ class SecurityControlService
 
         // Enforce idle timeout
         $idleMinutes = $isAdmin
-            ? (int)($policies['admin_session_timeout_minutes'] ?? 60)
-            : (int)($policies['customer_session_timeout_minutes'] ?? 120);
+            ? (int)($policies['admin_session_timeout_minutes'] ?? 120)
+            : (int)($policies['customer_session_timeout_minutes'] ?? 1440);
         $lastActiveTs = strtotime((string)$sess['last_active_at']);
         if ($lastActiveTs > 0 && (time() - $lastActiveTs) > ($idleMinutes * 60)) {
             $db->execute(

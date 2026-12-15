@@ -761,6 +761,8 @@ $router->get('/api/kyc/admin/submissions', [AdminController::class, 'kycSubmissi
 $router->get('/api/kyc/admin/submissions/:id', [AdminController::class, 'kycSubmissionDetail']);
 $router->post('/api/kyc/admin/submissions/:id/review', [AdminController::class, 'reviewKycSubmission']);
 $router->post('/api/kyc/admin/submissions/:id/auto-verify', [AdminController::class, 'autoVerifyKycSubmission']);
+$router->get('/api/kyc/admin/provider-config', [AdminController::class, 'getKycProviderConfig']);
+$router->put('/api/kyc/admin/provider-config', [AdminController::class, 'updateKycProviderConfig']);
 $router->get('/api/kyc/admin/service-rules', [AdminController::class, 'serviceSecurityRules']);
 $router->put('/api/kyc/admin/service-rules/:key', [AdminController::class, 'updateServiceSecurityRule']);
 

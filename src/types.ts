@@ -146,8 +146,15 @@ export interface KycSubmission {
   automated_verification_result?: {
     verified: boolean;
     provider: string;
+    provider_label?: string;
+    id_type_checked?: string;
     reference: string;
     name_matched: boolean;
+    dob_checked?: boolean;
+    dob_matched?: boolean | null;
+    reason_code?: string;
+    registry_name?: string;
+    error_type?: string;
     timestamp: string;
   };
   review_history?: Array<{
@@ -1886,8 +1893,15 @@ export interface KycSubmission {
   automated_verification_result?: {
     verified: boolean;
     provider: string;
+    provider_label?: string;
+    id_type_checked?: string;
     reference: string;
     name_matched: boolean;
+    dob_checked?: boolean;
+    dob_matched?: boolean | null;
+    reason_code?: string;
+    registry_name?: string;
+    error_type?: string;
     timestamp: string;
   };
   review_history?: Array<{
@@ -2501,6 +2515,13 @@ export interface EnrolmentUnverifiedNotice {
 }
 
 // Phase 11 — Compulsory Transaction PIN, MFA, Sessions, Referrals & Withdrawal Centre
+
+export interface SessionPolicy {
+  role_scope: 'admin' | 'customer';
+  idle_timeout_minutes: number;
+  max_lifetime_minutes: number;
+  expires_at: string;
+}
 
 export interface PinPolicy {
   enforce_transaction_pin: boolean;

@@ -403,11 +403,86 @@ export function generateToken(
   return generateTokenWithJti(userId, role, expiresInSeconds, tokenVersion).token;
 }
 
-export function recordExpressSession(user: User, req: any, expiresInSeconds: number = 86400 * 7): string {
+export interface SessionPolicy {
+  role_scope: 'admin' | 'customer';
+  idle_timeout_minutes: number;
+  max_lifetime_minutes: number;
+  expires_at: string;
+}
+
+export const DEFAULT_ADMIN_IDLE_MINUTES = 120;
+export const DEFAULT_ADMIN_MAX_HOURS = 24;
+export const DEFAULT_CUSTOMER_IDLE_MINUTES = 1440;
+export const DEFAULT_CUSTOMER_MAX_DAYS = 7;
+
+function clampInt(value: unknown, fallback: number, min: number, max: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+export function getExpressSessionPolicy(
+  role: string,
+  expUnix?: number
+): SessionPolicy & { maxLifetimeSeconds: number } {
+  const settingsRoot: any = (db.data as any).settings || {};
+  const secCfg: any = settingsRoot.security || settingsRoot.security_settings || settingsRoot;
+  const adminRole = isConsoleRole(normalizeRole(role));
+
+  const custIdle = clampInt(
+    secCfg?.customer_session_timeout_minutes ?? secCfg?.session_timeout_minutes,
+    DEFAULT_CUSTOMER_IDLE_MINUTES,
+    15,
+    10080
+  );
+  const adminIdle = clampInt(
+    secCfg?.admin_session_timeout_minutes,
+    DEFAULT_ADMIN_IDLE_MINUTES,
+    10,
+    720
+  );
+  const rawAdminMaxHours = clampInt(
+    secCfg?.admin_session_max_hours,
+    DEFAULT_ADMIN_MAX_HOURS,
+    1,
+    168
+  );
+  const adminMaxHours = rawAdminMaxHours * 60 < adminIdle ? Math.ceil(adminIdle / 60) : rawAdminMaxHours;
+  const custMaxDays = clampInt(secCfg?.jwt_expiry_days, DEFAULT_CUSTOMER_MAX_DAYS, 1, 30);
+
+  const idleMinutes = adminRole ? adminIdle : custIdle;
+  const maxMinutes = adminRole
+    ? Math.max(idleMinutes, adminMaxHours * 60)
+    : Math.max(idleMinutes, custMaxDays * 1440);
+  const maxLifetimeSeconds = maxMinutes * 60;
+  const expiresAtTs =
+    typeof expUnix === 'number' && Number.isFinite(expUnix)
+      ? expUnix
+      : Math.floor(Date.now() / 1000) + maxLifetimeSeconds;
+
+  return {
+    role_scope: adminRole ? 'admin' : 'customer',
+    idle_timeout_minutes: idleMinutes,
+    max_lifetime_minutes: maxMinutes,
+    expires_at: new Date(expiresAtTs * 1000).toISOString(),
+    maxLifetimeSeconds,
+  };
+}
+
+export function buildPublicSessionPolicy(role: string, expUnix?: number): SessionPolicy {
+  const { role_scope, idle_timeout_minutes, max_lifetime_minutes, expires_at } = getExpressSessionPolicy(role, expUnix);
+  return { role_scope, idle_timeout_minutes, max_lifetime_minutes, expires_at };
+}
+
+export function recordExpressSession(user: User, req: any, expiresInSeconds?: number): string {
+  const policy = getExpressSessionPolicy(user.role);
+  const ttlSeconds = typeof expiresInSeconds === 'number' && expiresInSeconds > 0
+    ? expiresInSeconds
+    : policy.maxLifetimeSeconds;
   const { token, jti, expiresAt } = generateTokenWithJti(
     user.id,
     user.role,
-    expiresInSeconds,
+    ttlSeconds,
     Number(user.token_version ?? 1)
   );
   if (!Array.isArray(db.data.user_sessions)) {
@@ -460,15 +535,20 @@ export function revokeAllExpressSessionsForUser(user: User, reason: string): num
   return user.token_version;
 }
 
-export function parseToken(tokenHeader?: string): { userId: string; role: string; jti?: string } | null {
-  if (!tokenHeader) return null;
+export type AuthFailureReason = 'missing' | 'invalid' | 'expired' | 'idle_timeout' | 'revoked' | null;
+
+export function parseTokenWithReason(tokenHeader?: string): {
+  session: { userId: string; role: string; jti?: string; exp?: number } | null;
+  reason: AuthFailureReason;
+} {
+  if (!tokenHeader) return { session: null, reason: 'missing' };
   try {
     const raw = tokenHeader.replace(/^Bearer\s+/i, '').trim();
-    if (!raw) return null;
+    if (!raw) return { session: null, reason: 'missing' };
 
     const parts = raw.split('.');
     if (parts.length !== 3) {
-      return null;
+      return { session: null, reason: 'invalid' };
     }
 
     const [headerB64, payloadB64, signature] = parts;
@@ -483,46 +563,116 @@ export function parseToken(tokenHeader?: string): { userId: string; role: string
     const expBuf = Buffer.from(expectedSignature);
 
     if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-      return null; // Invalid signature / forgery attempt
+      return { session: null, reason: 'invalid' }; // Invalid signature / forgery attempt
     }
 
     const payloadJson = JSON.parse(base64UrlDecode(payloadB64));
     const now = Math.floor(Date.now() / 1000);
 
     if (payloadJson.exp && payloadJson.exp < now) {
-      return null; // Token expired
+      return { session: null, reason: 'expired' }; // Token expired
     }
 
     const userId = payloadJson.userId || payloadJson.sub || payloadJson.id;
-    if (!userId) return null;
+    if (!userId) return { session: null, reason: 'invalid' };
 
     const user = db.findUserById(userId);
     if (!user || user.status !== 'active' || (user as any).is_ai_actor || (user as any).login_blocked) {
-      return null;
+      return { session: null, reason: 'revoked' };
     }
     if (payloadJson.tv !== undefined && Number(user.token_version ?? 1) !== Number(payloadJson.tv)) {
-      return null; // Immediately revoked after role/permission/password change or logout-all
+      return { session: null, reason: 'revoked' }; // Immediately revoked after role/permission/password change or logout-all
     }
+    const normalizedRole = normalizeRole(user.role);
     if (payloadJson.jti) {
       if (Array.isArray(db.data.revoked_jtis) && db.data.revoked_jtis.includes(payloadJson.jti)) {
-        return null;
+        return { session: null, reason: 'revoked' };
       }
       const sess = Array.isArray(db.data.user_sessions)
         ? db.data.user_sessions.find((s) => s.jti === payloadJson.jti && s.user_id === userId)
         : undefined;
-      if (sess && sess.revoked) {
-        return null;
+      if (sess) {
+        if (sess.revoked) {
+          return { session: null, reason: sess.revoked_reason === 'idle_timeout' ? 'idle_timeout' : 'revoked' };
+        }
+        if (sess.expires_at && new Date(sess.expires_at).getTime() < Date.now()) {
+          sess.revoked = true;
+          sess.revoked_reason = 'expired';
+          sess.revoked_at = new Date().toISOString();
+          db.saveDatabase();
+          return { session: null, reason: 'expired' };
+        }
+
+        // Enforce sliding idle timeout for both admin/console and customer roles
+        const policy = getExpressSessionPolicy(normalizedRole, payloadJson.exp);
+        const lastActiveMs = sess.last_active_at ? new Date(sess.last_active_at).getTime() : 0;
+        if (lastActiveMs > 0 && Date.now() - lastActiveMs > policy.idle_timeout_minutes * 60 * 1000) {
+          sess.revoked = true;
+          sess.revoked_reason = 'idle_timeout';
+          sess.revoked_at = new Date().toISOString();
+          if (!Array.isArray(db.data.revoked_jtis)) {
+            db.data.revoked_jtis = [];
+          }
+          if (!db.data.revoked_jtis.includes(payloadJson.jti)) {
+            db.data.revoked_jtis.unshift(payloadJson.jti);
+          }
+          db.saveDatabase();
+          return { session: null, reason: 'idle_timeout' };
+        }
+
+        // Refresh last_active_at at most once every 60s to keep active sessions alive without write churn
+        if (Date.now() - lastActiveMs >= 60 * 1000) {
+          sess.last_active_at = new Date().toISOString();
+          db.saveDatabase();
+        }
       }
     }
 
     return {
-      userId,
-      role: normalizeRole(user.role),
-      jti: payloadJson.jti,
+      session: {
+        userId,
+        role: normalizedRole,
+        jti: payloadJson.jti,
+        exp: typeof payloadJson.exp === 'number' ? payloadJson.exp : undefined,
+      },
+      reason: null,
     };
   } catch {
-    return null;
+    return { session: null, reason: 'invalid' };
   }
+}
+
+export function parseToken(tokenHeader?: string): { userId: string; role: string; jti?: string } | null {
+  const { session } = parseTokenWithReason(tokenHeader);
+  if (!session) return null;
+  return { userId: session.userId, role: session.role, jti: session.jti };
+}
+
+function sendAuthExpiredOrUnauthorized(res: any, reason: AuthFailureReason): void {
+  if (reason === 'idle_timeout') {
+    res.status(401).json({
+      success: false,
+      code: 'SESSION_EXPIRED',
+      error: 'Your session expired due to inactivity. Please sign in again.',
+      message: 'Your session expired due to inactivity. Please sign in again.',
+    });
+    return;
+  }
+  if (reason === 'expired' || reason === 'revoked') {
+    res.status(401).json({
+      success: false,
+      code: 'SESSION_EXPIRED',
+      error: 'Your session has expired. Please sign in again.',
+      message: 'Your session has expired. Please sign in again.',
+    });
+    return;
+  }
+  res.status(401).json({
+    success: false,
+    code: 'UNAUTHORIZED',
+    error: 'Authentication required. Please sign in.',
+    message: 'Authentication required. Please sign in.',
+  });
 }
 
 export const LEGACY_ADMIN_DEFAULT_PERMISSIONS = [
@@ -569,9 +719,9 @@ export function isEmailVerificationPending(user: any): boolean {
 }
 
 export function requireVerifiedEmail(req: any, res: any): { userId: string; role: string; user: User } | null {
-  const session = parseToken(req.headers?.authorization);
+  const { session, reason } = parseTokenWithReason(req.headers?.authorization);
   if (!session) {
-    res.status(401).json({ success: false, error: 'Authentication required or session expired.', code: 'UNAUTHORIZED' });
+    sendAuthExpiredOrUnauthorized(res, reason);
     return null;
   }
   const user = db.findUserById(session.userId);
@@ -823,7 +973,7 @@ authRouter.post('/register', async (req, res) => {
     db.logAudit('USER_REGISTERED', { email: newUser.email, phone: newUser.phone_number }, newUser.id, newUser.email, clientIp);
 
     const verificationDispatch = await issueExpressEmailVerification(newUser, false);
-    const token = recordExpressSession(newUser, req, 86400 * 7);
+    const token = recordExpressSession(newUser, req);
     const safeUser = sanitizeUser(newUser, true);
     const verificationSent = Boolean(verificationDispatch.sent);
     const registerMessage = verificationSent
@@ -836,6 +986,7 @@ authRouter.post('/register', async (req, res) => {
       user: safeUser,
       dashboard_config: safeUser.dashboard_config,
       pin_policy: getPublicPinPolicy(),
+      session_policy: buildPublicSessionPolicy(newUser.role),
       email_verification_required: true,
       verification_sent: verificationSent,
       verification_expires_in_minutes: verificationDispatch.expiresInMinutes,
@@ -980,12 +1131,13 @@ function handleVerifyEmailRequest(req: any, res: any) {
     );
     db.logAudit('EMAIL_VERIFIED', { method: token ? 'link_token' : 'otp_code' }, refreshedUser.id, refreshedUser.email, getClientIp(req));
 
-    const freshToken = generateToken(refreshedUser.id, refreshedUser.role, 86400 * 7, refreshedUser.token_version ?? 1);
+    const freshToken = recordExpressSession(refreshedUser, req);
     return res.json({
       success: true,
       verified: true,
       user: sanitizeUser(refreshedUser, true),
       token: freshToken,
+      session_policy: buildPublicSessionPolicy(refreshedUser.role),
       message: 'Email verified successfully! Full portal access is now active.',
     });
   } catch (err: any) {
@@ -1175,7 +1327,7 @@ authRouter.post('/login', async (req, res) => {
     }
     const freshLoginUser = db.findUserById(user.id) || user;
 
-    const token = recordExpressSession(freshLoginUser, req, 86400 * 7);
+    const token = recordExpressSession(freshLoginUser, req);
     const safeUser = sanitizeUser(freshLoginUser, true);
 
     db.logAudit('USER_LOGIN', { role: user.role, assigned_dashboard: safeUser.assigned_dashboard }, user.id, user.email, clientIp);
@@ -1186,6 +1338,7 @@ authRouter.post('/login', async (req, res) => {
       user: safeUser,
       dashboard_config: safeUser.dashboard_config,
       pin_policy: getPublicPinPolicy(),
+      session_policy: buildPublicSessionPolicy(freshLoginUser.role),
       message: 'Logged in successfully',
     });
   } catch (error: any) {
@@ -1196,14 +1349,16 @@ authRouter.post('/login', async (req, res) => {
 
 // GET /api/auth/me
 authRouter.get('/me', (req, res) => {
-  const session = parseToken(req.headers.authorization);
+  const { session, reason } = parseTokenWithReason(req.headers.authorization);
   if (!session) {
-    return res.status(401).json({ error: 'Unauthorized or invalid token' });
+    sendAuthExpiredOrUnauthorized(res, reason);
+    return;
   }
 
   const user = db.findUserById(session.userId);
   if (!user) {
-    return res.status(401).json({ error: 'User not found' });
+    sendAuthExpiredOrUnauthorized(res, 'revoked');
+    return;
   }
 
   const safeUser = sanitizeUser(user, true);
@@ -1212,6 +1367,7 @@ authRouter.get('/me', (req, res) => {
     user: safeUser,
     dashboard_config: safeUser.dashboard_config,
     pin_policy: getPublicPinPolicy(),
+    session_policy: buildPublicSessionPolicy(user.role, session.exp),
   });
 });
 
@@ -1290,13 +1446,14 @@ authRouter.post('/change-password', (req, res) => {
   user.password_reset_by = null;
   user.password_last_changed_at = new Date().toISOString();
   revokeAllExpressSessionsForUser(user, 'password_changed');
-  const freshToken = recordExpressSession(user, req, 86400 * 7);
+  const freshToken = recordExpressSession(user, req);
   db.logAudit('PASSWORD_CHANGED', { sessions_revoked: true, must_change_password: false }, user.id, user.email, getClientIp(req));
 
   return res.json({
     success: true,
     token: freshToken,
     user: sanitizeUser(user, true),
+    session_policy: buildPublicSessionPolicy(user.role),
     message: 'Password updated successfully',
   });
 });
@@ -1353,7 +1510,7 @@ authRouter.post('/complete-required-password-reset', (req, res) => {
 
   clearExpressLoginLockouts(user.email, user.phone_number);
   revokeAllExpressSessionsForUser(user, 'forced_password_change_completed');
-  const freshToken = recordExpressSession(user, req, 86400 * 7);
+  const freshToken = recordExpressSession(user, req);
   const safeUser = sanitizeUser(user, true);
 
   db.addNotification(
@@ -1368,6 +1525,7 @@ authRouter.post('/complete-required-password-reset', (req, res) => {
     success: true,
     token: freshToken,
     user: safeUser,
+    session_policy: buildPublicSessionPolicy(user.role),
     dashboard_config: safeUser.dashboard_config,
     pin_policy: getPublicPinPolicy(),
     message: 'Your new password has been activated.',
@@ -1755,7 +1913,7 @@ authRouter.post('/reset-password', async (req, res) => {
     );
     db.logAudit('PASSWORD_RESET_COMPLETED', { email: user.email, sessions_revoked: true }, user.id, user.email, getClientIp(req));
 
-    const jwtToken = recordExpressSession(user, req, 86400 * 7);
+    const jwtToken = recordExpressSession(user, req);
     const sanitizedUser = sanitizeUser(user, true);
 
     return res.json({
@@ -1765,6 +1923,7 @@ authRouter.post('/reset-password', async (req, res) => {
       user: sanitizedUser,
       dashboard_config: sanitizedUser.dashboard_config,
       pin_policy: getPublicPinPolicy(),
+      session_policy: buildPublicSessionPolicy(user.role),
     });
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to reset password' });
@@ -2160,7 +2319,7 @@ authRouter.post('/mfa/verify', (req, res) => {
       return res.status(401).json({ error: 'Invalid verification code.' });
     }
 
-    const token = recordExpressSession(user, req, 86400 * 7);
+    const token = recordExpressSession(user, req);
     const safeUser = sanitizeUser(user, true);
     db.logAudit('MFA_LOGIN_VERIFIED', { method: payload.method }, user.id, user.email, getClientIp(req));
     return res.json({
@@ -2169,6 +2328,7 @@ authRouter.post('/mfa/verify', (req, res) => {
       user: safeUser,
       dashboard_config: safeUser.dashboard_config,
       pin_policy: getPublicPinPolicy(),
+      session_policy: buildPublicSessionPolicy(user.role),
     });
   } catch {
     return res.status(400).json({ error: 'Invalid MFA challenge request.' });

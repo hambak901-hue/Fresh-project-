@@ -17,6 +17,12 @@ class Auth
     private static ?array $cachedPayload = null;
     private static ?array $cachedUser = null;
     private static ?string $cachedToken = null;
+    private static ?string $lastAuthFailureReason = null;
+
+    public static function getLastAuthFailureReason(): ?string
+    {
+        return self::$lastAuthFailureReason;
+    }
 
     public static function isConsoleRole(?string $role): bool
     {
@@ -60,8 +66,9 @@ class Auth
             'pin_max_attempts' => 5,
             'pin_lockout_minutes' => 15,
             'jwt_expiry_days' => 7,
+            'admin_session_max_hours' => 24,
             'session_timeout_minutes' => 1440,
-            'admin_session_timeout_minutes' => 60,
+            'admin_session_timeout_minutes' => 120,
             'customer_session_timeout_minutes' => 1440,
             'login_max_attempts' => 5,
             'max_failed_login_attempts' => 5,
@@ -73,12 +80,17 @@ class Auth
             'allowed_origins' => '',
         ];
 
+        $hasExplicitAdminTimeout = false;
+
         try {
             $db = Database::getInstance();
             $row = $db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "security_settings" LIMIT 1');
             if ($row && !empty($row['setting_value'])) {
                 $decoded = json_decode((string)$row['setting_value'], true);
                 if (is_array($decoded)) {
+                    if (array_key_exists('admin_session_timeout_minutes', $decoded) && is_numeric($decoded['admin_session_timeout_minutes'])) {
+                        $hasExplicitAdminTimeout = true;
+                    }
                     if (array_key_exists('session_timeout_minutes', $decoded) && !array_key_exists('customer_session_timeout_minutes', $decoded)) {
                         $decoded['customer_session_timeout_minutes'] = (int)$decoded['session_timeout_minutes'];
                     } elseif (array_key_exists('customer_session_timeout_minutes', $decoded) && !array_key_exists('session_timeout_minutes', $decoded)) {
@@ -97,12 +109,14 @@ class Auth
                     $defaults = array_merge($defaults, $decoded);
                 }
             }
-            // Respect admin_dashboard_settings.session_timeout_minutes if higher/configured
-            $admRow = $db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "admin_dashboard_settings" LIMIT 1');
-            if ($admRow && !empty($admRow['setting_value'])) {
-                $admCfg = json_decode((string)$admRow['setting_value'], true);
-                if (is_array($admCfg) && isset($admCfg['session_timeout_minutes'])) {
-                    $defaults['admin_session_timeout_minutes'] = max(5, min(720, (int)$admCfg['session_timeout_minutes']));
+            // Only fall back to admin_dashboard_settings.session_timeout_minutes when security_settings didn't set admin_session_timeout_minutes
+            if (!$hasExplicitAdminTimeout) {
+                $admRow = $db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "admin_dashboard_settings" LIMIT 1');
+                if ($admRow && !empty($admRow['setting_value'])) {
+                    $admCfg = json_decode((string)$admRow['setting_value'], true);
+                    if (is_array($admCfg) && isset($admCfg['session_timeout_minutes']) && is_numeric($admCfg['session_timeout_minutes'])) {
+                        $defaults['admin_session_timeout_minutes'] = max(10, min(720, (int)$admCfg['session_timeout_minutes']));
+                    }
                 }
             }
         } catch (\Throwable) {
@@ -110,13 +124,19 @@ class Auth
 
         // Security floor/ceiling clamps & alias synchronization
         $custTimeout = max(15, min(10080, (int)($defaults['session_timeout_minutes'] ?? $defaults['customer_session_timeout_minutes'] ?? 1440)));
+        $adminTimeout = max(10, min(720, (int)($defaults['admin_session_timeout_minutes'] ?? 120)));
+        $adminMaxHours = max(1, min(168, (int)($defaults['admin_session_max_hours'] ?? 24)));
+        if (($adminMaxHours * 60) < $adminTimeout) {
+            $adminMaxHours = (int)ceil($adminTimeout / 60);
+        }
         $maxFail = max(3, min(15, (int)($defaults['login_max_attempts'] ?? $defaults['max_failed_login_attempts'] ?? 5)));
         $bindUa = (bool)($defaults['bind_user_agent'] ?? $defaults['bind_session_user_agent'] ?? true);
 
         $defaults['jwt_expiry_days'] = max(1, min(30, (int)$defaults['jwt_expiry_days']));
+        $defaults['admin_session_max_hours'] = $adminMaxHours;
         $defaults['session_timeout_minutes'] = $custTimeout;
         $defaults['customer_session_timeout_minutes'] = $custTimeout;
-        $defaults['admin_session_timeout_minutes'] = max(5, min(720, (int)$defaults['admin_session_timeout_minutes']));
+        $defaults['admin_session_timeout_minutes'] = $adminTimeout;
         $defaults['login_max_attempts'] = $maxFail;
         $defaults['max_failed_login_attempts'] = $maxFail;
         $defaults['login_lockout_minutes'] = max(5, min(240, (int)$defaults['login_lockout_minutes']));
@@ -125,6 +145,32 @@ class Auth
         $defaults['enforce_cors_allowlist'] = (bool)($defaults['enforce_cors_allowlist'] ?? false);
         $defaults['allowed_origins'] = (string)($defaults['allowed_origins'] ?? '');
         return $defaults;
+    }
+
+    public static function getSessionPolicyForUser(array $user, ?array $payload = null, ?string $token = null): array
+    {
+        $sec = self::getSecuritySettings();
+        $isAdminRole = self::isConsoleRole((string)($user['role'] ?? 'customer'));
+        $idleMinutes = $isAdminRole
+            ? max(10, (int)($sec['admin_session_timeout_minutes'] ?? 120))
+            : max(15, (int)($sec['customer_session_timeout_minutes'] ?? 1440));
+        $maxMinutes = $isAdminRole
+            ? max($idleMinutes, (int)($sec['admin_session_max_hours'] ?? 24) * 60)
+            : max($idleMinutes, (int)($sec['jwt_expiry_days'] ?? 7) * 1440);
+
+        if ($payload === null && $token !== null && $token !== '') {
+            $payload = self::verifyToken($token);
+        }
+        $expTs = isset($payload['exp']) && is_numeric($payload['exp'])
+            ? (int)$payload['exp']
+            : (time() + ($maxMinutes * 60));
+
+        return [
+            'role_scope' => $isAdminRole ? 'admin' : 'customer',
+            'idle_timeout_minutes' => $idleMinutes,
+            'max_lifetime_minutes' => $maxMinutes,
+            'expires_at' => gmdate('c', $expTs),
+        ];
     }
 
     private static function uaFingerprint(?string $ua): string
@@ -169,9 +215,12 @@ class Auth
 
         if ($ttlSeconds === null) {
             if ($isAdminRole) {
-                $ttlSeconds = max(300, (int)$sec['admin_session_timeout_minutes'] * 60);
+                $adminIdleSec = max(600, (int)$sec['admin_session_timeout_minutes'] * 60);
+                $adminMaxSec = max($adminIdleSec, (int)($sec['admin_session_max_hours'] ?? 24) * 3600);
+                $ttlSeconds = $adminMaxSec;
             } else {
-                $ttlSeconds = max(3600, (int)$sec['jwt_expiry_days'] * 86400);
+                $custIdleSec = max(900, (int)$sec['customer_session_timeout_minutes'] * 60);
+                $ttlSeconds = max($custIdleSec, (int)$sec['jwt_expiry_days'] * 86400);
             }
         }
 
@@ -261,7 +310,12 @@ class Auth
         }
 
         $payload = json_decode(self::base64UrlDecode($b64Payload), true);
-        if (!is_array($payload) || !isset($payload['exp']) || (int)$payload['exp'] < time()) {
+        if (!is_array($payload) || !isset($payload['exp'])) {
+            self::$lastAuthFailureReason = 'invalid';
+            return null;
+        }
+        if ((int)$payload['exp'] < time()) {
+            self::$lastAuthFailureReason = 'expired';
             return null;
         }
 
@@ -314,8 +368,10 @@ class Auth
 
     public static function user(Request $request): ?array
     {
+        self::$lastAuthFailureReason = null;
         $token = $request->getBearerToken();
         if (!$token) {
+            self::$lastAuthFailureReason = 'missing';
             return null;
         }
 
@@ -325,20 +381,33 @@ class Auth
 
         $payload = self::verifyToken($token);
         if (!$payload || empty($payload['sub'])) {
+            if (self::$lastAuthFailureReason === null) {
+                self::$lastAuthFailureReason = 'invalid';
+            }
             return null;
         }
 
         $db = Database::getInstance();
         SchemaSync::syncSecurityAndReferralSchema($db);
 
-        // Enforce server-side session revocation & hijacking checks if token carries jti
+        // Enforce server-side session revocation, sliding idle timeout & hijacking checks if token carries jti
         if (!empty($payload['jti'])) {
             try {
                 $session = $db->fetchOne(
                     'SELECT id, user_id, is_revoked, expires_at, last_seen_at, token_version FROM user_sessions WHERE jti = :jti LIMIT 1',
                     ['jti' => (string)$payload['jti']]
                 );
-                if (!$session || (int)$session['is_revoked'] === 1 || strtotime((string)$session['expires_at']) < time()) {
+                if (!$session) {
+                    self::$lastAuthFailureReason = 'revoked';
+                    return null;
+                }
+                if ((int)$session['is_revoked'] === 1) {
+                    self::$lastAuthFailureReason = 'revoked';
+                    return null;
+                }
+                if (strtotime((string)$session['expires_at']) < time()) {
+                    self::revokeSessionByJti((string)$payload['jti'], 'expired');
+                    self::$lastAuthFailureReason = 'expired';
                     return null;
                 }
 
@@ -349,20 +418,26 @@ class Auth
                     $curFp = self::uaFingerprint($curUa);
                     if ($curFp !== '' && !hash_equals((string)$payload['uaf'], hash('sha256', $curFp))) {
                         self::revokeSessionByJti((string)$payload['jti'], 'ua_mismatch_suspected_hijack');
+                        self::$lastAuthFailureReason = 'ua_mismatch';
                         return null;
                     }
                 }
 
-                // Sliding idle timeout check for internal console roles
-                if (self::isConsoleRole((string)($payload['role'] ?? '')) && !empty($session['last_seen_at'])) {
-                    $idleMinutes = max(5, (int)($sec['admin_session_timeout_minutes'] ?? 60));
-                    if ((time() - strtotime((string)$session['last_seen_at'])) > ($idleMinutes * 60)) {
+                // Sliding idle timeout check for BOTH console (admin/staff) and customer/student/agent roles
+                if (!empty($session['last_seen_at'])) {
+                    $isConsole = self::isConsoleRole((string)($payload['role'] ?? ''));
+                    $idleMinutes = $isConsole
+                        ? max(10, (int)($sec['admin_session_timeout_minutes'] ?? 120))
+                        : max(15, (int)($sec['customer_session_timeout_minutes'] ?? 1440));
+                    $lastSeenTs = strtotime((string)$session['last_seen_at']);
+                    if ($lastSeenTs > 0 && (time() - $lastSeenTs) > ($idleMinutes * 60)) {
                         self::revokeSessionByJti((string)$payload['jti'], 'idle_timeout');
+                        self::$lastAuthFailureReason = 'idle_timeout';
                         return null;
                     }
                 }
 
-                // Update last_seen_at at most once per 60s to minimize writes
+                // Update last_seen_at at most once per 60s to minimize writes while keeping active sessions alive
                 $lastSeenTs = !empty($session['last_seen_at']) ? strtotime((string)$session['last_seen_at']) : 0;
                 if ((time() - $lastSeenTs) >= 60) {
                     $db->execute('UPDATE user_sessions SET last_seen_at = NOW() WHERE id = :id', ['id' => $session['id']]);
@@ -411,11 +486,13 @@ class Auth
         }
 
         if (!$user) {
+            self::$lastAuthFailureReason = 'revoked';
             return null;
         }
 
         // Enforce token_version match when claim is present (invalidates all old tokens immediately on password/role change)
         if (isset($payload['tv']) && isset($user['token_version']) && (int)$user['token_version'] !== (int)$payload['tv']) {
+            self::$lastAuthFailureReason = 'revoked';
             return null;
         }
 
@@ -565,7 +642,14 @@ class Auth
     {
         $user = self::user($request);
         if (!$user) {
-            Response::unauthorized('Authentication required or session expired.');
+            $reason = self::$lastAuthFailureReason;
+            if (in_array($reason, ['expired', 'idle_timeout', 'revoked', 'ua_mismatch'], true)) {
+                $msg = $reason === 'idle_timeout'
+                    ? 'Your session expired due to inactivity. Please sign in again.'
+                    : 'Your session has expired. Please sign in again.';
+                Response::error($msg, 401, null, 'SESSION_EXPIRED');
+            }
+            Response::unauthorized('Authentication required. Please sign in.');
         }
         return $user;
     }

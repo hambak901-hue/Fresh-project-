@@ -123,7 +123,16 @@ function parsePasswordResetLinkFromLocation(): { email: string; token: string } 
 }
 
 function MainAppContent() {
-  const { user, token, loading: authLoading, logout, pinPolicy, refreshUser } = useAuth();
+  const {
+    user,
+    token,
+    loading: authLoading,
+    logout,
+    pinPolicy,
+    refreshUser,
+    sessionExpiredNotice,
+    clearSessionExpiredNotice,
+  } = useAuth();
   const [forcePinSetupOpen, setForcePinSetupOpen] = useState<boolean>(false);
   const [paymentReturnState, setPaymentReturnState] = useState<{
     status: 'verifying' | 'success' | 'pending' | 'error';
@@ -312,6 +321,34 @@ function MainAppContent() {
       setLoginVerifyPending(false);
     }
   }, [activePhase, loginVerifyPending]);
+
+  // Automatically close protected overlays and redirect to the appropriate Login screen on session expiry
+  useEffect(() => {
+    if (!sessionExpiredNotice || !sessionExpiredNotice.shouldRedirect) return;
+    setPreviewSession(null);
+    setForcePinSetupOpen(false);
+    setWalletModalOpen(false);
+    setCmsStudioOpen(false);
+    setAuthModalOpen(false);
+    setLoginVerifyPending(false);
+    manualPublicBrowseRef.current = false;
+
+    const routeToAdmin = sessionExpiredNotice.target === 'admin' || activePhase === '04';
+    if (routeToAdmin) {
+      setActivePhase('04');
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', '/#admin');
+      }
+    } else {
+      setActivePhase('06');
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', '/#login');
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [sessionExpiredNotice?.timestamp]);
 
   useEffect(() => {
     if (authLoading || !user) return;
@@ -1072,8 +1109,13 @@ function MainAppContent() {
         authLoading ? renderSessionLoader() : !user ? (
           <Suspense fallback={renderSessionLoader('Loading sign-in screen...')}>
             <CustomerLoginScreen
-              notice="Authentication required to access the Identity Verification Desk."
+              notice={
+                sessionExpiredNotice?.target === 'customer'
+                  ? sessionExpiredNotice.message
+                  : 'Authentication required to access the Identity Verification Desk.'
+              }
               onSuccess={(loggedInUser) => {
+                clearSessionExpiredNotice();
                 manualPublicBrowseRef.current = false;
                 setActivePhase(shouldRouteToConsole(loggedInUser) ? '04' : '05');
               }}
@@ -1163,6 +1205,9 @@ function MainAppContent() {
             isPreviewMode={Boolean(
               previewSession && isConsoleDashboard(previewSession.targetDashboard)
             )}
+            sessionNotice={
+              sessionExpiredNotice?.target === 'admin' ? sessionExpiredNotice.message : null
+            }
           />
         </Suspense>
         )
@@ -1176,17 +1221,30 @@ function MainAppContent() {
               initialMode={initialResetParams ? 'reset_password' : undefined}
               initialEmail={initialResetParams?.email}
               initialResetToken={initialResetParams?.token}
+              notice={
+                sessionExpiredNotice?.target === 'customer'
+                  ? sessionExpiredNotice.message
+                  : null
+              }
               onVerifyPendingChange={setLoginVerifyPending}
               onSuccess={(loggedInUser) => {
+                clearSessionExpiredNotice();
                 setInitialResetParams(null);
                 setLoginVerifyPending(false);
                 manualPublicBrowseRef.current = false;
                 setActivePhase(shouldRouteToConsole(loggedInUser || user) ? '04' : '03');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              onOpenRegister={() => handleOpenAuth('register')}
-              onSwitchToPublic={switchToPublicHome}
+              onOpenRegister={() => {
+                clearSessionExpiredNotice();
+                handleOpenAuth('register');
+              }}
+              onSwitchToPublic={() => {
+                clearSessionExpiredNotice();
+                switchToPublicHome();
+              }}
               onSwitchToAdmin={() => {
+                clearSessionExpiredNotice();
                 setLoginVerifyPending(false);
                 manualPublicBrowseRef.current = false;
                 setActivePhase('04');
@@ -1203,11 +1261,14 @@ function MainAppContent() {
             <CustomerLoginScreen
               onVerifyPendingChange={setLoginVerifyPending}
               notice={
-                token && !user
+                sessionExpiredNotice?.target === 'customer'
+                  ? sessionExpiredNotice.message
+                  : token && !user
                   ? 'Saved session preserved while offline or reconnecting. Your portal will open automatically once connection resumes.'
                   : 'Please sign in with your portal credentials to access your dashboard.'
               }
               onSuccess={(loggedInUser) => {
+                clearSessionExpiredNotice();
                 setLoginVerifyPending(false);
                 manualPublicBrowseRef.current = false;
                 setActivePhase(shouldRouteToConsole(loggedInUser || user) ? '04' : '03');

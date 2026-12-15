@@ -277,6 +277,7 @@ class AuthController
             'token' => $token,
             'dashboard_config' => $user['dashboard_config'],
             'pin_policy' => $pinService->getPublicPolicy(),
+            'session_policy' => Auth::getSessionPolicyForUser($user, null, $token),
         ], 'Login successful');
     }
 
@@ -692,6 +693,7 @@ class AuthController
             'verification_expires_in_minutes' => (int)($verificationDispatch['expires_in_minutes'] ?? 60),
             'cooldown_seconds' => $verificationSent ? 60 : 0,
             'virtual_account_state' => $virtualAccountState,
+            'session_policy' => Auth::getSessionPolicyForUser($user, null, $token),
         ], $registerMessage, 201);
     }
 
@@ -708,6 +710,7 @@ class AuthController
             'user' => $user,
             'dashboard_config' => $user['dashboard_config'],
             'pin_policy' => $pinService->getPublicPolicy(),
+            'session_policy' => Auth::getSessionPolicyForUser($user, Auth::currentPayload($request), $request->getBearerToken()),
         ]);
     }
 
@@ -1003,6 +1006,7 @@ class AuthController
         Response::success([
             'token' => $freshToken,
             'user' => $freshUser,
+            'session_policy' => Auth::getSessionPolicyForUser($freshUser ?: $currentUser, null, $freshToken),
             'dashboard_config' => $freshUser['dashboard_config'] ?? null,
             'pin_policy' => $pinService->getPublicPolicy(),
         ], 'Your permanent password has been set successfully.');
@@ -1803,6 +1807,7 @@ class AuthController
             'token' => $jwtToken,
             'dashboard_config' => $user['dashboard_config'] ?? null,
             'pin_policy' => $pinService->getPublicPolicy(),
+            'session_policy' => Auth::getSessionPolicyForUser($user, null, $jwtToken),
         ], 'Your password has been reset successfully. You are now logged in.');
     }
 
@@ -2065,6 +2070,7 @@ class AuthController
             'token' => $freshJwt,
             'dashboard_config' => $refreshed['dashboard_config'] ?? null,
             'virtual_account_state' => $virtualAccountState,
+            'session_policy' => Auth::getSessionPolicyForUser($refreshed, null, $freshJwt),
         ], 'Email verified successfully! Full portal access is now active.');
     }
 

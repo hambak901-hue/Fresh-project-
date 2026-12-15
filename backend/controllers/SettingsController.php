@@ -128,7 +128,7 @@ class SettingsController
             // 7. Admin dashboard settings
             'admin_dashboard' => array_merge([
                 'require_2fa_for_root' => false,
-                'session_timeout_minutes' => 60,
+                'session_timeout_minutes' => 120,
                 'audit_log_retention_days' => 90,
                 'auto_refresh_interval_sec' => 30,
             ], is_array($settingsMap['admin_dashboard_settings'] ?? null) ? $settingsMap['admin_dashboard_settings'] : []),
@@ -351,7 +351,7 @@ class SettingsController
             $bindUa = (bool)($settingsData['bind_user_agent'] ?? $settingsData['bind_session_user_agent'] ?? true);
             $settingsData['session_timeout_minutes'] = $custTimeout;
             $settingsData['customer_session_timeout_minutes'] = $custTimeout;
-            $settingsData['admin_session_timeout_minutes'] = max(5, min(720, (int)($settingsData['admin_session_timeout_minutes'] ?? 60)));
+            $settingsData['admin_session_timeout_minutes'] = max(10, min(720, (int)($settingsData['admin_session_timeout_minutes'] ?? 120)));
             $settingsData['login_max_attempts'] = $maxFail;
             $settingsData['max_failed_login_attempts'] = $maxFail;
             $settingsData['login_lockout_minutes'] = max(5, min(240, (int)($settingsData['login_lockout_minutes'] ?? 15)));

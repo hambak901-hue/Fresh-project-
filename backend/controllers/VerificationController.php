@@ -3667,7 +3667,10 @@ class VerificationController
         }
 
         if ($binary === null && !empty($extracted['result_urls'])) {
-            $adapter = new TwoSureVerifyAdapter();
+            $recProv = strtolower(trim((string)($record['provider'] ?? '2sureverify')));
+            $adapter = $recProv === 'thegreendome'
+                ? new TheGreenDomeAdapter()
+                : new TwoSureVerifyAdapter();
             $hdrs = $adapter->getAuthHeaders();
             foreach ($extracted['result_urls'] as $rUrl) {
                 $fetched = ResultDocumentService::downloadRemotePdfSafely((string)$rUrl, $hdrs);

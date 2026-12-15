@@ -417,6 +417,7 @@ class ReferralController
                 'user' => $safeUser,
                 'token' => $token,
                 'pin_policy' => $this->pins->getPublicPolicy(),
+                'session_policy' => Auth::getSessionPolicyForUser($user, null, $token),
             ], 'Multi-factor authentication verified.');
         } catch (Throwable $e) {
             Security::logPrivateError('MfaVerifyChallenge', $e);
@@ -1238,7 +1239,7 @@ class ReferralController
             $s = $body['security_settings'];
             $nextSec = array_merge($curSec, $s);
             $nextSec['session_timeout_minutes'] = max(15, min(10080, (int)($nextSec['session_timeout_minutes'] ?? 1440)));
-            $nextSec['admin_session_timeout_minutes'] = max(10, min(720, (int)($nextSec['admin_session_timeout_minutes'] ?? 60)));
+            $nextSec['admin_session_timeout_minutes'] = max(10, min(720, (int)($nextSec['admin_session_timeout_minutes'] ?? 120)));
             $nextSec['login_max_attempts'] = max(3, min(15, (int)($nextSec['login_max_attempts'] ?? 5)));
             $nextSec['login_lockout_minutes'] = max(5, min(180, (int)($nextSec['login_lockout_minutes'] ?? 15)));
             $jsonSec = json_encode($nextSec, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

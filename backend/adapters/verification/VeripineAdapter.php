@@ -192,11 +192,13 @@ class VeripineAdapter implements VerificationAdapterInterface
         $this->logTransaction($resolvedEndpoint, 'POST', $requestBody, $raw === false ? $err : (string)$raw, $code, $latencyMs, $reference);
 
         if ($raw === false) {
+            $errMsg = 'Veripine network error: ' . $err;
             return [
                 'status' => 'failed',
                 'success' => false,
-                'code' => 502,
-                'message' => 'Veripine network error: ' . $err,
+                'code' => str_contains(strtolower($err), 'timed out') ? 504 : 502,
+                'error_type' => IdentityNormalizationService::classifyProviderError($errMsg, 0),
+                'message' => $errMsg,
                 'reference' => $reference,
             ];
         }
@@ -207,6 +209,7 @@ class VeripineAdapter implements VerificationAdapterInterface
                 'status' => 'failed',
                 'success' => false,
                 'code' => $code ?: 502,
+                'error_type' => 'provider_error',
                 'message' => 'Invalid JSON response from Veripine.',
                 'reference' => $reference,
                 'raw_error' => (string)$raw,
@@ -217,11 +220,13 @@ class VeripineAdapter implements VerificationAdapterInterface
         $isOk = ($code >= 200 && $code < 300) && ($statusLower === 'success' || ($decoded['success'] ?? false) === true);
 
         if (!$isOk) {
+            $errMsg = (string)($decoded['message'] ?? $decoded['error'] ?? 'Veripine verification failed.');
             return [
                 'status' => 'failed',
                 'success' => false,
                 'code' => $code ?: 400,
-                'message' => (string)($decoded['message'] ?? $decoded['error'] ?? 'Veripine verification failed.'),
+                'error_type' => IdentityNormalizationService::classifyProviderError($errMsg, $code, $decoded),
+                'message' => $errMsg,
                 'reference' => $decoded['reference_id'] ?? $decoded['reference'] ?? $reference,
                 'raw_error' => $decoded,
             ];
@@ -234,11 +239,13 @@ class VeripineAdapter implements VerificationAdapterInterface
             || in_array($rawInnerStatus, ['failed', 'error', 'not_found', 'no_record', 'rejected'], true)
             || (isset($decoded['data']) && is_array($decoded['data']) && empty($decoded['data']))
         ) {
+            $errMsg = (string)($rawInner['message'] ?? $decoded['message'] ?? 'No matching identity record found.');
             return [
                 'status' => 'failed',
                 'success' => false,
                 'code' => 404,
-                'message' => (string)($rawInner['message'] ?? $decoded['message'] ?? 'No matching identity record found.'),
+                'error_type' => IdentityNormalizationService::classifyProviderError($errMsg, 404, $decoded),
+                'message' => $errMsg,
                 'reference' => $decoded['reportID'] ?? $decoded['report_id'] ?? $decoded['reference_id'] ?? $decoded['reference'] ?? $reference,
                 'raw_error' => $decoded,
             ];
@@ -251,11 +258,13 @@ class VeripineAdapter implements VerificationAdapterInterface
         }
         $deepInnerStatus = strtolower((string)($inner['status'] ?? ''));
         if (in_array($deepInnerStatus, ['failed', 'error', 'not_found', 'no_record', 'rejected'], true)) {
+            $errMsg = (string)($inner['message'] ?? $rawInner['message'] ?? $decoded['message'] ?? 'No matching identity record found.');
             return [
                 'status' => 'failed',
                 'success' => false,
                 'code' => 404,
-                'message' => (string)($inner['message'] ?? $rawInner['message'] ?? $decoded['message'] ?? 'No matching identity record found.'),
+                'error_type' => IdentityNormalizationService::classifyProviderError($errMsg, 404, $decoded),
+                'message' => $errMsg,
                 'reference' => $decoded['reportID'] ?? $decoded['report_id'] ?? $rawInner['report_id'] ?? $decoded['reference_id'] ?? $decoded['reference'] ?? $reference,
                 'raw_error' => $decoded,
             ];

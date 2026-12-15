@@ -445,13 +445,23 @@ class ResultDocumentService
             ? $raw['data']
             : (isset($providerRes['data']) && is_array($providerRes['data']) ? $providerRes['data'] : []);
 
-        $merged = array_merge($raw, $data);
+        $dataResponse = isset($data['response']) && is_array($data['response']) ? $data['response'] : [];
+        $rawDataResponse = isset($raw['data']['response']) && is_array($raw['data']['response']) ? $raw['data']['response'] : [];
+        $dataResult = isset($data['result']) && is_array($data['result']) ? $data['result'] : [];
+        $rawResult = isset($raw['result']) && is_array($raw['result']) ? $raw['result'] : [];
+        $rawDataResult = isset($raw['data']['result']) && is_array($raw['data']['result']) ? $raw['data']['result'] : [];
+
+        $merged = array_merge($raw, $rawResult, $data, $dataResult, $rawDataResult, $rawDataResponse, $dataResponse);
 
         // 1. Collect tracking IDs across known provider field variants
         $trackingCandidates = [
             $providerRes['tracking_id'] ?? null,
             $data['tracking_id'] ?? null,
             $data['trackingId'] ?? null,
+            $dataResponse['tracking_id'] ?? null,
+            $dataResponse['trackingId'] ?? null,
+            $rawDataResponse['tracking_id'] ?? null,
+            $dataResult['tracking_id'] ?? null,
             $data['nimc_tracking_id'] ?? null,
             $data['transaction_id'] ?? null,
             $raw['tracking_id'] ?? null,
@@ -489,6 +499,16 @@ class ResultDocumentService
             'report_image',
             'slip_image',
             'result_image',
+        ];
+        $bareDocumentKeys = [
+            'pdf',
+            'slip',
+            'slip_pdf',
+            'report_pdf',
+            'document',
+            'certificate',
+            'publication',
+            'file',
         ];
 
         $inferBase64Mime = static function (string $key, string $val, array $pool): string {
@@ -530,10 +550,40 @@ class ResultDocumentService
             return str_contains($kl, 'image') ? '' : 'application/pdf';
         };
 
+        $isLikelyBase64Document = static function (string $val): bool {
+            $trim = ltrim($val);
+            if (strlen($trim) < 64) {
+                return false;
+            }
+            return str_starts_with($trim, 'data:application/pdf;base64,')
+                || str_starts_with($trim, 'data:image/')
+                || str_starts_with($trim, 'JVBERi')
+                || str_starts_with($trim, '/9j/')
+                || str_starts_with($trim, 'iVBOR')
+                || str_starts_with($trim, 'UklGR');
+        };
+
+        $isHttpsUrl = static function (string $val): bool {
+            $trim = trim($val);
+            if (!filter_var($trim, FILTER_VALIDATE_URL)) {
+                return false;
+            }
+            $scheme = strtolower((string)parse_url($trim, PHP_URL_SCHEME));
+            return $scheme === 'https';
+        };
+
         $extractedFiles = [];
         $seenBase64Keys = [];
+        $resultUrls = [];
 
-        $inspectPool = function (array $pool) use (&$extractedFiles, &$seenBase64Keys, $priorityKeys, $inferBase64Mime): void {
+        $addUrl = static function (string $uVal) use (&$resultUrls): void {
+            $cleanU = trim($uVal);
+            if (filter_var($cleanU, FILTER_VALIDATE_URL) && !in_array($cleanU, $resultUrls, true)) {
+                $resultUrls[] = $cleanU;
+            }
+        };
+
+        $inspectPool = function (array $pool) use (&$extractedFiles, &$seenBase64Keys, $priorityKeys, $bareDocumentKeys, $inferBase64Mime, $isLikelyBase64Document, $isHttpsUrl, $addUrl): void {
             foreach ($priorityKeys as $pk) {
                 if (!empty($pool[$pk]) && is_string($pool[$pk]) && empty($seenBase64Keys[$pk])) {
                     $extractedFiles[] = [
@@ -542,6 +592,23 @@ class ResultDocumentService
                         'mime' => $inferBase64Mime($pk, $pool[$pk], $pool),
                     ];
                     $seenBase64Keys[$pk] = true;
+                }
+            }
+            foreach ($bareDocumentKeys as $bk) {
+                if (empty($pool[$bk]) || !is_string($pool[$bk]) || !empty($seenBase64Keys[$bk])) {
+                    continue;
+                }
+                $bv = $pool[$bk];
+                if ($isHttpsUrl($bv)) {
+                    $addUrl($bv);
+                    $seenBase64Keys[$bk] = true;
+                } elseif ($isLikelyBase64Document($bv)) {
+                    $extractedFiles[] = [
+                        'key' => $bk,
+                        'base64' => $bv,
+                        'mime' => $inferBase64Mime($bk, $bv, $pool),
+                    ];
+                    $seenBase64Keys[$bk] = true;
                 }
             }
             foreach ($pool as $k => $v) {
@@ -564,12 +631,24 @@ class ResultDocumentService
         $userDataB = isset($raw['user_data']) && is_array($raw['user_data']) ? $raw['user_data'] : [];
         $userDataC = isset($providerRes['user_data']) && is_array($providerRes['user_data']) ? $providerRes['user_data'] : [];
 
-        $inspectPool($data);
-        $inspectPool($userDataA);
-        $inspectPool($raw);
-        $inspectPool($userDataB);
-        $inspectPool($providerRes);
-        $inspectPool($userDataC);
+        $allPools = [
+            $data,
+            $dataResponse,
+            $dataResult,
+            $userDataA,
+            $rawDataResponse,
+            $rawDataResult,
+            $rawResult,
+            $raw,
+            $userDataB,
+            $providerRes,
+            $userDataC,
+        ];
+        foreach ($allPools as $pool) {
+            if (!empty($pool)) {
+                $inspectPool($pool);
+            }
+        }
         if (isset($providerRes['extracted_files']) && is_array($providerRes['extracted_files'])) {
             foreach ($providerRes['extracted_files'] as $ef) {
                 if (is_array($ef) && !empty($ef['base64']) && is_string($ef['base64'])) {
@@ -604,21 +683,10 @@ class ResultDocumentService
             'download_url',
             'doc_url',
         ];
-        $resultUrls = [];
         foreach ($urlKeys as $uk) {
-            foreach ([
-                $data[$uk] ?? null,
-                $userDataA[$uk] ?? null,
-                $raw[$uk] ?? null,
-                $userDataB[$uk] ?? null,
-                $providerRes[$uk] ?? null,
-                $userDataC[$uk] ?? null,
-            ] as $uVal) {
-                if (is_string($uVal) && filter_var(trim($uVal), FILTER_VALIDATE_URL)) {
-                    $cleanU = trim($uVal);
-                    if (!in_array($cleanU, $resultUrls, true)) {
-                        $resultUrls[] = $cleanU;
-                    }
+            foreach ($allPools as $pool) {
+                if (isset($pool[$uk]) && is_string($pool[$uk])) {
+                    $addUrl($pool[$uk]);
                 }
             }
         }
