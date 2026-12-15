@@ -74,19 +74,19 @@ class SecurityControlService
             'user_sessions' => 'CREATE TABLE IF NOT EXISTS user_sessions (
                 id VARCHAR(36) PRIMARY KEY,
                 user_id VARCHAR(36) NOT NULL,
-                token_jti VARCHAR(64) NOT NULL UNIQUE,
-                user_role VARCHAR(32) NOT NULL DEFAULT "customer",
-                ip_address VARCHAR(64) NOT NULL DEFAULT "",
-                user_agent VARCHAR(512) NULL,
+                jti VARCHAR(64) NOT NULL UNIQUE,
+                token_version INT NOT NULL DEFAULT 1,
+                ip_address VARCHAR(45) NULL,
+                user_agent VARCHAR(255) NULL,
                 device_label VARCHAR(120) NULL,
-                last_active_at DATETIME NOT NULL,
-                expires_at DATETIME NOT NULL,
+                is_revoked TINYINT(1) NOT NULL DEFAULT 0,
+                revoked_reason VARCHAR(120) NULL,
                 revoked_at DATETIME NULL,
-                revoke_reason VARCHAR(120) NULL,
+                last_seen_at DATETIME NULL,
+                expires_at DATETIME NOT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                INDEX idx_us_user (user_id),
-                INDEX idx_us_active (user_id, revoked_at, expires_at),
-                INDEX idx_us_jti (token_jti)
+                INDEX idx_us_user (user_id, is_revoked),
+                INDEX idx_us_exp (expires_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
 
             'mfa_challenges' => 'CREATE TABLE IF NOT EXISTS mfa_challenges (
@@ -599,15 +599,16 @@ class SecurityControlService
             ? (int)($policies['max_concurrent_sessions_admin'] ?? 3)
             : (int)($policies['max_concurrent_sessions_customer'] ?? 5);
 
-        $ua = substr((string)$request->header('user-agent', ''), 0, 500);
+        $ua = substr((string)$request->header('user-agent', ''), 0, 255);
         $deviceLabel = self::parseDeviceLabel($ua);
         $sessionId = Security::generateUuid();
+        $tokenVersion = max(1, (int)($user['token_version'] ?? 1));
 
         try {
             $activeRows = $db->fetchAll(
                 'SELECT id FROM user_sessions
-                 WHERE user_id = :uid AND revoked_at IS NULL AND expires_at > NOW()
-                 ORDER BY last_active_at ASC, created_at ASC',
+                 WHERE user_id = :uid AND is_revoked = 0 AND expires_at > NOW()
+                 ORDER BY last_seen_at ASC, created_at ASC',
                 ['uid' => $user['id']]
             );
             $overflow = (count($activeRows) + 1) - $maxConcurrent;
@@ -615,21 +616,21 @@ class SecurityControlService
                 $toRevoke = array_slice($activeRows, 0, $overflow);
                 foreach ($toRevoke as $old) {
                     $db->execute(
-                        'UPDATE user_sessions SET revoked_at = NOW(), revoke_reason = "concurrent_limit" WHERE id = :id',
+                        'UPDATE user_sessions SET is_revoked = 1, revoked_at = NOW(), revoked_reason = "concurrent_limit" WHERE id = :id',
                         ['id' => $old['id']]
                     );
                 }
             }
 
             $db->execute(
-                'INSERT INTO user_sessions (id, user_id, token_jti, user_role, ip_address, user_agent, device_label, last_active_at, expires_at, created_at)
-                 VALUES (:id, :uid, :jti, :role, :ip, :ua, :dev, NOW(), :exp, NOW())',
+                'INSERT INTO user_sessions (id, user_id, jti, token_version, ip_address, user_agent, device_label, is_revoked, last_seen_at, expires_at, created_at)
+                 VALUES (:id, :uid, :jti, :tv, :ip, :ua, :dev, 0, NOW(), :exp, NOW())',
                 [
                     'id' => $sessionId,
                     'uid' => $user['id'],
                     'jti' => $jti,
-                    'role' => $role,
-                    'ip' => $request->getIp(),
+                    'tv' => $tokenVersion,
+                    'ip' => substr($request->getIp(), 0, 45),
                     'ua' => $ua,
                     'dev' => $deviceLabel,
                     'exp' => date('Y-m-d H:i:s', $expiresAtTs),
@@ -649,23 +650,23 @@ class SecurityControlService
         }
 
         $sess = $db->fetchOne(
-            'SELECT * FROM user_sessions WHERE token_jti = :jti AND user_id = :uid LIMIT 1',
+            'SELECT * FROM user_sessions WHERE jti = :jti AND user_id = :uid LIMIT 1',
             ['jti' => $jti, 'uid' => $user['id']]
         );
         if (!$sess) {
             return null;
         }
-        if (!empty($sess['revoked_at'])) {
+        if ((int)($sess['is_revoked'] ?? 0) === 1 || !empty($sess['revoked_at'])) {
             return null;
         }
         if (strtotime((string)$sess['expires_at']) <= time()) {
-            $db->execute('UPDATE user_sessions SET revoked_at = NOW(), revoke_reason = "expired" WHERE id = :id', ['id' => $sess['id']]);
+            $db->execute('UPDATE user_sessions SET is_revoked = 1, revoked_at = NOW(), revoked_reason = "expired" WHERE id = :id', ['id' => $sess['id']]);
             return null;
         }
 
         $policies = self::getPolicies($db);
         $role = (string)($user['role'] ?? 'customer');
-        $isAdmin = in_array($role, ['admin', 'superadmin'], true);
+        $isAdmin = in_array($role, ['admin', 'superadmin', 'manager', 'staff', 'support'], true);
 
         // Enforce emergency lockdown immediately across existing sessions (except Super Admin)
         if (!empty($policies['emergency_lockdown']) && $role !== 'superadmin') {
@@ -676,10 +677,10 @@ class SecurityControlService
         $idleMinutes = $isAdmin
             ? (int)($policies['admin_session_timeout_minutes'] ?? 120)
             : (int)($policies['customer_session_timeout_minutes'] ?? 1440);
-        $lastActiveTs = strtotime((string)$sess['last_active_at']);
+        $lastActiveTs = !empty($sess['last_seen_at']) ? strtotime((string)$sess['last_seen_at']) : 0;
         if ($lastActiveTs > 0 && (time() - $lastActiveTs) > ($idleMinutes * 60)) {
             $db->execute(
-                'UPDATE user_sessions SET revoked_at = NOW(), revoke_reason = "idle_timeout" WHERE id = :id',
+                'UPDATE user_sessions SET is_revoked = 1, revoked_at = NOW(), revoked_reason = "idle_timeout" WHERE id = :id',
                 ['id' => $sess['id']]
             );
             self::logEvent('SESSION_IDLE_EXPIRED', 'info', $user, $request, ['session_id' => $sess['id'], 'idle_minutes' => $idleMinutes]);
@@ -698,8 +699,8 @@ class SecurityControlService
         // Update activity timestamp at most once per 30s to avoid hot writes
         if ($lastActiveTs <= 0 || (time() - $lastActiveTs) >= 30) {
             try {
-                $db->execute('UPDATE user_sessions SET last_active_at = NOW(), ip_address = :ip WHERE id = :id', [
-                    'ip' => $request->getIp(),
+                $db->execute('UPDATE user_sessions SET last_seen_at = NOW(), ip_address = :ip WHERE id = :id', [
+                    'ip' => substr($request->getIp(), 0, 45),
                     'id' => $sess['id'],
                 ]);
             } catch (Throwable) {
@@ -716,8 +717,8 @@ class SecurityControlService
         }
         try {
             $db->execute(
-                'UPDATE user_sessions SET revoked_at = NOW(), revoke_reason = :r WHERE token_jti = :jti AND revoked_at IS NULL',
-                ['r' => $reason, 'jti' => $jti]
+                'UPDATE user_sessions SET is_revoked = 1, revoked_at = NOW(), revoked_reason = :r WHERE jti = :jti AND is_revoked = 0',
+                ['r' => substr($reason, 0, 120), 'jti' => $jti]
             );
         } catch (Throwable) {
         }
@@ -729,22 +730,22 @@ class SecurityControlService
         try {
             if ($exceptJti) {
                 $countRow = $db->fetchOne(
-                    'SELECT COUNT(*) as c FROM user_sessions WHERE user_id = :uid AND token_jti != :jti AND revoked_at IS NULL',
+                    'SELECT COUNT(*) as c FROM user_sessions WHERE user_id = :uid AND jti != :jti AND is_revoked = 0',
                     ['uid' => $userId, 'jti' => $exceptJti]
                 );
                 $db->execute(
-                    'UPDATE user_sessions SET revoked_at = NOW(), revoke_reason = :r WHERE user_id = :uid AND token_jti != :jti AND revoked_at IS NULL',
-                    ['r' => $reason, 'uid' => $userId, 'jti' => $exceptJti]
+                    'UPDATE user_sessions SET is_revoked = 1, revoked_at = NOW(), revoked_reason = :r WHERE user_id = :uid AND jti != :jti AND is_revoked = 0',
+                    ['r' => substr($reason, 0, 120), 'uid' => $userId, 'jti' => $exceptJti]
                 );
                 return (int)($countRow['c'] ?? 0);
             }
             $countRow = $db->fetchOne(
-                'SELECT COUNT(*) as c FROM user_sessions WHERE user_id = :uid AND revoked_at IS NULL',
+                'SELECT COUNT(*) as c FROM user_sessions WHERE user_id = :uid AND is_revoked = 0',
                 ['uid' => $userId]
             );
             $db->execute(
-                'UPDATE user_sessions SET revoked_at = NOW(), revoke_reason = :r WHERE user_id = :uid AND revoked_at IS NULL',
-                ['r' => $reason, 'uid' => $userId]
+                'UPDATE user_sessions SET is_revoked = 1, revoked_at = NOW(), revoked_reason = :r WHERE user_id = :uid AND is_revoked = 0',
+                ['r' => substr($reason, 0, 120), 'uid' => $userId]
             );
             return (int)($countRow['c'] ?? 0);
         } catch (Throwable) {

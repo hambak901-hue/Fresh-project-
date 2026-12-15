@@ -1015,8 +1015,8 @@ class AuthController
     public function setPin(Request $request): void
     {
         $currentUser = Auth::requireAuth($request);
-        $pin = trim((string)($request->input('pin') ?? $request->input('newPin') ?? $request->input('new_pin', '')));
-        $currentPin = trim((string)($request->input('current_pin') ?? $request->input('currentPin', '')));
+        $pin = $this->firstNonEmptyInput($request, ['pin', 'newPin', 'new_pin', 'transaction_pin']);
+        $currentPin = $this->firstNonEmptyInput($request, ['current_pin', 'currentPin']);
 
         try {
             $pinService = new PinSecurityService($this->db);
@@ -1109,10 +1109,24 @@ class AuthController
     public function verifyPin(Request $request): void
     {
         $currentUser = Auth::requireAuth($request);
-        $pin = trim((string)($request->input('pin') ?? $request->input('transaction_pin') ?? ''));
+        $pin = $this->firstNonEmptyInput($request, ['transaction_pin', 'pin']);
         $pinService = new PinSecurityService($this->db);
         $pinService->requireValidPin($currentUser, ['transaction_pin' => $pin], 'verify_check');
         Response::success(['valid' => true, 'verified' => true], 'Transaction PIN verified');
+    }
+
+    private function firstNonEmptyInput(Request $request, array $keys): string
+    {
+        foreach ($keys as $key) {
+            $val = $request->input($key);
+            if ($val !== null && !is_array($val)) {
+                $trimmed = trim((string)$val);
+                if ($trimmed !== '') {
+                    return $trimmed;
+                }
+            }
+        }
+        return '';
     }
 
     private function resolveUserByRecoveryIdentifier(string $identifier): ?array

@@ -4347,7 +4347,7 @@ class SchemaSync
                     'enforce_transaction_pin' => true,
                     'require_pin_activation_for_all_customers' => true,
                     'pin_length' => 4, // 4, 5, or 6
-                    'allow_weak_pins' => false,
+                    'allow_weak_pins' => true,
                     'pin_max_attempts' => 5,
                     'pin_lockout_minutes' => 15,
                     'otp_reset_expiry_minutes' => 15,

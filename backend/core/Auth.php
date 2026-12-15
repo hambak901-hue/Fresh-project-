@@ -394,7 +394,7 @@ class Auth
         if (!empty($payload['jti'])) {
             try {
                 $session = $db->fetchOne(
-                    'SELECT id, user_id, is_revoked, expires_at, last_seen_at, token_version FROM user_sessions WHERE jti = :jti LIMIT 1',
+                    'SELECT id, user_id, is_revoked, revoked_reason, expires_at, last_seen_at, token_version FROM user_sessions WHERE jti = :jti LIMIT 1',
                     ['jti' => (string)$payload['jti']]
                 );
                 if (!$session) {
@@ -402,7 +402,7 @@ class Auth
                     return null;
                 }
                 if ((int)$session['is_revoked'] === 1) {
-                    self::$lastAuthFailureReason = 'revoked';
+                    self::$lastAuthFailureReason = (($session['revoked_reason'] ?? '') === 'idle_timeout') ? 'idle_timeout' : 'revoked';
                     return null;
                 }
                 if (strtotime((string)$session['expires_at']) < time()) {

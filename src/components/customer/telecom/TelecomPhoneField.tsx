@@ -1,20 +1,20 @@
 /**
  * @file TelecomPhoneField.tsx
- * Nigerian phone input component with live format normalization (+234 / 234 / 0...),
- * carrier prefix detection, one-click network switching, and Mobile Number Portability (MNP) support.
+ * Nigerian phone input with carrier prefix detection, MNP porting override,
+ * and optional server-side phone validation.
  */
 
 import React, { useEffect, useState } from 'react';
 import { api } from '../../../lib/api';
 import { analyzeNigerianPhone, CarrierCode } from './types';
-import { CheckCircle2, AlertTriangle, RefreshCw, ArrowRightLeft } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2, RefreshCw } from 'lucide-react';
 
 interface TelecomPhoneFieldProps {
   label?: string;
   selectedNetwork: CarrierCode;
   value: string;
   ported: boolean;
-  onChange: (value: string) => void;
+  onChange: (val: string) => void;
   onPortedChange: (ported: boolean) => void;
   onSelectNetwork: (network: CarrierCode) => void;
   useServerValidation?: boolean;
@@ -34,42 +34,37 @@ export const TelecomPhoneField: React.FC<TelecomPhoneFieldProps> = ({
   placeholder = '0803 123 4567 or +234 803 123 4567',
   helperText,
 }) => {
-  const localAnalysis = analyzeNigerianPhone(value);
-  const [serverChecking, setServerChecking] = useState(false);
-  const [serverNote, setServerNote] = useState<{
+  const analysis = analyzeNigerianPhone(value);
+  const [validating, setValidating] = useState(false);
+  const [serverResult, setServerResult] = useState<{
     valid: boolean;
     matches_network: boolean;
-    detected_network: string | null;
-    message: string;
+    detected_network: CarrierCode | null;
+    message?: string;
   } | null>(null);
 
   useEffect(() => {
-    if (!useServerValidation) {
-      setServerNote(null);
-      return;
-    }
-    const digits = value.replace(/\D+/g, '');
-    if (digits.length < 10) {
-      setServerNote(null);
+    if (!useServerValidation || value.replace(/\D+/g, '').length < 10) {
+      setServerResult(null);
       return;
     }
     let cancelled = false;
     const timer = window.setTimeout(async () => {
-      setServerChecking(true);
+      setValidating(true);
       try {
         const res = await api.validateTelecomPhone(selectedNetwork, value, ported);
         if (!cancelled) {
-          setServerNote({
+          setServerResult({
             valid: Boolean(res.valid),
             matches_network: Boolean(res.matches_network),
-            detected_network: res.detected_network,
+            detected_network: (res.detected_network as CarrierCode | null) ?? null,
             message: res.message,
           });
         }
       } catch {
-        if (!cancelled) setServerNote(null);
+        if (!cancelled) setServerResult(null);
       } finally {
-        if (!cancelled) setServerChecking(false);
+        if (!cancelled) setValidating(false);
       }
     }, 300);
 
@@ -79,12 +74,9 @@ export const TelecomPhoneField: React.FC<TelecomPhoneFieldProps> = ({
     };
   }, [value, selectedNetwork, ported, useServerValidation]);
 
-  const effectiveValid = serverNote ? serverNote.valid : localAnalysis.valid;
-  const detected = (serverNote?.detected_network as CarrierCode | null) ?? localAnalysis.detectedNetwork;
-  const isMismatch =
-    effectiveValid &&
-    detected !== null &&
-    detected !== selectedNetwork;
+  const isValid = serverResult ? serverResult.valid : analysis.valid;
+  const detectedNetwork = serverResult?.detected_network ?? analysis.detectedNetwork;
+  const networkMismatch = isValid && detectedNetwork !== null && detectedNetwork !== selectedNetwork;
 
   return (
     <div className="space-y-2">
@@ -92,13 +84,13 @@ export const TelecomPhoneField: React.FC<TelecomPhoneFieldProps> = ({
         <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
           {label}
         </label>
-        {localAnalysis.valid && localAnalysis.normalized !== value.trim() && (
+        {analysis.valid && analysis.normalized !== value.trim() && (
           <button
             type="button"
-            onClick={() => onChange(localAnalysis.normalized)}
+            onClick={() => onChange(analysis.normalized)}
             className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline font-mono tabular-nums"
           >
-            Format as {localAnalysis.normalized}
+            Format as {analysis.normalized}
           </button>
         )}
       </div>
@@ -120,33 +112,33 @@ export const TelecomPhoneField: React.FC<TelecomPhoneFieldProps> = ({
         <p className="text-[11px] text-slate-500 dark:text-slate-400">{helperText}</p>
       )}
 
-      {serverChecking && (
+      {validating && (
         <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
           <span>Validating Nigerian number...</span>
         </div>
       )}
 
-      {value.trim().length > 0 && !localAnalysis.valid && (
+      {value.trim().length > 0 && !analysis.valid && (
         <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{localAnalysis.reason}</span>
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{analysis.reason}</span>
         </div>
       )}
 
-      {effectiveValid && !isMismatch && (
+      {isValid && !networkMismatch && (
         <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>
-              Valid <strong className="font-mono tabular-nums">{localAnalysis.normalized}</strong> ({selectedNetwork}
-              {detected ? ` • prefix matches ${detected}` : ''})
+              Valid <strong className="font-mono tabular-nums">{analysis.normalized}</strong> ({selectedNetwork}
+              {detectedNetwork ? ` • prefix matches ${detectedNetwork}` : ''})
             </span>
           </div>
         </div>
       )}
 
-      {isMismatch && (
+      {networkMismatch && (
         <div
           className={`p-3.5 rounded-xl border text-xs space-y-2.5 ${
             ported
@@ -159,13 +151,13 @@ export const TelecomPhoneField: React.FC<TelecomPhoneFieldProps> = ({
               {ported ? (
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
               ) : (
-                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               )}
               <div>
                 <p className="font-semibold">
                   {ported
-                    ? `Ported line confirmed: routing ${localAnalysis.normalized} as ${selectedNetwork}`
-                    : `${localAnalysis.normalized} has an ${detected} prefix, while ${selectedNetwork} is selected.`}
+                    ? `Ported line confirmed: routing ${analysis.normalized} as ${selectedNetwork}`
+                    : `${analysis.normalized} has an ${detectedNetwork} prefix, while ${selectedNetwork} is selected.`}
                 </p>
                 <p className="text-[11px] opacity-85 mt-0.5">
                   {ported
@@ -177,19 +169,20 @@ export const TelecomPhoneField: React.FC<TelecomPhoneFieldProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            {detected && !ported && (
+            {detectedNetwork && !ported && (
               <button
                 type="button"
                 onClick={() => {
-                  onSelectNetwork(detected);
+                  onSelectNetwork(detectedNetwork);
                   onPortedChange(false);
                 }}
                 className="min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-semibold inline-flex items-center gap-1.5 text-xs hover:opacity-90 transition"
               >
-                <ArrowRightLeft className="w-3.5 h-3.5" />
-                <span>Switch to {detected}</span>
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Switch to {detectedNetwork}</span>
               </button>
             )}
+
             <label className="min-h-[38px] px-3 py-1.5 rounded-lg border border-current/25 bg-white/70 dark:bg-slate-900/60 inline-flex items-center gap-2 cursor-pointer select-none font-semibold">
               <input
                 type="checkbox"
