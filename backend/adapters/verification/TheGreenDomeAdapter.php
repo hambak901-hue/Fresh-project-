@@ -862,19 +862,72 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         $nested = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
         $deepResp = is_array($nested['response'] ?? null) ? $nested['response'] : [];
         $rawStatus = strtolower(trim((string)($deepResp['status'] ?? $nested['status'] ?? $decoded['status'] ?? '')));
-        $msg = trim((string)(
-            $decoded['message']
-            ?? $decoded['reply']
-            ?? (is_string($decoded['response'] ?? null) ? $decoded['response'] : null)
-            ?? $nested['message']
-            ?? $nested['reply']
-            ?? (is_string($nested['response'] ?? null) ? $nested['response'] : null)
-            ?? $decoded['remarks']
-            ?? $nested['remarks']
-            ?? ''
-        ));
+
+        $pickNonEmpty = static function (array $candidates): string {
+            foreach ($candidates as $cand) {
+                if (is_string($cand)) {
+                    $t = trim($cand);
+                    if ($t !== '') {
+                        return $t;
+                    }
+                }
+            }
+            return '';
+        };
+
+        $msg = $pickNonEmpty([
+            $decoded['message'] ?? null,
+            $decoded['reply'] ?? null,
+            $decoded['remarks'] ?? null,
+            $decoded['remark'] ?? null,
+            $decoded['comment'] ?? null,
+            $decoded['reason'] ?? null,
+            $decoded['admin_note'] ?? null,
+            is_string($decoded['response'] ?? null) ? $decoded['response'] : null,
+            $nested['message'] ?? null,
+            $nested['reply'] ?? null,
+            $nested['remarks'] ?? null,
+            $nested['remark'] ?? null,
+            $nested['comment'] ?? null,
+            $nested['reason'] ?? null,
+            $nested['admin_note'] ?? null,
+            is_string($nested['response'] ?? null) ? $nested['response'] : null,
+            $deepResp['message'] ?? null,
+            $deepResp['reply'] ?? null,
+            $deepResp['remarks'] ?? null,
+            $deepResp['remark'] ?? null,
+            $deepResp['comment'] ?? null,
+            $deepResp['reason'] ?? null,
+            $deepResp['admin_note'] ?? null,
+        ]);
         $msgLower = strtolower($msg);
         $reportId = trim((string)($decoded['reportID'] ?? $decoded['report_id'] ?? $transactionId ?? ''));
+
+        $trackingCandidate = $pickNonEmpty([
+            $deepResp['tracking_id'] ?? null,
+            $deepResp['new_tracking_id'] ?? null,
+            $deepResp['nimc_tracking_id'] ?? null,
+            $nested['tracking_id'] ?? null,
+            $nested['new_tracking_id'] ?? null,
+            $nested['nimc_tracking_id'] ?? null,
+            $decoded['tracking_id'] ?? null,
+            $decoded['new_tracking_id'] ?? null,
+            $decoded['nimc_tracking_id'] ?? null,
+        ]);
+        $hasSubstantiveData = $trackingCandidate !== '';
+        if (!$hasSubstantiveData) {
+            foreach (['name', 'full_name', 'fullname', 'firstname', 'first_name', 'surname', 'last_name', 'dob', 'birthdate', 'date_of_birth'] as $subKey) {
+                $val = $pickNonEmpty([
+                    $deepResp[$subKey] ?? null,
+                    $nested[$subKey] ?? null,
+                    $decoded[$subKey] ?? null,
+                ]);
+                if ($val !== '') {
+                    $hasSubstantiveData = true;
+                    break;
+                }
+            }
+        }
 
         if ($code === 401 || $code === 403) {
             return [
@@ -889,6 +942,10 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
         $hasDocumentPayload = false;
         foreach (['pdf_base64', 'report_pdf_base64', 'premium_slip_base64', 'slip_pdf_base64', 'certificate_base64', 'publication_base64', 'pdf_url', 'slip_url', 'report_url', 'document_url', 'file_url', 'download_url'] as $docKey) {
+            if (!empty($deepResp[$docKey]) && is_string($deepResp[$docKey])) {
+                $hasDocumentPayload = true;
+                break;
+            }
             if (!empty($nested[$docKey]) && is_string($nested[$docKey])) {
                 $hasDocumentPayload = true;
                 break;
@@ -909,15 +966,19 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             || preg_match('/pending|processing|queued|in\s*progress|not ready|saved|not available at the moment|please check back later|check back later|try again later/i', $msgLower) === 1;
 
         $isFailed = !$isPending && !$isNotFoundLookup && !$hasDocumentPayload && (
-            in_array($rawStatus, ['failed', 'rejected', 'declined', 'cancelled', 'canceled'], true)
+            in_array($rawStatus, ['failed', 'rejected', 'declined', 'cancelled', 'canceled', 'invalid'], true)
             || (($decoded['success'] ?? null) === false && $code !== 404 && !str_contains($msgLower, 'not found'))
-            || ($rawStatus === 'error' && preg_match('/\b(rejected|declined|failed|invalid nin|invalid tracking|cannot process)\b/i', $msgLower) === 1)
+            || ($rawStatus === 'error' && preg_match('/\b(rejected|declined|failed|invalid|invalid nin|invalid tracking|cannot process)\b/i', $msgLower) === 1)
         );
 
-        $isCompleted = !$isPending && !$isFailed && $code >= 200 && $code < 300 && (
-            in_array($rawStatus, ['completed', 'complete', 'cleared', 'validated', 'ready', 'done', 'delivered', 'approved'], true)
+        $isCompleted = !$isPending && !$isFailed && !$isNotFoundLookup && $code >= 200 && $code < 300 && (
+            in_array($rawStatus, ['completed', 'complete', 'cleared', 'validated', 'verified', 'successful', 'ready', 'done', 'delivered', 'approved'], true)
             || $hasDocumentPayload
-            || ($rawStatus === 'success' && (!empty($nested) || str_contains($msgLower, 'cleared') || str_contains($msgLower, 'completed') || str_contains($msgLower, 'verified') || str_contains($msgLower, 'validated') || str_contains($msgLower, 'retrieved')))
+            || ($rawStatus === 'success' && (
+                !empty($nested)
+                || $hasSubstantiveData
+                || preg_match('/\b(cleared|completed|verified|validated|retrieved|updated|synchroni[sz]ed|success)\b/i', $msgLower) === 1
+            ))
         );
 
         $mappedStatus = $isCompleted ? 'completed' : ($isFailed ? 'failed' : 'pending');

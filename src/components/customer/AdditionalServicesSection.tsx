@@ -1967,10 +1967,39 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
             )}
 
             {/* Official Result Document(s) & Returned Tracking / NIN Details */}
-            {(detailReq.has_result_document ||
-              detailReq.secondary_result_document ||
-              detailReq.result_photo_document ||
-              (detailReq.result_details && Object.keys(detailReq.result_details).length > 0)) && (
+            {(() => {
+              const isCompletedOrder = String(detailReq.status || '').toLowerCase() === 'completed';
+              const hasAnyResultDoc = Boolean(
+                detailReq.has_result_document ||
+                  detailReq.secondary_result_document ||
+                  detailReq.result_photo_document
+              );
+              const rawEntries = Object.entries(detailReq.result_details || {}).filter(
+                ([, v]) => v !== null && v !== undefined && String(v).trim() !== ''
+              );
+              const substantiveEntries =
+                isCompletedOrder || hasAnyResultDoc
+                  ? rawEntries
+                  : rawEntries.filter(([k, v]) => {
+                      const keyLower = k.toLowerCase();
+                      const valLower = String(v).trim().toLowerCase();
+                      if (['status', 'message', 'reply', 'remarks'].includes(keyLower)) {
+                        return !(
+                          ['new', 'pending', 'processing', 'queued', 'submitted', 'inprogress', 'in_progress'].includes(valLower) ||
+                          /pending|in\s*progress|inprogress|queued|validation inprogress/i.test(valLower)
+                        );
+                      }
+                      if (keyLower === 'nin' || keyLower === 'bvn') {
+                        return rawEntries.some(([ok]) =>
+                          ['name', 'full_name', 'fullname', 'dob', 'birthdate', 'tracking_id', 'new_tracking_id', 'old_tracking_id'].includes(ok.toLowerCase())
+                        );
+                      }
+                      return true;
+                    });
+              if (!hasAnyResultDoc && substantiveEntries.length === 0) {
+                return null;
+              }
+              return (
               <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 space-y-3">
                 {detailReq.has_result_document && (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2072,12 +2101,9 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                   </div>
                 )}
 
-                {detailReq.result_details &&
-                  Object.entries(detailReq.result_details).some(([, v]) => v !== null && v !== undefined && String(v).trim() !== '') && (
+                {substantiveEntries.length > 0 && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                      {Object.entries(detailReq.result_details)
-                        .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
-                        .map(([k, v]) => (
+                      {substantiveEntries.map(([k, v]) => (
                           <div
                             key={k}
                             className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200/70 dark:border-slate-800"
@@ -2093,7 +2119,8 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                     </div>
                   )}
               </div>
-            )}
+              );
+            })()}
 
             {String(detailReq.status || '').toLowerCase() === 'completed' && !detailReq.has_result_document && (
               <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300">

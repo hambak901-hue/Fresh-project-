@@ -547,6 +547,46 @@ class AdminOpsWalletService
                     $opt['markup_amount'] = $markup['markup_amount'];
                     $opt['total_charge'] = $markup['total_charge'];
                 }
+                if (in_array($cleanKey, ['nin_validation', 'validation', 'ipe_clearance'], true)) {
+                    $isValKey = in_array($cleanKey, ['nin_validation', 'validation'], true);
+                    $optSupportsSub = ($pid === '2sureverify');
+                    $opt['supports_subtypes'] = $optSupportsSub;
+                    if ($optSupportsSub) {
+                        $subDefs = $isValKey
+                            ? [
+                                ['key' => 'fast', 'label' => 'Fast Validation', 'description' => 'Priority NIMC record validation (1–2 hours).'],
+                                ['key' => 'no_record', 'label' => 'No Record Found', 'description' => 'Resolve NIN records returning "No Record Found" on NIMC portal.'],
+                                ['key' => 'sim', 'label' => 'SIM Validation', 'description' => 'Validate NIN for telecommunications SIM registration linkage.'],
+                                ['key' => 'v.nin_validation', 'label' => 'VNIN Validation', 'description' => 'Validate Virtual NIN / Tokenized NIN against NIMC registry.'],
+                                ['key' => 'update_records', 'label' => 'Update Records', 'description' => 'Revalidate recently updated NIMC demographic fields.'],
+                                ['key' => 'bank_validation', 'label' => 'Bank Validation', 'description' => 'Validate NIN for commercial bank / CBN / BVN tier linkage.'],
+                                ['key' => 'modification', 'label' => 'Modification Validation', 'description' => 'Post-modification validation sync across NIMC nodes.'],
+                                ['key' => 'photo_error', 'label' => 'Photograph Error', 'description' => 'Resolve missing, corrupted, or blurred NIMC photograph.'],
+                            ]
+                            : [
+                                ['key' => 'normal', 'label' => 'Normal IPE', 'description' => 'Standard NIMC In-Processing Error (IPE) clearance.'],
+                                ['key' => 'nc_or_hit', 'label' => 'NC / Hit Resolution', 'description' => 'Clear No-Center or Biometric Hit IPE flags.'],
+                                ['key' => 'block', 'label' => 'Blocked Tracking ID', 'description' => 'Clear blocked or suspended NIMC enrolment tracking ID.'],
+                                ['key' => 'modification', 'label' => 'Modification IPE', 'description' => 'Clear IPE stuck after a NIN modification submission.'],
+                            ];
+                        $opt['subtypes'] = array_map(static function (array $st) use ($baseCost, $markup, $isSuperAdmin): array {
+                            $rowSub = [
+                                'key' => $st['key'],
+                                'label' => $st['label'],
+                                'description' => $st['description'],
+                                'provider_cost' => $isSuperAdmin ? $baseCost : $markup['total_charge'],
+                                'price' => $markup['total_charge'],
+                                'total_charge' => $markup['total_charge'],
+                            ];
+                            if ($isSuperAdmin) {
+                                $rowSub['base_provider_cost'] = $baseCost;
+                            }
+                            return $rowSub;
+                        }, $subDefs);
+                    } else {
+                        $opt['subtypes'] = [];
+                    }
+                }
                 $options[] = $opt;
             }
         }

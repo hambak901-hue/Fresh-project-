@@ -320,6 +320,17 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
 
         if ($responseBody && $statusCode >= 200 && $statusCode < 300) {
             $decoded = json_decode($responseBody, true);
+            if (!is_array($decoded)) {
+                return [
+                    'status' => 'failed',
+                    'success' => false,
+                    'upstream_unavailable' => true,
+                    'code' => 502,
+                    'message' => '2SureVerify gateway returned an invalid non-JSON response.',
+                    'reference' => $reference,
+                    'raw_error' => $responseBody,
+                ];
+            }
             if (is_array($decoded)) {
                 $statusLower = strtolower((string)($decoded['status'] ?? ''));
                 $nestedData = $decoded['data'] ?? null;
@@ -366,15 +377,49 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                             }
                         }
                     }
+                    $pendingFlag = $decoded['pending'] ?? (is_array($nestedData) ? ($nestedData['pending'] ?? null) : null);
+                    $isAsyncPending = ($pendingFlag === true || $pendingFlag === 1 || strtolower((string)$pendingFlag) === 'true')
+                        || in_array($statusLower, ['pending', 'processing', 'queued', 'submitted', 'in_progress'], true)
+                        || in_array($nestedStatus, ['pending', 'processing', 'queued', 'submitted', 'in_progress'], true);
+
+                    // Reject empty 200 OK payloads on instant NIN/Phone/Demo/BVN endpoints so version/provider failover triggers cleanly
+                    if (!$isAsyncPending && preg_match('/(?:nin|phone|demo|bvn)_v[123]\.php$/i', $epNorm)) {
+                        $inspect = is_array($nestedData) ? $nestedData : $decoded;
+                        $userData = is_array($inspect['user_data'] ?? null) ? $inspect['user_data'] : [];
+                        $flatCheck = array_merge($userData, $inspect);
+                        $hasIdentityField = false;
+                        foreach (['firstname', 'first_name', 'firstName', 'surname', 'lastname', 'last_name', 'lastName', 'full_name', 'name', 'nin', 'bvn', 'telephoneno', 'phone', 'phone_number', 'photo', 'pdf_base64', 'pdf_url', 'tracking_id', 'matched_records'] as $ik) {
+                            $iv = $flatCheck[$ik] ?? null;
+                            if (is_array($iv) && !empty($iv)) {
+                                $hasIdentityField = true;
+                                break;
+                            }
+                            if (is_string($iv)) {
+                                $trimmed = strtolower(trim($iv));
+                                if ($trimmed !== '' && $trimmed !== 'null' && $trimmed !== 'undefined' && $trimmed !== 'n/a') {
+                                    $hasIdentityField = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!$hasIdentityField) {
+                            return [
+                                'status' => 'failed',
+                                'success' => false,
+                                'upstream_unavailable' => true,
+                                'code' => 502,
+                                'message' => (string)($decoded['message'] ?? 'Provider returned an empty identity record.'),
+                                'reference' => $decoded['reference'] ?? $reference,
+                                'raw_error' => $responseBody,
+                            ];
+                        }
+                    }
+
                     $decoded['reference'] = $decoded['reference'] ?? $reference;
                     $txId = trim((string)($decoded['transaction_id'] ?? (is_array($nestedData) ? ($nestedData['transaction_id'] ?? '') : '')));
                     if ($txId !== '') {
                         $decoded['provider_transaction_id'] = $txId;
                     }
-                    $pendingFlag = $decoded['pending'] ?? (is_array($nestedData) ? ($nestedData['pending'] ?? null) : null);
-                    $isAsyncPending = ($pendingFlag === true || $pendingFlag === 1 || strtolower((string)$pendingFlag) === 'true')
-                        || in_array($statusLower, ['pending', 'processing', 'queued', 'submitted', 'in_progress'], true)
-                        || in_array($nestedStatus, ['pending', 'processing', 'queued', 'submitted', 'in_progress'], true);
                     if ($isAsyncPending) {
                         $decoded['pending'] = true;
                         $decoded['status'] = 'pending';
@@ -413,6 +458,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         return [
             'status' => 'failed',
             'success' => false,
+            'upstream_unavailable' => ($curlErrno !== 0 || $statusCode >= 500 || $statusCode === 0),
             'code' => $curlErrno === CURLE_OPERATION_TIMEDOUT ? 504 : ($statusCode ?: 502),
             'message' => $errorMsg,
             'reference' => $reference,
@@ -454,7 +500,11 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         };
         $isNoRecord = static function (array $res): bool {
             $m = strtolower((string)($res['message'] ?? ''));
-            return str_contains($m, 'no record found') || str_contains($m, 'not found in nimc') || str_contains($m, 'no matching record');
+            return str_contains($m, 'no record found')
+                || str_contains($m, 'record not found')
+                || str_contains($m, 'not found in nimc')
+                || str_contains($m, 'no matching record')
+                || str_contains($m, 'no match found');
         };
         $isTransientFail = static function (array $res) use ($isInsufficient, $isNoRecord): bool {
             if ($isInsufficient($res) || $isNoRecord($res)) {
@@ -462,22 +512,71 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             }
             $msgLower = strtolower((string)($res['message'] ?? ''));
             $code = (int)($res['code'] ?? 0);
+            if (
+                $code === 401
+                || str_contains($msgLower, 'unauthorized')
+                || str_contains($msgLower, 'invalid api key')
+                || str_contains($msgLower, 'api key is invalid')
+                || str_contains($msgLower, 'must be 11')
+                || str_contains($msgLower, 'must be exactly 11')
+            ) {
+                return false;
+            }
+            if (!empty($res['upstream_unavailable'])) {
+                return true;
+            }
             return str_contains($msgLower, 'try a different version')
+                || str_contains($msgLower, 'different version')
+                || str_contains($msgLower, 'another version')
+                || str_contains($msgLower, 'other version')
                 || str_contains($msgLower, 'could not be completed right now')
                 || str_contains($msgLower, 'busy right now')
                 || str_contains($msgLower, 'please use')
+                || str_contains($msgLower, 'switch to')
+                || str_contains($msgLower, 'use v1')
+                || str_contains($msgLower, 'use v2')
+                || str_contains($msgLower, 'use v3')
+                || str_contains($msgLower, 'version 1')
+                || str_contains($msgLower, 'version 2')
+                || str_contains($msgLower, 'version 3')
                 || str_contains($msgLower, 'currently unavailable')
+                || str_contains($msgLower, 'not available')
+                || str_contains($msgLower, 'unavailable')
+                || str_contains($msgLower, 'disabled')
+                || str_contains($msgLower, 'offline')
+                || str_contains($msgLower, 'inactive')
+                || str_contains($msgLower, 'not active')
+                || str_contains($msgLower, 'deprecated')
+                || str_contains($msgLower, 'is down')
                 || str_contains($msgLower, 'temporarily')
                 || str_contains($msgLower, 'service unavailable')
                 || str_contains($msgLower, 'try again')
                 || str_contains($msgLower, 'maintenance')
                 || str_contains($msgLower, 'timed out')
                 || str_contains($msgLower, 'too many requests')
+                || str_contains($msgLower, 'connection error')
+                || str_contains($msgLower, 'upstream')
+                || str_contains($msgLower, 'gateway')
+                || str_contains($msgLower, 'non-json')
+                || str_contains($msgLower, 'provider verification request failed')
                 || $code === 0
                 || $code === 404
                 || $code === 408
+                || $code === 410
                 || $code === 429
                 || $code >= 500;
+        };
+
+        $getAlternateV3Tiers = static function (string $targetEp, array $basePayload): array {
+            $isDemoV3 = str_ends_with(strtolower($targetEp), 'demo_v3.php');
+            $validTiers = $isDemoV3 ? ['v1', 'v2'] : ['v1', 'v2', 'v3', 'v4', 'v5'];
+            $rawTier = strtolower(trim((string)($basePayload['tier'] ?? '')));
+            $initialTier = in_array($rawTier, $validTiers, true) ? $rawTier : 'v1';
+            // Only probe alternate V3 sub-channels automatically when starting from default/v1 tier
+            if ($initialTier !== 'v1') {
+                return [];
+            }
+            return $isDemoV3 ? ['v2'] : ['v2', 'v3'];
         };
 
         if ($isInsufficient($result)) {
@@ -489,6 +588,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             $vninFallbacks = [
                 ['/api/v1/nin_v1.php', array_merge($payload, ['slip_type' => 'ninVnin'])],
                 ['/api/v1/nin_v3.php', array_merge($payload, ['tier' => 'v1', 'slip_type' => 'ninVnin'])],
+                ['/api/v1/nin_v3.php', array_merge($payload, ['tier' => 'v2', 'slip_type' => 'ninVnin'])],
             ];
             $firstNoRec = null;
             foreach ($vninFallbacks as $idx => [$fbEp, $fbPayload]) {
@@ -509,31 +609,39 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             return $result;
         }
 
-        // Generalized sibling version failover for _v1.php / _v2.php / _v3.php endpoints
-        if ($isTransientFail($result) && preg_match('/^(.*)_v([123])\.php$/i', $endpoint, $m)) {
+        // Generalized sibling version failover for _v1.php / _v2.php / _v3.php (and legacy _verification.php) endpoints
+        if ($isTransientFail($result) && preg_match('/^(.*)_(?:v([123])|verification)\.php$/i', $endpoint, $m)) {
             $prefix = $m[1];
-            $verNum = $m[2];
+            $verNum = !empty($m[2]) ? $m[2] : '1';
             $firstNoRec = null;
 
-            // V3 supports independent internal channels (v1, v2): try v2 on same endpoint first when v1 fails
-            if ($verNum === '3' && strtolower((string)($payload['tier'] ?? 'v1')) === 'v1') {
-                $v3Tier2Payload = array_merge($payload, ['tier' => 'v2']);
-                $v3Res = $this->executeSingleCall($endpoint, $v3Tier2Payload, $reference . '_T2');
-                if (!empty($v3Res['success'])) {
-                    return $v3Res;
-                }
-                if ($isInsufficient($v3Res)) {
-                    return $v3Res;
-                }
-                if ($isNoRecord($v3Res)) {
-                    $firstNoRec = $v3Res;
+            // V3 supports independent internal channels (v1, v2, ...): try alternate V3 tiers before switching endpoints
+            if ($verNum === '3') {
+                foreach ($getAlternateV3Tiers($endpoint, $payload) as $tIdx => $altTier) {
+                    $v3Res = $this->executeSingleCall($endpoint, array_merge($payload, ['tier' => $altTier]), $reference . '_T' . ($tIdx + 2));
+                    if (!empty($v3Res['success'])) {
+                        return $v3Res;
+                    }
+                    if ($isInsufficient($v3Res)) {
+                        return $v3Res;
+                    }
+                    if ($isNoRecord($v3Res)) {
+                        if ($firstNoRec === null) {
+                            $firstNoRec = $v3Res;
+                        }
+                        break;
+                    }
+                    if (!$isTransientFail($v3Res)) {
+                        break;
+                    }
                 }
             }
 
+            // V1 unavailable -> try V2 FIRST, then V3. V2 -> try V3, then V1. V3 -> try V2, then V1.
             $siblings = match ($verNum) {
-                '2' => [$prefix . '_v1.php', $prefix . '_v3.php'],
-                '3' => [$prefix . '_v1.php', $prefix . '_v2.php'],
-                default => [$prefix . '_v3.php', $prefix . '_v2.php'],
+                '2' => [$prefix . '_v3.php', $prefix . '_v1.php'],
+                '3' => [$prefix . '_v2.php', $prefix . '_v1.php'],
+                default => [$prefix . '_v2.php', $prefix . '_v3.php'],
             };
 
             foreach ($siblings as $idx => $fallbackEp) {
@@ -544,21 +652,29 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 if ($isInsufficient($fbRes)) {
                     return $fbRes;
                 }
-                // For V3 sibling failover (when starting on V1 or V2), also probe V3 tier=v2 if tier=v1 failed or returned no record
-                if (str_ends_with(strtolower($fallbackEp), '_v3.php') && strtolower((string)($payload['tier'] ?? 'v1')) === 'v1') {
-                    $v3T2Res = $this->executeSingleCall($fallbackEp, array_merge($payload, ['tier' => 'v2']), $reference . '_VFB' . ($idx + 1) . 'T2');
-                    if (!empty($v3T2Res['success'])) {
-                        return $v3T2Res;
-                    }
-                    if ($isInsufficient($v3T2Res)) {
-                        return $v3T2Res;
-                    }
-                    if ($isNoRecord($v3T2Res) && $firstNoRec === null) {
-                        $firstNoRec = $v3T2Res;
-                    }
-                }
                 if ($isNoRecord($fbRes) && $firstNoRec === null) {
                     $firstNoRec = $fbRes;
+                }
+                // When failing over to _v3.php from V1/V2, probe alternate V3 channels if default tier=v1 transiently fails
+                if (str_ends_with(strtolower($fallbackEp), '_v3.php') && $isTransientFail($fbRes)) {
+                    foreach ($getAlternateV3Tiers($fallbackEp, $payload) as $tIdx => $altTier) {
+                        $v3TRes = $this->executeSingleCall($fallbackEp, array_merge($payload, ['tier' => $altTier]), $reference . '_VFB' . ($idx + 1) . 'T' . ($tIdx + 2));
+                        if (!empty($v3TRes['success'])) {
+                            return $v3TRes;
+                        }
+                        if ($isInsufficient($v3TRes)) {
+                            return $v3TRes;
+                        }
+                        if ($isNoRecord($v3TRes)) {
+                            if ($firstNoRec === null) {
+                                $firstNoRec = $v3TRes;
+                            }
+                            break;
+                        }
+                        if (!$isTransientFail($v3TRes)) {
+                            break;
+                        }
+                    }
                 }
             }
             if ($firstNoRec !== null) {

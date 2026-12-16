@@ -234,10 +234,15 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
 
   private resolveEndpoint(serviceKey: string, endpoint: string): string {
     const sk = String(serviceKey || '').trim().toLowerCase();
+    let clean = String(endpoint || '').trim();
+    if (clean && clean.toLowerCase().endsWith('.php')) {
+      if (!clean.startsWith('/')) clean = `/${clean}`;
+      if (!clean.startsWith('/api/')) clean = `/api/v1${clean}`;
+      return clean;
+    }
     if (sk && TWOSUREVERIFY_SUPPORTED_ENDPOINTS[sk]) {
       return TWOSUREVERIFY_SUPPORTED_ENDPOINTS[sk];
     }
-    let clean = String(endpoint || '').trim();
     if (!clean) return '/api/v1/status.php';
     if (!clean.startsWith('/')) clean = `/${clean}`;
     if (!clean.startsWith('/api/')) clean = `/api/v1${clean}`;
@@ -636,42 +641,58 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
 
   private normalizeResponseData(rawData: any): any {
     if (!rawData || typeof rawData !== 'object') return rawData;
+
+    const unwrapOne = (item: any): Record<string, any> => {
+      if (!item || typeof item !== 'object') return {};
+      const userData = item.user_data && typeof item.user_data === 'object' ? item.user_data : {};
+      const innerData = item.data && typeof item.data === 'object' && !Array.isArray(item.data) ? item.data : {};
+      const merged: Record<string, any> = this.normalizePhotoField({ ...userData, ...innerData, ...item });
+      if (!merged.firstname && (merged.firstName || merged.first_name)) merged.firstname = merged.firstName || merged.first_name;
+      if (!merged.surname && (merged.lastName || merged.last_name || merged.lastname)) merged.surname = merged.lastName || merged.last_name || merged.lastname;
+      if (!merged.middlename && (merged.middleName || merged.middle_name)) merged.middlename = merged.middleName || merged.middle_name;
+      if (!merged.birthdate && (merged.dateOfBirth || merged.dob)) merged.birthdate = merged.dateOfBirth || merged.dob;
+      if (!merged.telephoneno && (merged.phoneNumber1 || merged.phone_number || merged.phone)) {
+        merged.telephoneno = merged.phoneNumber1 || merged.phone_number || merged.phone;
+      }
+      return merged;
+    };
+
+    let rawMatches: any[] | null = null;
+    if (Array.isArray(rawData) && rawData.length > 0 && typeof rawData[0] === 'object') {
+      rawMatches = rawData;
+    } else if (Array.isArray(rawData.matches) && rawData.matches.length > 0 && typeof rawData.matches[0] === 'object') {
+      rawMatches = rawData.matches;
+    } else if (Array.isArray(rawData.matched_records) && rawData.matched_records.length > 0 && typeof rawData.matched_records[0] === 'object') {
+      rawMatches = rawData.matched_records;
+    }
+
+    if (rawMatches) {
+      const normMatches = rawMatches.filter((m) => m && typeof m === 'object').map((m) => unwrapOne(m));
+      if (normMatches.length > 0) {
+        const primary = Array.isArray(rawData) ? { ...normMatches[0] } : { ...unwrapOne(rawData), ...normMatches[0] };
+        if (normMatches.length > 1) {
+          primary.matched_records = normMatches;
+          primary.multiple_results = true;
+          primary.results_count = normMatches.length;
+        }
+        return primary;
+      }
+    }
+
     const base = Array.isArray(rawData) ? rawData[0] : rawData;
     if (!base || typeof base !== 'object') return rawData;
-    const userData = base.user_data && typeof base.user_data === 'object' ? base.user_data : {};
-    const innerData = base.data && typeof base.data === 'object' && !Array.isArray(base.data) ? base.data : {};
-    const merged: Record<string, any> = this.normalizePhotoField({ ...userData, ...innerData, ...base });
-    if (!merged.firstname && (merged.firstName || merged.first_name)) merged.firstname = merged.firstName || merged.first_name;
-    if (!merged.surname && (merged.lastName || merged.last_name || merged.lastname)) merged.surname = merged.lastName || merged.last_name || merged.lastname;
-    if (!merged.middlename && (merged.middleName || merged.middle_name)) merged.middlename = merged.middleName || merged.middle_name;
-    if (!merged.birthdate && (merged.dateOfBirth || merged.dob)) merged.birthdate = merged.dateOfBirth || merged.dob;
-    if (!merged.telephoneno && (merged.phoneNumber1 || merged.phone_number || merged.phone)) {
-      merged.telephoneno = merged.phoneNumber1 || merged.phone_number || merged.phone;
-    }
-    return merged;
+    return unwrapOne(base);
   }
 
-  async executeService(serviceKey: string, endpoint: string, payload: any, testMode: boolean = false): Promise<VerificationResponse> {
+  private async executeSingleCall(
+    serviceKey: string,
+    cleanEndpoint: string,
+    payload: any,
+    apiKey: string,
+    baseUrl: string
+  ): Promise<VerificationResponse> {
     const start = Date.now();
-    const { apiKey, baseUrl } = this.getConfig();
-    const cleanEndpoint = this.resolveEndpoint(serviceKey, endpoint);
     const url = `${baseUrl}${cleanEndpoint}`;
-
-    // If sandbox testMode is active, return rich simulated response directly
-    if (testMode) {
-      return this.generateSimulatedResponse(serviceKey, payload);
-    }
-
-    if (!apiKey) {
-      return {
-        success: false,
-        upstream_unavailable: true,
-        http_status: 503,
-        message: '2SureVerify API key is not configured.',
-        provider: this.getName(),
-      };
-    }
-
     const requestBody = this.buildRequestPayload(serviceKey, cleanEndpoint, payload);
     const validationErr = this.validatePayload(serviceKey, cleanEndpoint, requestBody);
     if (validationErr) {
@@ -701,17 +722,44 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
       clearTimeout(t);
 
       const latency = Date.now() - start;
-      const json: any = await response.json().catch(() => null);
+      const rawText = await response.text();
+      let json: any = null;
+      if (rawText) {
+        try {
+          json = JSON.parse(rawText);
+        } catch {
+          json = null;
+        }
+      }
 
       this.logTransaction(
         'POST',
         cleanEndpoint,
         requestBody,
-        json,
+        json ?? { raw_text: rawText.slice(0, 600) },
         response.status,
         latency,
         json?.reference || json?.transaction_id
       );
+
+      if (!json || typeof json !== 'object') {
+        const cleanSnippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+        return {
+          success: false,
+          pending: false,
+          upstream_unavailable: true,
+          status: 'failed',
+          message: cleanSnippet
+            ? `2SureVerify gateway returned an invalid non-JSON response: ${cleanSnippet}`
+            : `2SureVerify gateway returned HTTP ${response.status}`,
+          reference: payload?.reference || '',
+          transaction_id: '',
+          provider: this.getName(),
+          http_status: response.status >= 400 ? response.status : 502,
+          data: null,
+          raw_response: rawText ? { raw_text: rawText.slice(0, 1000) } : null,
+        };
+      }
 
       const nested = json?.data && typeof json.data === 'object' && !Array.isArray(json.data) ? json.data : {};
       const topStatus = String(json?.status || '').toLowerCase().trim();
@@ -733,7 +781,6 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
       const okStatuses = new Set(['success', 'completed', 'complete', 'successful', 'ok', 'true']);
       const isSuccess =
         response.ok &&
-        Boolean(json) &&
         json.success !== false &&
         json.status !== false &&
         !badStatuses.has(topStatus) &&
@@ -748,28 +795,60 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
           hasUserDataKeys);
 
       if (isSuccess) {
+        const normalizedData = this.normalizeResponseData(json.data ?? json);
+        if (!isPending && /(?:nin|phone|demo|bvn)_v[123]\.php$/i.test(cleanEndpoint)) {
+          const checkObj = normalizedData && typeof normalizedData === 'object' ? normalizedData : {};
+          const identityKeys = [
+            'firstname', 'first_name', 'firstName', 'surname', 'lastname', 'last_name', 'lastName',
+            'full_name', 'name', 'nin', 'bvn', 'telephoneno', 'phone', 'phone_number',
+            'photo', 'pdf_base64', 'pdf_url', 'tracking_id', 'matched_records',
+          ];
+          const hasIdentityField = identityKeys.some((k) => {
+            const v = checkObj[k];
+            if (Array.isArray(v)) return v.length > 0;
+            if (typeof v === 'string') {
+              const tVal = v.trim().toLowerCase();
+              return tVal !== '' && tVal !== 'null' && tVal !== 'undefined' && tVal !== 'n/a';
+            }
+            return false;
+          });
+          if (!hasIdentityField) {
+            return {
+              success: false,
+              pending: false,
+              upstream_unavailable: true,
+              status: 'failed',
+              message: json.message || 'Provider returned an empty identity record.',
+              reference: json.reference || payload?.reference || '',
+              transaction_id: json.transaction_id || '',
+              provider: this.getName(),
+              http_status: 502,
+              data: null,
+              raw_response: json,
+            };
+          }
+        }
         return {
           success: true,
           pending: isPending,
           status: isPending ? 'pending' : (nestedStatus || topStatus || 'success'),
           message: json.message || (isPending ? 'Request submitted for processing.' : 'Request completed successfully.'),
-          reference: json.reference || nested.reference || `2SV_${Date.now()}`,
+          reference: json.reference || nested.reference || payload?.reference || `2SV_${Date.now()}`,
           transaction_id: json.transaction_id || nested.transaction_id || `TXN_${Date.now()}`,
           provider: this.getName(),
           http_status: response.status,
-          data: this.normalizeResponseData(json.data ?? json),
+          data: normalizedData,
           raw_response: json,
         };
       }
 
-      // If upstream failed, report actual failure (never manufacture simulated success in live mode)
       return {
         success: false,
         pending: false,
-        upstream_unavailable: response.status >= 500,
+        upstream_unavailable: response.status >= 500 || response.status === 0,
         status: nestedStatus || topStatus || 'failed',
-        message: json?.message || nested?.note || nested?.remarks || `Provider returned status ${response.status}`,
-        reference: json?.reference || '',
+        message: json?.message || json?.error || nested?.note || nested?.remarks || nested?.message || `Provider returned status ${response.status}`,
+        reference: json?.reference || payload?.reference || '',
         transaction_id: json?.transaction_id || '',
         provider: this.getName(),
         http_status: response.status,
@@ -777,12 +856,6 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
         raw_response: json,
       };
     } catch (err: any) {
-      if (testMode) {
-        const simulated = this.generateSimulatedResponse(serviceKey, payload);
-        simulated.message = `${simulated.message} (Sandbox test mode)`;
-        simulated.is_simulated = true;
-        return simulated;
-      }
       return {
         success: false,
         upstream_unavailable: true,
@@ -791,6 +864,225 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
         provider: this.getName(),
       };
     }
+  }
+
+  async executeService(serviceKey: string, endpoint: string, payload: any, testMode: boolean = false): Promise<VerificationResponse> {
+    if (testMode) {
+      return this.generateSimulatedResponse(serviceKey, payload);
+    }
+
+    const { apiKey, baseUrl } = this.getConfig();
+    if (!apiKey) {
+      return {
+        success: false,
+        upstream_unavailable: true,
+        http_status: 503,
+        message: '2SureVerify API key is not configured.',
+        provider: this.getName(),
+      };
+    }
+
+    const skLower = String(serviceKey || '').trim().toLowerCase();
+    const epLower = String(endpoint || '').trim().toLowerCase();
+    const isVninRoute =
+      epLower.includes('vnin_verification') ||
+      skLower === 'vnin_verification' ||
+      String(payload?.tier || '').trim().toLowerCase() === 'vnin';
+
+    let cleanEndpoint = this.resolveEndpoint(serviceKey, endpoint);
+    let workingPayload = payload ? { ...payload } : {};
+    if (epLower.includes('vnin_verification')) {
+      cleanEndpoint = '/api/v1/nin_v2.php';
+      workingPayload.tier = 'vnin';
+    }
+
+    const result = await this.executeSingleCall(serviceKey, cleanEndpoint, workingPayload, apiKey, baseUrl);
+    if (result.success) {
+      return result;
+    }
+
+    const isInsufficient = (res: VerificationResponse): boolean =>
+      String(res.message || '').toLowerCase().includes('insufficient');
+
+    const isNoRecord = (res: VerificationResponse): boolean => {
+      const m = String(res.message || '').toLowerCase();
+      return (
+        m.includes('no record found') ||
+        m.includes('record not found') ||
+        m.includes('not found in nimc') ||
+        m.includes('no matching record') ||
+        m.includes('no match found')
+      );
+    };
+
+    const isTransientFail = (res: VerificationResponse): boolean => {
+      if (isInsufficient(res) || isNoRecord(res)) return false;
+      const msgLower = String(res.message || '').toLowerCase();
+      const code = Number(res.http_status || 0);
+      if (
+        code === 401 ||
+        msgLower.includes('unauthorized') ||
+        msgLower.includes('invalid api key') ||
+        msgLower.includes('api key is invalid') ||
+        msgLower.includes('must be 11') ||
+        msgLower.includes('must be exactly 11')
+      ) {
+        return false;
+      }
+      if (res.upstream_unavailable) return true;
+      return (
+        msgLower.includes('try a different version') ||
+        msgLower.includes('different version') ||
+        msgLower.includes('another version') ||
+        msgLower.includes('other version') ||
+        msgLower.includes('could not be completed right now') ||
+        msgLower.includes('busy right now') ||
+        msgLower.includes('please use') ||
+        msgLower.includes('switch to') ||
+        msgLower.includes('use v1') ||
+        msgLower.includes('use v2') ||
+        msgLower.includes('use v3') ||
+        msgLower.includes('version 1') ||
+        msgLower.includes('version 2') ||
+        msgLower.includes('version 3') ||
+        msgLower.includes('currently unavailable') ||
+        msgLower.includes('not available') ||
+        msgLower.includes('unavailable') ||
+        msgLower.includes('disabled') ||
+        msgLower.includes('offline') ||
+        msgLower.includes('inactive') ||
+        msgLower.includes('not active') ||
+        msgLower.includes('deprecated') ||
+        msgLower.includes('is down') ||
+        msgLower.includes('temporarily') ||
+        msgLower.includes('service unavailable') ||
+        msgLower.includes('try again') ||
+        msgLower.includes('maintenance') ||
+        msgLower.includes('timed out') ||
+        msgLower.includes('too many requests') ||
+        msgLower.includes('connection error') ||
+        msgLower.includes('network failure') ||
+        msgLower.includes('upstream') ||
+        msgLower.includes('gateway') ||
+        msgLower.includes('non-json') ||
+        msgLower.includes('provider verification request failed') ||
+        code === 0 ||
+        code === 404 ||
+        code === 408 ||
+        code === 410 ||
+        code === 429 ||
+        code >= 500
+      );
+    };
+
+    const getAlternateV3Tiers = (targetEp: string, basePayload: any): string[] => {
+      const isDemoV3 = targetEp.toLowerCase().endsWith('demo_v3.php');
+      const validTiers = isDemoV3 ? ['v1', 'v2'] : ['v1', 'v2', 'v3', 'v4', 'v5'];
+      const rawTier = String(basePayload?.tier || '').trim().toLowerCase();
+      const initialTier = validTiers.includes(rawTier) ? rawTier : 'v1';
+      if (initialTier !== 'v1') return [];
+      return isDemoV3 ? ['v2'] : ['v2', 'v3'];
+    };
+
+    if (isInsufficient(result)) {
+      return result;
+    }
+
+    // VNIN fallback: V2 (tier=vnin) -> V1 (ninVnin) -> V3 (v1, v2)
+    if (isVninRoute && isTransientFail(result)) {
+      const vninFallbacks: Array<[string, any]> = [
+        ['/api/v1/nin_v1.php', { ...workingPayload, slip_type: 'ninVnin' }],
+        ['/api/v1/nin_v3.php', { ...workingPayload, tier: 'v1', slip_type: 'ninVnin' }],
+        ['/api/v1/nin_v3.php', { ...workingPayload, tier: 'v2', slip_type: 'ninVnin' }],
+      ];
+      let firstNoRec: VerificationResponse | null = null;
+      for (const [idx, [fbEp, fbPayload]] of vninFallbacks.entries()) {
+        const fbRef = workingPayload.reference ? `${workingPayload.reference}_VNFB${idx + 1}` : undefined;
+        const fbRes = await this.executeSingleCall(
+          serviceKey,
+          fbEp,
+          fbRef ? { ...fbPayload, reference: fbRef } : fbPayload,
+          apiKey,
+          baseUrl
+        );
+        if (fbRes.success) return fbRes;
+        if (isInsufficient(fbRes)) return fbRes;
+        if (isNoRecord(fbRes) && !firstNoRec) firstNoRec = fbRes;
+      }
+      return firstNoRec || result;
+    }
+
+    // Generalized sibling version failover: V1 -> V2 -> V3, V2 -> V3 -> V1, V3 (tiers) -> V2 -> V1
+    const epMatch = cleanEndpoint.match(/^(.*)_(?:v([123])|verification)\.php$/i);
+    if (isTransientFail(result) && epMatch) {
+      const prefix = epMatch[1];
+      const verNum = epMatch[2] || '1';
+      let firstNoRec: VerificationResponse | null = null;
+
+      if (verNum === '3') {
+        for (const [tIdx, altTier] of getAlternateV3Tiers(cleanEndpoint, workingPayload).entries()) {
+          const tRef = workingPayload.reference ? `${workingPayload.reference}_T${tIdx + 2}` : undefined;
+          const v3Res = await this.executeSingleCall(
+            serviceKey,
+            cleanEndpoint,
+            tRef ? { ...workingPayload, tier: altTier, reference: tRef } : { ...workingPayload, tier: altTier },
+            apiKey,
+            baseUrl
+          );
+          if (v3Res.success) return v3Res;
+          if (isInsufficient(v3Res)) return v3Res;
+          if (isNoRecord(v3Res)) {
+            if (!firstNoRec) firstNoRec = v3Res;
+            break;
+          }
+          if (!isTransientFail(v3Res)) break;
+        }
+      }
+
+      const siblings =
+        verNum === '2'
+          ? [`${prefix}_v3.php`, `${prefix}_v1.php`]
+          : verNum === '3'
+            ? [`${prefix}_v2.php`, `${prefix}_v1.php`]
+            : [`${prefix}_v2.php`, `${prefix}_v3.php`];
+
+      for (const [idx, fallbackEp] of siblings.entries()) {
+        const fbRef = workingPayload.reference ? `${workingPayload.reference}_VFB${idx + 1}` : undefined;
+        const fbRes = await this.executeSingleCall(
+          serviceKey,
+          fallbackEp,
+          fbRef ? { ...workingPayload, reference: fbRef } : workingPayload,
+          apiKey,
+          baseUrl
+        );
+        if (fbRes.success) return fbRes;
+        if (isInsufficient(fbRes)) return fbRes;
+        if (isNoRecord(fbRes) && !firstNoRec) firstNoRec = fbRes;
+
+        if (fallbackEp.toLowerCase().endsWith('_v3.php') && isTransientFail(fbRes)) {
+          for (const [tIdx, altTier] of getAlternateV3Tiers(fallbackEp, workingPayload).entries()) {
+            const tRef = workingPayload.reference ? `${workingPayload.reference}_VFB${idx + 1}T${tIdx + 2}` : undefined;
+            const v3TRes = await this.executeSingleCall(
+              serviceKey,
+              fallbackEp,
+              tRef ? { ...workingPayload, tier: altTier, reference: tRef } : { ...workingPayload, tier: altTier },
+              apiKey,
+              baseUrl
+            );
+            if (v3TRes.success) return v3TRes;
+            if (isInsufficient(v3TRes)) return v3TRes;
+            if (isNoRecord(v3TRes)) {
+              if (!firstNoRec) firstNoRec = v3TRes;
+              break;
+            }
+            if (!isTransientFail(v3TRes)) break;
+          }
+        }
+      }
+      if (firstNoRec) return firstNoRec;
+    }
+
+    return result;
   }
 
   private logTransaction(
@@ -1680,18 +1972,43 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
       const nested = json.data && typeof json.data === 'object' ? json.data : {};
       const deepResp = nested.response && typeof nested.response === 'object' ? nested.response : {};
       const st = String(deepResp.status || nested.status || json.status || '').toLowerCase().trim();
-      const msg = String(
-        json.message ||
-        json.reply ||
-        (typeof json.response === 'string' ? json.response : '') ||
-        nested.message ||
-        nested.reply ||
-        (typeof nested.response === 'string' ? nested.response : '') ||
-        json.remarks ||
-        nested.remarks ||
-        ''
-      ).trim();
+      const pickNonEmpty = (vals: any[]): string => {
+        for (const v of vals) {
+          if (typeof v === 'string' && v.trim() !== '') return v.trim();
+        }
+        return '';
+      };
+      const msg = pickNonEmpty([
+        json.message,
+        json.reply,
+        json.remarks,
+        json.remark,
+        json.comment,
+        json.reason,
+        json.admin_note,
+        typeof json.response === 'string' ? json.response : '',
+        nested.message,
+        nested.reply,
+        nested.remarks,
+        nested.remark,
+        nested.comment,
+        nested.reason,
+        nested.admin_note,
+        typeof nested.response === 'string' ? nested.response : '',
+        deepResp.message,
+        deepResp.reply,
+        deepResp.remarks,
+        deepResp.remark,
+        deepResp.comment,
+        deepResp.reason,
+        deepResp.admin_note,
+      ]);
       const msgLower = msg.toLowerCase();
+      const hasSubstantiveData = [
+        'tracking_id', 'new_tracking_id', 'nimc_tracking_id',
+        'name', 'full_name', 'fullname', 'firstname', 'first_name', 'surname', 'last_name',
+        'dob', 'birthdate', 'date_of_birth',
+      ].some((k) => pickNonEmpty([deepResp[k], nested[k], json[k]]) !== '');
       const isNotFoundLookup =
         res.status === 404 ||
         st === 'not_found' ||
@@ -1714,12 +2031,12 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
       );
       const isFailed = !isNotFoundLookup && !isPending && (
         json.success === false ||
-        ['failed', 'error', 'rejected', 'declined', 'cancelled', 'canceled'].includes(st)
+        ['failed', 'error', 'rejected', 'declined', 'cancelled', 'canceled', 'invalid'].includes(st)
       );
       const isCompleted = !isNotFoundLookup && !isPending && !isFailed && (
-        ['completed', 'complete', 'cleared', 'validated', 'ready', 'done', 'delivered', 'approved'].includes(st) ||
+        ['completed', 'complete', 'cleared', 'validated', 'verified', 'successful', 'ready', 'done', 'delivered', 'approved'].includes(st) ||
         (hasDocumentPayload && res.ok) ||
-        (st === 'success' && (Object.keys(nested).length > 0 || /cleared|completed|verified|validated|retrieved/.test(msgLower)))
+        (st === 'success' && (Object.keys(nested).length > 0 || hasSubstantiveData || /cleared|completed|verified|validated|retrieved|updated|synchroni[sz]ed|success/.test(msgLower)))
       );
 
       return {

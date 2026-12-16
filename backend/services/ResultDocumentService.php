@@ -698,10 +698,10 @@ class ResultDocumentService
         ];
         $resultDetails = [];
         $candidateDetails = array_merge($data, array_intersect_key($merged, array_flip([
-            'status', 'admin_note', 'remark', 'remarks', 'message', 'tracking_id', 'trackingId',
+            'status', 'reply', 'comment', 'reason', 'note', 'admin_note', 'remark', 'remarks', 'message', 'tracking_id', 'trackingId',
             'old_tracking_id', 'new_tracking_id', 'nimc_tracking_id', 'enrollment_type', 'completed_at', 'updated_at', 'created_at',
-            'nin', 'bvn', 'surname', 'firstname', 'middlename', 'first_name', 'middle_name',
-            'last_name', 'phone', 'dob', 'gender',
+            'nin', 'bvn', 'name', 'full_name', 'fullname', 'surname', 'firstname', 'middlename', 'first_name', 'middle_name',
+            'last_name', 'firstName', 'middleName', 'lastName', 'phone', 'dob', 'birthdate', 'date_of_birth', 'birthDate', 'gender',
         ])));
         foreach ($candidateDetails as $dk => $dv) {
             $kl = strtolower((string)$dk);
@@ -736,9 +736,9 @@ class ResultDocumentService
         if (empty($resultDetails['name'])) {
             $fullName = trim((string)($resultDetails['full_name'] ?? $resultDetails['fullname'] ?? ''));
             if ($fullName === '') {
-                $fn = trim((string)($resultDetails['firstname'] ?? $resultDetails['first_name'] ?? ''));
-                $mn = trim((string)($resultDetails['middlename'] ?? $resultDetails['middle_name'] ?? ''));
-                $sn = trim((string)($resultDetails['surname'] ?? $resultDetails['last_name'] ?? ''));
+                $fn = trim((string)($resultDetails['firstname'] ?? $resultDetails['first_name'] ?? $resultDetails['firstName'] ?? ''));
+                $mn = trim((string)($resultDetails['middlename'] ?? $resultDetails['middle_name'] ?? $resultDetails['middleName'] ?? ''));
+                $sn = trim((string)($resultDetails['surname'] ?? $resultDetails['last_name'] ?? $resultDetails['lastName'] ?? ''));
                 $fullName = trim(implode(' ', array_filter([$fn, $mn, $sn], static fn ($part) => $part !== '')));
             }
             if ($fullName !== '') {
@@ -746,13 +746,24 @@ class ResultDocumentService
             }
         }
         if (empty($resultDetails['dob'])) {
-            $dobVal = trim((string)($merged['dob'] ?? $merged['birthdate'] ?? $merged['date_of_birth'] ?? ''));
+            $dobVal = trim((string)($merged['dob'] ?? $merged['birthdate'] ?? $merged['date_of_birth'] ?? $merged['birthDate'] ?? ''));
             if ($dobVal !== '') {
                 $resultDetails['dob'] = $dobVal;
             }
         }
         if (empty($resultDetails['reply'])) {
-            $replyVal = trim((string)($resultDetails['remarks'] ?? $resultDetails['remark'] ?? $resultDetails['admin_note'] ?? $resultDetails['message'] ?? $providerRes['message'] ?? ''));
+            $replyVal = trim((string)(
+                $merged['reply']
+                ?? $resultDetails['remarks']
+                ?? $resultDetails['remark']
+                ?? $merged['comment']
+                ?? $merged['reason']
+                ?? $merged['note']
+                ?? $resultDetails['admin_note']
+                ?? $resultDetails['message']
+                ?? $providerRes['message']
+                ?? ''
+            ));
             if ($replyVal !== '') {
                 $resultDetails['reply'] = $replyVal;
             }
@@ -3428,6 +3439,25 @@ class ResultDocumentService
             $details = json_decode((string)($row['result_payload'] ?? ''), true);
             if (!is_array($details)) {
                 $details = [];
+            }
+            $rowStatus = strtolower(trim((string)($row['status'] ?? 'pending')));
+            if (!$hasDoc && $rowStatus !== 'completed' && !empty($details)) {
+                $hasSubstantiveDetail = false;
+                foreach (['name', 'full_name', 'fullname', 'firstname', 'first_name', 'surname', 'last_name', 'dob', 'birthdate', 'date_of_birth', 'tracking_id', 'new_tracking_id', 'old_tracking_id', 'nimc_tracking_id'] as $subK) {
+                    if (!empty($details[$subK]) && trim((string)$details[$subK]) !== '') {
+                        $hasSubstantiveDetail = true;
+                        break;
+                    }
+                }
+                if (!$hasSubstantiveDetail) {
+                    $statusVal = strtolower(trim((string)($details['status'] ?? '')));
+                    $msgVal = strtolower(trim((string)($details['message'] ?? $details['reply'] ?? '')));
+                    $isPlaceholderOnly = in_array($statusVal, ['', 'new', 'pending', 'processing', 'queued', 'submitted', 'inprogress', 'in_progress'], true)
+                        && ($msgVal === '' || preg_match('/pending|in\s*progress|inprogress|queued|submitted|validation/i', $msgVal) === 1);
+                    if ($isPlaceholderOnly && !$includeAdminFields) {
+                        $details = [];
+                    }
+                }
             }
         }
 

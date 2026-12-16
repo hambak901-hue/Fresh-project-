@@ -461,7 +461,8 @@ async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
     const trkVal = String(merged.tracking_id || merged.trackingId || merged.nimc_tracking_id || merged.new_tracking_id || rec.provider_tracking_id || '').trim();
     const replyVal = String(merged.reply || merged.remarks || merged.remark || merged.note || merged.admin_note || statusRes.message || '').trim();
 
-    if (fullName || dobVal || trkVal || replyVal) {
+    const hasSubstantiveFields = Boolean(fullName || dobVal || trkVal || merged.old_tracking_id || merged.new_tracking_id);
+    if (statusRes.success && !statusRes.pending && (hasSubstantiveFields || replyVal)) {
       rec.result_details = {
         ...(rec.result_details || {}),
         ...(fullName ? { name: fullName } : {}),
@@ -473,6 +474,20 @@ async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
       };
       if (trkVal) rec.provider_tracking_id = trkVal;
       if (replyVal) rec.provider_remarks = sanitizeCustomerError(replyVal);
+      updated = true;
+    } else if (hasSubstantiveFields) {
+      rec.result_details = {
+        ...(rec.result_details || {}),
+        ...(fullName ? { name: fullName } : {}),
+        ...(dobVal ? { dob: dobVal } : {}),
+        ...(trkVal ? { tracking_id: trkVal } : {}),
+        ...(merged.old_tracking_id ? { old_tracking_id: String(merged.old_tracking_id).trim() } : {}),
+        ...(merged.new_tracking_id ? { new_tracking_id: String(merged.new_tracking_id).trim() } : {}),
+      };
+      if (trkVal) rec.provider_tracking_id = trkVal;
+      updated = true;
+    } else if (replyVal) {
+      rec.provider_remarks = sanitizeCustomerError(replyVal);
       updated = true;
     }
 
@@ -1863,12 +1878,14 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
       provider_remarks: dispatch.provider_remarks || 'Submitted cleanly to upstream provider.',
       provider_response: dispatch.provider_response || null,
       raw_provider_response: dispatch.raw_provider_response || null,
-      result_details: {
-        ...(fullName ? { name: fullName } : {}),
-        ...(respData.dob || respData.birthdate ? { dob: String(respData.dob || respData.birthdate) } : {}),
-        ...(dispatch.provider_tracking_id ? { tracking_id: dispatch.provider_tracking_id } : {}),
-        ...(dispatch.provider_remarks ? { reply: sanitizeCustomerError(dispatch.provider_remarks) } : {}),
-      },
+      result_details: (dispatch.status === 'completed' || fullName || respData.dob || respData.birthdate || dispatch.provider_tracking_id)
+        ? {
+            ...(fullName ? { name: fullName } : {}),
+            ...(respData.dob || respData.birthdate ? { dob: String(respData.dob || respData.birthdate) } : {}),
+            ...(dispatch.provider_tracking_id ? { tracking_id: dispatch.provider_tracking_id } : {}),
+            ...(dispatch.status === 'completed' && dispatch.provider_remarks ? { reply: sanitizeCustomerError(dispatch.provider_remarks) } : {}),
+          }
+        : {},
       fulfilment_mode: dispatch.mode,
       estimated_completion_text: srv.estimated_turnaround || '24 – 72 Hours',
       status: dispatch.status,

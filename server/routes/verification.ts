@@ -15,11 +15,15 @@ import { isConsoleRole } from '../services/dashboardConfig.js';
 import { verificationManager } from '../adapters/verification/VerificationAdapter.js';
 import { sanitizeCustomerError } from '../services/errorSanitizer.js';
 import {
+  THEGREENDOME_COSTS,
+  THEGREENDOME_SUPPORTED_ENDPOINTS,
   TWOSUREVERIFY_IPE_SUBTYPES,
   TWOSUREVERIFY_VALIDATION_SUBTYPES,
   ensureCommercialDefaults,
   findIdentityServiceByKey,
+  getProviderConfiguredStatus,
   getProviderServiceCapability,
+  getVeripineEndpointForService,
 } from '../services/commercialDefaults.js';
 import {
   UPLOAD_DIR,
@@ -229,8 +233,166 @@ verificationRouter.get('/banks/enrollment', async (req, res) => {
   }
 });
 
+const INSTANT_NIN_SKUS_FOR_FAILOVER = new Set([
+  'nin_v1',
+  'nin_v2',
+  'nin_v3',
+  'phone_v1',
+  'phone_v2',
+  'phone_v3',
+  'demo_v1',
+  'demo_v2',
+  'demo_v3',
+  'vnin_verification',
+]);
+
+const INSTANT_BVN_SKUS_FOR_FAILOVER = new Set(['bvn_v1', 'bvn_v2', 'bvn_v3']);
+
+function parseBooleanSetting(raw: any, defaultVal = true): boolean {
+  if (raw === undefined || raw === null || raw === '') return defaultVal;
+  if (typeof raw === 'boolean') return raw;
+  const s = String(raw).trim().toLowerCase();
+  if (['0', 'false', 'off', 'no'].includes(s)) return false;
+  if (['1', 'true', 'on', 'yes'].includes(s)) return true;
+  return defaultVal;
+}
+
+function mapServiceKeyForTheGreenDomeFallback(sk: string): string {
+  if (sk.startsWith('demo_')) return 'demo_v1';
+  if (sk.startsWith('nin_')) return 'nin_v1';
+  if (sk.startsWith('phone_')) return 'phone_v1';
+  if (sk.startsWith('bvn_') && sk !== 'bvn_retrieval') return 'bvn_v1';
+  return sk;
+}
+
+export function resolveExpressProviderChain(
+  service: any,
+  assignedProvId: string,
+  dbData: any
+): Array<{
+  providerId: string;
+  dispatchServiceKey: string;
+  endpoint: string;
+  wholesaleCost: number;
+}> {
+  const sk = String(service?.key || service?.service_key || '').toLowerCase().trim();
+  const isInstantNinSku = INSTANT_NIN_SKUS_FOR_FAILOVER.has(sk);
+  const isInstantBvnSku = INSTANT_BVN_SKUS_FOR_FAILOVER.has(sk);
+
+  // Strict Single-Provider Dispatch for non-2SV providers, bvn_retrieval, and non-instant/manual SKUs
+  if (assignedProvId !== '2sureverify' || (!isInstantNinSku && !isInstantBvnSku)) {
+    const cap = getProviderServiceCapability(assignedProvId, service, dbData);
+    if (!cap.supported || !cap.configured) return [];
+    return [
+      {
+        providerId: assignedProvId,
+        dispatchServiceKey: sk,
+        endpoint: cap.endpoint || service.endpoint || '',
+        wholesaleCost: Number(cap.wholesale_cost ?? service.wholesale_cost ?? 0),
+      },
+    ];
+  }
+
+  const chain: Array<{
+    providerId: string;
+    dispatchServiceKey: string;
+    endpoint: string;
+    wholesaleCost: number;
+  }> = [];
+
+  const primaryCap = getProviderServiceCapability('2sureverify', service, dbData);
+  if (primaryCap.supported && primaryCap.configured) {
+    chain.push({
+      providerId: '2sureverify',
+      dispatchServiceKey: sk,
+      endpoint: primaryCap.endpoint || service.endpoint || '',
+      wholesaleCost: Number(primaryCap.wholesale_cost ?? service.wholesale_cost ?? 0),
+    });
+  }
+
+  const settings: any = dbData?.settings || {};
+  const integ: any = settings.provider_integration_settings || {};
+
+  let autoFallback = true;
+  let candidateOrder: string[] = [];
+
+  if (isInstantBvnSku) {
+    autoFallback = parseBooleanSetting(settings.bvn_auto_fallback ?? integ.auto_failover_enabled, true);
+    const fbCfg = String(settings.bvn_fallback_provider ?? integ.fallback_bvn_provider ?? 'veripine')
+      .toLowerCase()
+      .trim();
+    if (autoFallback && fbCfg !== 'none') {
+      candidateOrder = [fbCfg, 'thegreendome', 'veripine'];
+    }
+  } else {
+    autoFallback = parseBooleanSetting(settings.identity_auto_fallback ?? integ.auto_failover_enabled, true);
+    const fbCfg = String(settings.fallback_identity_provider ?? integ.fallback_identity_provider ?? '')
+      .toLowerCase()
+      .trim();
+    if (autoFallback && fbCfg !== 'none') {
+      candidateOrder = sk === 'vnin_verification' ? ['veripine'] : [fbCfg, 'thegreendome', 'veripine'];
+    }
+  }
+
+  const seen = new Set<string>(chain.map((c) => c.providerId));
+  for (const rawCand of candidateOrder) {
+    const candId = String(rawCand || '').toLowerCase().trim();
+    if (!candId || candId === 'none' || candId === '2sureverify' || candId === 'hambak_manual' || seen.has(candId)) {
+      continue;
+    }
+
+    if (candId === 'thegreendome') {
+      if (sk === 'vnin_verification') continue;
+      const mappedSk = mapServiceKeyForTheGreenDomeFallback(sk);
+      const tgdCap = getProviderServiceCapability(
+        'thegreendome',
+        { ...service, key: mappedSk, service_key: mappedSk },
+        dbData
+      );
+      if (tgdCap.supported && tgdCap.configured) {
+        seen.add('thegreendome');
+        chain.push({
+          providerId: 'thegreendome',
+          dispatchServiceKey: mappedSk,
+          endpoint: tgdCap.endpoint || THEGREENDOME_SUPPORTED_ENDPOINTS[mappedSk] || '',
+          wholesaleCost: Number(tgdCap.wholesale_cost ?? THEGREENDOME_COSTS[mappedSk] ?? service.wholesale_cost ?? 0),
+        });
+      }
+      continue;
+    }
+
+    if (candId === 'veripine') {
+      const vpStatus = getProviderConfiguredStatus('veripine', dbData);
+      if (vpStatus.configured) {
+        seen.add('veripine');
+        const mappings: any[] = dbData?.provider_service_mappings || [];
+        const mapRow = mappings.find(
+          (m: any) =>
+            String(m.provider_id || '').toLowerCase() === 'veripine' &&
+            String(m.service_key || '').toLowerCase() === sk
+        );
+        const vpEp =
+          mapRow?.provider_endpoint && !String(mapRow.provider_endpoint).startsWith('/verify/')
+            ? String(mapRow.provider_endpoint)
+            : getVeripineEndpointForService(sk);
+        chain.push({
+          providerId: 'veripine',
+          dispatchServiceKey: sk,
+          endpoint: vpEp,
+          wholesaleCost:
+            mapRow?.wholesale_cost !== undefined && mapRow?.wholesale_cost !== null
+              ? Number(mapRow.wholesale_cost)
+              : Number(service.wholesale_cost ?? 0),
+        });
+      }
+    }
+  }
+
+  return chain;
+}
+
 // -------------------------------------------------------------
-// 3. MAIN VERIFICATION & STRICT ASSIGNED-PROVIDER DISPATCH ENGINE
+// 3. MAIN VERIFICATION & PROVIDER DISPATCH ENGINE
 // -------------------------------------------------------------
 verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
   if (!requireVerifiedEmail(req, res)) return;
@@ -324,10 +486,15 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
     const isManualRoute = fulfilmentMode === 'internal_manual' || service.provider === 'hambak_manual';
     const assignedProvId = String(service.provider || '2sureverify').toLowerCase().trim();
 
-    let capability: ReturnType<typeof getProviderServiceCapability> | null = null;
+    let providerChain: Array<{
+      providerId: string;
+      dispatchServiceKey: string;
+      endpoint: string;
+      wholesaleCost: number;
+    }> = [];
     if (!isManualRoute) {
-      capability = getProviderServiceCapability(assignedProvId, service, db.data);
-      if (!capability.supported || !capability.configured) {
+      providerChain = resolveExpressProviderChain(service, assignedProvId, db.data);
+      if (providerChain.length === 0) {
         return res.status(422).json({
           success: false,
           error: 'This identity service is currently unavailable on its assigned gateway. Please contact support or try again shortly.',
@@ -458,10 +625,69 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
       });
     }
 
-    // Strict Single-Provider Dispatch (NO automatic cross-provider failover)
-    const adapter = verificationManager.getProvider(assignedProvId);
-    const targetEndpoint = capability?.endpoint || service.endpoint || '';
-    const providerResult = await adapter.executeService(service.key, targetEndpoint, payload, false);
+    let providerResult: any = {
+      success: false,
+      pending: false,
+      message: 'Upstream identity verification failed.',
+      http_status: 502,
+    };
+    let usedProvId = providerChain[0].providerId;
+    let usedWholesaleCost = providerChain[0].wholesaleCost;
+    let primaryErrorMsg: string | null = null;
+    const attemptErrors: string[] = [];
+
+    for (let idx = 0; idx < providerChain.length; idx++) {
+      const candidate = providerChain[idx];
+      usedProvId = candidate.providerId;
+      usedWholesaleCost = candidate.wholesaleCost;
+      const adapter = verificationManager.getProvider(candidate.providerId);
+      const attemptPayload = idx === 0 ? payload : { ...payload, reference: `${txnRef}_FB${idx}` };
+      const attemptRes = await adapter.executeService(
+        candidate.dispatchServiceKey,
+        candidate.endpoint,
+        attemptPayload,
+        false
+      );
+
+      if (attemptRes.success || attemptRes.pending) {
+        providerResult = attemptRes;
+        break;
+      }
+
+      const rawCandMsg = String(attemptRes.message || 'Verification failed').trim();
+      const candCode = Number(attemptRes.http_status || 502);
+      attemptErrors.push(`[${candidate.providerId} HTTP ${candCode}] ${rawCandMsg}`);
+
+      if (idx === 0 && rawCandMsg !== '') {
+        primaryErrorMsg = rawCandMsg;
+      }
+
+      providerResult = attemptRes;
+      const candLower = rawCandMsg.toLowerCase();
+      const isCustomerValidationErr =
+        candCode === 422 &&
+        /(must be|required|invalid format|11-digit|11 digit|valid nigerian)/i.test(candLower) &&
+        !attemptRes.upstream_unavailable;
+      if (isCustomerValidationErr) {
+        break;
+      }
+
+      const isFallbackOutageOrFunds =
+        Boolean(attemptRes.upstream_unavailable) ||
+        candCode >= 500 ||
+        candLower.includes('insufficient') ||
+        candLower.includes('unavailable') ||
+        candLower.includes('connection failed') ||
+        candLower.includes('timed out');
+      if (
+        idx > 0 &&
+        primaryErrorMsg &&
+        primaryErrorMsg.toLowerCase().includes('no record found') &&
+        isFallbackOutageOrFunds
+      ) {
+        providerResult = { ...attemptRes, message: primaryErrorMsg };
+      }
+    }
 
     if (!providerResult.success && !providerResult.pending) {
       const safeError = sanitizeCustomerError(providerResult.message);
@@ -472,7 +698,7 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
         'service_refund',
         `REFUND: Failed ${service.name}`,
         'internal',
-        { serviceKey: service.key, failedRef: txnRef, reference: rfdRef, provider: assignedProvId }
+        { serviceKey: service.key, failedRef: txnRef, reference: rfdRef, provider: usedProvId }
       );
 
       const failedNow = new Date().toISOString();
@@ -483,7 +709,7 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
         service_key: service.key,
         service_name: service.name,
         search_value: searchValue,
-        provider: assignedProvId,
+        provider: usedProvId,
         fulfilment_mode: fulfilmentMode,
         cost: customerPrice,
         provider_cost: 0,
@@ -514,7 +740,9 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
         {
           serviceKey: service.key,
           reference: txnRef,
-          provider: assignedProvId,
+          provider: usedProvId,
+          providerChain: providerChain.map((c) => c.providerId),
+          attemptErrors,
           httpStatus: providerResult.http_status || 502,
           reason: providerResult.message || safeError,
         },
@@ -550,10 +778,10 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
       service_key: service.key,
       service_name: service.name,
       search_value: searchValue,
-      provider: assignedProvId,
+      provider: usedProvId,
       fulfilment_mode: providerResult.pending ? 'provider_async' : fulfilmentMode,
       cost: customerPrice,
-      provider_cost: Number(capability?.wholesale_cost ?? service.wholesale_cost ?? 0),
+      provider_cost: usedWholesaleCost,
       status: providerResult.pending ? 'pending' : 'completed',
       reference: providerResult.reference || txnRef,
       provider_reference: providerResult.reference || txnRef,
@@ -589,7 +817,9 @@ verificationRouter.post('/verify', requireAuth, async (req: any, res) => {
         providerReference: record.provider_reference,
         providerTransactionId: record.provider_transaction_id,
         cost: customerPrice,
-        provider: assignedProvId,
+        provider: usedProvId,
+        primaryProvider: assignedProvId,
+        fallbackUsed: usedProvId !== assignedProvId,
       },
       req.user.id,
       req.user.email

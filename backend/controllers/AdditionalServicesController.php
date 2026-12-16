@@ -187,6 +187,110 @@ class AdditionalServicesController
         return $out;
     }
 
+    /**
+     * Authoritative 2SureVerify validation & IPE subtype definitions (not applicable to TheGreenDome or Manual).
+     */
+    private static function getTwoSureVerifySubtypes(string $serviceKey): array
+    {
+        $sk = strtolower(trim($serviceKey));
+        if (in_array($sk, ['nin_validation', 'validation'], true)) {
+            return [
+                ['key' => 'fast', 'label' => 'Fast Validation', 'description' => 'Priority NIMC record validation (1–2 hours).'],
+                ['key' => 'no_record', 'label' => 'No Record Found', 'description' => 'Resolve NIN records returning "No Record Found" on NIMC portal.'],
+                ['key' => 'sim', 'label' => 'SIM Validation', 'description' => 'Validate NIN for telecommunications SIM registration linkage.'],
+                ['key' => 'v.nin_validation', 'label' => 'VNIN Validation', 'description' => 'Validate Virtual NIN / Tokenized NIN against NIMC registry.'],
+                ['key' => 'update_records', 'label' => 'Update Records', 'description' => 'Revalidate recently updated NIMC demographic fields.'],
+                ['key' => 'bank_validation', 'label' => 'Bank Validation', 'description' => 'Validate NIN for commercial bank / CBN / BVN tier linkage.'],
+                ['key' => 'modification', 'label' => 'Modification Validation', 'description' => 'Post-modification validation sync across NIMC nodes.'],
+                ['key' => 'photo_error', 'label' => 'Photograph Error', 'description' => 'Resolve missing, corrupted, or blurred NIMC photograph.'],
+            ];
+        }
+        if ($sk === 'ipe_clearance') {
+            return [
+                ['key' => 'normal', 'label' => 'Normal IPE', 'description' => 'Standard NIMC In-Processing Error (IPE) clearance.'],
+                ['key' => 'nc_or_hit', 'label' => 'NC / Hit Resolution', 'description' => 'Clear No-Center or Biometric Hit IPE flags.'],
+                ['key' => 'block', 'label' => 'Blocked Tracking ID', 'description' => 'Clear blocked or suspended NIMC enrolment tracking ID.'],
+                ['key' => 'modification', 'label' => 'Modification IPE', 'description' => 'Clear IPE stuck after a NIN modification submission.'],
+            ];
+        }
+        return [];
+    }
+
+    private function applyProviderSchemaMetadata(
+        string $serviceKey,
+        string $effectiveProviderId,
+        string $fulfilmentMode,
+        array $formSchema,
+        array $requiredFields,
+        float $sellingPrice,
+        float $wholesalePrice,
+        bool $isAdmin
+    ): array {
+        $sk = strtolower(trim($serviceKey));
+        $pid = strtolower(trim($effectiveProviderId));
+        $mode = strtolower(trim($fulfilmentMode));
+        $isSubtypeService = in_array($sk, ['nin_validation', 'validation', 'ipe_clearance'], true);
+        $supportsSubtypes = ($mode !== 'internal_manual' && $pid === '2sureverify' && $isSubtypeService);
+
+        $subtypeOptions = [];
+        if ($supportsSubtypes) {
+            foreach (self::getTwoSureVerifySubtypes($sk) as $st) {
+                $opt = [
+                    'key' => $st['key'],
+                    'label' => $st['label'],
+                    'description' => $st['description'],
+                    'price' => $sellingPrice,
+                ];
+                if ($isAdmin) {
+                    $opt['wholesale_cost'] = $wholesalePrice;
+                }
+                $subtypeOptions[] = $opt;
+            }
+        }
+
+        if ($isSubtypeService && !$supportsSubtypes) {
+            $formSchema = array_values(array_filter(
+                $formSchema,
+                static fn ($f) => is_array($f) && strtolower(trim((string)($f['key'] ?? ''))) !== 'sub_type'
+            ));
+            $requiredFields = array_values(array_filter(
+                $requiredFields,
+                static fn ($rk) => strtolower(trim((string)$rk)) !== 'sub_type'
+            ));
+        }
+
+        return [
+            'supports_subtypes' => $supportsSubtypes,
+            'subtype_options' => $subtypeOptions,
+            'form_schema' => $formSchema,
+            'required_fields' => $requiredFields,
+        ];
+    }
+
+    /**
+     * Checks whether a provider payload contains real completed details or documents
+     * rather than initial/in-progress pending placeholders ("New", "Validation inprogress", "Request still pending.").
+     */
+    private function hasSubstantiveProviderResult(array $providerRes): bool
+    {
+        $raw = is_array($providerRes['raw'] ?? null) ? $providerRes['raw'] : [];
+        $data = is_array($providerRes['data'] ?? null) ? $providerRes['data'] : [];
+        $deepResp = is_array($data['response'] ?? null) ? $data['response'] : [];
+        $merged = array_merge($raw, $data, $deepResp);
+
+        foreach (['pdf_base64', 'report_pdf_base64', 'premium_slip_base64', 'slip_pdf_base64', 'document_base64', 'certificate_base64', 'publication_base64', 'report_image_base64', 'pdf_url', 'slip_url', 'report_url', 'document_url', 'certificate_url', 'publication_url', 'file_url', 'result_url', 'download_url'] as $docKey) {
+            if (!empty($merged[$docKey]) && is_string($merged[$docKey]) && trim($merged[$docKey]) !== '') {
+                return true;
+            }
+        }
+        foreach (['tracking_id', 'trackingId', 'new_tracking_id', 'old_tracking_id', 'nimc_tracking_id', 'name', 'full_name', 'fullname', 'firstname', 'first_name', 'surname', 'last_name', 'dob', 'birthdate', 'date_of_birth'] as $subKey) {
+            if (!empty($merged[$subKey]) && is_string($merged[$subKey]) && trim($merged[$subKey]) !== '') {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private function formatServiceRow(array $row, bool $isAdmin = false): array
     {
         $selling = (float)($row['selling_price'] ?? $row['price'] ?? 0);
@@ -226,8 +330,20 @@ class AdditionalServicesController
 
         $rawDocs = $this->decodeJsonColumn($row['required_documents'] ?? null, []);
         $rawSchema = $this->decodeJsonColumn($row['form_schema'] ?? null, []);
+        $rawReqFields = $this->decodeJsonColumn($row['required_fields'] ?? null, []);
         $slaHours = isset($row['sla_hours']) && $row['sla_hours'] !== null ? (int)$row['sla_hours'] : null;
         $internalCost = (float)($row['internal_fulfilment_cost'] ?? 0);
+
+        $schemaAdapted = $this->applyProviderSchemaMetadata(
+            $serviceKey,
+            $providerId,
+            $fulfilmentMode,
+            $this->normalizeFormSchema($rawSchema, $isAdmin),
+            $rawReqFields,
+            $selling,
+            $wholesale,
+            $isAdmin
+        );
 
         $formatted = [
             'id' => (string)($row['id'] ?? ''),
@@ -248,9 +364,11 @@ class AdditionalServicesController
             'manual_label' => (string)(!empty($row['manual_label']) ? $row['manual_label'] : 'Provider Async Processing'),
             'estimated_turnaround' => (string)(!empty($row['estimated_turnaround']) ? $row['estimated_turnaround'] : '24 – 72 Hours'),
             'supported_notes' => (string)($row['supported_notes'] ?? ''),
-            'required_fields' => $this->decodeJsonColumn($row['required_fields'] ?? null, []),
+            'supports_subtypes' => $schemaAdapted['supports_subtypes'],
+            'subtype_options' => $schemaAdapted['subtype_options'],
+            'required_fields' => $schemaAdapted['required_fields'],
             'required_documents' => $this->normalizeRequiredDocuments($rawDocs, $isAdmin),
-            'form_schema' => $this->normalizeFormSchema($rawSchema, $isAdmin),
+            'form_schema' => $schemaAdapted['form_schema'],
             'updated_at' => $row['updated_at'] ?? null,
         ];
 
@@ -293,6 +411,20 @@ class AdditionalServicesController
                 $formatted['provider_cost'] = $isSuperAdminOps ? (float)$opsCostSpec['base_provider_cost'] : $opsCharge;
                 $formatted['cost_configured'] = true;
                 $formatted['cost_error'] = null;
+                $opsSchemaAdapted = $this->applyProviderSchemaMetadata(
+                    $serviceKey,
+                    $formatted['provider_id'],
+                    $formatted['fulfilment_mode'],
+                    $this->normalizeFormSchema($rawSchema, $isAdmin),
+                    $rawReqFields,
+                    $opsCharge,
+                    (float)$opsCostSpec['base_provider_cost'],
+                    $isAdmin
+                );
+                $formatted['supports_subtypes'] = $opsSchemaAdapted['supports_subtypes'];
+                $formatted['subtype_options'] = $opsSchemaAdapted['subtype_options'];
+                $formatted['form_schema'] = $opsSchemaAdapted['form_schema'];
+                $formatted['required_fields'] = $opsSchemaAdapted['required_fields'];
             } catch (Throwable $opsEx) {
                 $formatted['selling_price'] = 0.0;
                 $formatted['price'] = 0.0;
@@ -966,6 +1098,24 @@ class AdditionalServicesController
         $formSchema = $this->decodeJsonColumn($serviceRow['form_schema'] ?? null, []);
         $requiredFieldKeys = $this->decodeJsonColumn($serviceRow['required_fields'] ?? null, []);
         $requiredDocsSchema = $this->decodeJsonColumn($serviceRow['required_documents'] ?? null, []);
+
+        $effectiveSubmitProvider = strtolower(trim((string)(
+            (\HambakTech\Services\AdminOpsContext::isActive() ? \HambakTech\Services\AdminOpsContext::getRequestedProviderId() : null)
+            ?? ($serviceRow['provider_id'] ?? '2sureverify')
+        )));
+        $effectiveSubmitMode = strtolower(trim((string)($serviceRow['fulfilment_mode'] ?? '')));
+        $submitSchemaAdapted = $this->applyProviderSchemaMetadata(
+            $serviceKey,
+            $effectiveSubmitProvider,
+            $effectiveSubmitMode,
+            $formSchema,
+            $requiredFieldKeys,
+            (float)($serviceRow['selling_price'] ?? 0),
+            (float)($serviceRow['wholesale_cost'] ?? 0),
+            $isAdmin
+        );
+        $formSchema = $submitSchemaAdapted['form_schema'];
+        $requiredFieldKeys = $submitSchemaAdapted['required_fields'];
 
         $submittedFields = [];
         $visibleFieldKeys = [];
@@ -1999,7 +2149,7 @@ class AdditionalServicesController
             $this->db->execute('UPDATE modification_requests SET provider_transaction_id = :ptx, provider_response = :pres WHERE id = :id', ['ptx' => $resolvedTxId, 'pres' => $sanitizedPollResp, 'id' => $row['id']]);
         }
 
-        if ($newStatus === 'completed' || $prevStatus === 'completed' || !empty($res['data']) || $remarks !== '') {
+        if ($newStatus === 'completed' || $prevStatus === 'completed' || $this->hasSubstantiveProviderResult($res)) {
             $freshForDoc = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $row['id']]) ?: $row;
             ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $res, $adapter->getAuthHeaders());
         }
@@ -2063,6 +2213,59 @@ class AdditionalServicesController
             'refund' => $refundInfo,
             'message' => 'Live provider status synchronized: ' . strtoupper((string)$updatedRow['status']),
             'row' => $updatedRow,
+        ];
+    }
+
+    /**
+     * Background cron runner: polls pending provider-async orders in modification_requests.
+     */
+    public function cronPollPendingOrders(int $limit = 50, int $maxAgeDays = 14): array
+    {
+        $safeLimit = max(1, min(150, $limit));
+        $safeDays = max(1, min(60, $maxAgeDays));
+        $rows = $this->db->fetchAll(
+            'SELECT * FROM modification_requests
+             WHERE identity_type = "ADDITIONAL"
+               AND status IN ("pending", "processing")
+               AND COALESCE(fulfilment_mode, "") <> "internal_manual"
+               AND LOWER(COALESCE(provider_id, "")) IN ("thegreendome", "2sureverify")
+               AND created_at >= DATE_SUB(NOW(), INTERVAL ' . $safeDays . ' DAY)
+               AND COALESCE(updated_at, created_at) <= DATE_SUB(NOW(), INTERVAL 2 MINUTE)
+             ORDER BY COALESCE(updated_at, created_at) ASC
+             LIMIT ' . $safeLimit
+        );
+
+        $checked = 0;
+        $transitioned = 0;
+        $completed = 0;
+        $refunded = 0;
+        $errors = 0;
+
+        foreach ($rows as $row) {
+            $checked++;
+            try {
+                $res = $this->syncProviderStatusForRow($row, null);
+                $prev = (string)($res['previous_status'] ?? $row['status'] ?? '');
+                $curr = (string)($res['current_status'] ?? $row['status'] ?? '');
+                if ($curr !== $prev) {
+                    $transitioned++;
+                    if ($curr === 'completed') {
+                        $completed++;
+                    } elseif ($curr === 'refunded') {
+                        $refunded++;
+                    }
+                }
+            } catch (Throwable) {
+                $errors++;
+            }
+        }
+
+        return [
+            'checked' => $checked,
+            'transitioned' => $transitioned,
+            'completed' => $completed,
+            'refunded' => $refunded,
+            'errors' => $errors,
         ];
     }
 
@@ -2150,11 +2353,8 @@ class AdditionalServicesController
             Response::error('Customer authorization consent is required before submitting batch validation.', 422);
         }
 
-        $subType = strtolower(trim((string)($body['sub_type'] ?? 'fast')));
-        if ($subType === '') {
-            $subType = 'fast';
-        }
-        if (!in_array($subType, ['fast', 'no_record', 'sim', 'v.nin_validation', 'update_records', 'bank_validation', 'modification', 'photo_error', 'incorrect_details', 'normal', 'validation'], true)) {
+        $requestedSubType = strtolower(trim((string)($body['sub_type'] ?? ($body['fields']['sub_type'] ?? ''))));
+        if ($requestedSubType !== '' && !in_array($requestedSubType, ['fast', 'no_record', 'sim', 'v.nin_validation', 'update_records', 'bank_validation', 'modification', 'photo_error', 'incorrect_details', 'normal', 'validation'], true)) {
             Response::error('Invalid validation type selected.', 422);
         }
 
@@ -2346,12 +2546,26 @@ class AdditionalServicesController
         $totalAmount = round(count($validNins) * $unitPrice, 2);
         $txIdempKey = $batchIdempKey !== null ? 'addbatch:' . hash('sha256', (string)$user['id'] . '|' . $batchIdempKey) : null;
 
+        $supportsSubtypesForRoute = (!$isManualRoute && $providerId === '2sureverify');
+        $effectiveSubType = $supportsSubtypesForRoute ? ($requestedSubType !== '' ? $requestedSubType : 'fast') : null;
+        $fallbackSubType = $requestedSubType !== '' ? $requestedSubType : 'fast';
+
         $preparedItems = [];
         foreach ($validNins as $idx => $nin) {
             $itemId = Security::generateUuid();
             $itemReqNo = 'ADD-VALB-' . date('ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
             $itemPayRef = $batchPayRef . '_' . str_pad((string)($idx + 1), 3, '0', STR_PAD_LEFT);
             $itemIdempKey = $batchIdempKey !== null ? mb_substr($batchIdempKey . ':' . ($idx + 1), 0, 120) : null;
+            $itemSubmittedFields = [
+                'nin' => $nin,
+                'batch_id' => $batchId,
+                'batch_index' => $idx + 1,
+                'batch_size' => count($validNins),
+                'batch_idempotency_key' => $batchIdempKey,
+            ];
+            if ($effectiveSubType !== null) {
+                $itemSubmittedFields['sub_type'] = $effectiveSubType;
+            }
             $preparedItems[] = [
                 'id' => $itemId,
                 'request_number' => $itemReqNo,
@@ -2359,14 +2573,7 @@ class AdditionalServicesController
                 'idempotency_key' => $itemIdempKey,
                 'nin' => $nin,
                 'masked_identifier' => $this->maskIdentifier($nin),
-                'submitted_fields' => [
-                    'nin' => $nin,
-                    'sub_type' => $subType,
-                    'batch_id' => $batchId,
-                    'batch_index' => $idx + 1,
-                    'batch_size' => count($validNins),
-                    'batch_idempotency_key' => $batchIdempKey,
-                ],
+                'submitted_fields' => $itemSubmittedFields,
             ];
         }
 
@@ -2546,13 +2753,18 @@ class AdditionalServicesController
                 $itemAdapter = $this->resolveAdapter($itemProviderId);
                 $failoverTrace = [];
 
+                $dispatchPayload = ['nin' => $item['nin'], 'reference' => $item['payment_reference']];
+                if ($itemProviderId === '2sureverify') {
+                    $dispatchPayload['sub_type'] = $effectiveSubType ?? $fallbackSubType;
+                }
                 $providerRes = $itemAdapter->submitAdditionalService(
                     $serviceKey,
-                    ['nin' => $item['nin'], 'sub_type' => $subType, 'reference' => $item['payment_reference']],
+                    $dispatchPayload,
                     [],
                     $itemEndpoint
                 );
 
+                $didFailoverToTwoSure = false;
                 $isPreFail = empty($providerRes['success']) && empty($providerRes['pending']) && empty($providerRes['accepted']);
                 if ($isPreFail && $altAllowed) {
                     $failoverTrace[] = [
@@ -2562,9 +2774,13 @@ class AdditionalServicesController
                     ];
                     $altAdapter = $this->resolveAdapter($altPid);
                     $altEndpoint = (string)($altSpec['endpoint'] ?? $itemEndpoint);
+                    $altDispatchPayload = ['nin' => $item['nin'], 'reference' => $item['payment_reference'] . '_FB1'];
+                    if ($altPid === '2sureverify') {
+                        $altDispatchPayload['sub_type'] = $fallbackSubType;
+                    }
                     $altRes = $altAdapter->submitAdditionalService(
                         $serviceKey,
-                        ['nin' => $item['nin'], 'sub_type' => $subType, 'reference' => $item['payment_reference'] . '_FB1'],
+                        $altDispatchPayload,
                         [],
                         $altEndpoint
                     );
@@ -2574,6 +2790,7 @@ class AdditionalServicesController
                         $itemEndpoint = $altEndpoint;
                         $itemExpectedWholesale = $altWholesale;
                         $providerRes = $altRes;
+                        $didFailoverToTwoSure = ($altPid === '2sureverify');
                     }
                 }
 
@@ -2601,11 +2818,16 @@ class AdditionalServicesController
                     );
                     $newStatus = in_array($normSubmit, ['completed', 'processing', 'pending'], true) ? $normSubmit : 'pending';
                     $provStatus = (string)($providerRes['provider_status'] ?? $newStatus);
+                    $updatedItemFields = $item['submitted_fields'];
+                    if ($didFailoverToTwoSure && !isset($updatedItemFields['sub_type'])) {
+                        $updatedItemFields['sub_type'] = $fallbackSubType;
+                    }
 
                     $this->db->execute(
                         'UPDATE modification_requests
                          SET provider_id = :pid,
                              endpoint = :ep,
+                             submitted_fields = :sfields,
                              provider_reference = :pr,
                              provider_transaction_id = COALESCE(:ptx, provider_transaction_id),
                              provider_status = :pst,
@@ -2620,6 +2842,7 @@ class AdditionalServicesController
                         [
                             'pid' => $itemProviderId,
                             'ep' => $itemEndpoint,
+                            'sfields' => json_encode($updatedItemFields),
                             'pr' => $provRef,
                             'ptx' => $provTxId,
                             'pst' => $provStatus,
@@ -2634,7 +2857,7 @@ class AdditionalServicesController
                     );
 
                     $freshForDoc = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $itemId]);
-                    if ($freshForDoc && ($newStatus === 'completed' || !empty($providerRes['data']) || $provMsg !== '')) {
+                    if ($freshForDoc && ($newStatus === 'completed' || $this->hasSubstantiveProviderResult($providerRes))) {
                         ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $providerRes, $itemAdapter->getAuthHeaders());
                     }
 
@@ -2770,11 +2993,8 @@ class AdditionalServicesController
         }
 
         // Parse & validate optional variant fields per provider API docs
-        $subType = strtolower(trim((string)($body['sub_type'] ?? ($body['fields']['sub_type'] ?? 'normal'))));
-        if ($subType === '') {
-            $subType = 'normal';
-        }
-        if ($serviceKey === 'ipe_clearance' && !in_array($subType, ['normal', 'nc_or_hit', 'block', 'modification'], true)) {
+        $requestedIpeSubType = strtolower(trim((string)($body['sub_type'] ?? ($body['fields']['sub_type'] ?? ''))));
+        if ($serviceKey === 'ipe_clearance' && $requestedIpeSubType !== '' && !in_array($requestedIpeSubType, ['normal', 'nc_or_hit', 'block', 'modification'], true)) {
             Response::error('Invalid IPE clearance category selected.', 422);
         }
 
@@ -3001,9 +3221,11 @@ class AdditionalServicesController
                 'batch_idempotency_key' => $batchIdempKey,
             ];
             if ($serviceKey === 'ipe_clearance') {
-                $itemFields['ticket_id'] = $trkId;
                 $itemFields['tracking_id'] = $trkId;
-                $itemFields['sub_type'] = $subType;
+                if (!$isManualRoute && $providerId === '2sureverify') {
+                    $itemFields['ticket_id'] = $trkId;
+                    $itemFields['sub_type'] = $requestedIpeSubType !== '' ? $requestedIpeSubType : 'normal';
+                }
             } elseif ($serviceKey === 'nin_personalization_2') {
                 $itemFields['tracking_id'] = $trkId;
                 $itemFields['type'] = $slipType;
@@ -3288,7 +3510,7 @@ class AdditionalServicesController
                     );
 
                     $freshForDoc = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $itemId]);
-                    if ($freshForDoc && ($newStatus === 'completed' || !empty($providerRes['data']) || $provMsg !== '')) {
+                    if ($freshForDoc && ($newStatus === 'completed' || $this->hasSubstantiveProviderResult($providerRes))) {
                         ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $providerRes, $itemAdapter->getAuthHeaders());
                     }
 

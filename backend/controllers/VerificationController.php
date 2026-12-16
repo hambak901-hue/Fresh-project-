@@ -389,12 +389,24 @@ class VerificationController
             'veripine' => $veripine,
             'thegreendome' => $theGreenDome,
         ];
+        $skLower = strtolower(trim($serviceKey));
+        $isInstantNinSku = in_array($skLower, ['nin_v1', 'nin_v2', 'nin_v3', 'phone_v1', 'phone_v2', 'phone_v3', 'demo_v1', 'demo_v2', 'demo_v3', 'vnin_verification'], true);
+        $isInstantBvnSku = in_array($skLower, ['bvn_v1', 'bvn_v2', 'bvn_v3'], true);
+
         $tgdSupported = ($serviceKey === '')
             || \HambakTech\Services\FulfilmentRouterService::isSupportedByTheGreenDome($serviceKey, $categoryKey);
+        $tgdFallbackSupported = $tgdSupported
+            || in_array($skLower, ['nin_v1', 'nin_v2', 'nin_v3', 'phone_v1', 'phone_v2', 'phone_v3', 'demo_v1', 'demo_v2', 'demo_v3', 'bvn_v1', 'bvn_v2', 'bvn_v3'], true);
+
         $usable = [
             '2sureverify' => $activeMap['2sureverify'] && $twoSure->hasCredentials(),
             'veripine' => $activeMap['veripine'] && $veripine->hasCredentials(),
             'thegreendome' => $tgdSupported && $activeMap['thegreendome'] && $theGreenDome->hasCredentials(),
+        ];
+        $usableFallback = [
+            '2sureverify' => $usable['2sureverify'],
+            'veripine' => $usable['veripine'],
+            'thegreendome' => $tgdFallbackSupported && $activeMap['thegreendome'] && $theGreenDome->hasCredentials(),
         ];
 
         $svcProvClean = strtolower(trim((string)$serviceProvider));
@@ -416,6 +428,16 @@ class VerificationController
             $autoFallback = filter_var($autoFallbackRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             $autoFallback = $autoFallback === null ? true : $autoFallback;
             $fallback = strtolower(trim((string)($settings['bvn_fallback_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
+            if ($fallback === 'none') {
+                $fallbackCandidates = [];
+            } elseif ($primary === '2sureverify' && $isInstantBvnSku) {
+                $fallbackCandidates = array_values(array_unique(array_filter(
+                    [$fallback, 'thegreendome', 'veripine'],
+                    static fn (string $c): bool => $c !== '' && $c !== 'none'
+                )));
+            } else {
+                $fallbackCandidates = [$fallback];
+            }
         } else {
             if ($isExplicit && in_array($svcProvClean, $allowed, true) && !empty($usable[$svcProvClean])) {
                 $primary = $svcProvClean;
@@ -432,18 +454,29 @@ class VerificationController
             $autoFallbackRaw = $settings['identity_auto_fallback'] ?? ($integ['auto_failover_enabled'] ?? '1');
             $autoFallback = filter_var($autoFallbackRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             $autoFallback = $autoFallback === null ? true : $autoFallback;
-            if ($requirePdfProvider) {
+            $cfgFb = strtolower(trim((string)($integ['fallback_identity_provider'] ?? '')));
+            if ($primary === '2sureverify' && $isInstantNinSku) {
+                if ($cfgFb === 'none') {
+                    $fallbackCandidates = [];
+                } elseif ($skLower === 'vnin_verification') {
+                    $fallbackCandidates = ['veripine'];
+                } else {
+                    $fallbackCandidates = array_values(array_unique(array_filter(
+                        [$cfgFb, 'thegreendome', 'veripine'],
+                        static fn (string $c): bool => $c !== '' && $c !== 'none'
+                    )));
+                }
+            } elseif ($requirePdfProvider) {
                 $fallbackCandidates = match ($primary) {
                     'veripine' => ['2sureverify', 'thegreendome'],
                     'thegreendome' => ['2sureverify'],
                     default => $tgdSupported ? ['thegreendome'] : [],
                 };
             } else {
-                $cfgFb = strtolower(trim((string)($integ['fallback_identity_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
-                $fallbackCandidates = array_values(array_filter(
-                    [$cfgFb, '2sureverify', 'thegreendome', 'veripine'],
+                $fallbackCandidates = array_values(array_unique(array_filter(
+                    [$cfgFb !== '' ? $cfgFb : ($primary === '2sureverify' ? 'veripine' : '2sureverify'), '2sureverify', 'thegreendome', 'veripine'],
                     static fn (string $c): bool => $c !== '' && $c !== 'none'
-                ));
+                )));
             }
         }
 
@@ -454,19 +487,21 @@ class VerificationController
         if ($autoFallback) {
             if (isset($fallbackCandidates) && is_array($fallbackCandidates)) {
                 foreach ($fallbackCandidates as $fbCand) {
-                    if ($fbCand !== 'none' && isset($adapters[$fbCand]) && !empty($usable[$fbCand]) && !in_array($fbCand, $chain, true)) {
+                    if ($fbCand !== 'none' && isset($adapters[$fbCand]) && !empty($usableFallback[$fbCand]) && !in_array($fbCand, $chain, true)) {
                         $chain[] = $fbCand;
                     }
                 }
-            } elseif (!empty($fallback) && $fallback !== 'none' && isset($adapters[$fallback]) && !empty($usable[$fallback]) && !in_array($fallback, $chain, true)) {
+            } elseif (!empty($fallback) && $fallback !== 'none' && isset($adapters[$fallback]) && !empty($usableFallback[$fallback]) && !in_array($fallback, $chain, true)) {
                 $chain[] = $fallback;
             }
         }
         // If configured primary is unconfigured/inactive, fall back to any active configured identity adapter
         if (empty($chain)) {
-            $candidates = $requirePdfProvider ? ['2sureverify', 'thegreendome'] : ['2sureverify', 'veripine', 'thegreendome'];
+            $candidates = ($isInstantNinSku || $isInstantBvnSku)
+                ? ['2sureverify', 'thegreendome', 'veripine']
+                : ($requirePdfProvider ? ['2sureverify', 'thegreendome'] : ['2sureverify', 'veripine', 'thegreendome']);
             foreach ($candidates as $cand) {
-                if (!empty($usable[$cand])) {
+                if (!empty($usableFallback[$cand])) {
                     $chain[] = $cand;
                 }
             }
@@ -2012,6 +2047,7 @@ class VerificationController
                 $candidateAdapter = $adapters[$candidateProv];
                 $candEndpoint = $endpoint;
                 if ($idx > 0) {
+                    $hasMappedEp = false;
                     try {
                         $mapRow = $this->db->fetchOne(
                             'SELECT provider_endpoint FROM provider_service_mappings WHERE provider_id = :pid AND service_key = :sk AND is_active = 1 LIMIT 1',
@@ -2019,8 +2055,12 @@ class VerificationController
                         );
                         if ($mapRow && !empty(trim((string)$mapRow['provider_endpoint']))) {
                             $candEndpoint = trim((string)$mapRow['provider_endpoint']);
+                            $hasMappedEp = true;
                         }
                     } catch (Throwable) {
+                    }
+                    if (!$hasMappedEp && ($candEndpoint === '' || !preg_match('/(nin|phone|demo|bvn|ipe|valid|personal)/i', $candEndpoint))) {
+                        $candEndpoint = $serviceKey;
                     }
                 }
                 $attemptPayload = $payload;

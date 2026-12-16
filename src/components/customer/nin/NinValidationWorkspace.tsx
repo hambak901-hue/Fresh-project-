@@ -269,8 +269,11 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
     if (service.supports_subtypes !== undefined) {
       return Boolean(service.supports_subtypes);
     }
-    return String(service.provider_id || '').toLowerCase() !== 'thegreendome';
-  }, [isAdminOps, selectedProviderOption, service.supports_subtypes, service.provider_id]);
+    if (service.provider_id) {
+      return String(service.provider_id).toLowerCase() !== 'thegreendome';
+    }
+    return (service.form_schema || []).some(f => f.key === 'sub_type');
+  }, [isAdminOps, selectedProviderOption, service.supports_subtypes, service.provider_id, service.form_schema]);
 
   const subTypeOptions = useMemo(() => {
     if (!supportsSubtypes) return [];
