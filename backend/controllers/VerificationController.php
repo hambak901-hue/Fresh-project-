@@ -433,11 +433,17 @@ class VerificationController
             $autoFallback = filter_var($autoFallbackRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             $autoFallback = $autoFallback === null ? true : $autoFallback;
             if ($requirePdfProvider) {
-                $fallback = ($primary === 'thegreendome')
-                    ? '2sureverify'
-                    : (($primary === '2sureverify' && $tgdSupported) ? 'thegreendome' : 'none');
+                $fallbackCandidates = match ($primary) {
+                    'veripine' => ['2sureverify', 'thegreendome'],
+                    'thegreendome' => ['2sureverify'],
+                    default => $tgdSupported ? ['thegreendome'] : [],
+                };
             } else {
-                $fallback = strtolower(trim((string)($integ['fallback_identity_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
+                $cfgFb = strtolower(trim((string)($integ['fallback_identity_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
+                $fallbackCandidates = array_values(array_filter(
+                    [$cfgFb, '2sureverify', 'thegreendome', 'veripine'],
+                    static fn (string $c): bool => $c !== '' && $c !== 'none'
+                ));
             }
         }
 
@@ -445,8 +451,16 @@ class VerificationController
         if (isset($adapters[$primary]) && !empty($usable[$primary])) {
             $chain[] = $primary;
         }
-        if ($autoFallback && $fallback !== 'none' && isset($adapters[$fallback]) && !empty($usable[$fallback]) && !in_array($fallback, $chain, true)) {
-            $chain[] = $fallback;
+        if ($autoFallback) {
+            if (isset($fallbackCandidates) && is_array($fallbackCandidates)) {
+                foreach ($fallbackCandidates as $fbCand) {
+                    if ($fbCand !== 'none' && isset($adapters[$fbCand]) && !empty($usable[$fbCand]) && !in_array($fbCand, $chain, true)) {
+                        $chain[] = $fbCand;
+                    }
+                }
+            } elseif (!empty($fallback) && $fallback !== 'none' && isset($adapters[$fallback]) && !empty($usable[$fallback]) && !in_array($fallback, $chain, true)) {
+                $chain[] = $fallback;
+            }
         }
         // If configured primary is unconfigured/inactive, fall back to any active configured identity adapter
         if (empty($chain)) {
@@ -537,6 +551,29 @@ class VerificationController
         }
         if (!empty($providerResult['pdf_url']) && empty($merged['pdf_url'])) {
             $merged['pdf_url'] = $providerResult['pdf_url'];
+        }
+
+        if (!empty($merged['matched_records']) && is_array($merged['matched_records'])) {
+            $normList = [];
+            foreach ($merged['matched_records'] as $mr) {
+                if (!is_array($mr) || empty($mr)) {
+                    continue;
+                }
+                $mrProfile = IdentityNormalizationService::extractProfile($mr, $isBvnContext);
+                $mrMerged = is_array($mrProfile['merged'] ?? null) ? $mrProfile['merged'] : $mr;
+                foreach (['firstname', 'middlename', 'surname', 'nin', 'bvn', 'birthdate', 'gender', 'telephoneno', 'address', 'residence_state', 'residence_lga', 'nationality', 'tracking_id', 'photo', 'email'] as $pk) {
+                    if (isset($mrProfile[$pk]) && $mrProfile[$pk] !== null && $mrProfile[$pk] !== '') {
+                        $mrMerged[$pk] = (string)$mrProfile[$pk];
+                    }
+                }
+                unset($mrMerged['user_data'], $mrMerged['data']);
+                $normList[] = $this->stripCrossTypeFields($mrMerged, $isBvnContext, $isNinContext);
+            }
+            if (!empty($normList)) {
+                $merged['matched_records'] = $normList;
+            } else {
+                unset($merged['matched_records']);
+            }
         }
 
         unset($merged['user_data'], $merged['data']);
@@ -718,6 +755,15 @@ class VerificationController
         }
         if (!empty($data['error']) && is_string($data['error'])) {
             $data['error'] = Security::sanitizeCustomerError($data['error'], Security::ERR_PROVIDER_UNAVAILABLE);
+        }
+        if (!empty($data['matched_records']) && is_array($data['matched_records'])) {
+            $sanitizedMatches = [];
+            foreach ($data['matched_records'] as $mr) {
+                if (is_array($mr) && !empty($mr)) {
+                    $sanitizedMatches[] = $this->sanitizeResultForCustomer($mr, $serviceKey, $type);
+                }
+            }
+            $data['matched_records'] = $sanitizedMatches;
         }
         [$isBvn, $isNin] = $this->detectRecordDomain($serviceKey, $type);
         $data = $this->stripCrossTypeFields($data, $isBvn, $isNin);
@@ -1898,9 +1944,17 @@ class VerificationController
                 'action_label' => 'View Verification',
                 'service_name' => (string)($service['name'] ?? 'Identity Verification'),
                 'status_label' => 'PENDING',
+                'email_meta_rows' => [
+                    'Service' => (string)($service['name'] ?? 'Identity Verification'),
+                    'Slip Format' => (string)($resolvedSlipName ?: ($resolvedSlipCode ?: 'Standard')),
+                    'Amount Charged' => '₦' . number_format((float)$cost, 2),
+                    'Reference' => $reference,
+                    'Status' => 'Queued for Processing',
+                ],
                 'send_in_app' => true,
                 'send_message' => true,
-                'send_email' => false,
+                'send_email' => true,
+                'audit_action' => 'VERIFICATION_QUEUED_EMAIL',
             ]);
 
             Response::success([
@@ -1956,11 +2010,24 @@ class VerificationController
             foreach ($providerChain as $idx => $candidateProv) {
                 $usedProvider = $candidateProv;
                 $candidateAdapter = $adapters[$candidateProv];
+                $candEndpoint = $endpoint;
+                if ($idx > 0) {
+                    try {
+                        $mapRow = $this->db->fetchOne(
+                            'SELECT provider_endpoint FROM provider_service_mappings WHERE provider_id = :pid AND service_key = :sk AND is_active = 1 LIMIT 1',
+                            ['pid' => $candidateProv, 'sk' => $serviceKey]
+                        );
+                        if ($mapRow && !empty(trim((string)$mapRow['provider_endpoint']))) {
+                            $candEndpoint = trim((string)$mapRow['provider_endpoint']);
+                        }
+                    } catch (Throwable) {
+                    }
+                }
                 $attemptPayload = $payload;
                 if ($idx > 0) {
                     $attemptPayload['reference'] = $reference . '_FB' . $idx;
                 }
-                $attemptRes = $candidateAdapter->verify($endpoint, $attemptPayload);
+                $attemptRes = $candidateAdapter->verify($candEndpoint, $attemptPayload);
                 $candStatusLower = strtolower((string)($attemptRes['status'] ?? ''));
                 $attemptOk = (!isset($attemptRes['success']) || (bool)$attemptRes['success'] === true)
                     && empty($attemptRes['is_simulated'])
@@ -2097,6 +2164,34 @@ class VerificationController
                         'provider_reference' => $provRef,
                         'cost_source' => $costExtractionPending['cost_source'],
                     ],
+                ]);
+
+                CustomerNotificationDispatcher::dispatch($this->db, [
+                    'user_id' => (string)$user['id'],
+                    'event' => 'application_received',
+                    'event_key' => 'application_received:verification:' . $recordId,
+                    'domain' => 'verification',
+                    'record_id' => $recordId,
+                    'reference' => $reference,
+                    'title' => ($service['name'] ?? 'Identity Verification') . ' Submitted & Processing',
+                    'message' => "Your {$service['name']} request ({$reference}) has been submitted and is currently processing.",
+                    'notif_type' => 'info',
+                    'category' => 'service',
+                    'action_link' => '#verification?ref=' . urlencode($reference),
+                    'action_label' => 'Check Status',
+                    'service_name' => (string)($service['name'] ?? 'Identity Verification'),
+                    'status_label' => 'Processing',
+                    'email_meta_rows' => [
+                        'Service' => (string)($service['name'] ?? 'Identity Verification'),
+                        'Slip Format' => (string)($resolvedSlipName ?: ($resolvedSlipCode ?: 'Standard')),
+                        'Amount Charged' => '₦' . number_format((float)$cost, 2),
+                        'Reference' => $reference,
+                        'Status' => 'Processing',
+                    ],
+                    'send_in_app' => true,
+                    'send_message' => true,
+                    'send_email' => true,
+                    'audit_action' => 'VERIFICATION_ASYNC_SUBMIT_EMAIL',
                 ]);
 
                 Response::success([
@@ -2308,6 +2403,40 @@ class VerificationController
                 error_log('[Verification Referral Hook Error] ' . $refEx->getMessage());
             }
 
+            $recordForNotif = ($storedVerifDoc === null && is_array($freshCompletedRow))
+                ? array_merge($freshCompletedRow, ['has_slip' => 0, 'result_document_id' => null])
+                : $freshCompletedRow;
+            CustomerNotificationDispatcher::dispatch($this->db, [
+                'user_id' => (string)$user['id'],
+                'event' => 'application_completed',
+                'event_key' => 'application_completed:verification:' . $recordId,
+                'domain' => 'verification',
+                'record_id' => $recordId,
+                'reference' => $reference,
+                'title' => ($service['name'] ?? 'Identity Verification') . ' Completed',
+                'message' => "Your {$service['name']} request ({$reference}) is complete and ready to view" . ($hasOriginalPdf ? ' or download.' : '.'),
+                'notif_type' => 'success',
+                'category' => 'service',
+                'action_link' => '#verification?ref=' . urlencode($reference),
+                'action_label' => $hasOriginalPdf ? 'Download Slip / View Result' : 'View Result',
+                'service_name' => (string)($service['name'] ?? 'Identity Verification'),
+                'status_label' => 'COMPLETED',
+                'document_id' => $storedVerifDoc['id'] ?? null,
+                'record' => $recordForNotif,
+                'email_subject' => ($service['name'] ?? 'Identity Verification') . " Completed ({$reference}) — HAMBAK TECH",
+                'email_meta_rows' => [
+                    'Service' => (string)($service['name'] ?? 'Identity Verification'),
+                    'Slip Format' => (string)($resolvedSlipName ?: ($resolvedSlipCode ?: 'Standard')),
+                    'Amount Charged' => '₦' . number_format((float)$cost, 2),
+                    'Reference' => $reference,
+                    'Status' => 'Completed & Verified',
+                ],
+                'send_in_app' => true,
+                'send_message' => true,
+                'send_email' => true,
+                'audit_action' => 'VERIFICATION_COMPLETED_EMAIL',
+            ]);
+
             Response::success([
                 'verification_id' => $recordId,
                 'recordId' => $recordId,
@@ -2413,16 +2542,68 @@ class VerificationController
                 ],
             ]);
 
+            $rawFailureMsg = trim((string)$e->getMessage());
+            $rawFailureLower = strtolower($rawFailureMsg);
+            $isNoRecordFailure = str_contains($rawFailureLower, 'no record')
+                || str_contains($rawFailureLower, 'no matching')
+                || str_contains($rawFailureLower, 'not found');
+            if ($isNoRecordFailure) {
+                $customerCause = str_starts_with(strtolower($serviceKey), 'demo_')
+                    ? 'No matching NIMC record was found for the First Name, Surname, Date of Birth, and Gender entered. Please confirm exact NIMC spelling (enter Surname only — do not enter Middle Name) and Date of Birth.'
+                    : 'No matching identity record was found for the details entered. Please verify your details and try again.';
+            } else {
+                $customerCause = 'The identity verification gateway is temporarily unavailable. Please try again shortly.';
+            }
+
             $errMsg = $refundConfirmed
-                ? Security::ERR_TXN_REFUNDED
-                : Security::ERR_TXN_REFUND_PENDING;
+                ? "{$customerCause} Your wallet has been automatically refunded."
+                : "{$customerCause} Your refund is being processed; please check your transaction history.";
+
+            $failMetaRows = [
+                'Service' => (string)($service['name'] ?? 'Identity Verification'),
+                'Reference' => $reference,
+                'Reason' => $customerCause,
+                ($refundConfirmed ? 'Refund Amount' : 'Amount') => '₦' . number_format((float)$cost, 2),
+            ];
+            if ($refundConfirmed) {
+                $failMetaRows['Refund Reference'] = $refundRef;
+            }
+            $failMetaRows['Status'] = $refundConfirmed ? 'Failed — Wallet Refunded' : 'Failed — Under Refund Review';
+
+            CustomerNotificationDispatcher::dispatch($this->db, [
+                'user_id' => (string)$user['id'],
+                'event' => $refundConfirmed ? 'application_refunded' : 'application_failed',
+                'event_key' => ($refundConfirmed ? 'application_refunded' : 'application_failed') . ':verification:' . $recordId,
+                'domain' => 'verification',
+                'record_id' => $recordId,
+                'reference' => $reference,
+                'title' => $refundConfirmed ? 'Verification Failed & Refunded' : 'Verification Failed — Under Review',
+                'message' => $refundConfirmed
+                    ? "Your {$service['name']} request ({$reference}) could not be completed ({$customerCause}) and ₦" . number_format((float)$cost, 2) . ' has been refunded to your wallet.'
+                    : "Your {$service['name']} request ({$reference}) could not be completed ({$customerCause}) and is under review for refund.",
+                'notif_type' => $refundConfirmed ? 'warning' : 'alert',
+                'category' => 'service',
+                'action_link' => '#verification?ref=' . urlencode($reference),
+                'action_label' => 'View Verification',
+                'service_name' => (string)($service['name'] ?? 'Identity Verification'),
+                'status_label' => $refundConfirmed ? 'REFUNDED' : 'FAILED',
+                'email_subject' => ($refundConfirmed ? 'Verification Failed & Refunded' : 'Verification Failed') . " ({$reference}) — HAMBAK TECH",
+                'email_meta_rows' => $failMetaRows,
+                'send_in_app' => true,
+                'send_message' => true,
+                'send_email' => true,
+                'audit_action' => $refundConfirmed ? 'VERIFICATION_REFUND_EMAIL' : 'VERIFICATION_FAILED_EMAIL',
+            ]);
+
             Response::error(
                 $errMsg,
-                502,
+                $isNoRecordFailure ? 404 : 502,
                 [
                     'refunded' => $refundConfirmed,
                     'refund_pending' => !$refundConfirmed,
                     'refund_reference' => $refundConfirmed ? $refundRef : null,
+                    'failure_reason' => $customerCause,
+                    'no_record_found' => $isNoRecordFailure,
                     'reference' => $reference,
                     'balance_after' => $refundResult['balance_after'] ?? null,
                 ]
@@ -2913,6 +3094,9 @@ class VerificationController
                     }
 
                     $freshVerRec = $this->db->fetchOne('SELECT * FROM verification_records WHERE id = :id LIMIT 1', ['id' => $record['id']]);
+                    $pollRecForNotif = ($storedAsyncDoc === null && is_array($freshVerRec))
+                        ? array_merge($freshVerRec, ['has_slip' => 0, 'result_document_id' => null])
+                        : ($freshVerRec ?: null);
                     CustomerNotificationDispatcher::dispatch($this->db, [
                         'user_id' => (string)$record['user_id'],
                         'event' => 'application_completed',
@@ -2928,10 +3112,19 @@ class VerificationController
                         'action_label' => 'View Result',
                         'service_name' => (string)($record['type'] ?? 'Identity Verification'),
                         'status_label' => 'COMPLETED',
-                        'record' => $freshVerRec ?: null,
+                        'document_id' => $storedAsyncDoc['id'] ?? null,
+                        'record' => $pollRecForNotif,
+                        'email_subject' => ($record['type'] ?? 'Verification') . " Completed ({$record['reference']}) — HAMBAK TECH",
+                        'email_meta_rows' => [
+                            'Service' => (string)($record['type'] ?? 'Identity Verification'),
+                            'Amount Charged' => '₦' . number_format((float)($record['cost'] ?? 0), 2),
+                            'Reference' => (string)$record['reference'],
+                            'Status' => 'Completed & Verified',
+                        ],
                         'send_in_app' => true,
                         'send_message' => true,
-                        'send_email' => false,
+                        'send_email' => true,
+                        'audit_action' => 'VERIFICATION_ASYNC_COMPLETED_EMAIL',
                     ]);
 
                     $asyncMeta = ResultDocumentService::formatResultMetadata(
@@ -3049,6 +3242,16 @@ class VerificationController
                 $refundConfirmed = !empty($refundOutcome['refund_confirmed']);
                 $refundRef = (string)($refundOutcome['refund_reference'] ?? $refundRef);
                 $routerService->releaseDispatchLock('verification_records', (string)$record['id'], $rawMsg);
+                $pollFailRows = [
+                    'Service' => (string)($record['type'] ?? 'Identity Verification'),
+                    'Reference' => (string)$record['reference'],
+                    ($refundConfirmed ? 'Refund Amount' : 'Amount') => '₦' . number_format((float)($record['cost'] ?? 0), 2),
+                ];
+                if ($refundConfirmed) {
+                    $pollFailRows['Refund Reference'] = $refundRef;
+                }
+                $pollFailRows['Status'] = $refundConfirmed ? 'Failed — Wallet Refunded' : 'Failed — Refund Pending';
+
                 CustomerNotificationDispatcher::dispatch($this->db, [
                     'user_id' => (string)$record['user_id'],
                     'event' => $refundConfirmed ? 'application_refunded' : 'application_failed',
@@ -3060,15 +3263,18 @@ class VerificationController
                     'message' => $refundConfirmed
                         ? "Your verification request ({$record['reference']}) could not be completed and your wallet has been refunded."
                         : "Your verification request ({$record['reference']}) could not be completed. Your refund is being processed.",
-                    'notif_type' => 'warning',
+                    'notif_type' => $refundConfirmed ? 'warning' : 'alert',
                     'category' => 'service',
                     'action_link' => '#verification?ref=' . urlencode((string)$record['reference']),
                     'action_label' => 'View Verification',
                     'service_name' => (string)($record['type'] ?? 'Identity Verification'),
                     'status_label' => $refundConfirmed ? 'REFUNDED' : 'FAILED',
+                    'email_subject' => ($refundConfirmed ? 'Verification Failed & Refunded' : 'Verification Failed') . " ({$record['reference']}) — HAMBAK TECH",
+                    'email_meta_rows' => $pollFailRows,
                     'send_in_app' => true,
                     'send_message' => true,
-                    'send_email' => false,
+                    'send_email' => true,
+                    'audit_action' => $refundConfirmed ? 'VERIFICATION_ASYNC_REFUND_EMAIL' : 'VERIFICATION_ASYNC_FAILED_EMAIL',
                 ]);
                 $normFailOut = $refundConfirmed ? StatusNormalizationService::STATUS_REFUNDED : StatusNormalizationService::STATUS_FAILED;
                 Response::success([

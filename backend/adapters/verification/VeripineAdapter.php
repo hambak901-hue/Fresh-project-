@@ -73,7 +73,7 @@ class VeripineAdapter implements VerificationAdapterInterface
 
     public function getAuthHeaders(): array
     {
-        return empty($this->apiKey) ? [] : [
+        return !$this->hasCredentials() ? [] : [
             'x-api-key: ' . $this->apiKey,
             'Accept: application/json',
         ];
@@ -81,7 +81,7 @@ class VeripineAdapter implements VerificationAdapterInterface
 
     public function checkBalance(): array
     {
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return [
                 'success' => false,
                 'status' => 'unconfigured',
@@ -164,7 +164,7 @@ class VeripineAdapter implements VerificationAdapterInterface
     {
         $reference = (string)($payload['reference'] ?? ('VP_' . strtoupper(bin2hex(random_bytes(6)))));
 
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return [
                 'status' => 'failed',
                 'success' => false,
@@ -326,7 +326,7 @@ class VeripineAdapter implements VerificationAdapterInterface
         array $requiredDocs = []
     ): array {
         $ref = ($reference !== null && $reference !== '') ? $reference : ('VP_MOD_' . strtoupper(bin2hex(random_bytes(6))));
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return [
                 'success' => false,
                 'accepted' => false,
@@ -473,7 +473,7 @@ class VeripineAdapter implements VerificationAdapterInterface
 
     public function checkStatus(string $reference, ?string $serviceKey = null, ?string $transactionId = null): array
     {
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return ['success' => false, 'status' => '', 'message' => 'Veripine API key is not configured.'];
         }
         $res = $this->verify('/nin-modification-status', [

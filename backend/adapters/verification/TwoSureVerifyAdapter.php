@@ -218,18 +218,76 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         return $data;
     }
 
-    private function executeSingleCall(string $endpoint, array $payload, string $reference): array
+    public static function getSupportedSpec(string $serviceKey): ?array
     {
-        $epNorm = '/' . ltrim(trim($endpoint), '/');
-        if (!str_ends_with(strtolower($epNorm), '.php')) {
-            $spec = self::getSupportedSpec((string)($payload['service_key'] ?? ''));
-            if ($spec !== null && !empty($spec['endpoint'])) {
-                $epNorm = (string)$spec['endpoint'];
-            }
+        $sk = strtolower(trim($serviceKey));
+        $map = [
+            'nin_v1' => '/api/v1/nin_v1.php',
+            'nin_v2' => '/api/v1/nin_v2.php',
+            'nin_v3' => '/api/v1/nin_v3.php',
+            'vnin_verification' => '/api/v1/nin_v2.php',
+            'phone_v1' => '/api/v1/phone_v1.php',
+            'phone_v2' => '/api/v1/phone_v2.php',
+            'phone_v3' => '/api/v1/phone_v3.php',
+            'demo_v1' => '/api/v1/demo_v1.php',
+            'demo_v2' => '/api/v1/demo_v2.php',
+            'demo_v3' => '/api/v1/demo_v3.php',
+            'bvn_v1' => '/api/v1/bvn_v1.php',
+            'bvn_v2' => '/api/v1/bvn_v2.php',
+            'bvn_v3' => '/api/v1/bvn_v3.php',
+            'bvn_retrieval' => '/api/v1/bvn_retrieval.php',
+        ];
+        if (isset($map[$sk])) {
+            return ['service_key' => $sk, 'endpoint' => $map[$sk]];
         }
-        if (!str_starts_with($epNorm, '/api/')) {
+        return null;
+    }
+
+    public static function resolveIdentityEndpoint(string $serviceKey = '', string $endpoint = ''): string
+    {
+        $cleanEp = trim($endpoint);
+        $epNorm = '/' . ltrim($cleanEp, '/');
+        if (str_ends_with(strtolower($epNorm), '.php')) {
+            if (!str_starts_with(strtolower($epNorm), '/api/')) {
+                $epNorm = '/api/v1' . $epNorm;
+            }
+            return $epNorm;
+        }
+
+        $spec = self::getSupportedSpec($serviceKey);
+        if ($spec !== null && !empty($spec['endpoint'])) {
+            return (string)$spec['endpoint'];
+        }
+
+        $epLower = strtolower($epNorm);
+        if (str_contains($epLower, 'demograph') || str_contains($epLower, 'demo')) {
+            return '/api/v1/demo_v1.php';
+        }
+        if (str_contains($epLower, 'bvn') && (str_contains($epLower, 'phone') || str_contains($epLower, 'retriev'))) {
+            return '/api/v1/bvn_retrieval.php';
+        }
+        if (str_contains($epLower, 'bvn')) {
+            return '/api/v1/bvn_v1.php';
+        }
+        if (str_contains($epLower, 'phone')) {
+            return '/api/v1/phone_v1.php';
+        }
+        if (str_contains($epLower, 'vnin')) {
+            return '/api/v1/nin_v2.php';
+        }
+        if (str_contains($epLower, 'nin')) {
+            return '/api/v1/nin_v1.php';
+        }
+
+        if (!str_starts_with(strtolower($epNorm), '/api/')) {
             $epNorm = '/api/v1' . $epNorm;
         }
+        return $epNorm;
+    }
+
+    private function executeSingleCall(string $endpoint, array $payload, string $reference): array
+    {
+        $epNorm = self::resolveIdentityEndpoint((string)($payload['service_key'] ?? ''), $endpoint);
         $url = $this->baseUrl . $epNorm;
         $startTime = microtime(true);
         $requestPayload = $this->buildRequestPayload($epNorm, $payload);
@@ -275,6 +333,39 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 }
                 if ($isSuccess) {
                     $decoded = $this->normalizePhotoField($decoded);
+                    if (is_array($decoded['data'] ?? null)) {
+                        $nd = $decoded['data'];
+                        $rawMatches = null;
+                        if (array_is_list($nd) && isset($nd[0]) && is_array($nd[0])) {
+                            $rawMatches = $nd;
+                        } elseif (isset($nd['matches']) && is_array($nd['matches']) && array_is_list($nd['matches']) && isset($nd['matches'][0]) && is_array($nd['matches'][0])) {
+                            $rawMatches = $nd['matches'];
+                        } elseif (isset($nd['matched_records']) && is_array($nd['matched_records']) && array_is_list($nd['matched_records']) && isset($nd['matched_records'][0]) && is_array($nd['matched_records'][0])) {
+                            $rawMatches = $nd['matched_records'];
+                        }
+                        if ($rawMatches !== null) {
+                            $normMatches = [];
+                            foreach ($rawMatches as $mr) {
+                                if (is_array($mr) && !empty($mr)) {
+                                    $normMatches[] = $this->normalizePhotoField($mr);
+                                }
+                            }
+                            if (!empty($normMatches)) {
+                                $primaryMatch = $normMatches[0];
+                                if (array_is_list($nd)) {
+                                    $decoded['data'] = $primaryMatch;
+                                } else {
+                                    $decoded['data'] = array_merge($nd, $primaryMatch);
+                                }
+                                if (count($normMatches) > 1) {
+                                    $decoded['data']['matched_records'] = $normMatches;
+                                    $decoded['data']['multiple_results'] = true;
+                                    $decoded['data']['results_count'] = count($normMatches);
+                                }
+                                $nestedData = $decoded['data'];
+                            }
+                        }
+                    }
                     $decoded['reference'] = $decoded['reference'] ?? $reference;
                     $txId = trim((string)($decoded['transaction_id'] ?? (is_array($nestedData) ? ($nestedData['transaction_id'] ?? '') : '')));
                     if ($txId !== '') {
@@ -333,7 +424,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
     {
         $reference = (string)($payload['reference'] ?? ('2SV_' . strtoupper(bin2hex(random_bytes(6)))));
 
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return [
                 'status' => 'failed',
                 'success' => false,
@@ -349,6 +440,8 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         if (str_contains(strtolower($endpoint), 'vnin_verification')) {
             $endpoint = '/api/v1/nin_v2.php';
             $payload['tier'] = 'vnin';
+        } else {
+            $endpoint = self::resolveIdentityEndpoint((string)($payload['service_key'] ?? ''), $endpoint);
         }
 
         $result = $this->executeSingleCall($endpoint, $payload, $reference);
@@ -478,7 +571,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
 
     public function ping(): array
     {
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return [
                 'provider' => '2sureverify',
                 'status' => 'unconfigured',
@@ -516,7 +609,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
 
     public function executeGet(string $endpoint): array
     {
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return [
                 'success' => false,
                 'status' => 'unconfigured',
@@ -851,7 +944,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
      */
     public function manageWebhook(string $action, ?string $url = null, bool $regenerateSecret = false): array
     {
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return ['success' => false, 'code' => 503, 'message' => '2SureVerify API key is not configured.'];
         }
         $payload = ['action' => strtolower(trim($action))];
@@ -1434,7 +1527,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         array $requiredDocs = []
     ): array {
         $ref = ($reference !== null && $reference !== '') ? $reference : ('2SV_MOD_' . strtoupper(bin2hex(random_bytes(6))));
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return [
                 'success' => false,
                 'accepted' => false,
@@ -1855,7 +1948,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         array $requiredDocs = []
     ): array {
         $ref = ($reference !== null && $reference !== '') ? $reference : ('2SV_ENR_' . strtoupper(bin2hex(random_bytes(6))));
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return [
                 'success' => false,
                 'pending' => false,
@@ -2021,7 +2114,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
 
     public function getAuthHeaders(): array
     {
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return [];
         }
         return [
@@ -2171,7 +2264,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
 
     public function submitAdditionalService(string $serviceKey, array $fields, array $files = [], ?string $endpointOverride = null): array
     {
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return [
                 'success' => false,
                 'accepted' => false,
@@ -2419,7 +2512,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
      */
     public function pollModificationStatus(string $providerReference, ?string $serviceKey = null, ?string $transactionId = null): array
     {
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return [
                 'success' => false,
                 'status' => 'pending',
@@ -2482,7 +2575,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
      */
     public function fetchBvnModificationBanks(): array
     {
-        if (empty($this->apiKey)) {
+        if (!$this->hasCredentials()) {
             return ['success' => false, 'data' => [], 'message' => 'Missing API key'];
         }
         $url = $this->baseUrl . '/api/v1/bvn_modification_banks.php';

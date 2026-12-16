@@ -1246,6 +1246,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         };
 
         setPendingVerification(null);
+        setMatchedRecordIdx(0);
         setSuccessMessage(res.message || 'Verification completed successfully.');
         setVerifiedRecord(recordPayload);
         setActiveSlipRecord(recordPayload);
@@ -1263,24 +1264,30 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         );
       }
     } catch (err: any) {
+      const errData = err?.payload?.errors && typeof err.payload.errors === 'object' ? err.payload.errors : err?.payload || {};
       const isPendingConflict = err?.payload?.code === 'VERIFICATION_IN_PROGRESS' || err?.statusCode === 409;
-      const explicitRefunded = Boolean(err?.payload?.refunded);
+      const explicitRefunded = Boolean(err?.payload?.refunded ?? errData?.refunded);
+      const explicitRefundPending = Boolean(err?.payload?.refund_pending ?? errData?.refund_pending);
       const explicitRefundBalance =
         typeof err?.payload?.newBalance === 'number'
           ? err.payload.newBalance
           : typeof err?.payload?.balance_after === 'number'
             ? err.payload.balance_after
-            : typeof err?.payload?.errors?.balance_after === 'number'
-              ? err.payload.errors.balance_after
+            : typeof errData?.balance_after === 'number'
+              ? errData.balance_after
               : null;
 
-      if (explicitRefunded) {
+      if (explicitRefunded || explicitRefundPending) {
         if (explicitRefundBalance !== null) {
           syncWalletBalance(explicitRefundBalance);
         }
         clearRecoveryAttempt();
         verifyIdemp.retireKey(opSig);
-        setError('Verification could not be completed. Your wallet has been automatically refunded.');
+        const backendReason = String(err?.payload?.message || err?.message || '').trim();
+        const fallbackRefundMsg = explicitRefunded
+          ? 'Verification could not be completed. Your wallet has been automatically refunded.'
+          : 'Verification could not be completed. Your refund is being processed; please check transaction history.';
+        setError(backendReason || fallbackRefundMsg);
         void Promise.allSettled([refreshActiveWallet(), loadHistory()]);
       } else if (isUncertainNetworkOutcome(err) || isPendingConflict) {
         try {
@@ -1299,7 +1306,12 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
             }
             clearRecoveryAttempt();
             verifyIdemp.retireKey(opSig);
-            setError('Verification could not be completed. Your wallet has been automatically refunded.');
+            const recErr = String((rec as any)?.result?.error || err?.message || '').trim();
+            setError(
+              recErr
+                ? `${recErr} Your wallet has been automatically refunded.`
+                : 'Verification could not be completed. Your wallet has been automatically refunded.'
+            );
             void Promise.allSettled([refreshActiveWallet(), loadHistory()]);
             return;
           }
@@ -1784,7 +1796,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     ninSearchType === 'phone_v1'
                       ? 'Enter the exact 11-digit Nigerian phone number linked to the applicant NIN record, select your slip format, and authorize.'
                       : ninSearchType === 'demo_v1'
-                      ? 'Enter the applicant first name, surname, date of birth, and gender exactly as registered on NIMC.'
+                      ? 'Enter the applicant exact First Name, Surname (not Middle Name), Date of Birth, and Gender as registered on NIMC.'
                       : ninSearchType === 'vnin_verification'
                       ? 'Enter the 11-digit NIN or authorized Virtual NIN reference to retrieve the verified report.'
                       : 'Enter an 11-digit NIN (numeric digits only), select a slip format below, and authorize with your PIN.'
@@ -1999,6 +2011,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                             className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white uppercase focus:outline-none focus:ring-2 focus:ring-blue-500"
                             required
                           />
+                          <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                            Exact NIMC first name only
+                          </p>
                         </div>
                         <div>
                           <label
@@ -2020,6 +2035,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                             className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white uppercase focus:outline-none focus:ring-2 focus:ring-blue-500"
                             required
                           />
+                          <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                            Enter Surname only — do not enter Middle Name
+                          </p>
                         </div>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -89,7 +89,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
     public function getAuthHeaders(): array
     {
-        return $this->apiKey === '' ? [] : [
+        return !$this->hasCredentials() ? [] : [
             'Authorization: Bearer ' . $this->apiKey,
             'Accept: application/json',
         ];
@@ -204,7 +204,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
      */
     public function ping(): array
     {
-        if ($this->apiKey === '') {
+        if (!$this->hasCredentials()) {
             return [
                 'provider' => 'thegreendome',
                 'status' => 'unconfigured',
@@ -306,7 +306,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
     public function verify(string $endpoint, array $payload): array
     {
         $reference = (string)($payload['reference'] ?? ('TGD_' . strtoupper(bin2hex(random_bytes(6)))));
-        if ($this->apiKey === '') {
+        if (!$this->hasCredentials()) {
             return [
                 'status' => 'failed',
                 'success' => false,
@@ -581,7 +581,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         $spec = self::getAdditionalMappingSpec($sk);
         $ref = trim((string)($fields['reference'] ?? ('TGD_ADD_' . strtoupper(bin2hex(random_bytes(5))))));
 
-        if ($this->apiKey === '') {
+        if (!$this->hasCredentials()) {
             return [
                 'success' => false,
                 'accepted' => false,
@@ -775,7 +775,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         ?string $transactionId = null,
         array $submittedFields = []
     ): array {
-        if ($this->apiKey === '') {
+        if (!$this->hasCredentials()) {
             return [
                 'success' => false,
                 'code' => 503,

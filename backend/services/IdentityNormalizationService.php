@@ -21,17 +21,43 @@ class IdentityNormalizationService
     {
         $layers = [];
         $current = $raw;
+        $preservedMatches = null;
         for ($depth = 0; $depth < 5; $depth++) {
             if (!is_array($current)) {
                 break;
             }
             $layers[] = $current;
+            if (
+                $preservedMatches === null
+                && isset($current['matched_records'])
+                && is_array($current['matched_records'])
+                && array_is_list($current['matched_records'])
+                && count($current['matched_records']) > 1
+            ) {
+                $preservedMatches = $current['matched_records'];
+            }
             if (isset($current['user_data']) && is_array($current['user_data']) && !empty($current['user_data'])) {
                 $current = $current['user_data'];
                 continue;
             }
+            if (
+                isset($current['matches'])
+                && is_array($current['matches'])
+                && array_is_list($current['matches'])
+                && isset($current['matches'][0])
+                && is_array($current['matches'][0])
+            ) {
+                if ($preservedMatches === null && count($current['matches']) > 1) {
+                    $preservedMatches = $current['matches'];
+                }
+                $current = $current['matches'][0];
+                continue;
+            }
             if (isset($current['data']) && is_array($current['data']) && !empty($current['data'])) {
                 if (array_is_list($current['data']) && isset($current['data'][0]) && is_array($current['data'][0])) {
+                    if ($preservedMatches === null && count($current['data']) > 1) {
+                        $preservedMatches = $current['data'];
+                    }
                     $current = $current['data'][0];
                 } else {
                     $current = $current['data'];
@@ -54,11 +80,15 @@ class IdentityNormalizationService
                     }
                     continue;
                 }
-                if (is_array($v) && in_array($k, ['data', 'user_data', 'result'], true)) {
+                if (is_array($v) && in_array($k, ['data', 'user_data', 'result', 'matches'], true)) {
                     continue;
                 }
                 $merged[$k] = $v;
             }
+        }
+
+        if ($preservedMatches !== null && empty($merged['matched_records'])) {
+            $merged['matched_records'] = $preservedMatches;
         }
 
         return $merged;

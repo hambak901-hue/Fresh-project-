@@ -44,6 +44,15 @@ export interface VerificationProviderInterface {
   checkStatus(reference: string, serviceKey?: string, transactionId?: string, submittedFields?: Record<string, any>): Promise<VerificationResponse>;
 }
 
+const PLACEHOLDER_CREDENTIAL_MARKERS = ['your_', 'placeholder', 'example', 'changeme', 'dummy', 'replace_', 'xxxx'];
+
+export function isValidCredentialValue(value?: string | null): boolean {
+  const k = String(value ?? '').trim();
+  if (k.length < 12) return false;
+  const lower = k.toLowerCase();
+  return !PLACEHOLDER_CREDENTIAL_MARKERS.some((marker) => lower.includes(marker));
+}
+
 /**
  * 2SureVerify Provider Adapter
  * Official Documentation: https://2sureverify.com/api_docs.php
@@ -86,10 +95,15 @@ export class TwoSureVerifyAdapter implements VerificationProviderInterface {
       process.env.SUREVERIFY_API_KEY ||
       process.env['2SUREVERIFY_API_KEY'] ||
       '';
+    const rawKey = String(cfg?.api_key || this.apiKey || envKey).trim();
     return {
-      apiKey: String(cfg?.api_key || this.apiKey || envKey).trim(),
+      apiKey: isValidCredentialValue(rawKey) ? rawKey : '',
       baseUrl: rawUrl || 'https://2sureverify.com',
     };
+  }
+
+  hasCredentials(): boolean {
+    return isValidCredentialValue(this.getConfig().apiKey);
   }
 
   getBaseUrl(): string {
@@ -922,8 +936,9 @@ export class VeripineAdapter implements VerificationProviderInterface {
       safeUrl = `${safeUrl}/api`;
     }
     const envKey = CREDENTIALS.verification.veripine.apiKey || process.env.VERIPINE_API_KEY || '';
+    const rawKey = String(cfg?.api_key || this.apiKey || envKey).trim();
     return {
-      apiKey: String(cfg?.api_key || this.apiKey || envKey).trim(),
+      apiKey: isValidCredentialValue(rawKey) ? rawKey : '',
       baseUrl: safeUrl,
     };
   }
@@ -1040,7 +1055,7 @@ export class VeripineAdapter implements VerificationProviderInterface {
   }
 
   hasCredentials(): boolean {
-    return Boolean(this.getConfig().apiKey);
+    return isValidCredentialValue(this.getConfig().apiKey);
   }
 
   async checkBalance(): Promise<{
@@ -1321,12 +1336,17 @@ export class TheGreenDomeAdapter implements VerificationProviderInterface {
   private getConfig(): { apiKey: string; baseUrl: string } {
     const cfg = (db.data.provider_configs || []).find((p: any) => p.id === 'thegreendome');
     const envKey = CREDENTIALS.verification.thegreendome.apiKey || process.env.THEGREENDOME_API_KEY || '';
+    const rawKey = String(cfg?.api_key || this.apiKey || envKey).trim();
     return {
-      apiKey: String(cfg?.api_key || this.apiKey || envKey).trim(),
+      apiKey: isValidCredentialValue(rawKey) ? rawKey : '',
       baseUrl: TheGreenDomeAdapter.normalizeBaseUrl(
         cfg?.base_url || this.baseUrl || process.env.THEGREENDOME_BASE_URL || 'https://thegreendome.com.ng/api'
       ),
     };
+  }
+
+  hasCredentials(): boolean {
+    return isValidCredentialValue(this.getConfig().apiKey);
   }
 
   getId(): string {
