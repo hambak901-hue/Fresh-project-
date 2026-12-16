@@ -15,8 +15,11 @@ import {
   ensureCommercialDefaults,
   mapCategoryToCode,
   isInstantKey,
-  isSupportedByTheGreenDome,
-  isSupportedByVeripine,
+  findIdentityServiceByKey,
+  resolveServiceAliasKeys,
+  getProviderServiceCapability,
+  getProviderOptionsForService,
+  getProviderConfiguredStatus,
 } from '../services/commercialDefaults.js';
 import { verificationManager } from '../adapters/verification/VerificationAdapter.js';
 import { telecomManager } from '../adapters/telecom/TelecomAdapter.js';
@@ -110,13 +113,17 @@ function getAllDomainOrdersRaw(): Array<{ domain: string; listKey: string; order
 
 function formatProviderSummaryList() {
   ensureCommercialDefaults(db.data);
-  return (db.data.provider_configs || []).map((p: any) => ({
-    id: p.id,
-    name: p.name,
-    provider_type: p.provider_type === 'identity_verification' ? 'identity' : (p.provider_type || 'identity'),
-    is_active: Boolean(p.is_active),
-    is_configured: p.id === 'hambak_manual' ? true : Boolean(p.api_key && String(p.api_key).trim() !== ''),
-  }));
+  return (db.data.provider_configs || []).map((p: any) => {
+    const pid = String(p.id || '').toLowerCase();
+    const st = getProviderConfiguredStatus(pid, db.data);
+    return {
+      id: p.id,
+      name: p.name,
+      provider_type: p.provider_type === 'identity_verification' ? 'identity' : (p.provider_type || 'identity'),
+      is_active: st.active,
+      is_configured: p.id === 'hambak_manual' ? true : st.hasKey,
+    };
+  });
 }
 
 function buildServiceApplicationCounts() {
@@ -226,6 +233,13 @@ function buildRoutingServiceItem(srv: any, providers: any[], mappings: any[], co
   const extMarginPct = extMargin !== null && selling > 0 ? Math.round((extMargin / selling) * 10000) / 100 : null;
   const slaHours = srv.sla_hours !== undefined ? srv.sla_hours : (mode === 'provider_instant' ? null : 72);
 
+  const providerOptions = getProviderOptionsForService(srv, db.data, {
+    includeManual: true,
+    includeVeripine: true,
+  });
+  const activeCap = getProviderServiceCapability(provId, srv, db.data);
+  const twoSvOption = providerOptions.find((o) => o.provider_id === '2sureverify');
+
   return {
     id: srv.id || `srv_${sk}`,
     category_id: srv.category_id || null,
@@ -238,8 +252,8 @@ function buildRoutingServiceItem(srv: any, providers: any[], mappings: any[], co
     wholesale_cost: wholesale,
     provider_id: provId,
     provider: provId,
-    endpoint: srv.endpoint || currentMapping?.provider_endpoint || '',
-    mapping_endpoint: currentMapping?.provider_endpoint || srv.endpoint || '',
+    endpoint: srv.endpoint || currentMapping?.provider_endpoint || activeCap.endpoint || '',
+    mapping_endpoint: currentMapping?.provider_endpoint || srv.endpoint || activeCap.endpoint || '',
     mapping_plan_code: currentMapping?.provider_plan_code || sk,
     is_active: srv.enabled !== false && srv.is_active !== false,
     enabled: srv.enabled !== false && srv.is_active !== false,
@@ -265,6 +279,9 @@ function buildRoutingServiceItem(srv: any, providers: any[], mappings: any[], co
     provider_type: provObj?.provider_type || 'identity',
     provider_is_active: provObj ? Boolean(provObj.is_active) : true,
     provider_is_configured: provObj ? Boolean(provObj.is_configured) : false,
+    provider_options: providerOptions,
+    supports_subtypes: Boolean(activeCap.subtypes && activeCap.subtypes.length > 0),
+    subtype_options: activeCap.subtypes || twoSvOption?.subtypes || [],
     is_instant_registry_sku: isInstantKey(sk, srv.category),
     active_cost: activeCost,
     profit_per_transaction: profit,
@@ -338,7 +355,8 @@ routingRouter.get('/services', (_req, res) => {
 routingRouter.put('/services/:serviceKey', (req: any, res) => {
   ensureCommercialDefaults(db.data);
   const { serviceKey } = req.params;
-  const idx = (db.data.identity_services || []).findIndex((s: any) => s.key === serviceKey || s.service_key === serviceKey);
+  const foundSrv = findIdentityServiceByKey(db.data.identity_services || [], serviceKey);
+  const idx = foundSrv ? (db.data.identity_services || []).indexOf(foundSrv) : -1;
   if (idx === -1) {
     return res.status(404).json({ success: false, message: `Service "${serviceKey}" not found.` });
   }
@@ -349,6 +367,7 @@ routingRouter.put('/services/:serviceKey', (req: any, res) => {
   }
 
   const current = db.data.identity_services[idx];
+  const canonicalKey = String(current.key || current.service_key || serviceKey);
   const prevMode = current.fulfilment_mode;
   const prevProvider = current.provider;
   const prevWholesale = Number(current.wholesale_cost || 0);
@@ -367,6 +386,7 @@ routingRouter.put('/services/:serviceKey', (req: any, res) => {
   const updates: any = {
     fulfilment_mode: newMode,
     provider: newProvider,
+    provider_id: newProvider,
     processing_type: newMode === 'provider_instant' ? 'instant' : 'manual',
     routing_updated_at: now,
     routing_updated_by: req.user.email,
@@ -384,38 +404,46 @@ routingRouter.put('/services/:serviceKey', (req: any, res) => {
     updates.is_active = Boolean(body.is_active);
   }
 
+  let selectedCap: ReturnType<typeof getProviderServiceCapability> | null = null;
   if (newMode !== 'internal_manual') {
     const pidLower = newProvider.toLowerCase();
     const catCode = String(current.category_code || mapCategoryToCode(current.category) || '').toLowerCase();
-    if (pidLower === 'thegreendome' && !isSupportedByTheGreenDome(serviceKey, catCode)) {
+    if (catCode === 'neco_ncee' || canonicalKey.toLowerCase().startsWith('neco_ncee')) {
       return res.status(422).json({
         success: false,
-        message: `Provider 'thegreendome' does not support service '${serviceKey}' (${catCode}).`,
+        reason_tag: 'Not Supported',
+        message: 'Education & Examination Registrations must remain assigned to HAMBAK Manual Desk.',
       });
     }
-    if (pidLower === 'veripine' && !isSupportedByVeripine(serviceKey, current.category || catCode)) {
+    selectedCap = getProviderServiceCapability(pidLower, current, db.data);
+    if (!selectedCap.selectable) {
       return res.status(422).json({
         success: false,
-        message: `Provider 'veripine' only supports instant registry verification services.`,
+        reason_tag: selectedCap.reason_tag,
+        message: selectedCap.reason_detail || `Provider '${newProvider}' cannot be assigned to '${canonicalKey}'.`,
       });
     }
   }
 
-  // Match endpoint & wholesale_cost to selected provider mapping when provider switches
+  // Match endpoint & wholesale_cost to selected provider mapping when provider switches (preserve selling_price)
+  const aliases = resolveServiceAliasKeys(canonicalKey);
   const targetMap = (db.data.provider_service_mappings || []).find(
-    (m: any) => String(m.service_key || '').toLowerCase() === serviceKey.toLowerCase() && String(m.provider_id || '').toLowerCase() === newProvider.toLowerCase()
+    (m: any) => aliases.includes(String(m.service_key || '').toLowerCase()) && String(m.provider_id || '').toLowerCase() === newProvider.toLowerCase()
   );
   const providerSwitched = newProvider.toLowerCase() !== prevProvider.toLowerCase() && newMode !== 'internal_manual';
   const wholesaleExplicitlyChanged = body.wholesale_cost !== undefined && Math.abs(Number(body.wholesale_cost) - prevWholesale) >= 0.01;
-  if (targetMap) {
-    if (targetMap.provider_endpoint) {
-      updates.endpoint = targetMap.provider_endpoint;
+  if (selectedCap?.endpoint) {
+    updates.endpoint = selectedCap.endpoint;
+  } else if (targetMap?.provider_endpoint) {
+    updates.endpoint = targetMap.provider_endpoint;
+  }
+  if (providerSwitched && !wholesaleExplicitlyChanged) {
+    const mappedCost = selectedCap?.wholesale_cost ?? targetMap?.wholesale_cost;
+    if (mappedCost !== undefined && mappedCost !== null) {
+      updates.wholesale_cost = Number(mappedCost);
     }
-    if (providerSwitched && !wholesaleExplicitlyChanged && targetMap.wholesale_cost !== undefined) {
-      updates.wholesale_cost = Number(targetMap.wholesale_cost);
-    } else if (wholesaleExplicitlyChanged || (!providerSwitched && body.wholesale_cost !== undefined)) {
-      targetMap.wholesale_cost = Number(body.wholesale_cost);
-    }
+  } else if (targetMap && (wholesaleExplicitlyChanged || (!providerSwitched && body.wholesale_cost !== undefined))) {
+    targetMap.wholesale_cost = Number(body.wholesale_cost);
   }
 
   db.data.identity_services[idx] = { ...current, ...updates };
@@ -562,23 +590,25 @@ function buildProviderPriceAuditData() {
   for (const m of db.data.provider_service_mappings || []) {
     if (!identityProviders.has(m.provider_id)) continue;
     const prov = providers.find((p: any) => p.id === m.provider_id);
-    const srv = (db.data.identity_services || []).find((s: any) => (s.key || s.service_key) === m.service_key);
+    const srv = findIdentityServiceByKey(db.data.identity_services || [], m.service_key);
+    const cap = getProviderServiceCapability(m.provider_id, srv || { key: m.service_key }, db.data);
+    if (!cap.supported) continue;
     const cached = existingMap.get(`${m.provider_id}::${m.service_key}`);
     const isConfigured = Boolean(prov?.is_configured);
-    const status = cached?.availability_status || (isConfigured ? 'AVAILABLE' : 'NOT AVAILABLE');
+    const status = !isConfigured ? 'NOT AVAILABLE' : (cached?.availability_status || 'AVAILABLE');
     snapshots.push({
       id: cached?.id || `audit_${m.provider_id}_${m.service_key}`,
       provider_id: m.provider_id,
       provider_name: prov?.name || m.provider_id,
       service_key: m.service_key,
       service_name: srv?.name || m.service_key,
-      provider_endpoint: m.provider_endpoint,
-      provider_cost: isConfigured || cached?.provider_cost != null ? Number(cached?.provider_cost ?? m.wholesale_cost) : null,
+      provider_endpoint: cap.endpoint || m.provider_endpoint,
+      provider_cost: isConfigured || cached?.provider_cost != null ? Number(cached?.provider_cost ?? cap.wholesale_cost ?? m.wholesale_cost) : null,
       currency: 'NGN',
       availability_status: status,
       last_successful_check_at: cached?.last_successful_check_at || (isConfigured ? new Date().toISOString() : null),
       last_checked_at: cached?.last_checked_at || new Date().toISOString(),
-      retrieval_error: !isConfigured ? 'Provider API credential not configured in gateway' : (cached?.retrieval_error || null),
+      retrieval_error: !isConfigured ? (cap.reason_detail || 'Provider API credential not configured in gateway') : (cached?.retrieval_error || null),
       updated_at: cached?.updated_at || new Date().toISOString(),
     });
   }

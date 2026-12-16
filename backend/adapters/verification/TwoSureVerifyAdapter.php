@@ -52,7 +52,17 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
 
     public function hasCredentials(): bool
     {
-        return !empty($this->apiKey);
+        $k = trim($this->apiKey);
+        if (strlen($k) < 12) {
+            return false;
+        }
+        $lower = strtolower($k);
+        foreach (['your_', 'placeholder', 'example', 'changeme', 'dummy', 'replace_', 'xxxx'] as $bad) {
+            if (str_contains($lower, $bad)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private function buildRequestPayload(string $endpoint, array $payload): array
@@ -67,7 +77,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         $bvn = preg_replace('/\D/', '', (string)($payload['bvn'] ?? $payload['search_value'] ?? '')) ?? '';
 
         $shortGender = strtolower(trim((string)($payload['gender'] ?? 'm')));
-        $shortGender = ($shortGender === 'female' || $shortGender === 'f') ? 'f' : 'm';
+        $shortGender = ($shortGender === 'female' || $shortGender === 'f') ? 'F' : 'M';
 
         $validNinSlips = ['ninBasic', 'ninRegular', 'ninStandard', 'ninPremium', 'ninVnin', 'ninSpecial'];
         $safeNinSlip = in_array($slipType, $validNinSlips, true) ? $slipType : 'ninStandard';
@@ -144,7 +154,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 'firstname' => trim((string)($payload['firstname'] ?? $payload['first_name'] ?? '')),
                 'lastname' => trim((string)($payload['lastname'] ?? $payload['surname'] ?? $payload['last_name'] ?? '')),
                 'dob' => trim((string)($payload['dob'] ?? $payload['birthdate'] ?? '')),
-                'gender' => $shortGender,
+                'gender' => strtolower($shortGender),
             ];
         }
         if (str_contains($ep, 'demo_v3.php')) {
@@ -152,7 +162,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 'firstname' => trim((string)($payload['firstname'] ?? $payload['first_name'] ?? '')),
                 'lastname' => trim((string)($payload['lastname'] ?? $payload['surname'] ?? $payload['last_name'] ?? '')),
                 'dob' => trim((string)($payload['dob'] ?? $payload['birthdate'] ?? '')),
-                'gender' => $shortGender,
+                'gender' => strtolower($shortGender),
                 'tier' => in_array($tier, ['v1', 'v2'], true) ? $tier : 'v1',
                 'slip_type' => $safeNinSlip,
             ];
@@ -211,6 +221,12 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
     private function executeSingleCall(string $endpoint, array $payload, string $reference): array
     {
         $epNorm = '/' . ltrim(trim($endpoint), '/');
+        if (!str_ends_with(strtolower($epNorm), '.php')) {
+            $spec = self::getSupportedSpec((string)($payload['service_key'] ?? ''));
+            if ($spec !== null && !empty($spec['endpoint'])) {
+                $epNorm = (string)$spec['endpoint'];
+            }
+        }
         if (!str_starts_with($epNorm, '/api/')) {
             $epNorm = '/api/v1' . $epNorm;
         }

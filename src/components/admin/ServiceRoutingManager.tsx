@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import {
+  AdminOpsProviderOption,
   FulfilmentMode,
   ProviderServiceMappingItem,
   RoutingApplicationSummary,
@@ -334,30 +335,22 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
 
   const THEGREENDOME_DEFAULT_SPECS: Record<string, { endpoint: string; wholesale_cost: number }> = {
     bvn_v1: { endpoint: '/bvn/', wholesale_cost: 55 },
-    bvn_v2: { endpoint: '/bvn/', wholesale_cost: 55 },
-    bvn_v3: { endpoint: '/bvn/', wholesale_cost: 55 },
     nin_v1: { endpoint: '/nin/', wholesale_cost: 90 },
-    nin_v2: { endpoint: '/nin/', wholesale_cost: 90 },
-    nin_v3: { endpoint: '/nin/', wholesale_cost: 90 },
-    vnin_verification: { endpoint: '/nin/', wholesale_cost: 90 },
     phone_v1: { endpoint: '/phone/', wholesale_cost: 80 },
-    phone_v2: { endpoint: '/phone/', wholesale_cost: 80 },
-    phone_v3: { endpoint: '/phone/', wholesale_cost: 80 },
     demo_v1: { endpoint: '/demographic/', wholesale_cost: 90 },
-    demo_v2: { endpoint: '/demographic/', wholesale_cost: 90 },
-    demo_v3: { endpoint: '/demographic/', wholesale_cost: 90 },
     ipe_clearance: { endpoint: '/ipe/', wholesale_cost: 295 },
     nin_validation: { endpoint: '/validation/', wholesale_cost: 350 },
     validation: { endpoint: '/validation/', wholesale_cost: 350 },
-    nin_personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
     nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
-    personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
     personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
   };
 
   const resolveMappedProviderSpec = (providerId: string, serviceKey: string) => {
     const pid = String(providerId || '').trim().toLowerCase();
     const sk = String(serviceKey || '').trim().toLowerCase();
+    if (pid === 'thegreendome' && !THEGREENDOME_DEFAULT_SPECS[sk]) {
+      return null;
+    }
     const match = providerMappings.find(
       m =>
         String(m.provider_id || '').trim().toLowerCase() === pid &&
@@ -379,12 +372,98 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
     return null;
   };
 
+  const routingExternalOptions = useMemo<AdminOpsProviderOption[]>(() => {
+    if (!editingService) return [];
+    const sk = String(editingService.service_key || '').toLowerCase();
+    const backendOpts = (editingService.provider_options || []).filter(
+      o => String(o.provider_id || '').toLowerCase() !== 'hambak_manual'
+    );
+    if (backendOpts.length > 0) {
+      const has2sv = backendOpts.some(o => o.provider_id === '2sureverify');
+      const hasTgd = backendOpts.some(o => o.provider_id === 'thegreendome');
+      const combined = [...backendOpts];
+      if (!has2sv) {
+        const p2 = externalIdentityProviders.find(p => p.id === '2sureverify');
+        const configured = Boolean(p2 && p2.is_active !== false && p2.is_configured !== false);
+        combined.unshift({
+          provider_id: '2sureverify',
+          provider_name: p2?.name || '2SureVerify',
+          supported: true,
+          configured,
+          is_active: p2 ? Boolean(p2.is_active) : false,
+          selectable: configured,
+          reason_tag: configured ? null : 'Not Configured',
+          reason_detail: configured ? null : '2SureVerify is inactive or missing API credentials.',
+          wholesale_cost: resolveMappedProviderSpec('2sureverify', sk)?.wholesale_cost ?? null,
+          provider_cost: null,
+          price: null,
+          endpoint: resolveMappedProviderSpec('2sureverify', sk)?.endpoint || '',
+        });
+      }
+      if (!hasTgd) {
+        const pt = externalIdentityProviders.find(p => p.id === 'thegreendome');
+        const tgdSpec = THEGREENDOME_DEFAULT_SPECS[sk];
+        const supported = Boolean(tgdSpec);
+        const configured = Boolean(pt && pt.is_active !== false && pt.is_configured !== false);
+        combined.push({
+          provider_id: 'thegreendome',
+          provider_name: pt?.name || 'TheGreenDome',
+          supported,
+          configured,
+          is_active: pt ? Boolean(pt.is_active) : false,
+          selectable: supported && configured,
+          reason_tag: !supported ? 'Not Supported' : !configured ? 'Not Configured' : null,
+          reason_detail: !supported
+            ? 'TheGreenDome does not document or support this service.'
+            : !configured
+            ? 'TheGreenDome is inactive or missing API credentials.'
+            : null,
+          wholesale_cost: tgdSpec?.wholesale_cost ?? null,
+          provider_cost: null,
+          price: null,
+          endpoint: tgdSpec?.endpoint || '',
+        });
+      }
+      return combined;
+    }
+    return externalIdentityProviders.map(p => {
+      const pid = String(p.id || '').toLowerCase();
+      const mapped = resolveMappedProviderSpec(pid, sk);
+      const supported = pid === 'thegreendome' ? Boolean(THEGREENDOME_DEFAULT_SPECS[sk]) : true;
+      const configured = p.is_active !== false && p.is_configured !== false;
+      return {
+        provider_id: p.id,
+        provider_name: p.name,
+        supported,
+        configured,
+        is_active: p.is_active,
+        selectable: supported && configured,
+        reason_tag: !supported ? 'Not Supported' : !configured ? 'Not Configured' : null,
+        reason_detail: !supported
+          ? `${p.name} does not support ${editingService.name}.`
+          : !configured
+          ? `${p.name} is inactive or missing API credentials.`
+          : null,
+        wholesale_cost: mapped?.wholesale_cost ?? null,
+        provider_cost: null,
+        price: null,
+        endpoint: mapped?.endpoint || '',
+      };
+    });
+  }, [editingService, externalIdentityProviders, providerMappings]);
+
+  const selectedRoutingOption = useMemo(() => {
+    const pid = String(formProviderId || '').toLowerCase();
+    return routingExternalOptions.find(o => String(o.provider_id || '').toLowerCase() === pid) || null;
+  }, [routingExternalOptions, formProviderId]);
+
   const openEditor = (srv: ServiceRoutingItem) => {
     setEditingService(srv);
     setModalError(null);
     const mode = (srv.fulfilment_mode || 'provider_async') as FulfilmentMode;
     setFormMode(mode);
     const readyExternal =
+      (srv.provider_options || []).find(o => o.provider_id !== 'hambak_manual' && o.selectable !== false) ||
       externalIdentityProviders.find(p => p.is_active && p.is_configured !== false) ||
       externalIdentityProviders[0];
     setFormProviderId(
@@ -392,7 +471,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
         ? 'hambak_manual'
         : srv.provider_id && srv.provider_id !== 'hambak_manual'
         ? srv.provider_id
-        : readyExternal?.id || '2sureverify'
+        : (readyExternal as any)?.provider_id || (readyExternal as any)?.id || '2sureverify'
     );
     setFormWholesaleCost(Number(srv.wholesale_cost || 0));
     setFormInternalCost(Number(srv.internal_fulfilment_cost || 0));
@@ -408,13 +487,20 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
 
   const handleProviderChange = (nextProvider: string) => {
     setFormProviderId(nextProvider);
+    setModalError(null);
     if (editingService && nextProvider !== 'hambak_manual') {
+      const opt = (editingService.provider_options || []).find(
+        o => String(o.provider_id || '').toLowerCase() === nextProvider.toLowerCase()
+      );
       const mapped = resolveMappedProviderSpec(nextProvider, editingService.service_key);
+      const nextWholesale = opt?.wholesale_cost ?? mapped?.wholesale_cost ?? null;
+      if (nextWholesale !== null && nextWholesale !== undefined && Number.isFinite(Number(nextWholesale))) {
+        setFormWholesaleCost(Number(nextWholesale));
+      }
       if (mapped) {
-        if (mapped.wholesale_cost > 0) {
-          setFormWholesaleCost(mapped.wholesale_cost);
-        }
         setFormSchemaVerified(mapped.schema_verified);
+      } else if (opt?.supported) {
+        setFormSchemaVerified(true);
       }
     }
   };
@@ -425,9 +511,10 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
       setFormProviderId('hambak_manual');
     } else if (formProviderId === 'hambak_manual' || !formProviderId) {
       const readyExternal =
+        routingExternalOptions.find(o => o.selectable !== false && o.supported !== false) ||
         externalIdentityProviders.find(p => p.is_active && p.is_configured !== false) ||
         externalIdentityProviders[0];
-      const nextProv = readyExternal?.id || '2sureverify';
+      const nextProv = (readyExternal as any)?.provider_id || (readyExternal as any)?.id || '2sureverify';
       handleProviderChange(nextProv);
     }
   };
@@ -453,6 +540,13 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
       return;
     }
     if (formMode !== 'internal_manual') {
+      if (selectedRoutingOption && selectedRoutingOption.selectable === false) {
+        setModalError(
+          selectedRoutingOption.reason_detail ||
+            `${selectedRoutingOption.provider_name} is ${selectedRoutingOption.reason_tag || 'unavailable'} for this service.`
+        );
+        return;
+      }
       if (!selectedExternalProviderMeta || selectedExternalProviderMeta.is_active === false || selectedExternalProviderMeta.is_configured === false) {
         setModalError('Selected external provider is inactive or missing server API credentials.');
         return;
@@ -1462,43 +1556,67 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
                       </span>
                     </div>
                   ) : (
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <select
                         value={formProviderId}
                         onChange={e => handleProviderChange(e.target.value)}
                         className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white text-xs"
                       >
-                        {externalIdentityProviders.map(p => {
-                          const unavailable = p.is_active === false || p.is_configured === false;
+                        {routingExternalOptions.map(opt => {
+                          const unavailable = opt.selectable === false;
+                          const tag = opt.reason_tag || (opt.supported === false ? 'Not Supported' : opt.configured === false ? 'Not Configured' : null);
+                          const costText =
+                            opt.supported !== false && opt.wholesale_cost !== null && opt.wholesale_cost !== undefined
+                              ? ` · ₦${Number(opt.wholesale_cost).toLocaleString()}`
+                              : '';
                           return (
-                            <option key={p.id} value={p.id} disabled={unavailable}>
-                              {p.name} ({p.id})
-                              {p.is_active === false
-                                ? ' — Inactive'
-                                : p.is_configured === false
-                                ? ' — Missing Credentials'
-                                : ' — Ready'}
+                            <option key={opt.provider_id} value={opt.provider_id} disabled={unavailable}>
+                              {opt.provider_name} ({opt.provider_id}){costText}
+                              {unavailable ? ` — ${tag || 'Unavailable'}` : ' — Ready'}
                             </option>
                           );
                         })}
                       </select>
-                      {selectedExternalProviderMeta && (
-                        <div className="text-[10px] font-mono text-slate-600 dark:text-slate-400">
-                          Status:{' '}
-                          <span
-                            className={
-                              selectedExternalProviderMeta.is_active &&
-                              selectedExternalProviderMeta.is_configured !== false
-                                ? 'text-emerald-700 dark:text-emerald-400'
-                                : 'text-rose-400'
-                            }
-                          >
-                            {selectedExternalProviderMeta.is_active === false
-                              ? 'Provider Inactive'
-                              : selectedExternalProviderMeta.is_configured === false
-                              ? 'Missing API Credentials'
-                              : 'Active & Configured'}
-                          </span>
+                      {selectedRoutingOption && (
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-mono text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span>Status:</span>
+                            <span
+                              className={
+                                selectedRoutingOption.selectable !== false
+                                  ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                  : 'text-rose-600 dark:text-rose-400 font-semibold'
+                              }
+                            >
+                              {selectedRoutingOption.selectable !== false
+                                ? 'Supported & Configured'
+                                : selectedRoutingOption.reason_tag || 'Unavailable'}
+                            </span>
+                            {(selectedRoutingOption.endpoint || selectedRoutingOption.provider_endpoint) && (
+                              <span className="text-indigo-700 dark:text-indigo-300">
+                                &bull; {selectedRoutingOption.endpoint || selectedRoutingOption.provider_endpoint}
+                              </span>
+                            )}
+                          </div>
+                          {selectedRoutingOption.selectable === false && selectedRoutingOption.reason_detail && (
+                            <p className="text-[10px] text-rose-600 dark:text-rose-400">
+                              {selectedRoutingOption.reason_detail}
+                            </p>
+                          )}
+                          {(selectedRoutingOption.subtypes?.length ?? 0) > 0 && (
+                            <div className="rounded-lg border border-indigo-200 dark:border-indigo-500/20 bg-indigo-50/60 dark:bg-indigo-950/20 px-2.5 py-1.5 text-[10px] text-slate-700 dark:text-slate-300">
+                              <div className="font-semibold text-indigo-800 dark:text-indigo-300 mb-0.5">
+                                Documented Subtype API Costs ({selectedRoutingOption.subtypes?.length}):
+                              </div>
+                              <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono">
+                                {selectedRoutingOption.subtypes?.map(st => (
+                                  <span key={st.key}>
+                                    {st.key}: ₦{Number(st.wholesale_cost ?? 0).toLocaleString()}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

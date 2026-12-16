@@ -250,15 +250,24 @@ export interface VerificationRecord {
   service_key?: string;
   search_value: string;
   provider: '2sureverify' | 'veripine' | 'thegreendome' | 'hambak_manual' | string;
+  provider_reference?: string | null;
+  provider_transaction_id?: string | null;
   fulfilment_mode?: string;
   cost: number;
   provider_cost?: number;
-  status: 'completed' | 'failed' | 'pending';
+  status: 'completed' | 'failed' | 'pending' | 'refunded';
   reference?: string;
   slip_type?: string;
   has_slip?: boolean;
+  refunded?: boolean;
+  refund_tx_id?: string | null;
+  document_id?: string | null;
+  secondary_document_id?: string | null;
+  photo_document_id?: string | null;
   result?: any;
+  raw_response?: any;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface ProviderLog {
@@ -308,6 +317,7 @@ export interface IdentityServiceConfig {
   routing_updated_by?: string;
   manual_cost_updated_at?: string;
   manual_cost_updated_by?: string;
+  subtype_prices?: Record<string, number>;
 }
 
 export interface ProviderConfigItem {
@@ -316,6 +326,7 @@ export interface ProviderConfigItem {
   provider_type?: string;
   base_url: string;
   api_key: string;
+  secret_key?: string;
   is_active: boolean;
   is_default: boolean;
   timeout_seconds: number;
@@ -466,6 +477,9 @@ export interface SystemSettings {
   company_name: string;
   support_phone: string;
   support_email: string;
+  validation_subtype_prices?: Record<string, number>;
+  ipe_subtype_prices?: Record<string, number>;
+  _hambak_two_provider_audit_v1_applied?: string;
 }
 
 export interface AuditLog {
@@ -859,6 +873,7 @@ interface DatabaseSchema {
   enrolment_samples?: any[];
   additional_service_orders?: any[];
   identity_documents?: any[];
+  identity_webhook_deliveries?: any[];
   neco_sessions?: any[];
   neco_unity_colleges?: any[];
   neco_exam_centres?: any[];
@@ -1480,7 +1495,7 @@ function getDefaultData(): DatabaseSchema {
         id: '2sureverify',
         name: '2SureVerify Gateway (Primary)',
         base_url: 'https://2sureverify.com',
-        api_key: process.env.SUREVERIFY_API_KEY || '',
+        api_key: process.env.TWOSUREVERIFY_API_KEY || process.env.SUREVERIFY_API_KEY || process.env['2SUREVERIFY_API_KEY'] || '',
         is_active: true,
         is_default: true,
         timeout_seconds: 30,
@@ -1505,7 +1520,7 @@ function getDefaultData(): DatabaseSchema {
         name: 'TheGreenDome Identity & NIMC Gateway',
         base_url: 'https://thegreendome.com.ng/api',
         api_key: process.env.THEGREENDOME_API_KEY || '',
-        is_active: false,
+        is_active: true,
         is_default: false,
         timeout_seconds: 30,
         last_ping_status: 'untested',

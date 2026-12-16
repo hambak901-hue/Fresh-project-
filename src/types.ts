@@ -488,6 +488,8 @@ export interface VerificationRecord {
   provider_cost?: number;
   status: 'completed' | 'failed' | 'pending' | 'refunded' | 'rejected' | string;
   reference?: string;
+  provider_reference?: string | null;
+  provider_transaction_id?: string | null;
   slip_type?: string;
   has_slip?: boolean;
   result_availability_state?: ResultAvailabilityState;
@@ -499,25 +501,49 @@ export interface VerificationRecord {
   provider_status?: string | null;
   has_result_document?: boolean;
   result_document?: ResultDocumentMeta | null;
+  secondary_result_document?: ResultDocumentMeta | null;
+  result_photo_document?: ResultDocumentMeta | null;
+}
+
+export interface ProviderSubtypeOption {
+  key: string;
+  label: string;
+  description?: string;
+  wholesale_cost?: number;
+  provider_cost?: number;
+  price?: number;
+  base_provider_cost?: number;
+  markup_amount?: number;
+  total_charge?: number;
 }
 
 export interface AdminOpsProviderOption {
   provider_id: string;
   provider_name: string;
   provider_endpoint?: string;
+  endpoint?: string;
   fulfilment_mode?: FulfilmentMode | string;
   cost_source?: string;
-  provider_cost: number;
-  price: number;
+  supported?: boolean;
+  configured?: boolean;
+  is_active?: boolean;
+  selectable?: boolean;
+  reason_tag?: 'Not Supported' | 'Not Configured' | string | null;
+  reason_detail?: string | null;
+  provider_cost: number | null;
+  wholesale_cost?: number | null;
+  price: number | null;
   base_provider_cost?: number;
   markup_type?: 'none' | 'fixed' | 'percentage';
   markup_rate?: number;
   markup_amount?: number;
   total_charge?: number;
   currency?: string;
-  is_default: boolean;
-  executable: boolean;
+  is_default?: boolean;
+  executable?: boolean;
   unavailable_reason?: string | null;
+  supports_subtypes?: boolean;
+  subtypes?: ProviderSubtypeOption[];
 }
 
 export interface IdentityService {
@@ -538,6 +564,8 @@ export interface IdentityService {
   provider_id?: string;
   selected_provider_id?: string;
   provider_options?: AdminOpsProviderOption[];
+  supports_subtypes?: boolean;
+  subtype_options?: ProviderSubtypeOption[];
   provider_cost?: number | null;
   cost_configured?: boolean;
   cost_error?: string | null;
@@ -2194,6 +2222,7 @@ export interface ModificationRequestItem {
   result_source?: 'provider_issued' | 'admin_uploaded' | string | null;
   result_document?: ResultDocumentMeta | null;
   secondary_result_document?: ResultDocumentMeta | null;
+  result_photo_document?: ResultDocumentMeta | null;
   provider_tracking_id?: string | null;
   result_details?: Record<string, any> | null;
   result_retrieval_status?: string | null;
@@ -2319,6 +2348,8 @@ export interface AdditionalServiceCatalogItem {
   provider?: string;
   selected_provider_id?: string;
   provider_options?: AdminOpsProviderOption[];
+  supports_subtypes?: boolean;
+  subtype_options?: ProviderSubtypeOption[];
   provider_cost?: number | null;
   cost_configured?: boolean;
   cost_error?: string | null;
@@ -3664,6 +3695,9 @@ export interface ServiceRoutingItem {
   provider_type?: string;
   provider_is_active?: boolean;
   provider_is_configured?: boolean;
+  provider_options?: AdminOpsProviderOption[];
+  supports_subtypes?: boolean;
+  subtype_options?: ProviderSubtypeOption[];
   is_instant_registry_sku: boolean;
   active_cost: number;
   profit_per_transaction: number;

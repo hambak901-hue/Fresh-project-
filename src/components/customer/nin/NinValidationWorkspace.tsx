@@ -239,28 +239,72 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
   const [autoCheckingCycle, setAutoCheckingCycle] = useState<boolean>(false);
   const [lastAutoCheckedAt, setLastAutoCheckedAt] = useState<string | null>(null);
 
+  const selectedProviderOption = useMemo(() => {
+    if (!isAdminOps) return null;
+    const opts = service.provider_options || [];
+    if (opts.length === 0) return null;
+    return (
+      opts.find(o => o.provider_id === selectedProviderId) ||
+      opts.find(o => o.provider_id === (service.selected_provider_id || service.provider_id)) ||
+      opts.find(o => o.is_default) ||
+      opts[0] ||
+      null
+    );
+  }, [isAdminOps, service.provider_options, service.selected_provider_id, service.provider_id, selectedProviderId]);
+
+  const effectiveProviderId = isAdminOps
+    ? selectedProviderOption?.provider_id || service.selected_provider_id || service.provider_id || undefined
+    : service.provider_id || undefined;
+
+  const supportsSubtypes = useMemo(() => {
+    if (isAdminOps && selectedProviderOption) {
+      if (selectedProviderOption.supports_subtypes !== undefined) {
+        return Boolean(selectedProviderOption.supports_subtypes);
+      }
+      if (Array.isArray(selectedProviderOption.subtypes)) {
+        return selectedProviderOption.subtypes.length > 0;
+      }
+      return String(selectedProviderOption.provider_id || '').toLowerCase() !== 'thegreendome';
+    }
+    if (service.supports_subtypes !== undefined) {
+      return Boolean(service.supports_subtypes);
+    }
+    return String(service.provider_id || '').toLowerCase() !== 'thegreendome';
+  }, [isAdminOps, selectedProviderOption, service.supports_subtypes, service.provider_id]);
+
   const subTypeOptions = useMemo(() => {
+    if (!supportsSubtypes) return [];
+    const providerSubtypes = isAdminOps
+      ? selectedProviderOption?.subtypes
+      : service.subtype_options;
+    if (providerSubtypes && providerSubtypes.length > 0) {
+      return providerSubtypes.map(st => ({
+        value: st.key,
+        label: st.label || st.key,
+        price: st.total_charge ?? st.price ?? st.provider_cost ?? null,
+      }));
+    }
     const schemaField = (service.form_schema || []).find(f => f.key === 'sub_type');
     if (schemaField?.options && schemaField.options.length > 0) {
-      return schemaField.options;
+      return schemaField.options.map(o => ({ value: o.value, label: o.label, price: null as number | null }));
     }
     return [
-      { value: 'fast', label: 'Fast Validation Queue' },
-      { value: 'no_record', label: 'No Record Found' },
-      { value: 'sim', label: 'SIM Validation' },
-      { value: 'v.nin_validation', label: 'vNIN Validation' },
-      { value: 'update_records', label: 'Update Records' },
-      { value: 'bank_validation', label: 'Bank Validation' },
-      { value: 'modification', label: 'Modification Validation' },
-      { value: 'photo_error', label: 'Photo Error Validation' },
+      { value: 'fast', label: 'Fast Validation Queue', price: null as number | null },
+      { value: 'no_record', label: 'No Record Found', price: null as number | null },
+      { value: 'sim', label: 'SIM Validation', price: null as number | null },
+      { value: 'v.nin_validation', label: 'vNIN Validation', price: null as number | null },
+      { value: 'update_records', label: 'Update Records', price: null as number | null },
+      { value: 'bank_validation', label: 'Bank Validation', price: null as number | null },
+      { value: 'modification', label: 'Modification Validation', price: null as number | null },
+      { value: 'photo_error', label: 'Photo Error Validation', price: null as number | null },
     ];
-  }, [service.form_schema]);
+  }, [supportsSubtypes, isAdminOps, selectedProviderOption, service.subtype_options, service.form_schema]);
 
   useEffect(() => {
-    if (subTypeOptions.length > 0 && !subTypeOptions.some(o => o.value === subType)) {
+    if (supportsSubtypes && subTypeOptions.length > 0 && !subTypeOptions.some(o => o.value === subType)) {
       setSubType(subTypeOptions[0].value);
     }
-  }, [subTypeOptions, subType]);
+  }, [supportsSubtypes, subTypeOptions, subType]);
 
   const parsedBatch = useMemo(() => {
     const rawTokens = batchInput
@@ -308,24 +352,13 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
     }
   }, [isAdminOps, service.provider_options, service.selected_provider_id, service.provider_id, selectedProviderId]);
 
-  const selectedProviderOption = useMemo(() => {
-    if (!isAdminOps) return null;
-    const opts = service.provider_options || [];
-    if (opts.length === 0) return null;
-    return (
-      opts.find(o => o.provider_id === selectedProviderId) ||
-      opts.find(o => o.provider_id === (service.selected_provider_id || service.provider_id)) ||
-      opts.find(o => o.is_default) ||
-      opts[0] ||
-      null
-    );
-  }, [isAdminOps, service.provider_options, service.selected_provider_id, service.provider_id, selectedProviderId]);
-
-  const effectiveProviderId = isAdminOps
-    ? selectedProviderOption?.provider_id || service.selected_provider_id || service.provider_id || undefined
-    : undefined;
-
   const unitPrice = useMemo(() => {
+    if (supportsSubtypes) {
+      const matchedSub = subTypeOptions.find(o => o.value === subType);
+      if (matchedSub && matchedSub.price !== null && matchedSub.price !== undefined && Number(matchedSub.price) > 0) {
+        return Number(matchedSub.price);
+      }
+    }
     if (isAdminOps && selectedProviderOption) {
       return Number(
         selectedProviderOption.price ??
@@ -335,7 +368,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
       );
     }
     return Number(service.selling_price ?? service.price ?? 0);
-  }, [isAdminOps, selectedProviderOption, service.selling_price, service.price]);
+  }, [supportsSubtypes, subTypeOptions, subType, isAdminOps, selectedProviderOption, service.selling_price, service.price]);
 
   const billableCount = parsedBatch.validNins.length;
   const totalDebit = Number((billableCount * unitPrice).toFixed(2));
@@ -343,7 +376,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
 
   const validationRows = useMemo(() => {
     return requests
-      .filter(r => r.service_key === 'nin_validation')
+      .filter(r => r.service_key === 'nin_validation' || r.service_key === 'validation')
       .map(req => ({
         req,
         parsed: extractValidationFields(req),
@@ -484,7 +517,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
     const opSig = buildOperationSignature([
       'submitBatchNinValidation',
       user?.id || '',
-      subType,
+      supportsSubtypes ? subType : 'standard',
       effectiveProviderId || '',
       unitPrice,
       parsedBatch.validNins,
@@ -495,7 +528,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
       const res = await api.submitBatchNinValidation({
         nins_text: batchInput,
         nins: parsedBatch.validNins,
-        sub_type: subType,
+        ...(supportsSubtypes ? { sub_type: subType } : {}),
         ...(isAdminOps && effectiveProviderId ? { provider_id: effectiveProviderId } : {}),
         consent: true,
         pin: pinValue.trim(),
@@ -710,42 +743,59 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
                   }}
                   className="w-full min-h-[42px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 >
-                  {(service.provider_options || []).map(opt => (
-                    <option key={opt.provider_id} value={opt.provider_id}>
-                      {opt.provider_name} — ₦{Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
-                      {!opt.executable ? ` (${opt.unavailable_reason || 'Unavailable'})` : ''}
-                    </option>
-                  ))}
+                  {(service.provider_options || []).map(opt => {
+                    const unavailable = opt.selectable === false || opt.executable === false;
+                    const priceVal = opt.price ?? opt.total_charge ?? opt.provider_cost;
+                    const priceLabel =
+                      opt.supported !== false && priceVal !== null && priceVal !== undefined
+                        ? ` — ₦${Number(priceVal).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`
+                        : '';
+                    return (
+                      <option key={opt.provider_id} value={opt.provider_id} disabled={unavailable}>
+                        {opt.provider_name}{priceLabel}
+                        {unavailable ? ` — ${opt.reason_tag || opt.unavailable_reason || 'Unavailable'}` : ''}
+                      </option>
+                    );
+                  })}
                 </select>
-                {selectedProviderOption && !selectedProviderOption.executable && (
+                {selectedProviderOption && (selectedProviderOption.selectable === false || selectedProviderOption.executable === false) && (
                   <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                    {selectedProviderOption.unavailable_reason || 'Provider API cost is not configured for this route.'}
+                    {selectedProviderOption.reason_detail || selectedProviderOption.unavailable_reason || 'Provider API route is unavailable.'}
                   </p>
                 )}
               </div>
             )}
 
-            {/* Issue / Processing Queue Type */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="batch-sub-type"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-              >
-                Validation Issue Type
-              </label>
-              <select
-                id="batch-sub-type"
-                value={subType}
-                onChange={e => setSubType(e.target.value)}
-                className="w-full min-h-[42px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              >
-                {subTypeOptions.map(opt => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {/* Issue / Processing Queue Type (2SureVerify only; omitted for TheGreenDome { nin } endpoint) */}
+            {supportsSubtypes ? (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="batch-sub-type"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Validation Issue Type
+                </label>
+                <select
+                  id="batch-sub-type"
+                  value={subType}
+                  onChange={e => setSubType(e.target.value)}
+                  className="w-full min-h-[42px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                >
+                  {subTypeOptions.map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                      {opt.price !== null && opt.price !== undefined && Number(opt.price) > 0
+                        ? ` (₦${Number(opt.price).toLocaleString('en-NG')})`
+                        : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/70 px-3.5 py-2.5 text-[11px] text-slate-600 dark:text-slate-300">
+                Standard NIMC NIN Validation (direct NIN submission without subtype selection).
+              </div>
+            )}
 
             {/* Multi-NIN Textarea */}
             <div className="space-y-1.5">

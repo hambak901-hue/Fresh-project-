@@ -354,7 +354,7 @@ class VerificationController
         return '2sureverify';
     }
 
-    private function resolveProviderChain(string $categoryKey, ?string $serviceProvider = null, bool $requirePdfProvider = false, bool $explicitServiceRoute = false): array
+    private function resolveProviderChain(string $categoryKey, ?string $serviceProvider = null, bool $requirePdfProvider = false, bool $explicitServiceRoute = false, string $serviceKey = ''): array
     {
         $allowed = ['2sureverify', 'veripine', 'thegreendome'];
         $settings = [];
@@ -389,14 +389,16 @@ class VerificationController
             'veripine' => $veripine,
             'thegreendome' => $theGreenDome,
         ];
+        $tgdSupported = ($serviceKey === '')
+            || \HambakTech\Services\FulfilmentRouterService::isSupportedByTheGreenDome($serviceKey, $categoryKey);
         $usable = [
             '2sureverify' => $activeMap['2sureverify'] && $twoSure->hasCredentials(),
             'veripine' => $activeMap['veripine'] && $veripine->hasCredentials(),
-            'thegreendome' => $activeMap['thegreendome'] && $theGreenDome->hasCredentials(),
+            'thegreendome' => $tgdSupported && $activeMap['thegreendome'] && $theGreenDome->hasCredentials(),
         ];
 
         $svcProvClean = strtolower(trim((string)$serviceProvider));
-        $isExplicit = $explicitServiceRoute || $svcProvClean === 'thegreendome';
+        $isExplicit = $explicitServiceRoute || in_array($svcProvClean, $allowed, true);
 
         $isBvn = ($categoryKey === 'bvn_verification');
         if ($isBvn) {
@@ -404,8 +406,8 @@ class VerificationController
                 $primary = $svcProvClean;
             } else {
                 $primary = strtolower(trim((string)($settings['bvn_primary_provider'] ?? '')));
-                if (!in_array($primary, $allowed, true)) {
-                    $primary = ($svcProvClean !== '' && in_array($svcProvClean, $allowed, true))
+                if (!in_array($primary, $allowed, true) || empty($usable[$primary])) {
+                    $primary = ($svcProvClean !== '' && in_array($svcProvClean, $allowed, true) && !empty($usable[$svcProvClean]))
                         ? $svcProvClean
                         : $this->resolveActiveProviderId($serviceProvider);
                 }
@@ -433,7 +435,7 @@ class VerificationController
             if ($requirePdfProvider) {
                 $fallback = ($primary === 'thegreendome')
                     ? '2sureverify'
-                    : (($primary === '2sureverify') ? 'thegreendome' : 'none');
+                    : (($primary === '2sureverify' && $tgdSupported) ? 'thegreendome' : 'none');
             } else {
                 $fallback = strtolower(trim((string)($integ['fallback_identity_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
             }
@@ -1529,7 +1531,7 @@ class VerificationController
             } else {
                 $requirePdfProvider = $isNinVerification && ($resolvedSlipCode !== '');
                 $explicitServiceRoute = !empty($route['routing_updated_at']);
-                $routing = $this->resolveProviderChain($categoryKey, $route['provider_id'] ?? ($service['provider_id'] ?? null), $requirePdfProvider, $explicitServiceRoute);
+                $routing = $this->resolveProviderChain($categoryKey, $route['provider_id'] ?? ($service['provider_id'] ?? null), $requirePdfProvider, $explicitServiceRoute, $serviceKey);
                 $providerChain = $routing['chain'];
                 $adapters = $routing['adapters'];
 

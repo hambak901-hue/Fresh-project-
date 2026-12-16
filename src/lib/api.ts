@@ -5108,7 +5108,7 @@ export const api = {
   },
 
   async submitBatchAdditionalService(payload: {
-    service_key: 'ipe_clearance' | 'nin_personalization' | 'nin_personalization_2';
+    service_key: 'ipe_clearance' | 'nin_personalization' | 'nin_personalization_2' | 'personalization' | 'personalization_2';
     tracking_ids_text?: string;
     tracking_ids?: string[];
     sub_type?: string;
@@ -9083,6 +9083,8 @@ export interface AdminOpsPricingItem {
   currency: string;
   cost_source: string;
   provider_options?: import('../types').AdminOpsProviderOption[];
+  supports_subtypes?: boolean;
+  subtypes?: import('../types').ProviderSubtypeOption[];
   executable: boolean;
   error: string | null;
 }

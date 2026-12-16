@@ -74,7 +74,17 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
     public function hasCredentials(): bool
     {
-        return $this->apiKey !== '';
+        $k = trim($this->apiKey);
+        if (strlen($k) < 12) {
+            return false;
+        }
+        $lower = strtolower($k);
+        foreach (['your_', 'placeholder', 'example', 'changeme', 'dummy', 'replace_', 'xxxx'] as $bad) {
+            if (str_contains($lower, $bad)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public function getAuthHeaders(): array
@@ -125,31 +135,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 ],
                 'files' => [],
             ],
-            'personalization' => [
-                'endpoint' => '/personalization/',
-                'status_endpoint' => '/personalization/personalization_check.php',
-                'method' => 'POST',
-                'json_only' => true,
-                'is_refundable' => false,
-                'wholesale_cost' => 140.00,
-                'fields' => [
-                    'tracking_id' => 'tracking_id',
-                ],
-                'files' => [],
-            ],
             'personalization_2' => [
-                'endpoint' => '/personalization/',
-                'status_endpoint' => '/personalization/personalization_check.php',
-                'method' => 'POST',
-                'json_only' => true,
-                'is_refundable' => false,
-                'wholesale_cost' => 140.00,
-                'fields' => [
-                    'tracking_id' => 'tracking_id',
-                ],
-                'files' => [],
-            ],
-            'nin_personalization' => [
                 'endpoint' => '/personalization/',
                 'status_endpoint' => '/personalization/personalization_check.php',
                 'method' => 'POST',
@@ -184,6 +170,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
     /**
      * Complete documented TheGreenDome Gateway tariff schedule (NGN per request).
+     * Strictly limited to the 7 documented TheGreenDome services.
      *
      * @return array<string, array{endpoint: string, wholesale_cost: float, name: string}>
      */
@@ -191,25 +178,14 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
     {
         return [
             'bvn_v1' => ['endpoint' => '/bvn/', 'wholesale_cost' => 55.00, 'name' => 'BVN Verification'],
-            'bvn_v2' => ['endpoint' => '/bvn/', 'wholesale_cost' => 55.00, 'name' => 'BVN Verification'],
-            'bvn_v3' => ['endpoint' => '/bvn/', 'wholesale_cost' => 55.00, 'name' => 'BVN Verification'],
             'nin_v1' => ['endpoint' => '/nin/', 'wholesale_cost' => 90.00, 'name' => 'NIN Verification'],
-            'nin_v2' => ['endpoint' => '/nin/', 'wholesale_cost' => 90.00, 'name' => 'NIN Verification'],
-            'nin_v3' => ['endpoint' => '/nin/', 'wholesale_cost' => 90.00, 'name' => 'NIN Verification'],
-            'vnin_verification' => ['endpoint' => '/nin/', 'wholesale_cost' => 90.00, 'name' => 'NIN Verification'],
             'phone_v1' => ['endpoint' => '/phone/', 'wholesale_cost' => 80.00, 'name' => 'Phone Verification'],
-            'phone_v2' => ['endpoint' => '/phone/', 'wholesale_cost' => 80.00, 'name' => 'Phone Verification'],
-            'phone_v3' => ['endpoint' => '/phone/', 'wholesale_cost' => 80.00, 'name' => 'Phone Verification'],
             'demo_v1' => ['endpoint' => '/demographic/', 'wholesale_cost' => 90.00, 'name' => 'Demographic Search'],
-            'demo_v2' => ['endpoint' => '/demographic/', 'wholesale_cost' => 90.00, 'name' => 'Demographic Search'],
-            'demo_v3' => ['endpoint' => '/demographic/', 'wholesale_cost' => 90.00, 'name' => 'Demographic Search'],
             'ipe_clearance' => ['endpoint' => '/ipe/', 'wholesale_cost' => 295.00, 'name' => 'IPE Clearance'],
             'validation' => ['endpoint' => '/validation/', 'wholesale_cost' => 350.00, 'name' => 'NIN Validation'],
             'nin_validation' => ['endpoint' => '/validation/', 'wholesale_cost' => 350.00, 'name' => 'NIN Validation'],
-            'personalization' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization'],
-            'personalization_2' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization'],
-            'nin_personalization' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization'],
-            'nin_personalization_2' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization'],
+            'personalization_2' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization 2'],
+            'nin_personalization_2' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization 2'],
         ];
     }
 

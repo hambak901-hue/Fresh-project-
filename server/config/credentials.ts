@@ -28,12 +28,15 @@ export const CREDENTIALS = {
       baseUrl: (process.env.VERIPINE_BASE_URL || 'https://veripine.com/api').replace(/\/+$/, ''),
     },
     sureverify: {
-      apiKey: process.env.SUREVERIFY_API_KEY || '',
-      baseUrl: (process.env.TWOSUREVERIFY_BASE_URL || process.env.SUREVERIFY_BASE_URL || 'https://2sureverify.com').replace(/\/+$/, ''),
+      apiKey: process.env.TWOSUREVERIFY_API_KEY || process.env.SUREVERIFY_API_KEY || process.env['2SUREVERIFY_API_KEY'] || '',
+      baseUrl: (process.env.TWOSUREVERIFY_BASE_URL || process.env.SUREVERIFY_BASE_URL || 'https://2sureverify.com')
+        .trim()
+        .replace(/\/+$/, '')
+        .replace(/\/api(?:\/v1)?$/i, ''),
     },
     thegreendome: {
       apiKey: process.env.THEGREENDOME_API_KEY || '',
-      baseUrl: process.env.THEGREENDOME_BASE_URL || 'https://thegreendome.com.ng/api',
+      baseUrl: (process.env.THEGREENDOME_BASE_URL || 'https://thegreendome.com.ng/api').trim().replace(/\/+$/, ''),
     },
   },
 

@@ -329,8 +329,46 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
       undefined
     : undefined;
 
+  const supportsSubtypes = useMemo(() => {
+    if (!selectedService) return false;
+    if (isAdminOps && selectedProviderOption) {
+      if (selectedProviderOption.supports_subtypes !== undefined) {
+        return Boolean(selectedProviderOption.supports_subtypes);
+      }
+      if (Array.isArray(selectedProviderOption.subtypes)) {
+        return selectedProviderOption.subtypes.length > 0;
+      }
+      return (
+        selectedService.service_key === 'ipe_clearance' &&
+        String(selectedProviderOption.provider_id || '').toLowerCase() !== 'thegreendome'
+      );
+    }
+    if (selectedService.supports_subtypes !== undefined) {
+      return Boolean(selectedService.supports_subtypes);
+    }
+    return (
+      selectedService.service_key === 'ipe_clearance' &&
+      String(selectedService.provider_id || '').toLowerCase() !== 'thegreendome'
+    );
+  }, [selectedService, isAdminOps, selectedProviderOption]);
+
+  const activeSubtypeOptions = useMemo(() => {
+    if (!supportsSubtypes || !selectedService) return [];
+    const list = isAdminOps
+      ? selectedProviderOption?.subtypes
+      : selectedService.subtype_options;
+    return Array.isArray(list) ? list : [];
+  }, [supportsSubtypes, selectedService, isAdminOps, selectedProviderOption]);
+
   const getEffectiveAdditionalCharge = (srv: AdditionalServiceCatalogItem | null | undefined): number => {
     if (!srv) return 0;
+    if (supportsSubtypes && activeSubtypeOptions.length > 0 && formValues.sub_type) {
+      const matched = activeSubtypeOptions.find(s => s.key === formValues.sub_type);
+      const subPrice = matched?.total_charge ?? matched?.price ?? matched?.provider_cost;
+      if (subPrice !== null && subPrice !== undefined && Number(subPrice) > 0) {
+        return Number(subPrice);
+      }
+    }
     if (isAdminOps) {
       const opt = getAddProviderOption(srv);
       if (opt) {
@@ -342,14 +380,32 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
 
   const effectiveCharge = useMemo(
     () => getEffectiveAdditionalCharge(selectedService),
-    [selectedService, isAdminOps, selectedProviderByService]
+    [selectedService, isAdminOps, selectedProviderByService, supportsSubtypes, activeSubtypeOptions, formValues.sub_type]
   );
 
   const isBatchTrackingService = Boolean(
     selectedService &&
-      ['ipe_clearance', 'nin_personalization', 'nin_personalization_2'].includes(selectedService.service_key)
+      [
+        'ipe_clearance',
+        'nin_personalization',
+        'nin_personalization_2',
+        'personalization',
+        'personalization_2',
+      ].includes(selectedService.service_key)
   );
-  const trackingFieldKey = selectedService?.service_key === 'ipe_clearance' ? 'ticket_id' : 'tracking_id';
+  const trackingFieldKey = useMemo(() => {
+    if (!selectedService) return 'tracking_id';
+    if (selectedService.service_key === 'ipe_clearance') {
+      const provLower = String(
+        (isAdminOps ? selectedProviderId : selectedService.provider_id) || ''
+      ).toLowerCase();
+      if (provLower === 'thegreendome' || !supportsSubtypes) {
+        return 'tracking_id';
+      }
+      return 'ticket_id';
+    }
+    return 'tracking_id';
+  }, [selectedService, isAdminOps, selectedProviderId, supportsSubtypes]);
 
   const parsedTrackingBatch = useMemo(() => {
     if (!isBatchTrackingService) {
@@ -414,11 +470,15 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     setFormValues(prev => {
       const next: Record<string, any> = {};
       for (const f of selectedService.form_schema || []) {
+        if (f.key === 'sub_type' && !supportsSubtypes) continue;
         if (f.type === 'select' && f.options && f.options.length > 0) {
           next[f.key] = prev[f.key] && f.options.some(o => o.value === prev[f.key])
             ? prev[f.key]
             : f.options[0].value;
         }
+      }
+      if (supportsSubtypes && activeSubtypeOptions.length > 0 && !next.sub_type) {
+        next.sub_type = activeSubtypeOptions[0].key;
       }
       return next;
     });
@@ -428,12 +488,48 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     setError(null);
     setSuccessMsg(null);
     addSvcIdemp.retireKey();
-  }, [selectedService?.service_key]);
+  }, [selectedService?.service_key, supportsSubtypes]);
 
   const visibleFields = useMemo(() => {
     if (!selectedService) return [];
-    return (selectedService.form_schema || []).filter(f => isFieldConditionMet(f, formValues));
-  }, [selectedService, formValues]);
+    let schema = (selectedService.form_schema || []).filter(f => {
+      if (f.key === 'sub_type' && !supportsSubtypes) return false;
+      return isFieldConditionMet(f, formValues);
+    });
+    if (selectedService.service_key === 'ipe_clearance') {
+      schema = schema.map(f => {
+        if (f.key === 'ticket_id' || f.key === 'tracking_id') {
+          return trackingFieldKey === 'tracking_id'
+            ? {
+                ...f,
+                key: 'tracking_id',
+                label: 'NIMC Tracking ID',
+                placeholder: 'Enter 15-character NIMC Tracking ID',
+              }
+            : {
+                ...f,
+                key: 'ticket_id',
+                label: 'IPE Ticket ID',
+                placeholder: 'Enter 15-character NIMC Tracking / Ticket ID',
+              };
+        }
+        if (f.key === 'sub_type' && activeSubtypeOptions.length > 0) {
+          return {
+            ...f,
+            options: activeSubtypeOptions.map(st => ({
+              value: st.key,
+              label:
+                st.total_charge ?? st.price ?? st.provider_cost
+                  ? `${st.label || st.key} (₦${Number(st.total_charge ?? st.price ?? st.provider_cost).toLocaleString('en-NG')})`
+                  : st.label || st.key,
+            })),
+          };
+        }
+        return f;
+      });
+    }
+    return schema;
+  }, [selectedService, formValues, supportsSubtypes, trackingFieldKey, activeSubtypeOptions]);
 
   const groupedFieldSections = useMemo(() => {
     const hasSections = visibleFields.some(f => Boolean(f.section));
@@ -589,11 +685,15 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     try {
       if (isMultiTrackingSubmit) {
         const res = await api.submitBatchAdditionalService({
-          service_key: selectedService.service_key as 'ipe_clearance' | 'nin_personalization' | 'nin_personalization_2',
+          service_key: selectedService.service_key as any,
           tracking_ids_text: String(formValues[trackingFieldKey] ?? ''),
           tracking_ids: parsedTrackingBatch.validIds,
-          ...(selectedService.service_key === 'ipe_clearance' ? { sub_type: cleanFields.sub_type || 'normal' } : {}),
-          ...(selectedService.service_key === 'nin_personalization_2' ? { type: cleanFields.type || 'info' } : {}),
+          ...(selectedService.service_key === 'ipe_clearance' && supportsSubtypes
+            ? { sub_type: cleanFields.sub_type || 'normal' }
+            : {}),
+          ...(['nin_personalization_2', 'personalization_2'].includes(selectedService.service_key)
+            ? { type: cleanFields.type || 'info' }
+            : {}),
           ...(isAdminOps && selectedProviderId ? { provider_id: selectedProviderId } : {}),
           consent: consentChecked,
           pin: cleanPin,
@@ -1236,16 +1336,24 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                           }}
                           className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                         >
-                          {(selectedService.provider_options || []).map(opt => (
-                            <option key={opt.provider_id} value={opt.provider_id}>
-                              {opt.provider_name} — ₦{Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
-                              {!opt.executable ? ` (${opt.unavailable_reason || 'Unavailable'})` : ''}
-                            </option>
-                          ))}
+                          {(selectedService.provider_options || []).map(opt => {
+                            const unavailable = opt.selectable === false || opt.executable === false;
+                            const priceVal = opt.price ?? opt.total_charge ?? opt.provider_cost;
+                            const priceLabel =
+                              opt.supported !== false && priceVal !== null && priceVal !== undefined
+                                ? ` — ₦${Number(priceVal).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`
+                                : '';
+                            return (
+                              <option key={opt.provider_id} value={opt.provider_id} disabled={unavailable}>
+                                {opt.provider_name}{priceLabel}
+                                {unavailable ? ` — ${opt.reason_tag || opt.unavailable_reason || 'Unavailable'}` : ''}
+                              </option>
+                            );
+                          })}
                         </select>
-                        {selectedProviderOption && !selectedProviderOption.executable && (
+                        {selectedProviderOption && (selectedProviderOption.selectable === false || selectedProviderOption.executable === false) && (
                           <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                            {selectedProviderOption.unavailable_reason || 'Provider API cost is not configured for this route.'}
+                            {selectedProviderOption.reason_detail || selectedProviderOption.unavailable_reason || 'Provider API route is unavailable.'}
                           </p>
                         )}
                       </div>
@@ -1760,6 +1868,22 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                           <span>{req.secondary_result_document.source_label || 'Premium Slip PDF'}</span>
                         </button>
                       )}
+
+                      {req.result_photo_document && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadPdf(req, req.result_photo_document, 'photo')}
+                          disabled={downloadingId === `${req.id}_photo`}
+                          className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold flex items-center gap-1.5"
+                        >
+                          {downloadingId === `${req.id}_photo` ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5" />
+                          )}
+                          <span>{req.result_photo_document.source_label || 'Photo Portrait'}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -1845,6 +1969,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
             {/* Official Result Document(s) & Returned Tracking / NIN Details */}
             {(detailReq.has_result_document ||
               detailReq.secondary_result_document ||
+              detailReq.result_photo_document ||
               (detailReq.result_details && Object.keys(detailReq.result_details).length > 0)) && (
               <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 space-y-3">
                 {detailReq.has_result_document && (
@@ -1909,6 +2034,39 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                       >
                         <Download className="w-3.5 h-3.5" />
                         <span>Download Slip</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {detailReq.result_photo_document && (
+                  <div className="pt-2.5 border-t border-emerald-200/70 dark:border-emerald-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                        {detailReq.result_photo_document.source_label || 'Subject Photograph'}
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                        {detailReq.result_photo_document.original_name}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handlePreviewPdf(detailReq, detailReq.result_photo_document)}
+                        disabled={loadingPreview}
+                        className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-500/50 text-xs font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Preview Photo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadPdf(detailReq, detailReq.result_photo_document, 'photo')}
+                        disabled={downloadingId === `${detailReq.id}_photo`}
+                        className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download Photo</span>
                       </button>
                     </div>
                   </div>

@@ -17,17 +17,25 @@ import { db } from '../db/database.js';
 import { parseToken, verifyCustomerTransactionPin } from './auth.js';
 import { isConsoleRole } from '../services/dashboardConfig.js';
 import {
+  TWOSUREVERIFY_IPE_SUBTYPES,
+  TWOSUREVERIFY_VALIDATION_SUBTYPES,
+  canonicalizeIdentityServiceKey,
   ensureCommercialDefaults,
+  findIdentityServiceByKey,
+  getProviderServiceCapability,
   isInstantKey,
-  isSupportedByTheGreenDome,
-  isSupportedByVeripine,
   mapCategoryToCode,
+  resolveServiceAliasKeys,
 } from '../services/commercialDefaults.js';
 import { verificationManager } from '../adapters/verification/VerificationAdapter.js';
 import { sanitizeCustomerError } from '../services/errorSanitizer.js';
 import { parseRawMultipart, performSingleAtomicManualRefund } from './routingAndManual.js';
+import {
+  UPLOAD_DIR,
+  extractAndPersistProviderArtifacts,
+  stripCustomerServiceOrder,
+} from './identityWebhooks.js';
 
-const UPLOAD_DIR = path.resolve(process.cwd(), 'server', 'db', 'identity_uploads');
 if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
@@ -252,107 +260,19 @@ function resolveDownloadPrefixForOrder(rec: any): string {
 }
 
 function extractAndSaveProviderDocument(rec: any, statusRes: any): any | null {
-  if (!rec || rec.has_result_document && rec.result_document_id) return rec.result_document || null;
-  const raw = statusRes?.raw_response && typeof statusRes.raw_response === 'object' ? statusRes.raw_response : {};
-  const data = statusRes?.data && typeof statusRes.data === 'object' ? statusRes.data : {};
-  const rawData = raw?.data && typeof raw.data === 'object' ? raw.data : {};
-  const pools = [
-    data,
-    data?.response && typeof data.response === 'object' ? data.response : null,
-    data?.result && typeof data.result === 'object' ? data.result : null,
-    rawData,
-    rawData?.response && typeof rawData.response === 'object' ? rawData.response : null,
-    rawData?.result && typeof rawData.result === 'object' ? rawData.result : null,
-    raw?.result && typeof raw.result === 'object' ? raw.result : null,
-    raw,
-  ].filter(Boolean) as Record<string, any>[];
-
-  const priorityKeys = [
-    'report_pdf_base64',
-    'premium_slip_base64',
-    'certificate_base64',
-    'publication_base64',
-    'slip_pdf_base64',
-    'pdf_base64',
-    'document_base64',
-    'result_pdf_base64',
-    'nin_slip_base64',
-    'bvn_slip_base64',
-    'report_image_base64',
-    'slip_image_base64',
-    'result_image_base64',
-    'certificate_image_base64',
-    'publication_image_base64',
-    'image_base64',
-  ];
-  const bareKeys = ['pdf', 'slip', 'slip_pdf', 'report_pdf', 'document', 'certificate', 'publication', 'file'];
-
-  const tryDecode = (rawVal: any): { buf: Buffer; mime: string; ext: string } | null => {
-    if (typeof rawVal !== 'string') return null;
-    const trimmed = rawVal.trim();
-    if (trimmed.length < 64) return null;
-    const b64 = trimmed.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
-    if (b64.length > 16 * 1024 * 1024) return null;
-    const buf = Buffer.from(b64, 'base64');
-    if (buf.length < 16 || buf.length > 12 * 1024 * 1024) return null;
-    const magic = detectDocumentMagic(buf);
-    if (!magic) return null;
-    return { buf, ...magic };
-  };
-
-  let picked: { key: string; buf: Buffer; mime: string; ext: string } | null = null;
-  for (const pool of pools) {
-    for (const k of priorityKeys) {
-      const dec = tryDecode(pool[k]);
-      if (dec) {
-        picked = { key: k, ...dec };
-        break;
-      }
-    }
-    if (picked) break;
-    for (const k of bareKeys) {
-      const v = pool[k];
-      if (typeof v !== 'string') continue;
-      if (/^(data:application\/pdf;base64,|data:image\/|JVBERi|\/9j\/|iVBOR|UklGR)/.test(v.trimStart())) {
-        const dec = tryDecode(v);
-        if (dec) {
-          picked = { key: k, ...dec };
-          break;
-        }
-      }
-    }
-    if (picked) break;
-  }
-
-  if (!picked) return null;
-  const safeRef = String(rec.provider_tracking_id || rec.provider_reference || rec.reference || rec.id || 'result')
-    .replace(/[^A-Za-z0-9_-]/g, '_')
-    .slice(0, 48);
-  const meta = saveIdentityUpload(
-    rec.user_id || 'system',
-    'provider_result',
-    rec.service_key || 'identity',
-    {
-      originalName: `${safeRef}_${picked.key.replace(/_base64$/, '')}${picked.ext}`,
-      mimeType: picked.mime,
-      buffer: picked.buf,
-    },
-    resolveDownloadPrefixForOrder(rec)
+  if (!rec) return null;
+  const prefix = resolveDownloadPrefixForOrder(rec) as
+    | 'verification'
+    | 'additional-services'
+    | 'modifications'
+    | 'enrolments';
+  const { primaryDoc, secondaryDoc, photoDoc } = extractAndPersistProviderArtifacts(
+    rec,
+    statusRes?.data,
+    statusRes?.raw_response,
+    prefix
   );
-  rec.result_document_id = meta.id;
-  rec.result_document = {
-    id: meta.id,
-    original_name: meta.original_name,
-    mime_type: meta.mime_type,
-    file_size: meta.file_size,
-    download_url: meta.download_url,
-    source: 'provider',
-    field_key: picked.key,
-    created_at: meta.created_at,
-  };
-  rec.has_result_document = true;
-  rec.result_availability_state = 'ready';
-  return rec.result_document;
+  return primaryDoc || secondaryDoc || photoDoc || rec.result_document || null;
 }
 
 function serveProtectedIdentityFile(req: any, res: any, id: string) {
@@ -365,18 +285,16 @@ function serveProtectedIdentityFile(req: any, res: any, id: string) {
     .replace(/[\r\n"\\/]+/g, '_')
     .slice(0, 120);
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  if (doc.file_path && fs.existsSync(doc.file_path)) {
+  const resolvedPath = doc.file_path ? path.resolve(doc.file_path) : '';
+  if (resolvedPath && resolvedPath.startsWith(UPLOAD_DIR + path.sep) && fs.existsSync(resolvedPath)) {
     res.setHeader('Content-Type', doc.mime_type || 'application/octet-stream');
     res.setHeader('Content-Disposition', `inline; filename="${safeFileName}"`);
-    return fs.createReadStream(doc.file_path).pipe(res);
+    return fs.createReadStream(resolvedPath).pipe(res);
   }
-  const pdf = createMinimalPdfBuffer('HambakTech Protected Document', [`Document: ${safeFileName}`, `Generated: ${new Date().toISOString()}`]);
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="${safeFileName}"`);
-  res.send(pdf);
+  return res.status(404).json({ success: false, message: 'Stored document file is unavailable' });
 }
 
-// Dispatch helper: handles HAMBAK MANUAL vs Multi-Provider Failover cleanly
+// Strict Single-Provider Dispatch (NO cross-provider automatic failover)
 async function dispatchServiceOrder(
   service: any,
   type: 'NIN' | 'BVN' | 'TRACKING',
@@ -388,13 +306,15 @@ async function dispatchServiceOrder(
   accepted: boolean;
   status: 'pending' | 'processing' | 'completed';
   provider_reference?: string;
+  provider_transaction_id?: string;
   provider_tracking_id?: string;
   provider_status?: string;
   provider_response?: any;
+  raw_provider_response?: any;
   provider_remarks?: string;
   error?: string;
 }> {
-  const sk = service.key || service.service_key;
+  const sk = String(service.key || service.service_key || '').trim();
   if (service.fulfilment_mode === 'internal_manual' || service.provider === 'hambak_manual') {
     return {
       mode: 'internal_manual',
@@ -405,75 +325,72 @@ async function dispatchServiceOrder(
     };
   }
 
-  // External multi-provider chain (only compatible providers)
-  const mappedProviders = (db.data.provider_service_mappings || [])
-    .filter((m: any) => m.service_key === sk && m.is_active && m.provider_id !== 'hambak_manual')
-    .map((m: any) => String(m.provider_id).toLowerCase());
-
-  const primary = String(service.provider || '2sureverify').toLowerCase();
-  const catCode = String(service.category_code || mapCategoryToCode(service.category) || '').toLowerCase();
-  const candidates = [
-    primary,
-    ...mappedProviders,
-    '2sureverify',
-    ...(isSupportedByTheGreenDome(sk, catCode) ? ['thegreendome'] : []),
-    ...(isSupportedByVeripine(sk, service.category || catCode) ? ['veripine'] : []),
-  ];
-  const chain = Array.from(new Set(candidates)).filter(pid => {
-    if (!pid || pid === 'hambak_manual') return false;
-    if (pid === 'thegreendome') return isSupportedByTheGreenDome(sk, catCode);
-    if (pid === 'veripine') return isSupportedByVeripine(sk, service.category || catCode);
-    return pid === '2sureverify';
-  });
-
-  let lastError = 'Gateway upstream service unavailable. Please try again later.';
-  for (const pid of chain) {
-    const provCfg = (db.data.provider_configs || []).find((p: any) => p.id === pid);
-    if (provCfg && !provCfg.is_active && pid !== primary) continue;
-    const adapter = verificationManager.getProvider(pid);
-    try {
-      const mapping = (db.data.provider_service_mappings || []).find(
-        (m: any) => String(m.provider_id).toLowerCase() === pid && m.service_key === sk
-      );
-      const endpoint = mapping?.provider_endpoint || service.endpoint || '';
-      const execPayload = {
-        service_key: sk,
-        ...(String(type).toUpperCase() === 'BVN'
-          ? { bvn: value }
-          : String(type).toUpperCase() === 'NIN'
-          ? { nin: value }
-          : {}),
-        value,
-        ...(extraPayload && typeof extraPayload === 'object' ? extraPayload : {}),
-      };
-      const result = await adapter.executeService(sk, endpoint, execPayload, Boolean((db.data.settings as any)?.test_mode));
-      if (result.success) {
-        const isPending = Boolean(result.pending) || service.fulfilment_mode === 'provider_async';
-        return {
-          mode: isPending ? 'provider_async' : 'provider_instant',
-          provider_id: pid,
-          accepted: true,
-          status: isPending ? 'processing' : 'completed',
-          provider_reference: result.reference,
-          provider_tracking_id: (result.data as any)?.tracking_id || (result.data as any)?.trackingId || result.reference,
-          provider_status: isPending ? 'queued' : 'completed',
-          provider_response: result.data || result.raw_response,
-          provider_remarks: result.message || 'Submitted cleanly to upstream provider.',
-        };
-      }
-      lastError = sanitizeCustomerError(result.message);
-    } catch (err: any) {
-      lastError = sanitizeCustomerError(err?.message);
-    }
+  const assignedProvId = String(service.provider || '2sureverify').toLowerCase().trim();
+  const cap = getProviderServiceCapability(assignedProvId, service, db.data);
+  if (!cap.supported || !cap.configured) {
+    return {
+      mode: (service.fulfilment_mode || 'provider_async') as any,
+      provider_id: assignedProvId,
+      accepted: false,
+      status: 'pending',
+      error: sanitizeCustomerError(cap.reason_detail || 'Selected service gateway is currently unconfigured or unavailable.'),
+    };
   }
 
-  return {
-    mode: (service.fulfilment_mode || 'provider_async') as any,
-    provider_id: primary,
-    accepted: false,
-    status: 'pending',
-    error: sanitizeCustomerError(lastError),
-  };
+  const adapter = verificationManager.getProvider(assignedProvId);
+  try {
+    const endpoint = cap.endpoint || service.endpoint || '';
+    const sanitizedExtra = { ...(extraPayload && typeof extraPayload === 'object' ? extraPayload : {}) };
+    // Never send 2SureVerify subtype fields to TheGreenDome
+    if (assignedProvId === 'thegreendome') {
+      delete sanitizedExtra.sub_type;
+      delete sanitizedExtra.ticket_id;
+    }
+
+    const execPayload = {
+      service_key: sk,
+      ...(String(type).toUpperCase() === 'BVN'
+        ? { bvn: value }
+        : String(type).toUpperCase() === 'NIN'
+        ? { nin: value }
+        : {}),
+      value,
+      ...sanitizedExtra,
+    };
+    const result = await adapter.executeService(sk, endpoint, execPayload, Boolean((db.data.settings as any)?.test_mode));
+    if (result.success || result.pending) {
+      const isPending = Boolean(result.pending) || service.fulfilment_mode === 'provider_async';
+      return {
+        mode: isPending ? 'provider_async' : 'provider_instant',
+        provider_id: assignedProvId,
+        accepted: true,
+        status: isPending ? 'processing' : 'completed',
+        provider_reference: result.reference,
+        provider_transaction_id: result.transaction_id,
+        provider_tracking_id: (result.data as any)?.tracking_id || (result.data as any)?.trackingId || result.reference,
+        provider_status: isPending ? 'queued' : 'completed',
+        provider_response: result.data || result.raw_response,
+        raw_provider_response: result.raw_response || result.data || null,
+        provider_remarks: result.message || 'Submitted cleanly to upstream provider.',
+      };
+    }
+    return {
+      mode: (service.fulfilment_mode || 'provider_async') as any,
+      provider_id: assignedProvId,
+      accepted: false,
+      status: 'pending',
+      raw_provider_response: result.raw_response || null,
+      error: sanitizeCustomerError(result.message),
+    };
+  } catch (err: any) {
+    return {
+      mode: (service.fulfilment_mode || 'provider_async') as any,
+      provider_id: assignedProvId,
+      accepted: false,
+      status: 'pending',
+      error: sanitizeCustomerError(err?.message),
+    };
+  }
 }
 
 async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
@@ -484,15 +401,19 @@ async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
       refund: null,
     };
   }
+  const pinnedProvId = String(rec.provider_id || '').toLowerCase().trim();
+  if (!pinnedProvId) {
+    return { updated: false, message: 'No assigned provider recorded for this order.', refund: null };
+  }
   const sk = String(rec.service_key || '').toLowerCase();
-  const isValidationTgd = rec.provider_id === 'thegreendome' && (sk === 'nin_validation' || sk === 'validation');
+  const isValidationTgd = pinnedProvId === 'thegreendome' && (sk === 'nin_validation' || sk === 'validation');
   const refToCheck = isValidationTgd
     ? String(rec.submitted_fields?.nin || rec.provider_tracking_id || rec.provider_reference || rec.reference || '').trim()
     : String(rec.provider_tracking_id || rec.provider_reference || rec.reference || '').trim();
   if (!refToCheck) {
     return { updated: false, message: `Current status: ${rec.status}`, refund: null };
   }
-  const adapter = verificationManager.getProvider(rec.provider_id || '2sureverify') as any;
+  const adapter = verificationManager.getProvider(pinnedProvId) as any;
   try {
     const statusRes = await adapter.checkStatus(
       refToCheck,
@@ -504,6 +425,10 @@ async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
     let updated = false;
     let refund: any = null;
 
+    if (statusRes.raw_response) {
+      rec.raw_provider_response = statusRes.raw_response;
+    }
+
     const normalizedStatus = String(
       statusRes.status ||
       statusRes.raw_response?.data?.status ||
@@ -511,7 +436,6 @@ async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
       ''
     ).toLowerCase().trim();
 
-    // Never change status or trigger a refund when the upstream provider merely reports not_found
     if (statusRes.lookup_not_found || normalizedStatus === 'not_found') {
       return {
         updated: false,
@@ -566,6 +490,7 @@ async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
       if (rec.status !== 'completed') {
         rec.status = 'completed';
         rec.provider_status = 'completed';
+        rec.completed_at = rec.completed_at || now;
         rec.result_availability_state = savedDoc || rec.has_result_document ? 'ready' : (rec.result_availability_state || 'ready');
         updated = true;
       }
@@ -584,7 +509,12 @@ async function pollUpstreamOrderRecord(rec: any, actorEmail = 'system') {
       ['failed', 'rejected', 'refunded', 'cancelled'].includes(normalizedStatus)
     ) {
       if (!rec.refund_reference && rec.is_refundable !== false) {
-        refund = performSingleAtomicManualRefund(rec, actorEmail, statusRes.message || 'Upstream provider rejected request');
+        refund = performSingleAtomicManualRefund(
+          rec,
+          actorEmail,
+          statusRes.message || 'Upstream provider rejected request',
+          normalizedStatus === 'refunded' ? 'refunded' : 'rejected'
+        );
         updated = true;
       }
     }
@@ -614,19 +544,16 @@ function applyIdentitySubRouterServiceUpdate(srv: any, rawBody: Record<string, a
   if (requestedProv !== undefined) {
     const nextProv = String(requestedProv).trim().toLowerCase() === 'internal_manual'
       ? 'hambak_manual'
-      : String(requestedProv).trim();
+      : String(requestedProv).trim().toLowerCase();
     const sk = String(srv.key || srv.service_key || '');
-    const catCode = String(srv.category_code || mapCategoryToCode(srv.category) || '').toLowerCase();
-    if (nextProv.toLowerCase() === 'thegreendome' && !isSupportedByTheGreenDome(sk, catCode)) {
-      return { ok: false as const, error: `Provider 'thegreendome' does not support service '${sk}' (${catCode}).` };
-    }
-    if (nextProv.toLowerCase() === 'veripine' && !isSupportedByVeripine(sk, srv.category || catCode)) {
-      return { ok: false as const, error: `Provider 'veripine' only supports instant registry verification services.` };
+    const cap = getProviderServiceCapability(nextProv, srv, db.data);
+    if (nextProv !== 'hambak_manual' && (!cap.supported || !cap.configured)) {
+      return { ok: false as const, error: cap.reason_detail || `Provider '${nextProv}' cannot be selected (${cap.reason_tag || 'unavailable'}).` };
     }
     srv.provider = nextProv;
     srv.provider_id = nextProv;
-    const provChanged = nextProv.toLowerCase() !== prevProv.toLowerCase();
-    if (nextProv.toLowerCase() === 'hambak_manual') {
+    const provChanged = nextProv !== prevProv.toLowerCase();
+    if (nextProv === 'hambak_manual') {
       srv.fulfilment_mode = 'internal_manual';
       srv.processing_type = 'manual';
       srv.endpoint = 'internal://hambak-manual-desk';
@@ -634,15 +561,12 @@ function applyIdentitySubRouterServiceUpdate(srv: any, rawBody: Record<string, a
       const instant = isInstantKey(sk, srv.category_code || srv.category);
       srv.fulfilment_mode = instant ? 'provider_instant' : 'provider_async';
       srv.processing_type = b.processing_type || (instant ? 'instant' : 'manual');
-      const mapRow = (db.data.provider_service_mappings || []).find(
-        (m: any) => m.service_key === sk && String(m.provider_id || '').toLowerCase() === nextProv.toLowerCase()
-      );
-      if (mapRow && provChanged) {
-        if (mapRow.provider_endpoint && b.endpoint === undefined) {
-          srv.endpoint = mapRow.provider_endpoint;
+      if (provChanged) {
+        if (cap.endpoint && b.endpoint === undefined) {
+          srv.endpoint = cap.endpoint;
         }
-        if (mapRow.wholesale_cost !== undefined && (b.wholesale_cost === undefined || Number(b.wholesale_cost) === prevCost)) {
-          srv.wholesale_cost = Number(mapRow.wholesale_cost);
+        if (cap.wholesale_cost !== null && (b.wholesale_cost === undefined || Number(b.wholesale_cost) === prevCost)) {
+          srv.wholesale_cost = Number(cap.wholesale_cost);
         }
       }
     }
@@ -798,41 +722,85 @@ function buildEnrolmentServiceList() {
   });
 }
 
-function buildAdditionalServiceCatalog() {
+function buildAdditionalServiceCatalog(forAdmin = false) {
   ensureCommercialDefaults(db.data);
   const all = (db.data.identity_services || []).filter((s: any) => {
     const code = s.category_code || '';
     return code === 'additional_services' || code === 'personalisation';
   });
   const verified = all.map((s: any) => {
-    const sk = s.key || s.service_key;
-    return {
+    const sk = String(s.key || s.service_key || '').toLowerCase();
+    const provLower = String(s.provider || '2sureverify').toLowerCase();
+    const isValidation = sk === 'validation' || sk === 'nin_validation';
+    const isIpe = sk === 'ipe_clearance';
+    const supportsSubtypes = provLower === '2sureverify' && (isValidation || isIpe);
+    const sellingPrice = Number(s.selling_price || 0);
+    const baseWholesale = Number(s.wholesale_cost || 0);
+    const storedSubtypePrices =
+      s.subtype_prices ||
+      (isValidation
+        ? db.data.settings?.validation_subtype_prices
+        : isIpe
+          ? db.data.settings?.ipe_subtype_prices
+          : null) ||
+      {};
+
+    const subtypeOptions = supportsSubtypes
+      ? (isValidation ? TWOSUREVERIFY_VALIDATION_SUBTYPES : TWOSUREVERIFY_IPE_SUBTYPES).map((st) => {
+          const stWholesale = Number(storedSubtypePrices[st.key] ?? st.base_wholesale_cost);
+          const customerPrice =
+            baseWholesale > 0 && Math.abs(stWholesale - baseWholesale) >= 0.01
+              ? Math.max(sellingPrice, Math.round((sellingPrice + (stWholesale - baseWholesale)) * 100) / 100)
+              : sellingPrice;
+          return {
+            key: st.key,
+            label: st.label,
+            description: st.description,
+            price: customerPrice,
+            ...(forAdmin ? { wholesale_cost: stWholesale } : {}),
+          };
+        })
+      : [];
+
+    const dynamicRequiredFields = isIpe
+      ? (supportsSubtypes ? ['ticket_id', 'sub_type'] : ['tracking_id'])
+      : isValidation
+        ? (supportsSubtypes ? ['nin', 'sub_type'] : ['nin'])
+        : (s.required_fields || ['tracking_id']);
+
+    const item: any = {
       id: s.id || `srv_${sk}`,
       key: sk,
       service_key: sk,
       category: s.category_code || 'additional_services',
       name: s.name,
       description: s.description || '',
-      selling_price: Number(s.selling_price || 0),
-      price: Number(s.selling_price || 0),
+      selling_price: sellingPrice,
+      price: sellingPrice,
       is_active: s.enabled !== false,
       enabled: s.enabled !== false,
       verified_provider_service: true,
       processing_type: s.fulfilment_mode === 'provider_instant' ? 'instant' : 'manual',
       manual_label: s.manual_label || 'HAMBAK MANUAL Desk',
       estimated_turnaround: s.estimated_turnaround || '1 – 3 Business Days',
-      required_fields: s.required_fields || ['tracking_id'],
+      required_fields: dynamicRequiredFields,
       required_documents: s.required_documents || [],
       form_schema: s.form_schema || [
-        { key: 'tracking_id', label: 'Tracking ID / NIN', type: 'text', required: true },
+        { key: dynamicRequiredFields[0] || 'tracking_id', label: 'Tracking ID / NIN', type: 'text', required: true },
       ],
-      provider_id: s.provider || '2sureverify',
-      provider: s.provider || '2sureverify',
       fulfilment_mode: s.fulfilment_mode || 'provider_async',
-      wholesale_cost: Number(s.wholesale_cost || 0),
-      internal_fulfilment_cost: Number(s.internal_fulfilment_cost ?? s.wholesale_cost ?? 0),
+      supports_subtypes: supportsSubtypes,
+      subtype_options: subtypeOptions,
       sla_hours: s.sla_hours ?? 72,
     };
+    if (forAdmin) {
+      item.provider_id = s.provider || '2sureverify';
+      item.provider = s.provider || '2sureverify';
+      item.wholesale_cost = baseWholesale;
+      item.internal_fulfilment_cost = Number(s.internal_fulfilment_cost ?? s.wholesale_cost ?? 0);
+      item.subtype_prices = storedSubtypePrices;
+    }
+    return item;
   });
   return { services: verified, unverified_services: [] };
 }
@@ -878,7 +846,7 @@ modificationsRouter.post('/submit', async (req: any, res) => {
   if (!enforceIdentityTransactionPin(req, res, req.user, b.pin || b.transaction_pin, 'identity_modification')) return;
 
   const serviceKey = String(b.service_key || '').trim();
-  const srv = (db.data.identity_services || []).find((s: any) => s.key === serviceKey || s.service_key === serviceKey);
+  const srv = findIdentityServiceByKey(db.data.identity_services || [], serviceKey);
   if (!srv || srv.enabled === false) {
     return res.status(404).json({ success: false, message: 'Modification service is unavailable.' });
   }
@@ -893,7 +861,7 @@ modificationsRouter.post('/submit', async (req: any, res) => {
   }
 
   const ref = `MOD_${Date.now()}_${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-  const debit = db.adjustBalance(req.user.id, -amount, 'modification', `${srv.name} submission (${ref})`, 'internal', { reference: ref, service_key: serviceKey });
+  const debit = db.adjustBalance(req.user.id, -amount, 'modification', `${srv.name} submission (${ref})`, 'internal', { reference: ref, service_key: srv.key });
 
   const idVal = String(b.fields?.nin || b.fields?.bvn || b.fields?.tracking_id || '');
   const dispatch = await dispatchServiceOrder(srv, b.identity_type === 'BVN' ? 'BVN' : 'NIN', idVal, b.fields || {});
@@ -916,14 +884,14 @@ modificationsRouter.post('/submit', async (req: any, res) => {
 
   const now = new Date().toISOString();
   const slaHours = Number(srv.sla_hours ?? 72);
-  const record = {
+  const record: any = {
     id: `mod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     request_number: ref,
     reference: ref,
     idempotency_key: idempKey || null,
     user_id: req.user.id,
     identity_type: b.identity_type === 'BVN' ? 'BVN' : 'NIN',
-    service_key: serviceKey,
+    service_key: srv.key,
     service_name: srv.name,
     applicant_name: b.fields?.full_name || `${b.fields?.first_name || ''} ${b.fields?.surname || ''}`.trim() || req.user.full_name,
     nin_bvn_masked: maskIdValue(idVal),
@@ -935,9 +903,12 @@ modificationsRouter.post('/submit', async (req: any, res) => {
     payment_reference: ref,
     provider_id: dispatch.provider_id,
     provider_reference: dispatch.provider_reference || null,
+    provider_transaction_id: dispatch.provider_transaction_id || null,
     provider_tracking_id: dispatch.provider_tracking_id || null,
     provider_status: dispatch.provider_status || null,
     provider_remarks: dispatch.provider_remarks || null,
+    provider_response: dispatch.provider_response || null,
+    raw_provider_response: dispatch.raw_provider_response || null,
     fulfilment_mode: dispatch.mode,
     estimated_completion_text: srv.estimated_turnaround || '1 – 3 Business Days',
     sla_due_at: new Date(Date.now() + slaHours * 3600000).toISOString(),
@@ -949,13 +920,17 @@ modificationsRouter.post('/submit', async (req: any, res) => {
     updated_at: now,
   };
 
+  if (dispatch.provider_response || dispatch.raw_provider_response) {
+    extractAndPersistProviderArtifacts(record, dispatch.provider_response, dispatch.raw_provider_response, 'modifications');
+  }
+
   db.data.modification_requests!.unshift(record);
   db.saveDatabase();
 
   res.status(201).json({
     success: true,
     message: `${srv.name} submitted successfully.`,
-    request: record,
+    request: stripCustomerServiceOrder(record),
     pending: record.status !== 'completed',
     status: record.status,
     balance_after: debit.user.wallet_balance,
@@ -975,14 +950,14 @@ modificationsRouter.get('/history', (req: any, res) => {
     const q = String(req.query.search).toLowerCase();
     list = list.filter((r: any) => (r.request_number || '').toLowerCase().includes(q) || (r.service_name || '').toLowerCase().includes(q));
   }
-  res.json({ success: true, count: list.length, requests: list.slice(0, Number(req.query.limit || 50)) });
+  res.json({ success: true, count: list.length, requests: list.slice(0, Number(req.query.limit || 50)).map(stripCustomerServiceOrder) });
 });
 
 modificationsRouter.post('/:id/poll', async (req: any, res) => {
   const rec = (db.data.modification_requests || []).find((r: any) => r.id === req.params.id && r.user_id === req.user.id);
   if (!rec) return res.status(404).json({ success: false, message: 'Request not found' });
   const outcome = await pollUpstreamOrderRecord(rec, req.user.email);
-  res.json({ success: true, message: outcome.message, updated: outcome.updated, request: rec, refund: outcome.refund });
+  res.json({ success: true, message: outcome.message, updated: outcome.updated, request: stripCustomerServiceOrder(rec), refund: outcome.refund });
 });
 
 modificationsRouter.post('/:id/submit-info', (req: any, res) => {
@@ -1231,7 +1206,7 @@ enrolmentsRouter.post('/submit', async (req: any, res) => {
   if (idempKey) {
     const existing = (db.data.enrolment_orders || []).find((r: any) => r.user_id === req.user.id && r.idempotency_key === idempKey);
     if (existing) {
-      return res.json({ success: true, message: 'Order already processed.', order: existing, status: existing.status, idempotent_replay: true });
+      return res.json({ success: true, message: 'Order already processed.', order: stripCustomerServiceOrder(existing), status: existing.status, idempotent_replay: true });
     }
   }
   if (!enforceIdentityTransactionPin(req, res, req.user, b.pin || b.transaction_pin, 'identity_enrolment')) return;
@@ -1292,7 +1267,7 @@ enrolmentsRouter.post('/submit', async (req: any, res) => {
   res.status(201).json({
     success: true,
     message: `${srv.name} submitted successfully.`,
-    order,
+    order: stripCustomerServiceOrder(order),
     pending: order.status !== 'completed',
     status: order.status,
     balance_after: debit.user.wallet_balance,
@@ -1304,20 +1279,20 @@ enrolmentsRouter.post('/submit', async (req: any, res) => {
 enrolmentsRouter.get('/history', (req: any, res) => {
   let orders = (db.data.enrolment_orders || []).filter((o: any) => o.user_id === req.user.id);
   if (req.query.status && req.query.status !== 'all') orders = orders.filter((o: any) => o.status === req.query.status);
-  res.json({ success: true, count: orders.length, orders: orders.slice(0, Number(req.query.limit || 50)) });
+  res.json({ success: true, count: orders.length, orders: orders.slice(0, Number(req.query.limit || 50)).map(stripCustomerServiceOrder) });
 });
 
 enrolmentsRouter.get('/:id/status', (req: any, res) => {
   const order = (db.data.enrolment_orders || []).find((o: any) => o.id === req.params.id && (o.user_id === req.user.id || isConsoleRole(req.user.role)));
   if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-  res.json({ success: true, order });
+  res.json({ success: true, order: isConsoleRole(req.user.role) ? order : stripCustomerServiceOrder(order) });
 });
 
 enrolmentsRouter.post('/:id/poll', async (req: any, res) => {
   const order = (db.data.enrolment_orders || []).find((o: any) => o.id === req.params.id && o.user_id === req.user.id);
   if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
   const outcome = await pollUpstreamOrderRecord(order, req.user.email);
-  res.json({ success: true, message: outcome.message, updated: outcome.updated, order, refund: outcome.refund });
+  res.json({ success: true, message: outcome.message, updated: outcome.updated, order: stripCustomerServiceOrder(order), refund: outcome.refund });
 });
 
 enrolmentsRouter.post('/:id/submit-additional-info', (req: any, res) => {
@@ -1344,7 +1319,7 @@ enrolmentsRouter.post('/:id/submit-additional-info', (req: any, res) => {
   order.status = 'under_review';
   order.updated_at = new Date().toISOString();
   db.saveDatabase();
-  res.json({ success: true, message: 'Additional information submitted.', review_state: 'submitted_for_admin_review', order });
+  res.json({ success: true, message: 'Additional information submitted.', review_state: 'submitted_for_admin_review', order: stripCustomerServiceOrder(order) });
 });
 
 // Admin Enrolments
@@ -1535,16 +1510,74 @@ additionalServicesRouter.post('/submit', async (req: any, res) => {
   if (idempKey) {
     const existing = (db.data.additional_service_orders || []).find((r: any) => r.user_id === req.user.id && r.idempotency_key === idempKey);
     if (existing) {
-      return res.json({ success: true, message: 'Request already processed.', request: existing, status: existing.status, idempotent_replay: true });
+      return res.json({ success: true, message: 'Request already processed.', request: stripCustomerServiceOrder(existing), status: existing.status, idempotent_replay: true });
     }
   }
   if (!enforceIdentityTransactionPin(req, res, req.user, b.pin || b.transaction_pin, 'identity_modification')) return;
 
-  const srv = (db.data.identity_services || []).find((s: any) => s.key === b.service_key || s.service_key === b.service_key);
+  const srv = findIdentityServiceByKey(db.data.identity_services || [], String(b.service_key || ''));
   if (!srv || srv.enabled === false) {
     return res.status(404).json({ success: false, message: 'Selected service is unavailable.' });
   }
-  const amount = Number(srv.selling_price || 0);
+
+  const skLower = String(srv.key || srv.service_key || '').toLowerCase();
+  const assignedProvId = String(srv.provider || '2sureverify').toLowerCase().trim();
+  const isManual = srv.fulfilment_mode === 'internal_manual' || assignedProvId === 'hambak_manual';
+
+  if (!isManual) {
+    const cap = getProviderServiceCapability(assignedProvId, srv, db.data);
+    if (!cap.supported || !cap.configured) {
+      return res.status(422).json({
+        success: false,
+        message: 'Selected service is currently unavailable on its assigned gateway.',
+      });
+    }
+  }
+
+  const rawFields = { ...(b.fields && typeof b.fields === 'object' ? b.fields : {}) };
+  let amount = Number(srv.selling_price || 0);
+  let wholesaleApplied = Number(srv.wholesale_cost || 0);
+
+  // Provider-specific subtype validation & dynamic pricing for 2SureVerify vs clean payload for TheGreenDome
+  if (!isManual && (skLower === 'nin_validation' || skLower === 'validation')) {
+    if (assignedProvId === '2sureverify') {
+      const st = String(rawFields.sub_type || b.sub_type || 'fast').trim().toLowerCase() || 'fast';
+      const allowed = new Set<string>(TWOSUREVERIFY_VALIDATION_SUBTYPES.map((x) => x.key));
+      if (!allowed.has(st)) {
+        return res.status(422).json({ success: false, message: `Invalid NIN Validation sub_type '${st}'.` });
+      }
+      rawFields.sub_type = st;
+      const storedPrices = srv.subtype_prices || db.data.settings?.validation_subtype_prices || {};
+      const stWholesale = Number(storedPrices[st] ?? wholesaleApplied);
+      if (wholesaleApplied > 0 && Math.abs(stWholesale - wholesaleApplied) >= 0.01) {
+        amount = Math.max(amount, Math.round((amount + (stWholesale - wholesaleApplied)) * 100) / 100);
+        wholesaleApplied = stWholesale;
+      }
+    } else if (assignedProvId === 'thegreendome') {
+      delete rawFields.sub_type;
+    }
+  } else if (!isManual && skLower === 'ipe_clearance') {
+    if (assignedProvId === '2sureverify') {
+      const st = String(rawFields.sub_type || b.sub_type || 'normal').trim().toLowerCase() || 'normal';
+      const allowed = new Set<string>(TWOSUREVERIFY_IPE_SUBTYPES.map((x) => x.key));
+      if (!allowed.has(st)) {
+        return res.status(422).json({ success: false, message: `Invalid IPE Clearance sub_type '${st}'.` });
+      }
+      rawFields.sub_type = st;
+      rawFields.ticket_id = String(rawFields.ticket_id || rawFields.tracking_id || '').trim();
+      const storedPrices = srv.subtype_prices || db.data.settings?.ipe_subtype_prices || {};
+      const stWholesale = Number(storedPrices[st] ?? wholesaleApplied);
+      if (wholesaleApplied > 0 && Math.abs(stWholesale - wholesaleApplied) >= 0.01) {
+        amount = Math.max(amount, Math.round((amount + (stWholesale - wholesaleApplied)) * 100) / 100);
+        wholesaleApplied = stWholesale;
+      }
+    } else if (assignedProvId === 'thegreendome') {
+      delete rawFields.sub_type;
+      rawFields.tracking_id = String(rawFields.tracking_id || rawFields.ticket_id || '').trim();
+      delete rawFields.ticket_id;
+    }
+  }
+
   if (req.user.wallet_balance < amount) {
     return res.status(400).json({ success: false, message: `Insufficient wallet balance. Need ₦${amount.toLocaleString()}.` });
   }
@@ -1552,8 +1585,10 @@ additionalServicesRouter.post('/submit', async (req: any, res) => {
   const ref = `ADD_${Date.now()}_${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
   const debit = db.adjustBalance(req.user.id, -amount, 'additional_service', `${srv.name} (${ref})`, 'internal', { reference: ref, service_key: srv.key });
 
-  const idVal = String(b.fields?.tracking_id || b.fields?.nin || b.fields?.bvn || '');
-  const dispatch = await dispatchServiceOrder(srv, 'NIN', idVal, b.fields || {});
+  const idVal = String(rawFields.ticket_id || rawFields.tracking_id || rawFields.nin || rawFields.bvn || '');
+  const idTypeHint: 'NIN' | 'BVN' | 'TRACKING' =
+    rawFields.bvn && !rawFields.nin ? 'BVN' : (rawFields.tracking_id || rawFields.ticket_id ? 'TRACKING' : 'NIN');
+  const dispatch = await dispatchServiceOrder(srv, idTypeHint, idVal, rawFields);
   if (!dispatch.accepted) {
     const rfdRef = `RFD_${ref}`;
     const refund = db.adjustBalance(req.user.id, amount, 'service_refund', `Refund for failed ${srv.name}`, 'internal', { reference: rfdRef });
@@ -1566,7 +1601,16 @@ additionalServicesRouter.post('/submit', async (req: any, res) => {
   }
 
   const now = new Date().toISOString();
-  const record = {
+  const respData = (dispatch.provider_response && typeof dispatch.provider_response === 'object') ? dispatch.provider_response : {};
+  const fullName = String(
+    respData.name ||
+    respData.full_name ||
+    [respData.firstname || respData.first_name || '', respData.middlename || respData.middle_name || '', respData.surname || respData.last_name || '']
+      .filter(Boolean)
+      .join(' ')
+  ).trim();
+
+  const record: any = {
     id: `add_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     request_number: ref,
     reference: ref,
@@ -1574,17 +1618,29 @@ additionalServicesRouter.post('/submit', async (req: any, res) => {
     user_id: req.user.id,
     service_key: srv.key,
     service_name: srv.name,
-    applicant_name: b.fields?.full_name || req.user.full_name,
+    applicant_name: rawFields.full_name || req.user.full_name,
+    masked_identifier: maskIdValue(idVal),
     nin_bvn_masked: maskIdValue(idVal),
-    submitted_fields: b.fields || {},
+    submitted_fields: rawFields,
     supporting_documents: b.supporting_documents || [],
     customer_price: amount,
-    wholesale_cost: Number(srv.wholesale_cost || 0),
+    wholesale_cost: wholesaleApplied,
     internal_fulfilment_cost: Number(srv.internal_fulfilment_cost ?? srv.wholesale_cost ?? 0),
     payment_reference: ref,
     provider_id: dispatch.provider_id,
     provider_reference: dispatch.provider_reference || null,
+    provider_transaction_id: dispatch.provider_transaction_id || null,
     provider_tracking_id: dispatch.provider_tracking_id || null,
+    provider_remarks: dispatch.provider_remarks || null,
+    provider_response: dispatch.provider_response || null,
+    raw_provider_response: dispatch.raw_provider_response || null,
+    result_details: {
+      ...(fullName ? { name: fullName } : {}),
+      ...(respData.dob || respData.birthdate ? { dob: String(respData.dob || respData.birthdate) } : {}),
+      ...(respData.bvn ? { bvn: String(respData.bvn) } : {}),
+      ...(dispatch.provider_tracking_id ? { tracking_id: dispatch.provider_tracking_id } : {}),
+      ...(dispatch.provider_remarks ? { reply: sanitizeCustomerError(dispatch.provider_remarks) } : {}),
+    },
     fulfilment_mode: dispatch.mode,
     estimated_completion_text: srv.estimated_turnaround || '1 – 3 Business Days',
     sla_due_at: new Date(Date.now() + Number(srv.sla_hours || 72) * 3600000).toISOString(),
@@ -1593,13 +1649,21 @@ additionalServicesRouter.post('/submit', async (req: any, res) => {
     created_at: now,
     updated_at: now,
   };
+
+  if (dispatch.provider_response || dispatch.raw_provider_response) {
+    extractAndSaveProviderDocument(record, {
+      data: dispatch.provider_response,
+      raw_response: dispatch.raw_provider_response,
+    });
+  }
+
   db.data.additional_service_orders!.unshift(record);
   db.saveDatabase();
 
   res.status(201).json({
     success: true,
     message: `${srv.name} submitted successfully.`,
-    request: record,
+    request: stripCustomerServiceOrder(record),
     pending: record.status !== 'completed',
     status: record.status,
     balance_after: debit.user.wallet_balance,
@@ -1617,9 +1681,18 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
   }
   if (!enforceIdentityTransactionPin(req, res, req.user, b.pin || b.transaction_pin, 'identity_modification')) return;
 
-  const srv = (db.data.identity_services || []).find((s: any) => s.key === 'nin_validation' || s.service_key === 'nin_validation');
+  const srv = findIdentityServiceByKey(db.data.identity_services || [], 'nin_validation');
   if (!srv || srv.enabled === false) {
     return res.status(404).json({ success: false, message: 'NIN Validation service is currently unavailable.' });
+  }
+
+  const assignedProvId = String(srv.provider || '2sureverify').toLowerCase().trim();
+  const isManual = srv.fulfilment_mode === 'internal_manual' || assignedProvId === 'hambak_manual';
+  if (!isManual) {
+    const cap = getProviderServiceCapability(assignedProvId, srv, db.data);
+    if (!cap.supported || !cap.configured) {
+      return res.status(422).json({ success: false, message: 'NIN Validation gateway is currently unavailable.' });
+    }
   }
 
   const rawTokens: string[] = [];
@@ -1651,15 +1724,25 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
     return res.status(422).json({ success: false, message: 'Maximum of 100 unique 11-digit NINs allowed per batch.' });
   }
 
-  const subType = String(b.sub_type || 'fast').trim().toLowerCase() || 'fast';
-  const allowedSubTypes = new Set([
-    'fast', 'no_record', 'sim', 'v.nin_validation', 'update_records',
-    'bank_validation', 'modification', 'photo_error', 'incorrect_details', 'normal', 'validation',
-  ]);
-  if (!allowedSubTypes.has(subType)) {
-    return res.status(422).json({ success: false, message: 'Invalid validation type selected.' });
+  let unitPrice = Number(srv.selling_price || 0);
+  let wholesaleApplied = Number(srv.wholesale_cost || 0);
+  let subType: string | undefined = undefined;
+
+  if (assignedProvId === '2sureverify') {
+    const candidateSubType = String(b.sub_type || 'fast').trim().toLowerCase() || 'fast';
+    const allowedSubTypes = new Set<string>(TWOSUREVERIFY_VALIDATION_SUBTYPES.map((x) => x.key));
+    if (!allowedSubTypes.has(candidateSubType)) {
+      return res.status(422).json({ success: false, message: `Invalid 2SureVerify validation type '${candidateSubType}'.` });
+    }
+    subType = candidateSubType;
+    const storedPrices = srv.subtype_prices || db.data.settings?.validation_subtype_prices || {};
+    const stWholesale = Number(storedPrices[subType] ?? wholesaleApplied);
+    if (wholesaleApplied > 0 && Math.abs(stWholesale - wholesaleApplied) >= 0.01) {
+      unitPrice = Math.max(unitPrice, Math.round((unitPrice + (stWholesale - wholesaleApplied)) * 100) / 100);
+      wholesaleApplied = stWholesale;
+    }
   }
-  const unitPrice = Number(srv.selling_price || 0);
+
   const totalAmount = Number((unitPrice * validNins.length).toFixed(2));
   if (req.user.wallet_balance < totalAmount) {
     return res.status(400).json({ success: false, message: `Insufficient wallet balance. Need ₦${totalAmount.toLocaleString()}.` });
@@ -1668,7 +1751,10 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
   const idempKey = String(req.headers['x-idempotency-key'] || b.idempotency_key || b.batch_idempotency_key || '').trim();
   if (idempKey) {
     const existingBatch = (db.data.additional_service_orders || []).filter(
-      (r: any) => r.user_id === req.user.id && r.service_key === 'nin_validation' && r.submitted_fields?.batch_idempotency_key === idempKey
+      (r: any) =>
+        r.user_id === req.user.id &&
+        (r.service_key === 'nin_validation' || r.service_key === 'validation') &&
+        r.submitted_fields?.batch_idempotency_key === idempKey
     );
     if (existingBatch.length > 0) {
       return res.json({
@@ -1680,7 +1766,7 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
         invalid_count: invalidTokens.length,
         unit_price: unitPrice,
         total_charged: Number((existingBatch.length * unitPrice).toFixed(2)),
-        requests: existingBatch,
+        requests: existingBatch.map(stripCustomerServiceOrder),
         balance_after: req.user.wallet_balance,
         newBalance: req.user.wallet_balance,
       });
@@ -1695,7 +1781,7 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
     'additional_service',
     `${srv.name} Batch (${validNins.length} NINs) [${batchId}]`,
     'internal',
-    { reference: batchPayRef, batch_id: batchId, service_key: 'nin_validation' }
+    { reference: batchPayRef, batch_id: batchId, service_key: srv.key }
   );
 
   let completedCount = 0;
@@ -1708,12 +1794,13 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
   for (let i = 0; i < validNins.length; i++) {
     const nin = validNins[i];
     const ref = `ADD-VALB-${Date.now().toString().slice(-6)}-${String(i + 1).padStart(3, '0')}`;
-    const dispatch = await dispatchServiceOrder(srv, 'NIN', nin, {
+    const itemFields: Record<string, any> = {
       nin,
-      sub_type: subType,
+      ...(subType ? { sub_type: subType } : {}),
       batch_id: batchId,
-      batch_idempotency_key: idempKey || undefined,
-    });
+      batch_idempotency_key: idempKey || null,
+    };
+    const dispatch = await dispatchServiceOrder(srv, 'NIN', nin, itemFields);
 
     if (!dispatch.accepted) {
       const rfdRef = `RFD_${ref}`;
@@ -1725,13 +1812,14 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
         request_number: ref,
         reference: ref,
         user_id: req.user.id,
-        service_key: 'nin_validation',
+        service_key: srv.key,
         service_name: srv.name,
         masked_identifier: maskIdValue(nin),
-        submitted_fields: { nin, sub_type: subType, batch_id: batchId, batch_idempotency_key: idempKey || null },
+        submitted_fields: itemFields,
         customer_price: unitPrice,
         provider_id: dispatch.provider_id,
         provider_remarks: dispatch.error || 'Gateway submission failed; refunded automatically.',
+        raw_provider_response: dispatch.raw_provider_response || null,
         result_details: { reply: dispatch.error || 'Gateway submission failed; refunded automatically.' },
         refund_reference: rfdRef,
         status: 'refunded',
@@ -1752,26 +1840,29 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
         .join(' ')
     ).trim();
 
-    const record = {
+    const record: any = {
       id: `add_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 5)}`,
       request_number: ref,
       reference: ref,
       idempotency_key: idempKey ? `${idempKey}:${i + 1}` : null,
       user_id: req.user.id,
-      service_key: 'nin_validation',
+      service_key: srv.key,
       service_name: srv.name,
       applicant_name: req.user.full_name,
       masked_identifier: maskIdValue(nin),
       nin_bvn_masked: maskIdValue(nin),
-      submitted_fields: { nin, sub_type: subType, batch_id: batchId, batch_idempotency_key: idempKey || null },
+      submitted_fields: itemFields,
       supporting_documents: [],
       customer_price: unitPrice,
-      wholesale_cost: Number(srv.wholesale_cost || 0),
+      wholesale_cost: wholesaleApplied,
       payment_reference: `${batchPayRef}_${i + 1}`,
       provider_id: dispatch.provider_id,
       provider_reference: dispatch.provider_reference || nin,
+      provider_transaction_id: dispatch.provider_transaction_id || null,
       provider_tracking_id: dispatch.provider_tracking_id || respData.tracking_id || null,
       provider_remarks: dispatch.provider_remarks || 'Submitted cleanly to upstream provider.',
+      provider_response: dispatch.provider_response || null,
+      raw_provider_response: dispatch.raw_provider_response || null,
       result_details: {
         ...(fullName ? { name: fullName } : {}),
         ...(respData.dob || respData.birthdate ? { dob: String(respData.dob || respData.birthdate) } : {}),
@@ -1784,6 +1875,10 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
       created_at: now,
       updated_at: now,
     };
+    extractAndSaveProviderDocument(record, {
+      data: dispatch.provider_response,
+      raw_response: dispatch.raw_provider_response,
+    });
     db.data.additional_service_orders!.unshift(record);
     createdRecords.push(record);
     if (record.status === 'completed') completedCount++;
@@ -1808,7 +1903,7 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
     unit_price: unitPrice,
     total_charged: totalAmount,
     refunded_amount: Number(refundedAmount.toFixed(2)),
-    requests: createdRecords,
+    requests: createdRecords.map(stripCustomerServiceOrder),
     balance_after: debit.user.wallet_balance,
     newBalance: debit.user.wallet_balance,
   });
@@ -1817,8 +1912,9 @@ additionalServicesRouter.post('/validation/batch', async (req: any, res) => {
 additionalServicesRouter.post('/batch', async (req: any, res) => {
   ensureCommercialDefaults(db.data);
   const b = req.body || {};
-  const serviceKey = String(b.service_key || '').trim().toLowerCase();
-  if (!['ipe_clearance', 'nin_personalization', 'nin_personalization_2'].includes(serviceKey)) {
+  const requestedServiceKey = String(b.service_key || '').trim().toLowerCase();
+  const canonicalKey = canonicalizeIdentityServiceKey(requestedServiceKey);
+  if (!['ipe_clearance', 'personalization', 'personalization_2'].includes(canonicalKey)) {
     return res.status(422).json({
       success: false,
       message: 'Batch tracking submission is supported for IPE Clearance and NIN Personalisation services.',
@@ -1829,17 +1925,41 @@ additionalServicesRouter.post('/batch', async (req: any, res) => {
   }
   if (!enforceIdentityTransactionPin(req, res, req.user, b.pin || b.transaction_pin, 'identity_modification')) return;
 
-  const srv = (db.data.identity_services || []).find((s: any) => s.key === serviceKey || s.service_key === serviceKey);
+  const srv = findIdentityServiceByKey(db.data.identity_services || [], requestedServiceKey);
   if (!srv || srv.enabled === false) {
     return res.status(404).json({ success: false, message: 'Selected service is currently unavailable.' });
   }
 
-  const subType = String(b.sub_type || b.fields?.sub_type || 'normal').trim().toLowerCase() || 'normal';
-  if (serviceKey === 'ipe_clearance' && !['normal', 'nc_or_hit', 'block', 'modification'].includes(subType)) {
-    return res.status(422).json({ success: false, message: 'Invalid IPE clearance category selected.' });
+  const assignedProvId = String(srv.provider || '2sureverify').toLowerCase().trim();
+  const isManual = srv.fulfilment_mode === 'internal_manual' || assignedProvId === 'hambak_manual';
+  if (!isManual) {
+    const cap = getProviderServiceCapability(assignedProvId, srv, db.data);
+    if (!cap.supported || !cap.configured) {
+      return res.status(422).json({ success: false, message: 'Selected service gateway is currently unavailable.' });
+    }
   }
+
+  let unitPrice = Number(srv.selling_price || 0);
+  let wholesaleApplied = Number(srv.wholesale_cost || 0);
+  let subType: string | undefined = undefined;
+
+  if (canonicalKey === 'ipe_clearance' && assignedProvId === '2sureverify') {
+    const candidateSubType = String(b.sub_type || b.fields?.sub_type || 'normal').trim().toLowerCase() || 'normal';
+    const allowedIpe = new Set<string>(TWOSUREVERIFY_IPE_SUBTYPES.map((x) => x.key));
+    if (!allowedIpe.has(candidateSubType)) {
+      return res.status(422).json({ success: false, message: 'Invalid IPE clearance category selected.' });
+    }
+    subType = candidateSubType;
+    const storedPrices = srv.subtype_prices || db.data.settings?.ipe_subtype_prices || {};
+    const stWholesale = Number(storedPrices[subType] ?? wholesaleApplied);
+    if (wholesaleApplied > 0 && Math.abs(stWholesale - wholesaleApplied) >= 0.01) {
+      unitPrice = Math.max(unitPrice, Math.round((unitPrice + (stWholesale - wholesaleApplied)) * 100) / 100);
+      wholesaleApplied = stWholesale;
+    }
+  }
+
   const slipType = String(b.type || b.fields?.type || 'info').trim().toLowerCase() || 'info';
-  if (serviceKey === 'nin_personalization_2' && !['info', 'standard', 'premium'].includes(slipType)) {
+  if (canonicalKey === 'personalization_2' && assignedProvId === '2sureverify' && !['info', 'standard', 'premium'].includes(slipType)) {
     return res.status(422).json({ success: false, message: 'Invalid personalisation slip type selected.' });
   }
 
@@ -1882,23 +2002,23 @@ additionalServicesRouter.post('/batch', async (req: any, res) => {
     return res.status(422).json({ success: false, message: 'Maximum of 100 unique tracking IDs allowed per batch.' });
   }
 
-  const unitPrice = Number(srv.selling_price || 0);
   const totalAmount = Number((unitPrice * validIds.length).toFixed(2));
   if (req.user.wallet_balance < totalAmount) {
     return res.status(400).json({ success: false, message: `Insufficient wallet balance. Need ₦${totalAmount.toLocaleString()}.` });
   }
 
+  const aliases = resolveServiceAliasKeys(requestedServiceKey);
   const idempKey = String(req.headers['x-idempotency-key'] || b.idempotency_key || b.batch_idempotency_key || '').trim();
   if (idempKey) {
     const existingBatch = (db.data.additional_service_orders || []).filter(
-      (r: any) => r.user_id === req.user.id && r.service_key === serviceKey && r.submitted_fields?.batch_idempotency_key === idempKey
+      (r: any) => r.user_id === req.user.id && aliases.includes(String(r.service_key || '').toLowerCase()) && r.submitted_fields?.batch_idempotency_key === idempKey
     );
     if (existingBatch.length > 0) {
       return res.json({
         success: true,
         idempotent_replay: true,
         batch_id: existingBatch[0].submitted_fields?.batch_id || idempKey,
-        service_key: serviceKey,
+        service_key: srv.key,
         submitted_count: existingBatch.length,
         accepted_count: existingBatch.filter((r: any) => ['completed', 'processing', 'pending'].includes(r.status)).length,
         completed_count: existingBatch.filter((r: any) => r.status === 'completed').length,
@@ -1909,7 +2029,7 @@ additionalServicesRouter.post('/batch', async (req: any, res) => {
         invalid_count: invalidTokens.length,
         unit_price: unitPrice,
         total_charged: Number((existingBatch.length * unitPrice).toFixed(2)),
-        requests: existingBatch,
+        requests: existingBatch.map(stripCustomerServiceOrder),
         balance_after: req.user.wallet_balance,
         newBalance: req.user.wallet_balance,
       });
@@ -1917,7 +2037,7 @@ additionalServicesRouter.post('/batch', async (req: any, res) => {
   }
 
   const isRefundable = srv.is_refundable !== false;
-  const prefix = serviceKey === 'ipe_clearance' ? 'IPEB' : 'PRSB';
+  const prefix = canonicalKey === 'ipe_clearance' ? 'IPEB' : 'PRSB';
   const batchId = `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
   const batchPayRef = `ADDBATCH_${Date.now()}`;
   let debit = db.adjustBalance(
@@ -1926,7 +2046,7 @@ additionalServicesRouter.post('/batch', async (req: any, res) => {
     'additional_service',
     `${srv.name} Batch (${validIds.length} Tracking IDs) [${batchId}]`,
     'internal',
-    { reference: batchPayRef, batch_id: batchId, service_key: serviceKey }
+    { reference: batchPayRef, batch_id: batchId, service_key: srv.key }
   );
 
   let completedCount = 0;
@@ -1945,16 +2065,17 @@ additionalServicesRouter.post('/batch', async (req: any, res) => {
       batch_index: i + 1,
       batch_size: validIds.length,
       batch_idempotency_key: idempKey || null,
-      ...(serviceKey === 'ipe_clearance'
-        ? { ticket_id: trkId, tracking_id: trkId, sub_type: subType }
-        : serviceKey === 'nin_personalization_2'
+      ...(canonicalKey === 'ipe_clearance'
+        ? (assignedProvId === '2sureverify'
+            ? { ticket_id: trkId, tracking_id: trkId, sub_type: subType || 'normal' }
+            : { tracking_id: trkId })
+        : canonicalKey === 'personalization_2' && assignedProvId === '2sureverify'
         ? { tracking_id: trkId, type: slipType }
         : { tracking_id: trkId }),
     };
 
     const dispatch = await dispatchServiceOrder(srv, 'TRACKING', trkId, itemFields);
     if (!dispatch.accepted) {
-      // Pre-acceptance rejection is always refunded so customer is never billed for unaccepted requests
       const rfdRef = `RFD_${ref}`;
       debit = db.adjustBalance(
         req.user.id,
@@ -1971,7 +2092,7 @@ additionalServicesRouter.post('/batch', async (req: any, res) => {
         request_number: ref,
         reference: ref,
         user_id: req.user.id,
-        service_key: serviceKey,
+        service_key: srv.key,
         service_name: srv.name,
         masked_identifier: maskIdValue(trkId),
         submitted_fields: itemFields,
@@ -1979,6 +2100,7 @@ additionalServicesRouter.post('/batch', async (req: any, res) => {
         is_refundable: isRefundable,
         provider_id: dispatch.provider_id,
         provider_remarks: dispatch.error || 'Gateway submission failed; refunded automatically.',
+        raw_provider_response: dispatch.raw_provider_response || null,
         refund_reference: rfdRef,
         status: 'refunded',
         created_at: now,
@@ -1989,13 +2111,13 @@ additionalServicesRouter.post('/batch', async (req: any, res) => {
       continue;
     }
 
-    const record = {
+    const record: any = {
       id: `add_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 5)}`,
       request_number: ref,
       reference: ref,
       idempotency_key: idempKey ? `${idempKey}:${i + 1}` : null,
       user_id: req.user.id,
-      service_key: serviceKey,
+      service_key: srv.key,
       service_name: srv.name,
       applicant_name: req.user.full_name,
       masked_identifier: maskIdValue(trkId),
@@ -2003,19 +2125,26 @@ additionalServicesRouter.post('/batch', async (req: any, res) => {
       submitted_fields: itemFields,
       supporting_documents: [],
       customer_price: unitPrice,
-      wholesale_cost: Number(srv.wholesale_cost || 0),
+      wholesale_cost: wholesaleApplied,
       is_refundable: isRefundable,
       payment_reference: `${batchPayRef}_${i + 1}`,
       provider_id: dispatch.provider_id,
       provider_reference: dispatch.provider_reference || trkId,
+      provider_transaction_id: dispatch.provider_transaction_id || null,
       provider_tracking_id: dispatch.provider_tracking_id || trkId,
       provider_remarks: dispatch.provider_remarks || 'Submitted cleanly to upstream provider.',
+      provider_response: dispatch.provider_response || null,
+      raw_provider_response: dispatch.raw_provider_response || null,
       fulfilment_mode: dispatch.mode,
       estimated_completion_text: srv.estimated_turnaround || '24 – 72 Hours',
       status: dispatch.status,
       created_at: now,
       updated_at: now,
     };
+    extractAndSaveProviderDocument(record, {
+      data: dispatch.provider_response,
+      raw_response: dispatch.raw_provider_response,
+    });
     db.data.additional_service_orders!.unshift(record);
     createdRecords.push(record);
     if (record.status === 'completed') completedCount++;
@@ -2030,7 +2159,7 @@ additionalServicesRouter.post('/batch', async (req: any, res) => {
       ? `Submitted ${acceptedCount} of ${validIds.length} ${srv.name} request(s).`
       : 'All submitted requests failed before acceptance and were refunded.',
     batch_id: batchId,
-    service_key: serviceKey,
+    service_key: srv.key,
     submitted_count: validIds.length,
     accepted_count: acceptedCount,
     completed_count: completedCount,
@@ -2043,7 +2172,7 @@ additionalServicesRouter.post('/batch', async (req: any, res) => {
     unit_price: unitPrice,
     total_charged: totalAmount,
     refunded_amount: Number(refundedAmount.toFixed(2)),
-    requests: createdRecords,
+    requests: createdRecords.map(stripCustomerServiceOrder),
     balance_after: debit.user.wallet_balance,
     newBalance: debit.user.wallet_balance,
   });
@@ -2057,7 +2186,7 @@ additionalServicesRouter.post('/validation/check-nin', async (req: any, res) => 
   const existing = (db.data.additional_service_orders || []).find(
     (r: any) =>
       r.user_id === req.user.id &&
-      r.service_key === 'nin_validation' &&
+      (r.service_key === 'nin_validation' || r.service_key === 'validation') &&
       (
         String(r.submitted_fields?.nin || '') === ninDigits ||
         (!r.submitted_fields?.nin && r.masked_identifier === maskIdValue(ninDigits))
@@ -2069,7 +2198,7 @@ additionalServicesRouter.post('/validation/check-nin', async (req: any, res) => 
       success: true,
       found: true,
       message: outcome.message,
-      request: existing,
+      request: stripCustomerServiceOrder(existing),
       lookup: {
         nin: ninDigits,
         status: existing.status,
@@ -2081,8 +2210,12 @@ additionalServicesRouter.post('/validation/check-nin', async (req: any, res) => 
       },
     });
   }
-  const isAdminUser = ['admin', 'superadmin', 'super_admin'].includes(String(req.user?.role || '').toLowerCase());
-  const gdCfg = isAdminUser ? (db.data.provider_configs || []).find((p: any) => p.id === 'thegreendome') : null;
+  const valSrv = findIdentityServiceByKey(db.data.identity_services || [], 'nin_validation');
+  const activeValProv = String(valSrv?.provider || '2sureverify').toLowerCase();
+  const isAdminUser = isConsoleRole(req.user?.role);
+  const gdCfg = (isAdminUser || activeValProv === 'thegreendome')
+    ? (db.data.provider_configs || []).find((p: any) => p.id === 'thegreendome')
+    : null;
   if (gdCfg && gdCfg.is_active && String(gdCfg.api_key || '').trim()) {
     try {
       const gdAdapter = verificationManager.getProvider('thegreendome');
@@ -2134,22 +2267,26 @@ additionalServicesRouter.post('/validation/check-nin', async (req: any, res) => 
 additionalServicesRouter.get('/history', (req: any, res) => {
   let list = (db.data.additional_service_orders || []).filter((r: any) => r.user_id === req.user.id);
   if (req.query.status && req.query.status !== 'all') list = list.filter((r: any) => r.status === req.query.status);
-  if (req.query.service_key && req.query.service_key !== 'all') list = list.filter((r: any) => r.service_key === req.query.service_key);
+  if (req.query.service_key && req.query.service_key !== 'all') {
+    const aliases = resolveServiceAliasKeys(String(req.query.service_key));
+    list = list.filter((r: any) => aliases.includes(String(r.service_key || '').toLowerCase()));
+  }
   const limit = Math.min(500, Math.max(1, Number(req.query.limit || 200)));
-  res.json({ success: true, count: list.length, requests: list.slice(0, limit) });
+  res.json({ success: true, count: list.length, requests: list.slice(0, limit).map(stripCustomerServiceOrder) });
 });
 
 additionalServicesRouter.get('/:id/status', (req: any, res) => {
-  const r = (db.data.additional_service_orders || []).find((x: any) => x.id === req.params.id && (x.user_id === req.user.id || isConsoleRole(req.user.role)));
+  const isConsole = isConsoleRole(req.user.role);
+  const r = (db.data.additional_service_orders || []).find((x: any) => x.id === req.params.id && (x.user_id === req.user.id || isConsole));
   if (!r) return res.status(404).json({ success: false, message: 'Request not found' });
-  res.json({ success: true, request: r });
+  res.json({ success: true, request: isConsole ? r : stripCustomerServiceOrder(r) });
 });
 
 additionalServicesRouter.post('/:id/poll', async (req: any, res) => {
   const r = (db.data.additional_service_orders || []).find((x: any) => x.id === req.params.id && x.user_id === req.user.id);
   if (!r) return res.status(404).json({ success: false, message: 'Request not found' });
   const outcome = await pollUpstreamOrderRecord(r, req.user.email);
-  res.json({ success: true, message: outcome.message, updated: outcome.updated, request: r, refund: outcome.refund });
+  res.json({ success: true, message: outcome.message, updated: outcome.updated, request: stripCustomerServiceOrder(r), refund: outcome.refund });
 });
 
 additionalServicesRouter.post('/:id/submit-info', (req: any, res) => {
@@ -2176,19 +2313,19 @@ additionalServicesRouter.post('/:id/submit-info', (req: any, res) => {
   r.status = 'under_review';
   r.updated_at = new Date().toISOString();
   db.saveDatabase();
-  res.json({ success: true, message: 'Additional info submitted.', review_state: 'submitted_for_admin_review', request: r });
+  res.json({ success: true, message: 'Additional info submitted.', review_state: 'submitted_for_admin_review', request: stripCustomerServiceOrder(r) });
 });
 
 // Admin Additional Services
 adminAdditionalServicesRouter.use(requireConsole);
 
 adminAdditionalServicesRouter.get('/services', (_req, res) => {
-  const cat = buildAdditionalServiceCatalog();
+  const cat = buildAdditionalServiceCatalog(true);
   res.json({ success: true, services: cat.services, unverified_services: cat.unverified_services });
 });
 
 adminAdditionalServicesRouter.put('/services/:key', (req, res) => {
-  const srv = (db.data.identity_services || []).find((s: any) => s.key === req.params.key || s.service_key === req.params.key);
+  const srv = findIdentityServiceByKey(db.data.identity_services || [], req.params.key);
   if (!srv) return res.status(404).json({ success: false, message: 'Service not found' });
   const result = applyIdentitySubRouterServiceUpdate(srv, req.body || {});
   if (!result.ok) return res.status(422).json({ success: false, message: result.error });
@@ -2196,7 +2333,7 @@ adminAdditionalServicesRouter.put('/services/:key', (req, res) => {
 });
 
 adminAdditionalServicesRouter.post('/sync-catalog', (_req, res) => {
-  res.json({ success: true, message: 'Additional services catalog synced.', updated_services: buildAdditionalServiceCatalog().services.length });
+  res.json({ success: true, message: 'Additional services catalog synced.', updated_services: buildAdditionalServiceCatalog(true).services.length });
 });
 
 adminAdditionalServicesRouter.get('/staff', (_req, res) => {

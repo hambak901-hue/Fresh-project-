@@ -11,7 +11,7 @@ export const ALL_PROVIDER_SEEDS = [
     name: '2SureVerify Gateway',
     provider_type: 'identity_verification',
     base_url: 'https://2sureverify.com',
-    api_key: process.env.SUREVERIFY_API_KEY || '',
+    api_key: process.env.TWOSUREVERIFY_API_KEY || process.env.SUREVERIFY_API_KEY || process.env['2SUREVERIFY_API_KEY'] || '',
     is_active: true,
     is_default: true,
     timeout_seconds: 30,
@@ -124,51 +124,178 @@ export function isInstantKey(key: string, category?: string): boolean {
   return /^(nin_v\d|phone_v\d|demo_v\d|vnin_verification|bvn_v\d|bvn_retrieval)/.test(k);
 }
 
+export const TWOSUREVERIFY_VALIDATION_SUBTYPES = [
+  { key: 'fast', label: 'Fast Validation', description: 'Priority NIMC record validation (1–2 hours).', base_wholesale_cost: 700 },
+  { key: 'no_record', label: 'No Record Found', description: 'Resolve NIN records returning "No Record Found" on NIMC portal.', base_wholesale_cost: 700 },
+  { key: 'sim', label: 'SIM Validation', description: 'Validate NIN for telecommunications SIM registration linkage.', base_wholesale_cost: 700 },
+  { key: 'v.nin_validation', label: 'VNIN Validation', description: 'Validate Virtual NIN / Tokenized NIN against NIMC registry.', base_wholesale_cost: 700 },
+  { key: 'update_records', label: 'Update Records', description: 'Revalidate recently updated NIMC demographic fields.', base_wholesale_cost: 700 },
+  { key: 'bank_validation', label: 'Bank Validation', description: 'Validate NIN for commercial bank / CBN / BVN tier linkage.', base_wholesale_cost: 700 },
+  { key: 'modification', label: 'Modification Validation', description: 'Post-modification validation sync across NIMC nodes.', base_wholesale_cost: 700 },
+  { key: 'photo_error', label: 'Photograph Error', description: 'Resolve missing, corrupted, or blurred NIMC photograph.', base_wholesale_cost: 700 },
+] as const;
+
+export const TWOSUREVERIFY_IPE_SUBTYPES = [
+  { key: 'normal', label: 'Normal IPE', description: 'Standard NIMC In-Processing Error (IPE) clearance.', base_wholesale_cost: 300 },
+  { key: 'nc_or_hit', label: 'NC / Hit Resolution', description: 'Clear No-Center or Biometric Hit IPE flags.', base_wholesale_cost: 300 },
+  { key: 'block', label: 'Blocked Tracking ID', description: 'Clear blocked or suspended NIMC enrolment tracking ID.', base_wholesale_cost: 300 },
+  { key: 'modification', label: 'Modification IPE', description: 'Clear IPE stuck after a NIN modification submission.', base_wholesale_cost: 300 },
+] as const;
+
+// Authoritative Oct 1, 2026 2SureVerify endpoint mapping & documented initial wholesale prices
+export const TWOSUREVERIFY_SUPPORTED_ENDPOINTS: Record<string, string> = {
+  // Instant NIN / Phone / Demographic
+  nin_v1: '/api/v1/nin_v1.php',
+  nin_v2: '/api/v1/nin_v2.php',
+  nin_v3: '/api/v1/nin_v3.php',
+  vnin_verification: '/api/v1/nin_v2.php',
+  phone_v1: '/api/v1/phone_v1.php',
+  phone_v2: '/api/v1/phone_v2.php',
+  phone_v3: '/api/v1/phone_v3.php',
+  demo_v1: '/api/v1/demo_v1.php',
+  demo_v2: '/api/v1/demo_v2.php',
+  demo_v3: '/api/v1/demo_v3.php',
+  // Instant BVN & BVN Retrieval / CRM / User Creation
+  bvn_v1: '/api/v1/bvn_v1.php',
+  bvn_v2: '/api/v1/bvn_v2.php',
+  bvn_v3: '/api/v1/bvn_v3.php',
+  bvn_retrieval: '/api/v1/bvn_retrieval.php',
+  bvn_crm: '/api/v1/bvn_crm.php',
+  bvn_user_creation: '/api/v1/bvn_user_creation.php',
+  bvn_modification: '/api/v1/bvn_modification.php',
+  // Personalisation
+  personalization: '/api/v1/personalization.php',
+  nin_personalization: '/api/v1/personalization.php',
+  personalization_2: '/api/v1/personalization_2.php',
+  nin_personalization_2: '/api/v1/personalization_2.php',
+  // Additional & Clearance Services
+  validation: '/api/v1/validation.php',
+  nin_validation: '/api/v1/validation.php',
+  ipe_clearance: '/api/v1/ipe_clearance.php',
+  modification_clearance: '/api/v1/modification_clearance.php',
+  delinking: '/api/v1/delinking.php',
+  nin_delinking: '/api/v1/delinking.php',
+  npc_attestation: '/api/v1/npc_attestation.php',
+  newspaper: '/api/v1/newspaper.php',
+  cac_business: '/api/v1/cac_business.php',
+  cac_company: '/api/v1/cac_company.php',
+  tin_registration: '/api/v1/tin_registration.php',
+  // Enrolment
+  bvn_enroll_adult: '/api/v1/bvn_enroll_adult.php',
+  bvn_enroll_child: '/api/v1/bvn_enroll_child.php',
+  // NIN Modifications
+  nin_mod_name: '/api/v1/nin_mod_name.php',
+  nin_mod_phone: '/api/v1/nin_mod_phone.php',
+  nin_mod_address: '/api/v1/nin_mod_address.php',
+  nin_mod_dob: '/api/v1/nin_mod_dob.php',
+  nin_mod_dob_name: '/api/v1/nin_mod_dob_name.php',
+  nin_mod_name_phone: '/api/v1/nin_mod_name_phone.php',
+  gender_modification: '/api/v1/gender_modification.php',
+  suspended_modification: '/api/v1/suspended_modification.php',
+  bvn_generated_modification: '/api/v1/bvn_generated_modification.php',
+  child_modification: '/api/v1/child_modification.php',
+  nin_over_age: '/api/v1/nin_over_age.php',
+  second_nin_mod_name: '/api/v1/second_nin_mod_name.php',
+  second_nin_mod_phone: '/api/v1/second_nin_mod_phone.php',
+  second_nin_mod_name_auth: '/api/v1/second_nin_mod_name_auth.php',
+  second_nin_mod_phone_auth: '/api/v1/second_nin_mod_phone_auth.php',
+};
+
+export const TWOSUREVERIFY_COSTS: Record<string, number> = {
+  bvn_v1: 80,
+  bvn_v2: 85,
+  bvn_v3: 85,
+  bvn_retrieval: 700,
+  bvn_crm: 900,
+  bvn_user_creation: 8000,
+  nin_v1: 85,
+  nin_v2: 95,
+  nin_v3: 97,
+  vnin_verification: 95,
+  phone_v1: 85,
+  phone_v2: 95,
+  phone_v3: 102,
+  demo_v1: 90,
+  demo_v2: 95,
+  demo_v3: 97,
+  validation: 700,
+  nin_validation: 700,
+  ipe_clearance: 300,
+  modification_clearance: 1200,
+  delinking: 3500,
+  nin_delinking: 3500,
+  personalization: 170,
+  nin_personalization: 170,
+  personalization_2: 140,
+  nin_personalization_2: 140,
+};
+
+// Authoritative TheGreenDome service support matrix (strictly 7 documented services ONLY)
 export const THEGREENDOME_SUPPORTED_ENDPOINTS: Record<string, string> = {
-  nin_v1: '/nin/',
-  nin_v2: '/nin/',
-  nin_v3: '/nin/',
-  vnin_verification: '/nin/',
-  phone_v1: '/phone/',
-  phone_v2: '/phone/',
-  phone_v3: '/phone/',
-  demo_v1: '/demographic/',
-  demo_v2: '/demographic/',
-  demo_v3: '/demographic/',
   bvn_v1: '/bvn/',
-  bvn_v2: '/bvn/',
-  bvn_v3: '/bvn/',
-  ipe_clearance: '/ipe/',
+  nin_v1: '/nin/',
+  phone_v1: '/phone/',
+  demo_v1: '/demographic/',
   validation: '/validation/',
   nin_validation: '/validation/',
-  personalization: '/personalization/',
+  ipe_clearance: '/ipe/',
   personalization_2: '/personalization/',
-  nin_personalization: '/personalization/',
   nin_personalization_2: '/personalization/',
 };
 
 export const THEGREENDOME_COSTS: Record<string, number> = {
   bvn_v1: 55,
-  bvn_v2: 55,
-  bvn_v3: 55,
   nin_v1: 90,
-  nin_v2: 90,
-  nin_v3: 90,
-  vnin_verification: 90,
   phone_v1: 80,
-  phone_v2: 80,
-  phone_v3: 80,
   demo_v1: 90,
-  demo_v2: 90,
-  demo_v3: 90,
-  ipe_clearance: 295,
   validation: 350,
   nin_validation: 350,
-  personalization: 140,
+  ipe_clearance: 295,
   personalization_2: 140,
-  nin_personalization: 140,
   nin_personalization_2: 140,
 };
+
+const SERVICE_KEY_ALIASES: Record<string, string[]> = {
+  validation: ['validation', 'nin_validation'],
+  nin_validation: ['validation', 'nin_validation'],
+  personalization: ['personalization', 'nin_personalization'],
+  nin_personalization: ['personalization', 'nin_personalization'],
+  personalization_2: ['personalization_2', 'nin_personalization_2'],
+  nin_personalization_2: ['personalization_2', 'nin_personalization_2'],
+  delinking: ['delinking', 'nin_delinking'],
+  nin_delinking: ['delinking', 'nin_delinking'],
+};
+
+export function resolveServiceAliasKeys(serviceKey: string): string[] {
+  const sk = String(serviceKey || '').toLowerCase().trim();
+  if (!sk) return [];
+  return SERVICE_KEY_ALIASES[sk] || [sk];
+}
+
+export function canonicalizeIdentityServiceKey(serviceKey: string): string {
+  const sk = String(serviceKey || '').toLowerCase().trim();
+  if (sk === 'nin_validation') return 'validation';
+  if (sk === 'nin_personalization') return 'personalization';
+  if (sk === 'nin_personalization_2') return 'personalization_2';
+  if (sk === 'nin_delinking') return 'delinking';
+  return sk;
+}
+
+export function findIdentityServiceByKey(services: any[], serviceKey: string): any | undefined {
+  const aliases = resolveServiceAliasKeys(serviceKey);
+  if (aliases.length === 0) return undefined;
+  return (services || []).find((s: any) => {
+    const k = String(s.key || s.service_key || '').toLowerCase().trim();
+    return aliases.includes(k);
+  });
+}
+
+export function isSupportedByTwoSureVerify(serviceKey: string, categoryCode = ''): boolean {
+  const sk = String(serviceKey || '').toLowerCase().trim();
+  const cat = String(categoryCode || '').toLowerCase().trim();
+  if (!sk || sk === 'neco_ncee_reg' || cat === 'neco_ncee' || cat === 'printing') return false;
+  return Boolean(TWOSUREVERIFY_SUPPORTED_ENDPOINTS[sk]);
+}
 
 export function isSupportedByTheGreenDome(serviceKey: string, categoryCode = ''): boolean {
   const sk = String(serviceKey || '').toLowerCase().trim();
@@ -180,6 +307,7 @@ export function isSupportedByTheGreenDome(serviceKey: string, categoryCode = '')
     'nin_enrolment',
     'bvn_enrolment',
     'printing',
+    'neco_ncee',
   ]);
   if (blockedCats.has(cat)) return false;
   return Boolean(THEGREENDOME_SUPPORTED_ENDPOINTS[sk]);
@@ -188,7 +316,182 @@ export function isSupportedByTheGreenDome(serviceKey: string, categoryCode = '')
 export function isSupportedByVeripine(serviceKey: string, category = ''): boolean {
   const sk = String(serviceKey || '').toLowerCase().trim();
   if (!sk) return false;
-  return isInstantKey(sk, category) && sk !== 'bvn_retrieval';
+  return ['nin_v1', 'nin_v2', 'nin_v3', 'vnin_verification', 'phone_v1', 'demo_v1', 'bvn_v1'].includes(sk) && !String(category || '').toLowerCase().includes('modification');
+}
+
+export function getVeripineEndpointForService(serviceKey: string): string {
+  const sk = String(serviceKey || '').toLowerCase().trim();
+  if (sk === 'bvn_retrieval') return '/bvn-phone';
+  if (sk.startsWith('bvn')) return '/bvn-verification';
+  if (sk.startsWith('phone')) return '/nin-phone';
+  if (sk.startsWith('demo')) return '/nin-demography';
+  return '/nin-verification';
+}
+
+export function getProviderConfiguredStatus(providerId: string, dbData: any): { active: boolean; hasKey: boolean; configured: boolean; providerConfig: any } {
+  const pid = String(providerId || '').toLowerCase().trim();
+  const cfg = (dbData?.provider_configs || []).find((p: any) => String(p.id || '').toLowerCase() === pid);
+  if (pid === 'hambak_manual') {
+    return { active: true, hasKey: true, configured: true, providerConfig: cfg };
+  }
+  const envKey =
+    pid === '2sureverify'
+      ? (process.env.TWOSUREVERIFY_API_KEY || process.env.SUREVERIFY_API_KEY || process.env['2SUREVERIFY_API_KEY'] || '')
+      : pid === 'thegreendome'
+        ? (process.env.THEGREENDOME_API_KEY || '')
+        : pid === 'veripine'
+          ? (process.env.VERIPINE_API_KEY || '')
+          : '';
+  const apiKey = String(cfg?.api_key || envKey || '').trim();
+  const hasKey = apiKey.length > 0;
+  const active = cfg ? cfg.is_active !== false : false;
+  return {
+    active,
+    hasKey,
+    configured: Boolean(cfg && active && hasKey),
+    providerConfig: cfg,
+  };
+}
+
+export interface ProviderCapabilityOption {
+  provider_id: string;
+  provider_name: string;
+  supported: boolean;
+  configured: boolean;
+  is_active: boolean;
+  selectable: boolean;
+  reason_tag: 'Not Supported' | 'Not Configured' | null;
+  reason_detail: string | null;
+  endpoint: string | null;
+  wholesale_cost: number | null;
+  subtypes?: ReadonlyArray<{ key: string; label: string; description: string; wholesale_cost: number }>;
+}
+
+export function getProviderServiceCapability(
+  providerId: string,
+  service: any,
+  dbData: any
+): ProviderCapabilityOption {
+  const pid = String(providerId || '').toLowerCase().trim();
+  const sk = String(service?.key || service?.service_key || '').toLowerCase().trim();
+  const cat = String(service?.category_code || mapCategoryToCode(service?.category) || '').toLowerCase();
+  const { active, hasKey, configured, providerConfig } = getProviderConfiguredStatus(pid, dbData);
+
+  const defaultName =
+    pid === '2sureverify'
+      ? '2SureVerify'
+      : pid === 'thegreendome'
+        ? 'TheGreenDome'
+        : pid === 'hambak_manual'
+          ? 'HAMBAK MANUAL (Internal Desk)'
+          : pid === 'veripine'
+            ? 'Veripine'
+            : pid;
+  const providerName = providerConfig?.name || defaultName;
+
+  const aliases = resolveServiceAliasKeys(sk);
+  const mapping = (dbData?.provider_service_mappings || []).find(
+    (m: any) =>
+      String(m.provider_id || '').toLowerCase() === pid &&
+      aliases.includes(String(m.service_key || '').toLowerCase())
+  );
+
+  let supported = false;
+  let endpoint: string | null = null;
+  let documentedCost: number | null = null;
+  let subtypes: ProviderCapabilityOption['subtypes'] = undefined;
+
+  if (pid === '2sureverify') {
+    supported = isSupportedByTwoSureVerify(sk, cat);
+    if (supported) {
+      endpoint = TWOSUREVERIFY_SUPPORTED_ENDPOINTS[sk] || mapping?.provider_endpoint || service?.endpoint || `/api/v1/${sk}.php`;
+      documentedCost = mapping?.wholesale_cost !== undefined && mapping?.wholesale_cost !== null
+        ? Number(mapping.wholesale_cost)
+        : (TWOSUREVERIFY_COSTS[sk] ?? Number(service?.wholesale_cost ?? 0));
+      if (sk === 'validation' || sk === 'nin_validation') {
+        const storedPrices = service?.subtype_prices || dbData?.settings?.validation_subtype_prices || {};
+        subtypes = TWOSUREVERIFY_VALIDATION_SUBTYPES.map((st) => ({
+          key: st.key,
+          label: st.label,
+          description: st.description,
+          wholesale_cost: Number(storedPrices[st.key] ?? st.base_wholesale_cost),
+        }));
+      } else if (sk === 'ipe_clearance') {
+        const storedPrices = service?.subtype_prices || dbData?.settings?.ipe_subtype_prices || {};
+        subtypes = TWOSUREVERIFY_IPE_SUBTYPES.map((st) => ({
+          key: st.key,
+          label: st.label,
+          description: st.description,
+          wholesale_cost: Number(storedPrices[st.key] ?? st.base_wholesale_cost),
+        }));
+      }
+    }
+  } else if (pid === 'thegreendome') {
+    supported = isSupportedByTheGreenDome(sk, cat);
+    if (supported) {
+      endpoint = THEGREENDOME_SUPPORTED_ENDPOINTS[sk];
+      documentedCost = mapping?.wholesale_cost !== undefined && mapping?.wholesale_cost !== null
+        ? Number(mapping.wholesale_cost)
+        : (THEGREENDOME_COSTS[sk] ?? null);
+    }
+  } else if (pid === 'veripine') {
+    supported = isSupportedByVeripine(sk, service?.category || cat);
+    if (supported) {
+      const vpFallback = getVeripineEndpointForService(sk);
+      const rawEp = String(mapping?.provider_endpoint || '').trim();
+      endpoint = !rawEp || rawEp.startsWith('/verify/') ? vpFallback : rawEp;
+      documentedCost = mapping?.wholesale_cost !== undefined ? Number(mapping.wholesale_cost) : Number(service?.wholesale_cost ?? 0);
+    }
+  } else if (pid === 'hambak_manual') {
+    supported = service?.internal_manual_eligible !== false;
+    endpoint = 'internal://hambak-manual-desk';
+    documentedCost = Number(service?.internal_fulfilment_cost ?? mapping?.wholesale_cost ?? service?.wholesale_cost ?? 0);
+  }
+
+  let reasonTag: ProviderCapabilityOption['reason_tag'] = null;
+  let reasonDetail: string | null = null;
+  if (!supported) {
+    reasonTag = 'Not Supported';
+    reasonDetail = `${providerName} does not document or support ${service?.name || sk}.`;
+  } else if (!configured) {
+    reasonTag = 'Not Configured';
+    reasonDetail = !active
+      ? `${providerName} gateway is currently deactivated.`
+      : `${providerName} API key is not configured.`;
+  }
+
+  return {
+    provider_id: pid,
+    provider_name: providerName,
+    supported,
+    configured,
+    is_active: active,
+    selectable: supported && configured,
+    reason_tag: reasonTag,
+    reason_detail: reasonDetail,
+    endpoint,
+    wholesale_cost: documentedCost,
+    subtypes,
+  };
+}
+
+export function getProviderOptionsForService(
+  service: any,
+  dbData: any,
+  options: { includeManual?: boolean; includeVeripine?: boolean } = {}
+): ProviderCapabilityOption[] {
+  const list: ProviderCapabilityOption[] = [
+    getProviderServiceCapability('2sureverify', service, dbData),
+    getProviderServiceCapability('thegreendome', service, dbData),
+  ];
+  if (options.includeManual) {
+    list.push(getProviderServiceCapability('hambak_manual', service, dbData));
+  }
+  if (options.includeVeripine) {
+    const vp = getProviderServiceCapability('veripine', service, dbData);
+    if (vp.supported) list.push(vp);
+  }
+  return list;
 }
 
 const DEFAULT_MODIFICATION_SCHEMAS: Record<string, Array<Record<string, any>>> = {
@@ -278,7 +581,7 @@ export function ensureCommercialDefaults(dbData: any): void {
     dbData.service_categories = [...DEFAULT_SERVICE_CATEGORIES];
   }
 
-  // 3. Normalize identity_services with routing & manual cost metadata
+  // 3. Normalize identity_services with routing & manual cost metadata (preserve existing records)
   if (!Array.isArray(dbData.identity_services)) dbData.identity_services = [];
   for (const srv of dbData.identity_services) {
     const key = srv.key || srv.service_key;
@@ -319,7 +622,108 @@ export function ensureCommercialDefaults(dbData: any): void {
     if (srv.is_refundable === undefined) srv.is_refundable = true;
   }
 
-  // Add missing standard SKUs if needed (e.g. bvn_modification fallback key & neco_ncee_reg)
+  // Add documented 2SureVerify BVN & Clearance SKUs non-destructively if missing
+  if (!findIdentityServiceByKey(dbData.identity_services, 'bvn_crm')) {
+    dbData.identity_services.push({
+      id: 'srv_bvn_crm',
+      key: 'bvn_crm',
+      service_key: 'bvn_crm',
+      name: 'BVN Central Risk Management (CRM)',
+      category: 'BVN Verification',
+      category_code: 'bvn_verification',
+      category_name: 'BVN Verification',
+      wholesale_cost: 900,
+      internal_fulfilment_cost: 0,
+      selling_price: 1500,
+      provider: '2sureverify',
+      endpoint: '/api/v1/bvn_crm.php',
+      enabled: true,
+      is_active: true,
+      processing_type: 'manual',
+      fulfilment_mode: 'provider_async',
+      estimated_turnaround: '1 – 24 Hours',
+      sla_hours: 24,
+      internal_manual_eligible: true,
+      provider_schema_verified: true,
+      is_refundable: true,
+      required_fields: ['ticket_id'],
+      description: 'Official NIBSS BVN Central Risk Management (CRM) retrieval & ticket resolution.',
+      form_schema: [
+        { key: 'ticket_id', label: 'CRM Ticket / Reference ID', type: 'text', required: true, placeholder: 'Enter NIBSS CRM Ticket ID' },
+        { key: 'bvn', label: '11-Digit BVN (Optional)', type: 'text', required: false, placeholder: '11-digit BVN', max_length: 11 },
+      ],
+    });
+  }
+
+  if (!findIdentityServiceByKey(dbData.identity_services, 'bvn_user_creation')) {
+    dbData.identity_services.push({
+      id: 'srv_bvn_user_creation',
+      key: 'bvn_user_creation',
+      service_key: 'bvn_user_creation',
+      name: 'BVN User Creation (Agent Portal)',
+      category: 'BVN Verification',
+      category_code: 'bvn_verification',
+      category_name: 'BVN Verification',
+      wholesale_cost: 8000,
+      internal_fulfilment_cost: 6500,
+      selling_price: 10000,
+      provider: '2sureverify',
+      endpoint: '/api/v1/bvn_user_creation.php',
+      enabled: true,
+      is_active: true,
+      processing_type: 'manual',
+      fulfilment_mode: 'provider_async',
+      estimated_turnaround: '1 – 3 Business Days',
+      sla_hours: 72,
+      internal_manual_eligible: true,
+      provider_schema_verified: true,
+      is_refundable: true,
+      required_fields: ['bvn', 'full_name', 'email', 'phone_number'],
+      description: 'Official NIBSS BVN enrollment agent account provisioning via 2SureVerify.',
+      form_schema: [
+        { key: 'bvn', label: '11-Digit BVN', type: 'text', required: true, placeholder: '11-digit BVN', max_length: 11 },
+        { key: 'full_name', label: 'Agent Full Name', type: 'text', required: true, placeholder: 'Surname Firstname Middlename' },
+        { key: 'email', label: 'Agent Email Address', type: 'email', required: true, placeholder: 'agent@example.com' },
+        { key: 'phone_number', label: 'Agent Phone Number', type: 'tel', required: true, placeholder: '080...' },
+        { key: 'state', label: 'State of Operation', type: 'text', required: false, placeholder: 'e.g. Lagos' },
+        { key: 'lga', label: 'LGA', type: 'text', required: false, placeholder: 'e.g. Ikeja' },
+      ],
+    });
+  }
+
+  if (!findIdentityServiceByKey(dbData.identity_services, 'modification_clearance')) {
+    dbData.identity_services.push({
+      id: 'srv_modification_clearance',
+      key: 'modification_clearance',
+      service_key: 'modification_clearance',
+      name: 'NIN Modification Clearance',
+      category: 'Additional Services',
+      category_code: 'additional_services',
+      category_name: 'Additional Services',
+      wholesale_cost: 1200,
+      internal_fulfilment_cost: 900,
+      selling_price: 2000,
+      provider: '2sureverify',
+      endpoint: '/api/v1/modification_clearance.php',
+      enabled: true,
+      is_active: true,
+      processing_type: 'manual',
+      fulfilment_mode: 'provider_async',
+      estimated_turnaround: '1 – 3 Business Days',
+      sla_hours: 72,
+      internal_manual_eligible: true,
+      provider_schema_verified: true,
+      is_refundable: true,
+      required_fields: ['nin'],
+      description: 'Clear stuck, flagged, or rejected NIN modification records across NIMC.',
+      form_schema: [
+        { key: 'nin', label: '11-Digit NIN', type: 'text', required: true, placeholder: '11-digit NIN', max_length: 11 },
+        { key: 'tracking_id', label: 'Modification Tracking ID (Optional)', type: 'text', required: false, placeholder: 'Enter Tracking / Ticket ID if available' },
+      ],
+    });
+  }
+
+  // Add missing standard SKUs if needed (e.g. neco_ncee_reg)
   if (!dbData.identity_services.some((s: any) => s.key === 'neco_ncee_reg')) {
     dbData.identity_services.push({
       id: 'srv_neco_ncee_reg',
@@ -365,13 +769,26 @@ export function ensureCommercialDefaults(dbData: any): void {
     }
     if (sk === 'ipe_clearance' && (!Array.isArray(srv.form_schema) || srv.form_schema.length === 0)) {
       srv.form_schema = [
-        { key: 'tracking_id', label: 'Tracking ID', type: 'text', required: true, placeholder: 'Enter NIMC Tracking ID' },
+        { key: 'tracking_id', label: 'Tracking ID / Ticket ID', type: 'text', required: true, placeholder: 'Enter NIMC Tracking / Ticket ID' },
       ];
     }
     if ((sk === 'nin_validation' || sk === 'validation') && (!Array.isArray(srv.form_schema) || srv.form_schema.length === 0)) {
       srv.form_schema = [
         { key: 'nin', label: '11-Digit NIN', type: 'text', required: true, placeholder: '11-digit NIN', max_length: 11 },
       ];
+    }
+    // Enforce Oct 1, 2026 2SureVerify endpoints when assigned to 2sureverify
+    if (srv.provider === '2sureverify' && TWOSUREVERIFY_SUPPORTED_ENDPOINTS[sk]) {
+      srv.endpoint = TWOSUREVERIFY_SUPPORTED_ENDPOINTS[sk];
+    }
+    if (srv.provider === 'thegreendome') {
+      if (isSupportedByTheGreenDome(sk, srv.category_code)) {
+        srv.endpoint = THEGREENDOME_SUPPORTED_ENDPOINTS[sk];
+      } else {
+        // Fallback invalid TGD assignment back to 2SureVerify or Hambak Manual
+        srv.provider = isSupportedByTwoSureVerify(sk, srv.category_code) ? '2sureverify' : 'hambak_manual';
+        srv.endpoint = TWOSUREVERIFY_SUPPORTED_ENDPOINTS[sk] || 'internal://hambak-manual-desk';
+      }
     }
   }
 
@@ -436,9 +853,9 @@ export function ensureCommercialDefaults(dbData: any): void {
   // Upgrade legacy Express slip_templates cleanly if missing canonical slip_code, price, or BVN formats
   if (!Array.isArray(dbData.slip_templates)) dbData.slip_templates = [];
   const canonicalTemplates = [
-    { id: 'tpl_nin_basic', slip_code: 'ninBasic', name: 'Basic Slip', category: 'NIN', price: 200, demo_image_url: '/assets/aistudio/IMG_0486_66e12609.jpeg', description: 'Essential NIN verification layout showing core biodata details, verified photograph, and transaction reference.', supported_service: 'all_nin', is_active: true, is_recommended: false, display_order: 1, badge: 'Basic', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
-    { id: 'tpl_nin_regular', slip_code: 'ninRegular', name: 'Regular Slip', category: 'NIN', price: 200, demo_image_url: '/assets/aistudio/IMG_0485_9e5b9616.png', description: 'Standard full-page verification report displaying complete citizen details, photograph, and tracking details.', supported_service: 'all_nin', is_active: true, is_recommended: false, display_order: 2, badge: 'Regular', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
-    { id: 'tpl_nin_standard', slip_code: 'ninStandard', name: 'Standard Slip', category: 'NIN', price: 200, demo_image_url: '/assets/aistudio/IMG_0483_23e1a1e1.png', description: 'Long-form standard verification layout with full demographic attributes, residential info, and QR reference.', supported_service: 'all_nin', is_active: true, is_recommended: true, display_order: 3, badge: 'Recommended', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
+    { id: 'tpl_nin_basic', slip_code: 'ninBasic', name: 'Basic Slip', category: 'NIN', price: 150, demo_image_url: '/assets/aistudio/IMG_0486_66e12609.jpeg', description: 'Essential NIN verification layout showing core biodata details, verified photograph, and transaction reference.', supported_service: 'all_nin', is_active: true, is_recommended: false, display_order: 1, badge: 'Basic', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
+    { id: 'tpl_nin_regular', slip_code: 'ninRegular', name: 'Regular Slip', category: 'NIN', price: 150, demo_image_url: '/assets/aistudio/IMG_0485_9e5b9616.png', description: 'Standard full-page verification report displaying complete citizen details, photograph, and tracking details.', supported_service: 'all_nin', is_active: true, is_recommended: false, display_order: 2, badge: 'Regular', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
+    { id: 'tpl_nin_standard', slip_code: 'ninStandard', name: 'Standard Slip', category: 'NIN', price: 150, demo_image_url: '/assets/aistudio/IMG_0483_23e1a1e1.png', description: 'Long-form standard verification layout with full demographic attributes, residential info, and QR reference.', supported_service: 'all_nin', is_active: true, is_recommended: true, display_order: 3, badge: 'Recommended', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
     { id: 'tpl_nin_premium', slip_code: 'ninPremium', name: 'Premium Slip', category: 'NIN', price: 250, demo_image_url: '/assets/aistudio/IMG_0484_0fb633df.png', description: 'High-clarity compact card layout with verified photograph, structured biodata, and QR verification tag.', supported_service: 'all_nin', is_active: true, is_recommended: false, display_order: 4, badge: 'Premium Card', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
     { id: 'tpl_nin_vnin', slip_code: 'ninVnin', name: 'VNIN Slip', category: 'NIN', price: 250, demo_image_url: '/assets/aistudio/IMG_0483_23e1a1e1.png', description: 'Virtual NIN verification slip format tailored for institutional onboarding and third-party KYC compliance.', supported_service: 'all_nin', is_active: true, is_recommended: false, display_order: 5, badge: 'Virtual NIN', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
     { id: 'tpl_nin_special', slip_code: 'ninSpecial', name: 'Special Slip', category: 'NIN', price: 550, demo_image_url: '/assets/aistudio/IMG_0603_1ff5c6a0.jpeg', description: 'Official Special NIN Slip PDF issued via verified NIMC gateway.', supported_service: 'all_nin', is_active: true, is_recommended: false, display_order: 6, badge: 'Special Slip', watermark_text: 'SAMPLE SPECIMEN', created_at: now },
@@ -465,51 +882,129 @@ export function ensureCommercialDefaults(dbData: any): void {
     }
   }
 
-  // 4. Provider service mappings (for 2sureverify, veripine, thegreendome, hambak_manual)
+  // One-time non-destructive audit migration: align required selling prices, initial 2SV/TGD wholesale costs, and subtype defaults
+  if (!dbData.settings) dbData.settings = {};
+  if (!dbData.settings._hambak_two_provider_audit_v1_applied) {
+    const sellingOverrides: Array<[string, number]> = [
+      ['validation', 1000],
+      ['nin_validation', 1000],
+      ['ipe_clearance', 500],
+      ['nin_v1', 150],
+      ['phone_v1', 150],
+      ['bvn_retrieval', 1500],
+      ['bvn_crm', 1500],
+    ];
+    for (const [k, price] of sellingOverrides) {
+      const s = findIdentityServiceByKey(dbData.identity_services, k);
+      if (s && String(s.key || '').toLowerCase() === k) {
+        s.selling_price = price;
+      }
+    }
+    const validationSvc = findIdentityServiceByKey(dbData.identity_services, 'validation');
+    if (validationSvc) validationSvc.selling_price = 1000;
+    const ipeSvc = findIdentityServiceByKey(dbData.identity_services, 'ipe_clearance');
+    if (ipeSvc) {
+      ipeSvc.selling_price = 500;
+      if (ipeSvc.provider === '2sureverify') ipeSvc.wholesale_cost = 300;
+    }
+    const bvnV1Svc = findIdentityServiceByKey(dbData.identity_services, 'bvn_v1');
+    if (bvnV1Svc && bvnV1Svc.provider === '2sureverify') {
+      bvnV1Svc.wholesale_cost = 80;
+    }
+    dbData.settings.nin_fee = 150;
+    for (const tplId of ['tpl_nin_basic', 'tpl_nin_regular', 'tpl_nin_standard']) {
+      const tpl = dbData.slip_templates.find((t: any) => t.id === tplId);
+      if (tpl) tpl.price = 150;
+    }
+    if (!dbData.settings.validation_subtype_prices) {
+      dbData.settings.validation_subtype_prices = Object.fromEntries(
+        TWOSUREVERIFY_VALIDATION_SUBTYPES.map((st) => [st.key, st.base_wholesale_cost])
+      );
+    }
+    if (!dbData.settings.ipe_subtype_prices) {
+      dbData.settings.ipe_subtype_prices = Object.fromEntries(
+        TWOSUREVERIFY_IPE_SUBTYPES.map((st) => [st.key, st.base_wholesale_cost])
+      );
+    }
+    dbData.settings._hambak_two_provider_audit_v1_applied = now;
+  }
+
+  // 4. Provider service mappings (strictly aligned with documented support matrix)
   if (!Array.isArray(dbData.provider_service_mappings)) {
     dbData.provider_service_mappings = [];
   }
-  const existingMapKeys = new Set(
-    dbData.provider_service_mappings.map((m: any) => `${String(m.provider_id || '').toLowerCase()}::${String(m.service_key || '').toLowerCase()}`)
-  );
+  // Deactivate/purge unsupported TGD mappings so TGD is never selectable for unsupported services
+  dbData.provider_service_mappings = dbData.provider_service_mappings.filter((m: any) => {
+    const pid = String(m.provider_id || '').toLowerCase();
+    const sk = String(m.service_key || '').toLowerCase();
+    if (pid === 'thegreendome') {
+      return Boolean(THEGREENDOME_SUPPORTED_ENDPOINTS[sk]);
+    }
+    return true;
+  });
+
+  const findMapping = (pid: string, sk: string) =>
+    dbData.provider_service_mappings.find(
+      (m: any) =>
+        String(m.provider_id || '').toLowerCase() === pid &&
+        String(m.service_key || '').toLowerCase() === sk.toLowerCase()
+    );
+
   for (const srv of dbData.identity_services) {
-    const sk = srv.key;
+    const sk = String(srv.key || srv.service_key || '').toLowerCase();
     const baseCost = Number(srv.wholesale_cost || 0);
-    if (!existingMapKeys.has(`2sureverify::${sk.toLowerCase()}`)) {
-      dbData.provider_service_mappings.push({
-        id: `map_2sv_${sk}`,
-        provider_id: '2sureverify',
-        service_key: sk,
-        provider_endpoint: (srv.provider !== 'thegreendome' && srv.provider !== 'hambak_manual' && srv.endpoint) ? srv.endpoint : `/api/v1/${sk}.php`,
-        provider_plan_code: sk,
-        wholesale_cost: baseCost,
-        is_active: true,
-        schema_verified: true,
-        schema_verified_at: now,
-        schema_verification_notes: 'Verified 2SureVerify REST contract',
-      });
-      existingMapKeys.add(`2sureverify::${sk.toLowerCase()}`);
+
+    if (isSupportedByTwoSureVerify(sk, srv.category_code)) {
+      const documented2svCost = TWOSUREVERIFY_COSTS[sk];
+      const existing2sv = findMapping('2sureverify', sk);
+      const endpoint2sv = TWOSUREVERIFY_SUPPORTED_ENDPOINTS[sk] || `/api/v1/${sk}.php`;
+      if (!existing2sv) {
+        dbData.provider_service_mappings.push({
+          id: `map_2sv_${sk}`,
+          provider_id: '2sureverify',
+          service_key: sk,
+          provider_endpoint: endpoint2sv,
+          provider_plan_code: sk,
+          wholesale_cost: documented2svCost ?? baseCost,
+          is_active: true,
+          schema_verified: true,
+          schema_verified_at: now,
+          schema_verification_notes: 'Verified Oct 1, 2026 2SureVerify REST contract',
+        });
+      } else {
+        existing2sv.provider_endpoint = endpoint2sv;
+        existing2sv.is_active = true;
+        existing2sv.schema_verified = true;
+        if (documented2svCost !== undefined && (sk === 'bvn_v1' || sk === 'ipe_clearance')) {
+          existing2sv.wholesale_cost = documented2svCost;
+        }
+      }
     }
-    if (isSupportedByVeripine(sk, srv.category) && !existingMapKeys.has(`veripine::${sk.toLowerCase()}`)) {
-      dbData.provider_service_mappings.push({
-        id: `map_vp_${sk}`,
-        provider_id: 'veripine',
-        service_key: sk,
-        provider_endpoint: sk.startsWith('bvn') ? '/verify/bvn' : '/verify/nin',
-        provider_plan_code: sk,
-        wholesale_cost: Math.max(50, baseCost + 5),
-        is_active: true,
-        schema_verified: true,
-        schema_verified_at: now,
-        schema_verification_notes: 'Verified Veripine failover endpoint',
-      });
-      existingMapKeys.add(`veripine::${sk.toLowerCase()}`);
+
+    if (isSupportedByVeripine(sk, srv.category)) {
+      const vpEp = getVeripineEndpointForService(sk);
+      const existingVp = findMapping('veripine', sk);
+      if (!existingVp) {
+        dbData.provider_service_mappings.push({
+          id: `map_vp_${sk}`,
+          provider_id: 'veripine',
+          service_key: sk,
+          provider_endpoint: vpEp,
+          provider_plan_code: sk,
+          wholesale_cost: Math.max(50, baseCost + 5),
+          is_active: true,
+          schema_verified: true,
+          schema_verified_at: now,
+          schema_verification_notes: 'Verified Veripine REST endpoint',
+        });
+      } else if (!existingVp.provider_endpoint || String(existingVp.provider_endpoint).startsWith('/verify/')) {
+        existingVp.provider_endpoint = vpEp;
+      }
     }
-    if (THEGREENDOME_SUPPORTED_ENDPOINTS[sk]) {
-      const exactCost = THEGREENDOME_COSTS[sk] ?? Math.max(50, Math.round(baseCost * 0.95));
-      const existingTgd = dbData.provider_service_mappings.find(
-        (m: any) => String(m.provider_id || '').toLowerCase() === 'thegreendome' && String(m.service_key || '').toLowerCase() === sk.toLowerCase()
-      );
+
+    if (isSupportedByTheGreenDome(sk, srv.category_code)) {
+      const exactCost = THEGREENDOME_COSTS[sk];
+      const existingTgd = findMapping('thegreendome', sk);
       if (!existingTgd) {
         dbData.provider_service_mappings.push({
           id: `map_tgd_${sk}`,
@@ -523,13 +1018,15 @@ export function ensureCommercialDefaults(dbData: any): void {
           schema_verified_at: now,
           schema_verification_notes: 'Verified TheGreenDome Bearer JSON endpoint',
         });
-        existingMapKeys.add(`thegreendome::${sk.toLowerCase()}`);
       } else {
         existingTgd.provider_endpoint = THEGREENDOME_SUPPORTED_ENDPOINTS[sk];
         existingTgd.wholesale_cost = exactCost;
+        existingTgd.is_active = true;
+        existingTgd.schema_verified = true;
       }
     }
-    if (!existingMapKeys.has(`hambak_manual::${sk.toLowerCase()}`)) {
+
+    if (!findMapping('hambak_manual', sk)) {
       dbData.provider_service_mappings.push({
         id: `map_manual_${sk}`,
         provider_id: 'hambak_manual',
@@ -542,7 +1039,6 @@ export function ensureCommercialDefaults(dbData: any): void {
         schema_verified_at: now,
         schema_verification_notes: 'Internal HAMBAK MANUAL desk workflow',
       });
-      existingMapKeys.add(`hambak_manual::${sk.toLowerCase()}`);
     }
   }
 
@@ -557,6 +1053,7 @@ export function ensureCommercialDefaults(dbData: any): void {
   if (!Array.isArray(dbData.enrolment_samples)) dbData.enrolment_samples = [];
   if (!Array.isArray(dbData.additional_service_orders)) dbData.additional_service_orders = [];
   if (!Array.isArray(dbData.identity_documents)) dbData.identity_documents = [];
+  if (!Array.isArray(dbData.identity_webhook_deliveries)) dbData.identity_webhook_deliveries = [];
 
   if (!Array.isArray(dbData.modification_bvn_types) || dbData.modification_bvn_types.length === 0) {
     dbData.modification_bvn_types = [

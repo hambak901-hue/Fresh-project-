@@ -600,7 +600,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
             ? 'BVN Verification'
             : 'NIN Verification',
         category: activeCategory === 'bvn_verify' ? 'bvn_verification' : 'nin_verification',
-        price: isAdminOps ? 0 : activeServiceKey === 'bvn_retrieval' ? 1200 : activeCategory === 'bvn_verify' ? 250 : 200,
+        price: isAdminOps ? 0 : activeServiceKey === 'bvn_retrieval' ? 1500 : activeCategory === 'bvn_verify' ? 250 : 150,
         required_fields:
           activeServiceKey.startsWith('phone_') || activeServiceKey === 'bvn_retrieval'
             ? ['phone', 'slip_type']
@@ -659,7 +659,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         ? Number(slip.price)
         : 0;
     if (bvnSearchMode === 'bvn_retrieval') {
-      return Math.max(servicePrice || 1200, slipPrice);
+      return Math.max(servicePrice || 1500, slipPrice);
     }
     if ((currentService as any).slip_type_supported === false && servicePrice > 0) {
       return servicePrice;
@@ -1000,6 +1000,8 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
           recordObj.result_document?.file_url
       ),
       result_document: rec.result_document ?? recordObj.result_document ?? null,
+      secondary_result_document: rec.secondary_result_document ?? recordObj.secondary_result_document ?? null,
+      result_photo_document: rec.result_photo_document ?? recordObj.result_photo_document ?? null,
       fulfilment_mode: rec.fulfilment_mode || recordObj.fulfilment_mode || 'provider_instant',
       result_availability_state: rec.result_availability_state ?? recordObj.result_availability_state ?? null,
       status: 'completed',
@@ -1234,6 +1236,8 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
             (res as any).has_result_document || (res as any).result_document?.file_url
           ),
           result_document: (res as any).result_document ?? null,
+          secondary_result_document: (res as any).secondary_result_document ?? null,
+          result_photo_document: (res as any).result_photo_document ?? null,
           fulfilment_mode: (res as any).fulfilment_mode || 'provider_instant',
           result_availability_state: (res as any).result_availability_state ?? null,
           status: 'completed',
@@ -1260,8 +1264,25 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       }
     } catch (err: any) {
       const isPendingConflict = err?.payload?.code === 'VERIFICATION_IN_PROGRESS' || err?.statusCode === 409;
+      const explicitRefunded = Boolean(err?.payload?.refunded);
+      const explicitRefundBalance =
+        typeof err?.payload?.newBalance === 'number'
+          ? err.payload.newBalance
+          : typeof err?.payload?.balance_after === 'number'
+            ? err.payload.balance_after
+            : typeof err?.payload?.errors?.balance_after === 'number'
+              ? err.payload.errors.balance_after
+              : null;
 
-      if (isUncertainNetworkOutcome(err) || isPendingConflict) {
+      if (explicitRefunded) {
+        if (explicitRefundBalance !== null) {
+          syncWalletBalance(explicitRefundBalance);
+        }
+        clearRecoveryAttempt();
+        verifyIdemp.retireKey(opSig);
+        setError('Verification could not be completed. Your wallet has been automatically refunded.');
+        void Promise.allSettled([refreshActiveWallet(), loadHistory()]);
+      } else if (isUncertainNetworkOutcome(err) || isPendingConflict) {
         try {
           const rec = await api.recoverVerification({ idempotencyKey: activeIkey });
           if (rec && rec.found && rec.status === 'completed') {
@@ -1272,8 +1293,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
             return;
           }
           if (rec && rec.found && rec.status === 'failed') {
-            if (typeof rec.newBalance === 'number') {
-              syncWalletBalance(rec.newBalance);
+            const recBal = typeof rec.newBalance === 'number' ? rec.newBalance : rec.balance_after;
+            if (typeof recBal === 'number') {
+              syncWalletBalance(recBal);
             }
             clearRecoveryAttempt();
             verifyIdemp.retireKey(opSig);
@@ -1293,8 +1315,8 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         if (isTerminalRejectionError(err)) {
           verifyIdemp.retireKey(opSig);
         }
-        if (typeof err?.payload?.errors?.balance_after === 'number') {
-          syncWalletBalance(err.payload.errors.balance_after);
+        if (explicitRefundBalance !== null) {
+          syncWalletBalance(explicitRefundBalance);
         }
         setError(err?.message || 'Verification could not be completed. Please try again.');
         void Promise.allSettled([refreshActiveWallet(), loadHistory()]);
@@ -1354,6 +1376,10 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                   (res as any).result_document?.file_url
               ),
               result_document: res.record.result_document ?? (res as any).result_document ?? null,
+              secondary_result_document:
+                (res.record as any).secondary_result_document ?? (res as any).secondary_result_document ?? null,
+              result_photo_document:
+                (res.record as any).result_photo_document ?? (res as any).result_photo_document ?? null,
               result_availability_state:
                 res.record.result_availability_state ?? (res as any).result_availability_state ?? null,
               fulfilment_mode: res.record.fulfilment_mode || (res as any).fulfilment_mode || 'provider_async',
@@ -1377,6 +1403,8 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                 (res as any).has_result_document || (res as any).result_document?.file_url
               ),
               result_document: (res as any).result_document ?? null,
+              secondary_result_document: (res as any).secondary_result_document ?? null,
+              result_photo_document: (res as any).result_photo_document ?? null,
               result_availability_state: (res as any).result_availability_state ?? null,
               fulfilment_mode: (res as any).fulfilment_mode || 'provider_async',
               status: 'completed',
@@ -1897,16 +1925,24 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                         }}
                         className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                       >
-                        {(currentService.provider_options || []).map(opt => (
-                          <option key={opt.provider_id} value={opt.provider_id}>
-                            {opt.provider_name} — ₦{Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
-                            {!opt.executable ? ` (${opt.unavailable_reason || 'Unavailable'})` : ''}
-                          </option>
-                        ))}
+                        {(currentService.provider_options || []).map(opt => {
+                          const unavailable = opt.selectable === false || opt.executable === false;
+                          const priceVal = opt.price ?? opt.total_charge ?? opt.provider_cost;
+                          const priceLabel =
+                            opt.supported !== false && priceVal !== null && priceVal !== undefined
+                              ? ` — ₦${Number(priceVal).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`
+                              : '';
+                          return (
+                            <option key={opt.provider_id} value={opt.provider_id} disabled={unavailable}>
+                              {opt.provider_name}{priceLabel}
+                              {unavailable ? ` — ${opt.reason_tag || opt.unavailable_reason || 'Unavailable'}` : ''}
+                            </option>
+                          );
+                        })}
                       </select>
-                      {selectedProviderOption && !selectedProviderOption.executable && (
+                      {selectedProviderOption && (selectedProviderOption.selectable === false || selectedProviderOption.executable === false) && (
                         <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                          {selectedProviderOption.unavailable_reason || 'Provider API cost is not configured for this route.'}
+                          {selectedProviderOption.reason_detail || selectedProviderOption.unavailable_reason || 'Provider API route is unavailable.'}
                         </p>
                       )}
                     </div>
@@ -2325,16 +2361,24 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                         }}
                         className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                       >
-                        {(currentService.provider_options || []).map(opt => (
-                          <option key={opt.provider_id} value={opt.provider_id}>
-                            {opt.provider_name} — ₦{Number(opt.price ?? opt.total_charge ?? opt.provider_cost ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
-                            {!opt.executable ? ` (${opt.unavailable_reason || 'Unavailable'})` : ''}
-                          </option>
-                        ))}
+                        {(currentService.provider_options || []).map(opt => {
+                          const unavailable = opt.selectable === false || opt.executable === false;
+                          const priceVal = opt.price ?? opt.total_charge ?? opt.provider_cost;
+                          const priceLabel =
+                            opt.supported !== false && priceVal !== null && priceVal !== undefined
+                              ? ` — ₦${Number(priceVal).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`
+                              : '';
+                          return (
+                            <option key={opt.provider_id} value={opt.provider_id} disabled={unavailable}>
+                              {opt.provider_name}{priceLabel}
+                              {unavailable ? ` — ${opt.reason_tag || opt.unavailable_reason || 'Unavailable'}` : ''}
+                            </option>
+                          );
+                        })}
                       </select>
-                      {selectedProviderOption && !selectedProviderOption.executable && (
+                      {selectedProviderOption && (selectedProviderOption.selectable === false || selectedProviderOption.executable === false) && (
                         <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                          {selectedProviderOption.unavailable_reason || 'Provider API cost is not configured for this route.'}
+                          {selectedProviderOption.reason_detail || selectedProviderOption.unavailable_reason || 'Provider API route is unavailable.'}
                         </p>
                       )}
                     </div>
@@ -2996,6 +3040,38 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                             ? 'Download Original PDF'
                             : 'Download Summary PDF'}
                         </span>
+                      </button>
+                    )}
+                    {activeDisplayRecord?.secondary_result_document && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const doc = activeDisplayRecord.secondary_result_document;
+                          const url = doc?.download_url || doc?.file_url;
+                          if (url) {
+                            void api.downloadProtectedFile(url, doc?.original_name || `${report.reference}_report.pdf`);
+                          }
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-600 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{activeDisplayRecord.secondary_result_document.source_label || 'Report PDF'}</span>
+                      </button>
+                    )}
+                    {activeDisplayRecord?.result_photo_document && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const doc = activeDisplayRecord.result_photo_document;
+                          const url = doc?.download_url || doc?.file_url;
+                          if (url) {
+                            void api.downloadProtectedFile(url, doc?.original_name || `${report.reference}_photo.jpg`);
+                          }
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{activeDisplayRecord.result_photo_document.source_label || 'Subject Photo'}</span>
                       </button>
                     )}
                     <button

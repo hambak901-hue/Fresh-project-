@@ -5870,7 +5870,7 @@ class SchemaSync
             $supportedKeys[] = $sk;
             try {
                 $exists = $db->fetchOne(
-                    'SELECT id, provider_endpoint, wholesale_cost, is_active FROM provider_service_mappings WHERE LOWER(provider_id) = "thegreendome" AND service_key = :sk LIMIT 1',
+                    'SELECT id, provider_endpoint, wholesale_cost, is_active, schema_verified FROM provider_service_mappings WHERE LOWER(provider_id) = "thegreendome" AND service_key = :sk LIMIT 1',
                     ['sk' => $sk]
                 );
                 if (!$exists) {
@@ -5884,12 +5884,14 @@ class SchemaSync
                     $curEp = trim((string)($exists['provider_endpoint'] ?? ''));
                     $curWc = (float)($exists['wholesale_cost'] ?? 0);
                     $curAct = (int)($exists['is_active'] ?? 1);
-                    if ($curEp !== $ep || abs($curWc - $cost) >= 0.01 || $curAct !== 1) {
+                    $curSv = (int)($exists['schema_verified'] ?? 0);
+                    if ($curEp !== $ep || abs($curWc - $cost) >= 0.01 || $curAct !== 1 || $curSv !== 1) {
                         $db->execute(
                             'UPDATE provider_service_mappings
                              SET provider_endpoint = :ep,
                                  wholesale_cost = :wc,
-                                 is_active = 1
+                                 is_active = 1,
+                                 schema_verified = 1
                              WHERE id = :id',
                             [
                                 'ep' => $ep,

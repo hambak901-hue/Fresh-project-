@@ -13,6 +13,7 @@ import { authRouter } from './server/routes/auth.js';
 import { systemRouter } from './server/routes/system.js';
 import { walletRouter } from './server/routes/wallet.js';
 import { verificationRouter } from './server/routes/verification.js';
+import { identityWebhookRouter } from './server/routes/identityWebhooks.js';
 import { telecomRouter } from './server/routes/telecom.js';
 import { cpanelRouter } from './server/routes/cpanel.js';
 import { cmsRouter } from './server/routes/cms.js';
@@ -174,6 +175,7 @@ async function startServer() {
   app.use('/api/system', systemRouter);
   app.use('/api/wallet', walletRouter);
   app.use('/api/verification', verificationRouter);
+  app.use('/api/webhooks', identityWebhookRouter);
   app.use('/api/telecom', telecomRouter);
   app.use('/api/cpanel', cpanelRouter);
   app.use('/api/cms', cmsRouter);

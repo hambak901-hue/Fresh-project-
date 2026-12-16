@@ -65,12 +65,15 @@ class FulfilmentRouterService
             return false;
         }
         $allowedKeys = [
-            'bvn_v1', 'bvn_v2', 'bvn_v3',
-            'nin_v1', 'nin_v2', 'nin_v3', 'vnin_verification',
-            'phone_v1', 'phone_v2', 'phone_v3',
-            'demo_v1', 'demo_v2', 'demo_v3',
-            'ipe_clearance', 'validation', 'nin_validation',
-            'personalization', 'personalization_2', 'nin_personalization', 'nin_personalization_2',
+            'bvn_v1',
+            'nin_v1',
+            'phone_v1',
+            'demo_v1',
+            'ipe_clearance',
+            'validation',
+            'nin_validation',
+            'personalization_2',
+            'nin_personalization_2',
         ];
         return in_array($sk, $allowedKeys, true);
     }
@@ -80,6 +83,21 @@ class FulfilmentRouterService
     public function __construct(?Database $db = null)
     {
         $this->db = $db ?? Database::getInstance();
+    }
+
+    private static function isValidCredentialValue(?string $raw): bool
+    {
+        $k = trim((string)$raw);
+        if (strlen($k) < 12) {
+            return false;
+        }
+        $lower = strtolower($k);
+        foreach (['your_', 'placeholder', 'example', 'changeme', 'dummy', 'replace_', 'xxxx'] as $bad) {
+            if (str_contains($lower, $bad)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -95,40 +113,34 @@ class FulfilmentRouterService
             return $providerRow !== null && !empty($providerRow['is_active']);
         }
         if ($pid === '2sureverify') {
-            $dbKey = trim((string)($providerRow['api_key'] ?? ''));
-            $envKey = trim((string)(getenv('TWOSUREVERIFY_API_KEY') ?: ''));
-            if ($dbKey !== '' || $envKey !== '') {
+            if (self::isValidCredentialValue((string)($providerRow['api_key'] ?? '')) || self::isValidCredentialValue((string)(getenv('TWOSUREVERIFY_API_KEY') ?: ''))) {
                 return true;
             }
             try {
                 $cfg = require __DIR__ . '/../config/config.php';
-                return trim((string)($cfg['providers']['twosureverify']['api_key'] ?? '')) !== '';
+                return self::isValidCredentialValue((string)($cfg['providers']['twosureverify']['api_key'] ?? ($cfg['providers']['2sureverify']['api_key'] ?? '')));
             } catch (Throwable) {
                 return false;
             }
         }
         if ($pid === 'veripine') {
-            $dbKey = trim((string)($providerRow['api_key'] ?? ''));
-            $envKey = trim((string)(getenv('VERIPINE_API_KEY') ?: ''));
-            if ($dbKey !== '' || $envKey !== '') {
+            if (self::isValidCredentialValue((string)($providerRow['api_key'] ?? '')) || self::isValidCredentialValue((string)(getenv('VERIPINE_API_KEY') ?: ''))) {
                 return true;
             }
             try {
                 $cfg = require __DIR__ . '/../config/config.php';
-                return trim((string)($cfg['providers']['veripine']['api_key'] ?? '')) !== '';
+                return self::isValidCredentialValue((string)($cfg['providers']['veripine']['api_key'] ?? ''));
             } catch (Throwable) {
                 return false;
             }
         }
         if ($pid === 'thegreendome') {
-            $dbKey = trim((string)($providerRow['api_key'] ?? ''));
-            $envKey = trim((string)(getenv('THEGREENDOME_API_KEY') ?: ''));
-            if ($dbKey !== '' || $envKey !== '') {
+            if (self::isValidCredentialValue((string)($providerRow['api_key'] ?? '')) || self::isValidCredentialValue((string)(getenv('THEGREENDOME_API_KEY') ?: ''))) {
                 return true;
             }
             try {
                 $cfg = require __DIR__ . '/../config/config.php';
-                return trim((string)($cfg['providers']['thegreendome']['api_key'] ?? '')) !== '';
+                return self::isValidCredentialValue((string)($cfg['providers']['thegreendome']['api_key'] ?? ''));
             } catch (Throwable) {
                 return false;
             }
@@ -137,8 +149,8 @@ class FulfilmentRouterService
         if ($providerRow === null) {
             return false;
         }
-        return trim((string)($providerRow['api_key'] ?? '')) !== ''
-            || trim((string)($providerRow['secret_key'] ?? '')) !== '';
+        return self::isValidCredentialValue((string)($providerRow['api_key'] ?? ''))
+            || self::isValidCredentialValue((string)($providerRow['secret_key'] ?? ''));
     }
 
     /**

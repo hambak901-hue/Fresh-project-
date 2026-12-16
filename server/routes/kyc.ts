@@ -75,7 +75,15 @@ function hasKycProviderCredentials(providerId: KycProviderId, adapter: any): boo
     return Boolean(String(CREDENTIALS.verification.veripine.apiKey || process.env.VERIPINE_API_KEY || '').trim());
   }
   if (providerId === '2sureverify') {
-    return Boolean(String(CREDENTIALS.verification.sureverify.apiKey || process.env.SUREVERIFY_API_KEY || '').trim());
+    return Boolean(
+      String(
+        CREDENTIALS.verification.sureverify.apiKey ||
+          process.env.TWOSUREVERIFY_API_KEY ||
+          process.env.SUREVERIFY_API_KEY ||
+          process.env['2SUREVERIFY_API_KEY'] ||
+          ''
+      ).trim()
+    );
   }
   if (providerId === 'thegreendome') {
     return Boolean(String(CREDENTIALS.verification.thegreendome.apiKey || process.env.THEGREENDOME_API_KEY || '').trim());

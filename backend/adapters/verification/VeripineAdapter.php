@@ -58,7 +58,17 @@ class VeripineAdapter implements VerificationAdapterInterface
 
     public function hasCredentials(): bool
     {
-        return !empty($this->apiKey);
+        $k = trim($this->apiKey);
+        if (strlen($k) < 12) {
+            return false;
+        }
+        $lower = strtolower($k);
+        foreach (['your_', 'placeholder', 'example', 'changeme', 'dummy', 'replace_', 'xxxx'] as $bad) {
+            if (str_contains($lower, $bad)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public function getAuthHeaders(): array

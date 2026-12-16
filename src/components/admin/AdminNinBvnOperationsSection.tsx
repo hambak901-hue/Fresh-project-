@@ -539,7 +539,21 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                   {pricing.map(item => (
                     <tr key={item.service_key} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                      <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100">{item.name}</td>
+                      <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100">
+                        <div>{item.name}</div>
+                        {(item.subtypes?.length ?? 0) > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {item.subtypes?.map(st => (
+                              <span
+                                key={st.key}
+                                className="inline-flex items-center gap-1 rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:text-slate-300"
+                              >
+                                {st.key}: {formatNgn(isSuperAdmin ? (st.wholesale_cost ?? st.provider_cost ?? 0) : (st.total_charge ?? st.price ?? st.provider_cost ?? 0))}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-2.5 font-mono text-slate-600 dark:text-slate-400">{item.service_key}</td>
                       <td className="px-4 py-2.5 text-slate-700 dark:text-slate-300">{item.provider_name || item.provider_id}</td>
                       <td className="px-4 py-2.5 font-mono text-slate-500 dark:text-slate-400">{item.provider_endpoint || '—'}</td>
@@ -560,7 +574,9 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                         {item.executable ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-400">Ready</span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-red-50 dark:bg-red-950/40 px-2 py-0.5 font-semibold text-red-700 dark:text-red-300" title={item.error || ''}>Blocked</span>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-red-50 dark:bg-red-950/40 px-2 py-0.5 font-semibold text-red-700 dark:text-red-300" title={item.error || ''}>
+                            {item.error?.toLowerCase().includes('not support') ? 'Not Supported' : item.error?.toLowerCase().includes('not configured') ? 'Not Configured' : 'Blocked'}
+                          </span>
                         )}
                       </td>
                     </tr>

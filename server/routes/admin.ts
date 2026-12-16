@@ -17,9 +17,23 @@ import {
   mapCategoryToCode,
   isInstantKey,
   ensureCommercialDefaults,
+  findIdentityServiceByKey,
+  resolveServiceAliasKeys,
+  getProviderServiceCapability,
+  getProviderOptionsForService,
+  getProviderConfiguredStatus,
   isSupportedByTheGreenDome,
   isSupportedByVeripine,
+  THEGREENDOME_SUPPORTED_ENDPOINTS,
+  THEGREENDOME_COSTS,
+  TWOSUREVERIFY_SUPPORTED_ENDPOINTS,
+  TWOSUREVERIFY_COSTS,
 } from '../services/commercialDefaults.js';
+import {
+  extractAndPersistProviderArtifacts,
+  performSingleAtomicVerificationRefund,
+  UPLOAD_DIR,
+} from './identityWebhooks.js';
 import {
   getAdminDvaStatus,
   getAdminDvaCustomerDetail,
@@ -1456,19 +1470,40 @@ adminRouter.get('/providers', requireAdmin, requirePermission('services'), (req,
     open_manual_orders: openManualOrdersCount,
   };
 
+  ensureCommercialDefaults(db.data);
   const safeConfigs = configs.map((c: any) => {
-    const rawKey = String(c.api_key || '').trim();
+    const pid = String(c.id || '').toLowerCase().trim();
+    const envFallbackKey =
+      pid === '2sureverify'
+        ? (process.env.TWOSUREVERIFY_API_KEY || process.env.SUREVERIFY_API_KEY || process.env['2SUREVERIFY_API_KEY'] || '')
+        : pid === 'veripine'
+          ? (process.env.VERIPINE_API_KEY || '')
+          : pid === 'thegreendome'
+            ? (process.env.THEGREENDOME_API_KEY || '')
+            : pid === 'ulamadata'
+              ? (process.env.ULAMADATA_API_KEY || '')
+              : pid === 'vtpass'
+                ? (process.env.VTPASS_API_KEY || '')
+                : pid === 'paystack'
+                  ? (process.env.PAYSTACK_SECRET_KEY || '')
+                  : pid === 'termii'
+                    ? (process.env.TERMII_API_KEY || '')
+                    : '';
+    const rawKey = String(c.api_key || envFallbackKey || '').trim();
     const maskedKey = rawKey
       ? (rawKey.length > 8 ? `${rawKey.slice(0, 4)}••••••••${rawKey.slice(-4)}` : '••••••••')
       : '';
+    const statusInfo = ['2sureverify', 'thegreendome', 'veripine', 'hambak_manual'].includes(pid)
+      ? getProviderConfiguredStatus(pid, db.data)
+      : { active: c.is_active !== false, hasKey: Boolean(rawKey), configured: Boolean(c.is_active !== false && rawKey) };
     const { api_key, secret_key, ...rest } = c;
     return {
       ...rest,
       api_key: '',
       api_key_masked: maskedKey || 'Not Set',
-      has_api_key: Boolean(rawKey),
+      has_api_key: Boolean(statusInfo.hasKey || rawKey),
       secret_key_masked: secret_key ? '••••••••' : '',
-      is_configured: c.id === 'hambak_manual' ? true : Boolean(rawKey),
+      is_configured: c.id === 'hambak_manual' ? true : Boolean(statusInfo.hasKey || rawKey),
       ...(c.id === 'hambak_manual' ? { desk_stats: deskStats } : {}),
     };
   });
@@ -1768,6 +1803,13 @@ function formatAdminIdentityService(s: any) {
   const profit = selling - effectiveCost;
   const marginPercent = selling > 0 ? Math.round((profit / selling) * 100) : 0;
   const categoryCode = s.category_code || mapCategoryToCode(s.category);
+  const providerId = String(s.provider || s.provider_id || '2sureverify');
+  const providerOptions = getProviderOptionsForService(s, db.data, {
+    includeManual: true,
+    includeVeripine: true,
+  });
+  const activeCap = getProviderServiceCapability(providerId, s, db.data);
+  const twoSvOpt = providerOptions.find((o) => o.provider_id === '2sureverify');
   return {
     ...s,
     service_key: s.key,
@@ -1776,7 +1818,10 @@ function formatAdminIdentityService(s: any) {
     category_name: s.category_name || s.category || categoryCode,
     price: selling,
     selling_price: selling,
-    provider_id: s.provider,
+    provider_id: providerId,
+    provider_options: providerOptions,
+    supports_subtypes: Boolean(activeCap.subtypes && activeCap.subtypes.length > 0),
+    subtype_options: activeCap.subtypes || twoSvOpt?.subtypes || [],
     is_active: s.enabled !== false,
     profit_per_transaction: profit,
     margin_percent: marginPercent,
@@ -1825,8 +1870,13 @@ function resolveIdentityProviderForCatalog(rawProvider: unknown): { ok: true; pr
 }
 
 adminRouter.put('/services/verification/:key', requireAdmin, requirePermission('services'), (req: any, res) => {
+  ensureCommercialDefaults(db.data);
   const services = db.data.identity_services || [];
-  const idx = services.findIndex(s => s.key === req.params.key);
+  let idx = services.findIndex(s => s.key === req.params.key);
+  if (idx === -1) {
+    const aliasHit = findIdentityServiceByKey(services, req.params.key);
+    if (aliasHit) idx = services.indexOf(aliasHit);
+  }
   if (idx === -1) {
     return res.status(404).json({ error: 'Identity service not found' });
   }
@@ -1861,21 +1911,21 @@ adminRouter.put('/services/verification/:key', requireAdmin, requirePermission('
       return res.status(422).json({ error: resolved.error });
     }
     const nextLower = resolved.providerId.toLowerCase();
-    const catCode = String((services[idx] as any).category_code || mapCategoryToCode(services[idx].category) || '').toLowerCase();
     if (isEducationExamService(services[idx]) && nextLower !== 'hambak_manual') {
       return res.status(422).json({
+        reason_tag: 'Not Supported',
         error: 'Education & Examination Registrations must remain assigned exclusively to HAMBAK Manual Desk.',
       });
     }
-    if (nextLower === 'thegreendome' && !isSupportedByTheGreenDome(services[idx].key, catCode)) {
-      return res.status(422).json({
-        error: `Provider "thegreendome" does not support service "${services[idx].key}" (${catCode}).`,
-      });
-    }
-    if (nextLower === 'veripine' && !isSupportedByVeripine(services[idx].key, services[idx].category || catCode)) {
-      return res.status(422).json({
-        error: `Provider "veripine" only supports instant registry verification services.`,
-      });
+    let selectedCap: ReturnType<typeof getProviderServiceCapability> | null = null;
+    if (nextLower !== 'hambak_manual') {
+      selectedCap = getProviderServiceCapability(nextLower, services[idx], db.data);
+      if (!selectedCap.selectable) {
+        return res.status(422).json({
+          reason_tag: selectedCap.reason_tag,
+          error: selectedCap.reason_detail || `Provider "${nextLower}" cannot be assigned to "${services[idx].key}".`,
+        });
+      }
     }
     providerChanged = nextLower !== prevProvider;
     services[idx].provider = resolved.providerId;
@@ -1893,15 +1943,18 @@ adminRouter.put('/services/verification/:key', requireAdmin, requirePermission('
       if (processing_type === undefined) {
         services[idx].processing_type = instant ? 'instant' : 'manual';
       }
+      const aliases = resolveServiceAliasKeys(services[idx].key);
       const mapRow = (db.data.provider_service_mappings || []).find(
-        (m: any) => m.service_key === services[idx].key && String(m.provider_id || '').toLowerCase() === nextLower
+        (m: any) => aliases.includes(String(m.service_key || '').toLowerCase()) && String(m.provider_id || '').toLowerCase() === nextLower
       );
-      if (providerChanged && mapRow) {
-        if (mapRow.provider_endpoint && (endpoint === undefined || String(endpoint) === String(services[idx].endpoint || ''))) {
-          services[idx].endpoint = mapRow.provider_endpoint;
+      if (providerChanged) {
+        const targetEp = selectedCap?.endpoint || mapRow?.provider_endpoint;
+        if (targetEp && (endpoint === undefined || String(endpoint) === String(services[idx].endpoint || ''))) {
+          services[idx].endpoint = targetEp;
         }
-        if (mapRow.wholesale_cost !== undefined && (wholesale_cost === undefined || Number(wholesale_cost) === prevWholesale)) {
-          services[idx].wholesale_cost = Number(mapRow.wholesale_cost);
+        const targetCost = selectedCap?.wholesale_cost ?? mapRow?.wholesale_cost;
+        if (targetCost !== undefined && targetCost !== null && (wholesale_cost === undefined || Number(wholesale_cost) === prevWholesale)) {
+          services[idx].wholesale_cost = Number(targetCost);
           usedMappedCost = true;
         }
       }
@@ -1934,8 +1987,9 @@ adminRouter.put('/services/verification/:key', requireAdmin, requirePermission('
 
   // Keep provider_service_mappings in sync
   const activeProvLower = String(services[idx].provider || '').toLowerCase();
+  const activeAliases = resolveServiceAliasKeys(services[idx].key);
   const activeMap = (db.data.provider_service_mappings || []).find(
-    (m: any) => m.service_key === services[idx].key && String(m.provider_id || '').toLowerCase() === activeProvLower
+    (m: any) => activeAliases.includes(String(m.service_key || '').toLowerCase()) && String(m.provider_id || '').toLowerCase() === activeProvLower
   );
   if (activeMap) {
     if (services[idx].endpoint) activeMap.provider_endpoint = services[idx].endpoint;
@@ -2073,8 +2127,13 @@ adminRouter.post('/services/catalog', requireAdmin, requirePermission('services'
 });
 
 adminRouter.put('/services/catalog/:key', requireAdmin, requirePermission('services'), (req: any, res) => {
+  ensureCommercialDefaults(db.data);
   const services = db.data.identity_services || [];
-  const idx = services.findIndex(s => s.key === req.params.key);
+  let idx = services.findIndex(s => s.key === req.params.key);
+  if (idx === -1) {
+    const aliasHit = findIdentityServiceByKey(services, req.params.key);
+    if (aliasHit) idx = services.indexOf(aliasHit);
+  }
   if (idx === -1) return res.status(404).json({ error: 'Service not found' });
 
   const b = req.body || {};
@@ -2099,18 +2158,19 @@ adminRouter.put('/services/catalog/:key', requireAdmin, requirePermission('servi
     };
     if (isEducationExamService(candidateCheck) && nextLower !== 'hambak_manual') {
       return res.status(422).json({
+        reason_tag: 'Not Supported',
         error: 'Education & Examination Registrations must remain assigned exclusively to HAMBAK Manual Desk.',
       });
     }
-    if (nextLower === 'thegreendome' && !isSupportedByTheGreenDome(services[idx].key, catCode)) {
-      return res.status(422).json({
-        error: `Provider "thegreendome" does not support service "${services[idx].key}" (${catCode}).`,
-      });
-    }
-    if (nextLower === 'veripine' && !isSupportedByVeripine(services[idx].key, services[idx].category || catCode)) {
-      return res.status(422).json({
-        error: `Provider "veripine" only supports instant registry verification services.`,
-      });
+    let selectedCap: ReturnType<typeof getProviderServiceCapability> | null = null;
+    if (nextLower !== 'hambak_manual') {
+      selectedCap = getProviderServiceCapability(nextLower, candidateCheck, db.data);
+      if (!selectedCap.selectable) {
+        return res.status(422).json({
+          reason_tag: selectedCap.reason_tag,
+          error: selectedCap.reason_detail || `Provider "${nextLower}" cannot be assigned to "${services[idx].key}".`,
+        });
+      }
     }
     provChanged = nextLower !== prevProv;
     services[idx].provider = resolved.providerId;
@@ -2129,16 +2189,19 @@ adminRouter.put('/services/catalog/:key', requireAdmin, requirePermission('servi
       if (b.processing_type === undefined) {
         services[idx].processing_type = instant ? 'instant' : 'manual';
       }
+      const aliases = resolveServiceAliasKeys(services[idx].key);
       const mapRow = (db.data.provider_service_mappings || []).find(
-        (m: any) => m.service_key === services[idx].key && String(m.provider_id || '').toLowerCase() === nextLower
+        (m: any) => aliases.includes(String(m.service_key || '').toLowerCase()) && String(m.provider_id || '').toLowerCase() === nextLower
       );
-      if (provChanged && mapRow) {
-        if (mapRow.provider_endpoint && (b.endpoint === undefined || String(b.endpoint) === prevEp)) {
-          services[idx].endpoint = mapRow.provider_endpoint;
+      if (provChanged) {
+        const targetEp = selectedCap?.endpoint || mapRow?.provider_endpoint;
+        if (targetEp && (b.endpoint === undefined || String(b.endpoint) === prevEp)) {
+          services[idx].endpoint = targetEp;
           usedMappedEndpoint = true;
         }
-        if (mapRow.wholesale_cost !== undefined && (b.wholesale_cost === undefined || Number(b.wholesale_cost) === prevCost)) {
-          services[idx].wholesale_cost = Number(mapRow.wholesale_cost);
+        const targetCost = selectedCap?.wholesale_cost ?? mapRow?.wholesale_cost;
+        if (targetCost !== undefined && targetCost !== null && (b.wholesale_cost === undefined || Number(b.wholesale_cost) === prevCost)) {
+          services[idx].wholesale_cost = Number(targetCost);
           usedMappedCost = true;
         }
       }
@@ -2173,8 +2236,9 @@ adminRouter.put('/services/catalog/:key', requireAdmin, requirePermission('servi
   if (Array.isArray(b.required_fields)) services[idx].required_fields = b.required_fields;
 
   const activeProvLower = String(services[idx].provider || '').toLowerCase();
+  const activeAliases = resolveServiceAliasKeys(services[idx].key);
   const activeMap = (db.data.provider_service_mappings || []).find(
-    (m: any) => m.service_key === services[idx].key && String(m.provider_id || '').toLowerCase() === activeProvLower
+    (m: any) => activeAliases.includes(String(m.service_key || '').toLowerCase()) && String(m.provider_id || '').toLowerCase() === activeProvLower
   );
   if (activeMap) {
     if (services[idx].endpoint) activeMap.provider_endpoint = services[idx].endpoint;
@@ -2204,10 +2268,10 @@ adminRouter.delete('/services/catalog/:key', requireAdmin, requirePermission('se
   res.json({ success: true, message: `Service "${req.params.key}" deleted.`, deleted_key: req.params.key });
 });
 
-// POST /api/admin/verification/:idOrRef/poll
+// POST /api/admin/verification/:idOrRef/poll (pinned strictly to record's executing provider)
 adminRouter.post('/verification/:idOrRef/poll', requireAdmin, requirePermission('services'), async (req: any, res) => {
   const needle = String(req.params.idOrRef || '').trim();
-  const record = (db.data.verifications || []).find((v: any) => v.id === needle || v.reference === needle);
+  const record: any = (db.data.verifications || []).find((v: any) => v.id === needle || v.reference === needle);
   if (!record) return res.status(404).json({ error: 'Verification record not found' });
 
   if (record.provider === 'hambak_manual' || record.fulfilment_mode === 'internal_manual') {
@@ -2219,23 +2283,44 @@ adminRouter.post('/verification/:idOrRef/poll', requireAdmin, requirePermission(
     });
   }
 
-  const adapter = verificationManager.getProvider(record.provider || '2sureverify') as any;
+  const pinnedProvider = String(record.provider || record.provider_id || '').trim().toLowerCase();
+  if (!pinnedProvider) {
+    return res.status(422).json({ error: 'Verification record is missing its executing provider pin.' });
+  }
+
+  const adapter = verificationManager.getProvider(pinnedProvider) as any;
   const statusRes = await adapter.checkStatus(
-    record.reference || record.id,
+    record.provider_reference || record.reference || record.id,
     record.service_key,
-    (record as any).transaction_id,
-    { search_value: record.search_value, ...((record as any).demographic_data || {}) }
+    record.provider_transaction_id || record.transaction_id,
+    {
+      search_value: record.search_value,
+      tracking_id: record.tracking_id || record.search_value,
+      ...(record.demographic_data || {}),
+    }
   );
   let updated = false;
-  if (statusRes.success && statusRes.data) {
+  if (statusRes.raw_response) {
+    record.raw_response = statusRes.raw_response;
+    updated = true;
+  }
+  if (statusRes.refunded || statusRes.failed) {
+    performSingleAtomicVerificationRefund(record, statusRes.message || 'Verification failed', 'refunded');
+    updated = true;
+    db.saveDatabase();
+  } else if (statusRes.success && statusRes.data) {
     record.status = statusRes.pending ? 'pending' : 'completed';
     record.result = { ...(record.result || {}), ...statusRes.data };
+    extractAndPersistProviderArtifacts(record, statusRes.data, statusRes.raw_response || statusRes.data, 'verification');
     updated = true;
+    db.saveDatabase();
+  } else if (updated) {
     db.saveDatabase();
   }
   res.json({
     success: true,
     updated,
+    provider_id: pinnedProvider,
     message: statusRes.message || 'Provider status checked.',
     record,
     provider_status: statusRes,
@@ -2244,100 +2329,142 @@ adminRouter.post('/verification/:idOrRef/poll', requireAdmin, requirePermission(
 
 adminRouter.post('/services/verification/sync-wholesale', requireAdmin, requirePermission('services'), async (req: any, res) => {
   try {
-    const tgdTariffs: Record<string, { endpoint: string; wholesale_cost: number }> = {
-      bvn_v1: { endpoint: '/bvn/', wholesale_cost: 55 },
-      bvn_v2: { endpoint: '/bvn/', wholesale_cost: 55 },
-      bvn_v3: { endpoint: '/bvn/', wholesale_cost: 55 },
-      nin_v1: { endpoint: '/nin/', wholesale_cost: 90 },
-      nin_v2: { endpoint: '/nin/', wholesale_cost: 90 },
-      nin_v3: { endpoint: '/nin/', wholesale_cost: 90 },
-      vnin_verification: { endpoint: '/nin/', wholesale_cost: 90 },
-      phone_v1: { endpoint: '/phone/', wholesale_cost: 80 },
-      phone_v2: { endpoint: '/phone/', wholesale_cost: 80 },
-      phone_v3: { endpoint: '/phone/', wholesale_cost: 80 },
-      demo_v1: { endpoint: '/demographic/', wholesale_cost: 90 },
-      demo_v2: { endpoint: '/demographic/', wholesale_cost: 90 },
-      demo_v3: { endpoint: '/demographic/', wholesale_cost: 90 },
-      ipe_clearance: { endpoint: '/ipe/', wholesale_cost: 295 },
-      validation: { endpoint: '/validation/', wholesale_cost: 350 },
-      nin_validation: { endpoint: '/validation/', wholesale_cost: 350 },
-      personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
-      personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
-      nin_personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
-      nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
-    };
-
+    ensureCommercialDefaults(db.data);
     const services = db.data.identity_services || [];
-    const mappings = db.data.provider_service_mappings || [];
+    let mappings = db.data.provider_service_mappings || [];
     let tgdUpdated = 0;
     let twoSureUpdated = 0;
 
-    for (const srv of services) {
-      const sk = String(srv.key || srv.service_key || '').toLowerCase();
-      if (String((srv as any).provider_id || srv.provider || '').toLowerCase() === 'thegreendome' && srv.fulfilment_mode !== 'internal_manual' && tgdTariffs[sk]) {
-        const spec = tgdTariffs[sk];
-        if (Math.abs(Number(srv.wholesale_cost || 0) - spec.wholesale_cost) >= 0.01 || srv.endpoint !== spec.endpoint) {
-          srv.wholesale_cost = spec.wholesale_cost;
-          srv.endpoint = spec.endpoint;
-          tgdUpdated++;
-        }
-      }
-    }
-    for (const m of mappings) {
+    // 1. Prune unsupported TheGreenDome mappings strictly to the 7 documented services ONLY
+    const beforeLen = mappings.length;
+    mappings = mappings.filter((m: any) => {
+      if (String(m.provider_id || '').toLowerCase() !== 'thegreendome') return true;
       const sk = String(m.service_key || '').toLowerCase();
-      if (String(m.provider_id || '').toLowerCase() === 'thegreendome' && tgdTariffs[sk]) {
-        const spec = tgdTariffs[sk];
-        if (Math.abs(Number(m.wholesale_cost || 0) - spec.wholesale_cost) >= 0.01 || m.provider_endpoint !== spec.endpoint) {
-          m.wholesale_cost = spec.wholesale_cost;
-          m.provider_endpoint = spec.endpoint;
+      return Boolean(THEGREENDOME_SUPPORTED_ENDPOINTS[sk]);
+    });
+    if (mappings.length !== beforeLen) {
+      db.data.provider_service_mappings = mappings;
+      tgdUpdated += beforeLen - mappings.length;
+    }
+
+    // 2. Sync authoritative TheGreenDome endpoints & costs
+    for (const srv of services) {
+      const sk = String(srv.key || srv.service_key || '').toLowerCase();
+      const tgdEp = THEGREENDOME_SUPPORTED_ENDPOINTS[sk];
+      const tgdCost = THEGREENDOME_COSTS[sk];
+      if (String((srv as any).provider_id || srv.provider || '').toLowerCase() === 'thegreendome' && srv.fulfilment_mode !== 'internal_manual' && tgdEp && tgdCost) {
+        if (Math.abs(Number(srv.wholesale_cost || 0) - tgdCost) >= 0.01 || srv.endpoint !== tgdEp) {
+          srv.wholesale_cost = tgdCost;
+          srv.endpoint = tgdEp;
+          tgdUpdated++;
+        }
+      }
+      if (tgdEp && tgdCost) {
+        const existingTgd = mappings.find((m: any) => String(m.provider_id || '').toLowerCase() === 'thegreendome' && String(m.service_key || '').toLowerCase() === sk);
+        if (existingTgd) {
+          if (Math.abs(Number(existingTgd.wholesale_cost || 0) - tgdCost) >= 0.01 || existingTgd.provider_endpoint !== tgdEp) {
+            existingTgd.wholesale_cost = tgdCost;
+            existingTgd.provider_endpoint = tgdEp;
+            existingTgd.is_active = true;
+            tgdUpdated++;
+          }
+        } else {
+          mappings.push({
+            id: `map_thegreendome_${sk}`,
+            provider_id: 'thegreendome',
+            service_key: sk,
+            provider_endpoint: tgdEp,
+            provider_plan_code: sk,
+            wholesale_cost: tgdCost,
+            is_active: true,
+            schema_verified: true,
+            schema_verification_notes: 'Authoritative 7-service TheGreenDome endpoint & wholesale tariff',
+          });
           tgdUpdated++;
         }
       }
     }
 
-    const provider = verificationManager.getProvider('2sureverify');
-    const response = await fetch(`${provider.getBaseUrl()}/api/v1/services.php`, {
-      headers: {
-        'X-Api-Key': CREDENTIALS.verification.sureverify.apiKey || '',
-        'Accept': 'application/json',
-      },
-    });
-    const json = await response.json();
-    const list = Array.isArray(json.data) ? json.data : [];
-    const aliases: Record<string, string[]> = {
-      nin_validation: ['nin_validation', 'validation'],
-      nin_delinking: ['nin_delinking', 'delinking'],
-      nin_personalization: ['nin_personalization', 'personalization'],
-      nin_personalization_2: ['nin_personalization_2', 'personalization_2'],
-      vnin_verification: ['vnin_verification', 'nin_v2'],
-    };
-
+    // 3. Apply authoritative 2SureVerify Oct 1 endpoints & base costs, then merge live API catalog if configured
     for (const srv of services) {
       const sk = String(srv.key || srv.service_key || '').toLowerCase();
-      const cands = aliases[sk] || [sk];
-      const match = list.find((u: any) => typeof u?.price === 'number' && u.price > 0 && cands.includes(String(u.service_key || '').toLowerCase()));
-      if (!match) continue;
+      const svEp = TWOSUREVERIFY_SUPPORTED_ENDPOINTS[sk];
+      const svCost = TWOSUREVERIFY_COSTS[sk];
+      if (!svEp) continue;
       const mapRow = mappings.find((m: any) => String(m.provider_id || '').toLowerCase() === '2sureverify' && String(m.service_key || '').toLowerCase() === sk);
-      if (mapRow && Math.abs(Number(mapRow.wholesale_cost || 0) - match.price) >= 0.01) {
-        mapRow.wholesale_cost = match.price;
-        twoSureUpdated++;
-      }
-      if (String((srv as any).provider_id || srv.provider || '').toLowerCase() === '2sureverify' && srv.fulfilment_mode !== 'internal_manual') {
-        if (Math.abs(Number(srv.wholesale_cost || 0) - match.price) >= 0.01) {
-          srv.wholesale_cost = match.price;
+      if (mapRow) {
+        if (mapRow.provider_endpoint !== svEp) {
+          mapRow.provider_endpoint = svEp;
           twoSureUpdated++;
         }
+        if (svCost && (!mapRow.wholesale_cost || Number(mapRow.wholesale_cost) <= 0)) {
+          mapRow.wholesale_cost = svCost;
+          twoSureUpdated++;
+        }
+      }
+      if (String((srv as any).provider_id || srv.provider || '').toLowerCase() === '2sureverify' && srv.fulfilment_mode !== 'internal_manual') {
+        if (srv.endpoint !== svEp) {
+          srv.endpoint = svEp;
+          twoSureUpdated++;
+        }
+      }
+    }
+
+    let upstreamList: any[] = [];
+    const svCfg = (db.data.provider_configs || []).find((p: any) => String(p.id || '').toLowerCase() === '2sureverify');
+    const svKey = String(svCfg?.api_key || CREDENTIALS.verification.sureverify.apiKey || '').trim();
+    if (svKey) {
+      const provider = verificationManager.getProvider('2sureverify');
+      try {
+        const response = await fetch(`${provider.getBaseUrl()}/api/v1/services.php`, {
+          headers: {
+            'X-Api-Key': svKey,
+            'Accept': 'application/json',
+          },
+        });
+        const json = await response.json();
+        upstreamList = Array.isArray(json.data) ? json.data : [];
+
+        for (const srv of services) {
+          const sk = String(srv.key || srv.service_key || '').toLowerCase();
+          const cands = resolveServiceAliasKeys(sk);
+          if (sk === 'vnin_verification') cands.push('nin_v2');
+          const match = upstreamList.find((u: any) => typeof u?.price === 'number' && u.price > 0 && cands.includes(String(u.service_key || '').toLowerCase()));
+          if (!match) continue;
+          const mapRow = mappings.find((m: any) => String(m.provider_id || '').toLowerCase() === '2sureverify' && String(m.service_key || '').toLowerCase() === sk);
+          if (mapRow && Math.abs(Number(mapRow.wholesale_cost || 0) - match.price) >= 0.01) {
+            mapRow.wholesale_cost = match.price;
+            twoSureUpdated++;
+          }
+          if (String((srv as any).provider_id || srv.provider || '').toLowerCase() === '2sureverify' && srv.fulfilment_mode !== 'internal_manual') {
+            if (Math.abs(Number(srv.wholesale_cost || 0) - match.price) >= 0.01) {
+              srv.wholesale_cost = match.price;
+              twoSureUpdated++;
+            }
+          }
+          if (match.sub_types && typeof match.sub_types === 'object') {
+            (srv as any).subtype_prices = { ...((srv as any).subtype_prices || {}), ...match.sub_types };
+            if (sk === 'validation' || sk === 'nin_validation') {
+              (db.data.settings as any).validation_subtype_prices = { ...((db.data.settings as any).validation_subtype_prices || {}), ...match.sub_types };
+            } else if (sk === 'ipe_clearance') {
+              (db.data.settings as any).ipe_subtype_prices = { ...((db.data.settings as any).ipe_subtype_prices || {}), ...match.sub_types };
+            }
+            twoSureUpdated++;
+          }
+        }
+      } catch (fetchErr: any) {
+        console.warn('[sync-wholesale] Live 2SureVerify catalog fetch skipped/failed:', fetchErr?.message || fetchErr);
       }
     }
 
     const updatedCount = tgdUpdated + twoSureUpdated;
     db.saveDatabase();
 
-    db.logAudit('WHOLESALE_PRICES_SYNCED', { updatedCount, tgdUpdated, twoSureUpdated, upstreamCount: list.length }, req.user.id, req.user.email);
+    db.logAudit('WHOLESALE_PRICES_SYNCED', { updatedCount, tgdUpdated, twoSureUpdated, upstreamCount: upstreamList.length }, req.user.id, req.user.email);
 
     res.json({
       success: true,
-      message: `Synchronized ${updatedCount} wholesale tariff updates (2SureVerify: ${twoSureUpdated}, TheGreenDome: ${tgdUpdated}).`,
+      message: `Synchronized ${updatedCount} wholesale & endpoint updates (2SureVerify: ${twoSureUpdated}, TheGreenDome: ${tgdUpdated}).`,
       updatedCount,
       updated_2sureverify: twoSureUpdated,
       updated_thegreendome: tgdUpdated,

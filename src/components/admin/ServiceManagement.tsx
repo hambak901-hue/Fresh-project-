@@ -916,12 +916,13 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
   };
 
   const THEGREENDOME_SUPPORTED_KEYS = new Set([
-    'bvn_v1', 'bvn_v2', 'bvn_v3',
-    'nin_v1', 'nin_v2', 'nin_v3', 'vnin_verification',
-    'phone_v1', 'phone_v2', 'phone_v3',
-    'demo_v1', 'demo_v2', 'demo_v3',
-    'ipe_clearance', 'nin_validation', 'nin_personalization', 'nin_personalization_2',
-    'validation', 'personalization', 'personalization_2',
+    'bvn_v1',
+    'nin_v1',
+    'phone_v1',
+    'demo_v1',
+    'ipe_clearance',
+    'nin_validation', 'validation',
+    'nin_personalization_2', 'personalization_2',
   ]);
 
   const VERIPINE_SUPPORTED_KEYS = new Set([
@@ -933,30 +934,22 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
   const THEGREENDOME_DEFAULT_SPECS: Record<string, { endpoint: string; wholesale_cost: number }> = {
     bvn_v1: { endpoint: '/bvn/', wholesale_cost: 55 },
-    bvn_v2: { endpoint: '/bvn/', wholesale_cost: 55 },
-    bvn_v3: { endpoint: '/bvn/', wholesale_cost: 55 },
     nin_v1: { endpoint: '/nin/', wholesale_cost: 90 },
-    nin_v2: { endpoint: '/nin/', wholesale_cost: 90 },
-    nin_v3: { endpoint: '/nin/', wholesale_cost: 90 },
-    vnin_verification: { endpoint: '/nin/', wholesale_cost: 90 },
     phone_v1: { endpoint: '/phone/', wholesale_cost: 80 },
-    phone_v2: { endpoint: '/phone/', wholesale_cost: 80 },
-    phone_v3: { endpoint: '/phone/', wholesale_cost: 80 },
     demo_v1: { endpoint: '/demographic/', wholesale_cost: 90 },
-    demo_v2: { endpoint: '/demographic/', wholesale_cost: 90 },
-    demo_v3: { endpoint: '/demographic/', wholesale_cost: 90 },
     ipe_clearance: { endpoint: '/ipe/', wholesale_cost: 295 },
     nin_validation: { endpoint: '/validation/', wholesale_cost: 350 },
     validation: { endpoint: '/validation/', wholesale_cost: 350 },
-    nin_personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
     nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
-    personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
     personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
   };
 
   const resolveMappedProviderSpec = (providerId: string, serviceKey: string) => {
     const pid = String(providerId || '').trim().toLowerCase();
     const sk = String(serviceKey || '').trim().toLowerCase();
+    if (pid === 'thegreendome' && !THEGREENDOME_SUPPORTED_KEYS.has(sk)) {
+      return null;
+    }
     const match = providerMappings.find(
       m => String(m.provider_id || '').trim().toLowerCase() === pid && String(m.service_key || '').trim().toLowerCase() === sk
     );
@@ -994,8 +987,40 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
   const getAvailableIdentityProviders = (
     currentProviderId?: string,
-    srv?: { key?: string; service_key?: string; category?: string; category_code?: string }
+    srv?: {
+      key?: string;
+      service_key?: string;
+      category?: string;
+      category_code?: string;
+      provider_options?: IdentityService['provider_options'];
+    }
   ) => {
+    if (srv?.provider_options && srv.provider_options.length > 0) {
+      return srv.provider_options.map(opt => {
+        const disabled = opt.selectable === false;
+        const tag =
+          opt.reason_tag ||
+          (opt.supported === false
+            ? 'Not Supported'
+            : opt.configured === false || opt.is_active === false
+            ? 'Not Configured'
+            : null);
+        const costText =
+          opt.supported !== false && opt.wholesale_cost !== null && opt.wholesale_cost !== undefined
+            ? ` (₦${Number(opt.wholesale_cost).toLocaleString()})`
+            : '';
+        return {
+          id: opt.provider_id,
+          label: `${opt.provider_name}${costText}${disabled ? ` — ${tag || 'Unavailable'}` : ''}`,
+          disabled,
+          reason_detail: opt.reason_detail || opt.unavailable_reason || null,
+          wholesale_cost: opt.wholesale_cost ?? null,
+          endpoint: opt.endpoint || opt.provider_endpoint || '',
+          subtypes: opt.subtypes || [],
+        };
+      });
+    }
+
     const excludedTypes = new Set(['telecom', 'telecom_vtu', 'utilities_vtu', 'payment', 'payment_gateway', 'sms', 'sms_messaging']);
     const fallbackProviders: Array<{ id: string; label: string }> = [
       { id: '2sureverify', label: '2SureVerify' },
@@ -1013,7 +1038,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       return isDefault ? `${cleanName} (Primary)` : cleanName;
     };
 
-    const optionsMap = new Map<string, { id: string; label: string }>();
+    const optionsMap = new Map<string, { id: string; label: string; isConfigured: boolean }>();
     for (const p of providerConfigs) {
       const pid = String(p.id || '').trim();
       if (!pid) continue;
@@ -1023,12 +1048,13 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
         optionsMap.set(pid.toLowerCase(), {
           id: pid,
           label: formatProviderOptionLabel(pid, p.name, Boolean(p.is_default)),
+          isConfigured: p.is_active !== false && p.is_configured !== false,
         });
       }
     }
     for (const fb of fallbackProviders) {
       if (!optionsMap.has(fb.id.toLowerCase())) {
-        optionsMap.set(fb.id.toLowerCase(), fb);
+        optionsMap.set(fb.id.toLowerCase(), { ...fb, isConfigured: fb.id === 'hambak_manual' });
       }
     }
     const cur = String(currentProviderId || '').trim().toLowerCase();
@@ -1036,18 +1062,31 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       optionsMap.set(cur, {
         id: cur,
         label: formatProviderOptionLabel(cur),
+        isConfigured: true,
       });
     }
-    const list: Array<{ id: string; label: string; disabled: boolean }> = Array.from(optionsMap.values()).map(opt => {
+    const list: Array<{
+      id: string;
+      label: string;
+      disabled: boolean;
+      reason_detail?: string | null;
+      wholesale_cost?: number | null;
+      endpoint?: string;
+      subtypes?: any[];
+    }> = Array.from(optionsMap.values()).map(opt => {
       const optLower = opt.id.toLowerCase();
-      const supported = optLower === cur || isProviderSupportedForService(opt.id, srv);
-      const suffix = !supported
-        ? (optLower === 'thegreendome' ? ' (Verif/IPE/Val/Pers only)' : optLower === 'veripine' ? ' (Instant Lookup only)' : ' (Unsupported)')
-        : '';
+      const supported = isProviderSupportedForService(opt.id, srv);
+      const configured = optLower === 'hambak_manual' ? true : opt.isConfigured;
+      const selectable = supported && configured;
+      const tag = !supported ? 'Not Supported' : !configured ? 'Not Configured' : null;
       return {
         id: opt.id,
-        label: `${opt.label}${suffix}`,
-        disabled: !supported,
+        label: `${opt.label}${!selectable ? ` — ${tag}` : ''}`,
+        disabled: !selectable,
+        reason_detail: null,
+        wholesale_cost: null,
+        endpoint: '',
+        subtypes: [],
       };
     });
     list.sort((a, b) => {
@@ -1070,20 +1109,28 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       setIdentityServices(prev =>
         prev.map(s => {
           if (s.key !== serviceKey) return s;
+          const opt = s.provider_options?.find(o => o.provider_id.toLowerCase() === provider.toLowerCase());
           const nextMode = updated?.fulfilment_mode ?? (provider === 'hambak_manual' ? 'internal_manual' : s.fulfilment_mode);
-          const nextWholesale = updated?.wholesale_cost ?? (provider === 'hambak_manual' ? s.wholesale_cost : (mapped?.wholesale_cost ?? s.wholesale_cost));
+          const nextWholesale =
+            updated?.wholesale_cost ??
+            (provider === 'hambak_manual' ? s.wholesale_cost : (opt?.wholesale_cost ?? mapped?.wholesale_cost ?? s.wholesale_cost));
           const nextInternal = updated?.internal_fulfilment_cost ?? s.internal_fulfilment_cost ?? 0;
           const effectiveCost = Number((nextMode === 'internal_manual' ? nextInternal : nextWholesale) ?? 0);
-          const profit = Number(updated?.price ?? s.price ?? 0) - effectiveCost;
-          const margin = Number(updated?.price ?? s.price ?? 0) > 0 ? Math.round((profit / Number(updated?.price ?? s.price ?? 0)) * 100) : 0;
+          // Preserve customer selling_price unchanged when switching providers
+          const preservedSelling = Number(s.price ?? s.selling_price ?? updated?.price ?? 0);
+          const profit = preservedSelling - effectiveCost;
+          const margin = preservedSelling > 0 ? Math.round((profit / preservedSelling) * 100) : 0;
           return {
             ...s,
             provider: updated?.provider ?? provider,
             provider_id: updated?.provider_id ?? provider,
+            provider_options: updated?.provider_options ?? s.provider_options,
+            supports_subtypes: updated?.supports_subtypes ?? opt?.supports_subtypes ?? Boolean(opt?.subtypes && opt.subtypes.length > 0),
+            subtype_options: updated?.subtype_options ?? opt?.subtypes ?? s.subtype_options,
             fulfilment_mode: nextMode,
             processing_type: updated?.processing_type ?? (provider === 'hambak_manual' ? 'manual' : s.processing_type),
             manual_label: updated?.manual_label ?? s.manual_label,
-            endpoint: updated?.endpoint ?? (provider === 'hambak_manual' ? 'internal://hambak-manual' : (mapped?.endpoint || s.endpoint)),
+            endpoint: updated?.endpoint ?? (provider === 'hambak_manual' ? 'internal://hambak-manual' : (opt?.endpoint || mapped?.endpoint || s.endpoint)),
             wholesale_cost: nextWholesale,
             internal_fulfilment_cost: nextInternal,
             profit_per_transaction: updated?.profit_per_transaction ?? Number(profit.toFixed(2)),
@@ -1095,8 +1142,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
         if (pRes?.provider_service_mappings) setProviderMappings(pRes.provider_service_mappings);
       }).catch(() => {});
       const label = getAvailableIdentityProviders(provider).find(p => p.id.toLowerCase() === provider.toLowerCase())?.label || provider;
-      setSuccessMsg(`Assigned provider for ${serviceKey} updated to ${label}.`);
-      setTimeout(() => setSuccessMsg(null), 3000);
+      setSuccessMsg(`Assigned provider for ${serviceKey} updated to ${label}. Wholesale cost synced; customer selling price preserved.`);
+      setTimeout(() => setSuccessMsg(null), 3500);
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to assign provider');
     } finally {
@@ -2335,10 +2382,10 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
               <div>
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <Sliders className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
-                  <span>BVN &amp; Identity Verification Provider Priority &amp; Failover</span>
+                  <span>BVN &amp; Identity Default Provider Policy</span>
                 </h2>
                 <p className="text-slate-600 dark:text-slate-400 mt-0.5">
-                  Configure primary and automatic fallback verification providers for BVN and NIN workflows.
+                  Each service executes strictly on its assigned provider (no silent cross-provider failover across 2SureVerify / TheGreenDome).
                 </p>
               </div>
               <button
@@ -4791,32 +4838,48 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         onChange={e => {
                           const nextProv = e.target.value;
                           const nextIsManual = nextProv === 'hambak_manual';
+                          const currentSrv = identityServices.find(s => s.key === catalogForm.service_key);
+                          const opt = currentSrv?.provider_options?.find(
+                            o => o.provider_id.toLowerCase() === nextProv.toLowerCase()
+                          );
                           const mappedSpec = !nextIsManual ? resolveMappedProviderSpec(nextProv, catalogForm.service_key) : null;
+                          const nextEndpoint = nextIsManual
+                            ? 'internal://hambak-manual'
+                            : (opt?.endpoint || opt?.provider_endpoint || mappedSpec?.endpoint || '');
+                          const nextWholesale = !nextIsManual
+                            ? (opt?.wholesale_cost !== null && opt?.wholesale_cost !== undefined
+                                ? Number(opt.wholesale_cost)
+                                : mappedSpec
+                                ? mappedSpec.wholesale_cost
+                                : undefined)
+                            : undefined;
                           setCatalogForm(prev => ({
                             ...prev,
                             provider_id: nextProv,
                             fulfilment_mode: nextIsManual ? 'internal_manual' : (prev.fulfilment_mode === 'internal_manual' ? 'provider_async' : prev.fulfilment_mode),
                             processing_type: nextIsManual ? 'manual' : prev.processing_type,
-                            endpoint: nextIsManual
-                              ? 'internal://hambak-manual'
-                              : mappedSpec?.endpoint
-                                ? mappedSpec.endpoint
-                                : (!prev.endpoint || prev.endpoint.startsWith('internal://') || nextProv.toLowerCase() !== 'thegreendome'
-                                    ? `/api/v1/${prev.service_key || 'service'}.php`
-                                    : prev.endpoint),
-                            wholesale_cost: !nextIsManual && mappedSpec ? mappedSpec.wholesale_cost : prev.wholesale_cost,
+                            endpoint: nextEndpoint
+                              ? nextEndpoint
+                              : (!prev.endpoint || prev.endpoint.startsWith('internal://') || nextProv.toLowerCase() !== 'thegreendome'
+                                  ? `/api/v1/${prev.service_key || 'service'}.php`
+                                  : prev.endpoint),
+                            wholesale_cost: nextWholesale !== undefined ? nextWholesale : prev.wholesale_cost,
                           }));
                         }}
                         className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
                       >
-                        {getAvailableIdentityProviders(catalogForm.provider_id, {
-                          key: catalogForm.service_key,
-                          category: catalogForm.category_code,
-                        }).map(opt => (
-                          <option key={opt.id} value={opt.id} disabled={opt.disabled}>
-                            {opt.label}
-                          </option>
-                        ))}
+                        {(() => {
+                          const matchedSrv = identityServices.find(s => s.key === catalogForm.service_key);
+                          return getAvailableIdentityProviders(catalogForm.provider_id, {
+                            key: catalogForm.service_key,
+                            category: catalogForm.category_code,
+                            provider_options: matchedSrv?.provider_options,
+                          }).map(opt => (
+                            <option key={opt.id} value={opt.id} disabled={opt.disabled}>
+                              {opt.label}
+                            </option>
+                          ));
+                        })()}
                       </select>
                     </div>
                     {catalogForm.provider_id === 'hambak_manual' ? (

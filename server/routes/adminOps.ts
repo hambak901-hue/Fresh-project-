@@ -12,10 +12,14 @@ import { verificationManager } from '../adapters/verification/VerificationAdapte
 import { sanitizeCustomerError } from '../services/errorSanitizer.js';
 import {
   ensureCommercialDefaults,
-  isSupportedByTheGreenDome,
-  isSupportedByVeripine,
+  findIdentityServiceByKey,
+  getProviderOptionsForService,
+  getProviderServiceCapability,
   mapCategoryToCode,
+  TWOSUREVERIFY_IPE_SUBTYPES,
+  TWOSUREVERIFY_VALIDATION_SUBTYPES,
 } from '../services/commercialDefaults.js';
+import { extractAndPersistProviderArtifacts, UPLOAD_DIR } from './identityWebhooks.js';
 
 export const adminOpsRouter = Router();
 
@@ -171,17 +175,14 @@ function computeMarkupForCost(serviceKey: string, baseProviderCost: number) {
 
 function findIdentityService(serviceKey: string) {
   ensureOpsStores();
-  const clean = String(serviceKey || '').trim().toLowerCase();
-  return (db.data.identity_services || []).find(
-    (s: any) => String(s.key || s.service_key || '').toLowerCase() === clean
-  );
+  return findIdentityServiceByKey(db.data.identity_services || [], serviceKey);
 }
 
 function isManualOnlyService(serviceKey: string, catCode: string): boolean {
   const sk = String(serviceKey || '').toLowerCase();
   const cat = String(catCode || '').toLowerCase();
-  if (['enrolment', 'nin_enrolment', 'bvn_enrolment'].includes(cat)) return true;
-  if (sk.startsWith('bvn_enroll_') || sk.startsWith('nin_enrolment')) return true;
+  if (['enrolment', 'nin_enrolment', 'bvn_enrolment', 'neco_ncee'].includes(cat)) return true;
+  if (sk.startsWith('bvn_enroll_') || sk.startsWith('nin_enrolment') || sk.startsWith('neco_ncee')) return true;
   return false;
 }
 
@@ -193,87 +194,78 @@ function listProviderCostOptions(serviceKey: string, isSuperAdmin: boolean, defa
   const defaultPid = String(defaultProviderId || srv.provider || '2sureverify').toLowerCase();
   const manualOnly = isManualOnlyService(cleanKey, catCode);
 
-  const options: any[] = [];
-  const seen = new Set<string>();
+  const capabilities = getProviderOptionsForService(srv, db.data, {
+    includeManual: Boolean(srv.internal_manual_eligible !== false || manualOnly || defaultPid === 'hambak_manual'),
+    includeVeripine: true,
+  });
 
-  if (!manualOnly) {
-    const mappings = (db.data.provider_service_mappings || []).filter(
-      (m: any) => String(m.service_key || '').toLowerCase() === cleanKey && m.is_active !== false
-    );
-    for (const m of mappings) {
-      const pid = String(m.provider_id || '').toLowerCase().trim();
-      if (!pid || pid === 'hambak_manual' || seen.has(pid)) continue;
-      if (pid === 'veripine' && ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'additional_services'].includes(catCode)) continue;
-      if (pid === 'thegreendome' && !isSupportedByTheGreenDome(cleanKey, catCode)) continue;
-      if (cleanKey === 'bvn_retrieval' && pid !== '2sureverify') continue;
-
-      const baseCost = Math.round(Number(m.wholesale_cost || 0) * 100) / 100;
-      if (baseCost <= 0) continue;
-
-      seen.add(pid);
-      const provCfg = (db.data.provider_configs || []).find((p: any) => String(p.id || '').toLowerCase() === pid);
-      const active = !provCfg || provCfg.is_active !== false;
-      const markup = computeMarkupForCost(cleanKey, baseCost);
-      const opt: any = {
-        provider_id: pid,
-        provider_name: provCfg?.name || pid,
-        provider_endpoint: String(m.provider_endpoint || srv.endpoint || ''),
-        fulfilment_mode: srv.fulfilment_mode || 'provider_instant',
-        cost_source: 'provider_service_mapping',
-        provider_cost: isSuperAdmin ? baseCost : markup.total_charge,
-        price: markup.total_charge,
-        currency: 'NGN',
-        is_default: pid === defaultPid,
-        executable: active,
-        unavailable_reason: active ? null : 'Provider is currently disabled',
+  const options: any[] = capabilities.map((cap) => {
+    const pid = cap.provider_id;
+    const baseCost = cap.wholesale_cost !== null && cap.wholesale_cost !== undefined
+      ? Math.round(Number(cap.wholesale_cost) * 100) / 100
+      : null;
+    const markup = baseCost !== null && baseCost > 0
+      ? computeMarkupForCost(cleanKey, baseCost)
+      : { markup_type: 'none', markup_rate: 0, markup_amount: 0, total_charge: baseCost ?? 0 };
+    const subtypes = cap.subtypes?.map((st) => {
+      const stBase = Math.round(Number(st.wholesale_cost || 0) * 100) / 100;
+      const stMk = computeMarkupForCost(cleanKey, stBase);
+      return {
+        key: st.key,
+        label: st.label,
+        description: st.description,
+        wholesale_cost: stBase,
+        provider_cost: isSuperAdmin ? stBase : stMk.total_charge,
+        price: stMk.total_charge,
+        ...(isSuperAdmin ? {
+          base_provider_cost: stBase,
+          markup_amount: stMk.markup_amount,
+          total_charge: stMk.total_charge,
+        } : {}),
       };
-      if (isSuperAdmin) {
-        opt.base_provider_cost = baseCost;
-        opt.markup_type = markup.markup_type;
-        opt.markup_rate = markup.markup_rate;
-        opt.markup_amount = markup.markup_amount;
-        opt.total_charge = markup.total_charge;
-      }
-      options.push(opt);
-    }
-  }
+    });
 
-  const internalCost = Math.round(Math.max(0, Number(srv.internal_fulfilment_cost ?? srv.wholesale_cost ?? 0)) * 100) / 100;
-  if ((srv.internal_manual_eligible || manualOnly || defaultPid === 'hambak_manual') && internalCost > 0 && !seen.has('hambak_manual')) {
-    const markup = computeMarkupForCost(cleanKey, internalCost);
     const opt: any = {
-      provider_id: 'hambak_manual',
-      provider_name: 'HAMBAK Manual Fulfilment Desk',
-      provider_endpoint: `internal://manual/${cleanKey}`,
-      fulfilment_mode: 'internal_manual',
-      cost_source: 'internal_manual_cost',
-      provider_cost: isSuperAdmin ? internalCost : markup.total_charge,
-      price: markup.total_charge,
+      provider_id: pid,
+      provider_name: cap.provider_name,
+      provider_endpoint: cap.endpoint || '',
+      fulfilment_mode: pid === 'hambak_manual' ? 'internal_manual' : (srv.fulfilment_mode || 'provider_instant'),
+      cost_source: pid === 'hambak_manual' ? 'internal_manual_cost' : 'provider_service_mapping',
+      supported: cap.supported,
+      configured: cap.configured,
+      is_active: cap.is_active,
+      selectable: cap.selectable,
+      executable: cap.selectable,
+      reason_tag: cap.reason_tag,
+      unavailable_reason: cap.reason_detail,
+      provider_cost: baseCost !== null ? (isSuperAdmin ? baseCost : markup.total_charge) : null,
+      wholesale_cost: baseCost,
+      price: baseCost !== null ? markup.total_charge : null,
       currency: 'NGN',
-      is_default: defaultPid === 'hambak_manual',
-      executable: true,
-      unavailable_reason: null,
+      is_default: pid === defaultPid,
+      subtypes,
     };
-    if (isSuperAdmin) {
-      opt.base_provider_cost = internalCost;
+    if (isSuperAdmin && baseCost !== null) {
+      opt.base_provider_cost = baseCost;
       opt.markup_type = markup.markup_type;
       opt.markup_rate = markup.markup_rate;
       opt.markup_amount = markup.markup_amount;
       opt.total_charge = markup.total_charge;
     }
-    options.push(opt);
-  }
+    return opt;
+  });
 
   options.sort((a, b) => {
     if (a.is_default !== b.is_default) return a.is_default ? -1 : 1;
     if (a.executable !== b.executable) return a.executable ? -1 : 1;
-    return Number(a.price || 0) - Number(b.price || 0);
+    if (a.supported !== b.supported) return a.supported ? -1 : 1;
+    return Number(a.price ?? Number.MAX_SAFE_INTEGER) - Number(b.price ?? Number.MAX_SAFE_INTEGER);
   });
 
   return options;
 }
 
-function resolveStrictProviderCost(serviceKey: string, providerIdOverride?: string | null) {
+function resolveStrictProviderCost(serviceKey: string, providerIdOverride?: string | null, subType?: string | null) {
   const srv = findIdentityService(serviceKey);
   if (!srv) {
     throw new Error(`Provider routing for '${serviceKey}' is not configured.`);
@@ -282,22 +274,11 @@ function resolveStrictProviderCost(serviceKey: string, providerIdOverride?: stri
   const catCode = String(srv.category_code || mapCategoryToCode(srv.category) || '').toLowerCase();
   const pid = String(providerIdOverride || srv.provider || '2sureverify').toLowerCase().trim();
 
-  if (providerIdOverride) {
-    if (isManualOnlyService(cleanKey, catCode) && pid !== 'hambak_manual') {
-      throw new Error(`Service '${cleanKey}' uses internal manual fulfilment only.`);
-    }
-    if (pid === 'veripine' && ['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'additional_services'].includes(catCode)) {
-      throw new Error(`Provider 'veripine' does not support '${cleanKey}'.`);
-    }
-    if (pid === 'thegreendome' && !isSupportedByTheGreenDome(cleanKey, catCode)) {
-      throw new Error(`Provider 'thegreendome' does not support '${cleanKey}'.`);
-    }
-    if (cleanKey === 'bvn_retrieval' && !['2sureverify', 'hambak_manual'].includes(pid)) {
-      throw new Error(`Provider '${pid}' does not support BVN Retrieval.`);
-    }
+  if (isManualOnlyService(cleanKey, catCode) && pid !== 'hambak_manual') {
+    throw new Error(`Service '${cleanKey}' uses internal manual fulfilment only.`);
   }
 
-  if (pid === 'hambak_manual' || srv.fulfilment_mode === 'internal_manual') {
+  if (pid === 'hambak_manual' || (!providerIdOverride && srv.fulfilment_mode === 'internal_manual')) {
     const manualCost = Math.round(Math.max(0, Number(srv.internal_fulfilment_cost ?? srv.wholesale_cost ?? 0)) * 100) / 100;
     if (manualCost <= 0) {
       throw new Error(`Internal fulfilment cost for '${cleanKey}' cannot be reliably determined.`);
@@ -317,32 +298,48 @@ function resolveStrictProviderCost(serviceKey: string, providerIdOverride?: stri
       total_charge: markup.total_charge,
       cost_source: 'internal_manual_cost',
       fulfilment_mode: 'internal_manual',
+      supports_subtypes: false,
+      subtypes: [] as any[],
     };
   }
 
-  const mapping = (db.data.provider_service_mappings || []).find(
-    (m: any) => String(m.provider_id || '').toLowerCase() === pid && String(m.service_key || '').toLowerCase() === cleanKey && m.is_active !== false
-  );
-  const provCfg = (db.data.provider_configs || []).find((p: any) => String(p.id || '').toLowerCase() === pid);
-  const mappingCost = mapping ? Math.round(Number(mapping.wholesale_cost || 0) * 100) / 100 : 0;
-  if (mappingCost <= 0) {
+  const cap = getProviderServiceCapability(pid, srv, db.data);
+  if (!cap.selectable) {
+    throw new Error(cap.reason_detail || `Provider '${pid}' cannot execute '${cleanKey}' (${cap.reason_tag || 'Unavailable'}).`);
+  }
+
+  let effectiveCost = cap.wholesale_cost !== null && cap.wholesale_cost !== undefined
+    ? Math.round(Number(cap.wholesale_cost) * 100) / 100
+    : 0;
+
+  if (subType && cap.subtypes && cap.subtypes.length > 0) {
+    const cleanSub = String(subType).trim().toLowerCase();
+    const matchedSub = cap.subtypes.find((s) => s.key.toLowerCase() === cleanSub);
+    if (matchedSub && Number(matchedSub.wholesale_cost) > 0) {
+      effectiveCost = Math.round(Number(matchedSub.wholesale_cost) * 100) / 100;
+    }
+  }
+
+  if (effectiveCost <= 0) {
     throw new Error(`Actual provider API cost for '${cleanKey}' on provider '${pid}' is not configured.`);
   }
-  const markup = computeMarkupForCost(cleanKey, mappingCost);
+  const markup = computeMarkupForCost(cleanKey, effectiveCost);
   return {
     service_key: cleanKey,
     service_name: srv.name,
     provider_id: pid,
-    provider_name: provCfg?.name || pid,
-    provider_endpoint: String(mapping?.provider_endpoint || srv.endpoint || ''),
-    unit_cost: mappingCost,
-    base_provider_cost: mappingCost,
+    provider_name: cap.provider_name || pid,
+    provider_endpoint: String(cap.endpoint || srv.endpoint || ''),
+    unit_cost: effectiveCost,
+    base_provider_cost: effectiveCost,
     markup_type: markup.markup_type,
     markup_rate: markup.markup_rate,
     markup_amount: markup.markup_amount,
     total_charge: markup.total_charge,
     cost_source: 'provider_service_mapping',
     fulfilment_mode: srv.fulfilment_mode || 'provider_instant',
+    supports_subtypes: Boolean(cap.subtypes && cap.subtypes.length > 0),
+    subtypes: cap.subtypes || [],
   };
 }
 
@@ -501,7 +498,7 @@ function enrichServiceWithOpsPricing(raw: any, isSuperAdmin: boolean) {
   const activeOption = resolved
     ? providerOptions.find(o => o.provider_id === resolved.provider_id) || providerOptions[0]
     : providerOptions[0];
-  const opsPrice = resolved ? resolved.total_charge : activeOption ? activeOption.price : 0;
+  const opsPrice = resolved ? resolved.total_charge : activeOption?.price ? activeOption.price : 0;
   const costConfigured = Boolean(resolved && opsPrice > 0);
 
   return {
@@ -512,6 +509,8 @@ function enrichServiceWithOpsPricing(raw: any, isSuperAdmin: boolean) {
     selected_provider_id: resolved?.provider_id || activeOption?.provider_id || raw.provider_id || raw.provider || null,
     provider_id: resolved?.provider_id || activeOption?.provider_id || raw.provider_id || raw.provider || null,
     provider_options: providerOptions,
+    supports_subtypes: Boolean(activeOption?.subtypes && activeOption.subtypes.length > 0),
+    subtype_options: activeOption?.subtypes || [],
     cost_configured: costConfigured,
     cost_error: costError,
     execution_context: 'ADMIN_INTERNAL',
@@ -566,6 +565,7 @@ adminOpsRouter.get('/pricing', requireOpsActor, (req: any, res) => {
       const providerOptions = listProviderCostOptions(sk, isSuper, s.provider);
       try {
         const resolved = resolveStrictProviderCost(sk);
+        const activeOption = providerOptions.find((o) => o.provider_id === resolved.provider_id);
         const item: any = {
           service_key: sk,
           name: s.name,
@@ -577,6 +577,8 @@ adminOpsRouter.get('/pricing', requireOpsActor, (req: any, res) => {
           currency: 'NGN',
           cost_source: resolved.cost_source,
           provider_options: providerOptions,
+          supports_subtypes: Boolean(activeOption?.subtypes && activeOption.subtypes.length > 0),
+          subtype_options: activeOption?.subtypes || [],
           executable: true,
           error: null,
         };
@@ -600,6 +602,8 @@ adminOpsRouter.get('/pricing', requireOpsActor, (req: any, res) => {
           currency: 'NGN',
           cost_source: 'unavailable',
           provider_options: providerOptions,
+          supports_subtypes: false,
+          subtype_options: [],
           executable: false,
           error: e?.message || 'Unavailable',
         };
@@ -1198,13 +1202,16 @@ adminOpsRouter.post('/verify', requireOpsActor, async (req: any, res) => {
     });
   }
 
-  const rec = {
+  const rec: any = {
     id: `vrf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     user_id: req.user.id,
     type: srv.category,
     service_key: srv.key,
     search_value: searchVal,
     provider: spec.provider_id,
+    provider_id: spec.provider_id,
+    provider_reference: attempt.reference || ref,
+    provider_transaction_id: attempt.transaction_id || null,
     fulfilment_mode: attempt.pending ? 'provider_async' : 'provider_instant',
     cost: spec.total_charge,
     provider_cost: spec.base_provider_cost,
@@ -1212,8 +1219,12 @@ adminOpsRouter.post('/verify', requireOpsActor, async (req: any, res) => {
     reference: ref,
     slip_type: payload.slip_type || 'ninStandard',
     result: attempt.data || null,
+    raw_response: attempt.raw_response || attempt.data || null,
     created_at: new Date().toISOString(),
   };
+  if (attempt.data) {
+    extractAndPersistProviderArtifacts(rec, attempt.data, attempt.raw_response || attempt.data, 'verification');
+  }
   db.data.verifications.unshift(rec);
   db.saveDatabase();
   return res.json({
@@ -1350,12 +1361,42 @@ adminOpsRouter.post('/additional/submit', requireOpsActor, async (req: any, res)
   const srv = findIdentityService(sk);
   if (!srv || srv.enabled === false) return res.status(404).json({ success: false, message: 'Service unavailable.' });
 
+  const canonicalKey = String(srv.key || srv.service_key || sk).toLowerCase();
+  const rawSubType = String(b.sub_type || b.fields?.sub_type || '').trim().toLowerCase();
+
   let spec: any;
   try {
-    spec = resolveStrictProviderCost(sk, requestedPid);
+    spec = resolveStrictProviderCost(sk, requestedPid, rawSubType || null);
   } catch (e: any) {
     return res.status(422).json({ success: false, message: e?.message });
   }
+
+  const submittedFields: Record<string, any> = { ...(b.fields || {}) };
+  if (spec.provider_id === '2sureverify') {
+    if (canonicalKey === 'validation' || canonicalKey === 'nin_validation') {
+      const valSub = rawSubType || 'fast';
+      const validVal = TWOSUREVERIFY_VALIDATION_SUBTYPES.some((s) => s.key === valSub);
+      if (!validVal) {
+        return res.status(422).json({ success: false, message: 'Invalid 2SureVerify validation sub_type.' });
+      }
+      submittedFields.sub_type = valSub;
+    } else if (canonicalKey === 'ipe_clearance') {
+      const ipeSub = rawSubType || 'normal';
+      const validIpe = TWOSUREVERIFY_IPE_SUBTYPES.some((s) => s.key === ipeSub);
+      if (!validIpe) {
+        return res.status(422).json({ success: false, message: 'Invalid 2SureVerify IPE clearance sub_type.' });
+      }
+      submittedFields.sub_type = ipeSub;
+    }
+  } else if (spec.provider_id === 'thegreendome') {
+    delete submittedFields.sub_type;
+    if (canonicalKey === 'ipe_clearance') {
+      const trk = String(submittedFields.tracking_id || submittedFields.ticket_id || b.tracking_id || '').trim();
+      if (trk) submittedFields.tracking_id = trk;
+      delete submittedFields.ticket_id;
+    }
+  }
+
   const ref = `OPS_ADD_${Date.now()}_${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
   let debit: any;
   try {
@@ -1363,25 +1404,65 @@ adminOpsRouter.post('/additional/submit', requireOpsActor, async (req: any, res)
   } catch (e: any) {
     return res.status(400).json({ success: false, message: e?.message });
   }
-  const record = {
-    id: `add_${Date.now()}`,
+
+  let status: 'pending' | 'completed' = 'pending';
+  let providerReference = ref;
+  let providerTransactionId: string | null = null;
+  let providerTrackingId: string | null = submittedFields.tracking_id || submittedFields.ticket_id || null;
+  let rawProviderResponse: any = null;
+  let resultDetails: any = null;
+
+  if (spec.provider_id !== 'hambak_manual' && spec.fulfilment_mode !== 'internal_manual') {
+    const adapter = verificationManager.getProvider(spec.provider_id);
+    const attempt = await adapter.executeService(canonicalKey, spec.provider_endpoint, submittedFields, false);
+    if (!attempt.success && !attempt.pending) {
+      const rfd = refundOpsWallet(debit.opsTxId, spec.total_charge, `RFD_${ref}`, `Failed ${srv.name} on ${spec.provider_id}`);
+      return res.status(502).json({
+        success: false,
+        message: sanitizeCustomerError(attempt.message),
+        balance_after: rfd?.balance_after ?? debit.balance_after,
+        newBalance: rfd?.balance_after ?? debit.balance_after,
+      });
+    }
+    status = attempt.pending ? 'pending' : 'completed';
+    providerReference = attempt.reference || ref;
+    providerTransactionId = attempt.transaction_id || null;
+    providerTrackingId = attempt.data?.tracking_id || attempt.reference || providerTrackingId;
+    rawProviderResponse = attempt.raw_response || attempt.data || null;
+    resultDetails = attempt.data || null;
+  }
+
+  const now = new Date().toISOString();
+  const record: any = {
+    id: `add_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     request_number: ref,
     reference: ref,
     user_id: req.user.id,
-    service_key: sk,
+    service_key: canonicalKey,
     service_name: srv.name,
+    submitted_fields: submittedFields,
     customer_price: spec.total_charge,
     provider_cost: spec.base_provider_cost,
     provider_id: spec.provider_id,
-    status: 'pending',
-    created_at: new Date().toISOString(),
+    fulfilment_mode: spec.fulfilment_mode,
+    provider_reference: providerReference,
+    provider_transaction_id: providerTransactionId,
+    provider_tracking_id: providerTrackingId,
+    raw_provider_response: rawProviderResponse,
+    result_details: resultDetails,
+    status,
+    created_at: now,
+    updated_at: now,
   };
+  if (resultDetails) {
+    extractAndPersistProviderArtifacts(record, resultDetails, rawProviderResponse || resultDetails, 'additional-services');
+  }
   db.data.additional_service_orders!.unshift(record);
   db.saveDatabase();
   res.status(201).json({
     success: true,
     execution_context: 'ADMIN_INTERNAL',
-    message: `${srv.name} submitted.`,
+    message: `${srv.name} submitted via ${spec.provider_id}.`,
     request: record,
     status: record.status,
     balance_after: debit.balance_after,
@@ -1403,11 +1484,20 @@ adminOpsRouter.post('/additional/validation/batch', requireOpsActor, async (req:
   const uniqueNins = Array.from(new Set(rawNins.map(x => x.replace(/\D/g, '')).filter(x => x.length === 11)));
   if (uniqueNins.length === 0) return res.status(422).json({ success: false, message: 'Provide at least one valid 11-digit NIN.' });
 
+  const requestedSubType = String(b.sub_type || b.fields?.sub_type || '').trim().toLowerCase();
   let spec: any;
   try {
-    spec = resolveStrictProviderCost('nin_validation', requestedPid);
+    spec = resolveStrictProviderCost('nin_validation', requestedPid, requestedSubType || null);
   } catch (e: any) {
     return res.status(422).json({ success: false, message: e?.message });
+  }
+
+  let validatedSubType: string | undefined;
+  if (spec.provider_id === '2sureverify') {
+    validatedSubType = requestedSubType || 'fast';
+    if (!TWOSUREVERIFY_VALIDATION_SUBTYPES.some((s) => s.key === validatedSubType)) {
+      return res.status(422).json({ success: false, message: 'Invalid 2SureVerify validation sub_type.' });
+    }
   }
 
   const totalCost = Math.round(spec.total_charge * uniqueNins.length * 100) / 100;
@@ -1419,16 +1509,90 @@ adminOpsRouter.post('/additional/validation/batch', requireOpsActor, async (req:
     return res.status(400).json({ success: false, message: e?.message });
   }
 
-  res.status(201).json({
-    success: true,
+  const adapter = spec.provider_id !== 'hambak_manual' ? verificationManager.getProvider(spec.provider_id) : null;
+  const now = new Date().toISOString();
+  let acceptedCount = 0;
+  let failedCount = 0;
+  const createdRequests: any[] = [];
+
+  for (let i = 0; i < uniqueNins.length; i++) {
+    const nin = uniqueNins[i];
+    const itemRef = `${ref}_${String(i + 1).padStart(3, '0')}`;
+    const payload: Record<string, any> = spec.provider_id === '2sureverify'
+      ? { nin, sub_type: validatedSubType }
+      : { nin };
+
+    let status: 'pending' | 'completed' | 'failed' = 'pending';
+    let providerRef = itemRef;
+    let providerTxId: string | null = null;
+    let rawResp: any = null;
+    let resData: any = null;
+
+    if (adapter) {
+      const attempt = await adapter.executeService('validation', spec.provider_endpoint, payload, false);
+      if (!attempt.success && !attempt.pending) {
+        failedCount++;
+        continue;
+      }
+      status = attempt.pending ? 'pending' : 'completed';
+      providerRef = attempt.reference || itemRef;
+      providerTxId = attempt.transaction_id || null;
+      rawResp = attempt.raw_response || attempt.data || null;
+      resData = attempt.data || null;
+    }
+
+    acceptedCount++;
+    const rec: any = {
+      id: `add_${Date.now()}_${i}`,
+      request_number: itemRef,
+      reference: itemRef,
+      user_id: req.user.id,
+      service_key: spec.service_key,
+      service_name: spec.service_name,
+      masked_identifier: `${nin.slice(0, 3)}*****${nin.slice(-3)}`,
+      submitted_fields: { batch_id: ref, batch_index: i + 1, ...payload },
+      customer_price: spec.total_charge,
+      provider_cost: spec.base_provider_cost,
+      provider_id: spec.provider_id,
+      fulfilment_mode: spec.fulfilment_mode,
+      provider_reference: providerRef,
+      provider_transaction_id: providerTxId,
+      raw_provider_response: rawResp,
+      result_details: resData,
+      status,
+      created_at: now,
+      updated_at: now,
+    };
+    if (resData) {
+      extractAndPersistProviderArtifacts(rec, resData, rawResp || resData, 'additional-services');
+    }
+    db.data.additional_service_orders!.unshift(rec);
+    createdRequests.push(rec);
+  }
+
+  let balanceAfter = debit.balance_after;
+  let refundedAmount = 0;
+  if (failedCount > 0) {
+    refundedAmount = Math.round(failedCount * spec.total_charge * 100) / 100;
+    const rfd = refundOpsWallet(debit.opsTxId, refundedAmount, `RFD_${ref}`, `${failedCount} failed NIN validation item(s)`);
+    if (rfd) balanceAfter = rfd.balance_after;
+  }
+  db.saveDatabase();
+
+  res.status(acceptedCount > 0 ? 201 : 502).json({
+    success: acceptedCount > 0,
     execution_context: 'ADMIN_INTERNAL',
+    batch_id: ref,
     submitted_count: uniqueNins.length,
-    accepted_count: uniqueNins.length,
-    failed_refunded_count: 0,
-    refunded_amount: 0,
-    balance_after: debit.balance_after,
-    newBalance: debit.balance_after,
-    message: `Submitted ${uniqueNins.length} NIN validation(s) at ₦${spec.total_charge}/NIN via ${spec.provider_id}.`,
+    accepted_count: acceptedCount,
+    failed_refunded_count: failedCount,
+    refunded_amount: refundedAmount,
+    requests: createdRequests,
+    balance_after: balanceAfter,
+    newBalance: balanceAfter,
+    message: acceptedCount > 0
+      ? `Submitted ${acceptedCount} NIN validation(s) at ₦${spec.total_charge}/NIN via ${spec.provider_id}.${failedCount > 0 ? ` ${failedCount} failed & refunded.` : ''}`
+      : 'All NIN validation submissions failed and were refunded to your Ops Wallet.',
   });
 });
 
@@ -1436,7 +1600,7 @@ adminOpsRouter.post('/additional/batch', requireOpsActor, async (req: any, res) 
   ensureOpsStores();
   const b = req.body || {};
   const serviceKey = String(b.service_key || '').trim().toLowerCase();
-  if (!['ipe_clearance', 'nin_personalization', 'nin_personalization_2'].includes(serviceKey)) {
+  if (!['ipe_clearance', 'personalization', 'personalization_2', 'nin_personalization', 'nin_personalization_2'].includes(serviceKey)) {
     return res.status(422).json({
       success: false,
       message: 'Batch tracking submission is supported for IPE Clearance and NIN Personalisation services.',
@@ -1452,12 +1616,23 @@ adminOpsRouter.post('/additional/batch', requireOpsActor, async (req: any, res) 
     return res.status(404).json({ success: false, message: 'Selected service is unavailable.' });
   }
 
-  const subType = String(b.sub_type || b.fields?.sub_type || 'normal').trim().toLowerCase() || 'normal';
-  if (serviceKey === 'ipe_clearance' && !['normal', 'nc_or_hit', 'block', 'modification'].includes(subType)) {
-    return res.status(422).json({ success: false, message: 'Invalid IPE clearance category selected.' });
+  const rawSubType = String(b.sub_type || b.fields?.sub_type || '').trim().toLowerCase();
+  let spec: any;
+  try {
+    spec = resolveStrictProviderCost(serviceKey, requestedPid, rawSubType || null);
+  } catch (e: any) {
+    return res.status(422).json({ success: false, message: e?.message });
+  }
+
+  let validatedIpeSubType: string | undefined;
+  if (serviceKey === 'ipe_clearance' && spec.provider_id === '2sureverify') {
+    validatedIpeSubType = rawSubType || 'normal';
+    if (!TWOSUREVERIFY_IPE_SUBTYPES.some((s) => s.key === validatedIpeSubType)) {
+      return res.status(422).json({ success: false, message: 'Invalid IPE clearance category selected.' });
+    }
   }
   const slipType = String(b.type || b.fields?.type || 'info').trim().toLowerCase() || 'info';
-  if (serviceKey === 'nin_personalization_2' && !['info', 'standard', 'premium'].includes(slipType)) {
+  if ((serviceKey === 'nin_personalization_2' || serviceKey === 'personalization_2') && !['info', 'standard', 'premium'].includes(slipType)) {
     return res.status(422).json({ success: false, message: 'Invalid personalisation slip type selected.' });
   }
 
@@ -1494,13 +1669,6 @@ adminOpsRouter.post('/additional/batch', requireOpsActor, async (req: any, res) 
     return res.status(422).json({ success: false, message: 'Maximum of 100 unique tracking IDs allowed per batch.' });
   }
 
-  let spec: any;
-  try {
-    spec = resolveStrictProviderCost(serviceKey, requestedPid);
-  } catch (e: any) {
-    return res.status(422).json({ success: false, message: e?.message });
-  }
-
   const totalCost = Math.round(spec.total_charge * validIds.length * 100) / 100;
   const ref = `OPS_TRKB_${Date.now()}`;
   let debit: any;
@@ -1517,60 +1685,115 @@ adminOpsRouter.post('/additional/batch', requireOpsActor, async (req: any, res) 
     return res.status(400).json({ success: false, message: e?.message });
   }
 
+  const adapter = spec.provider_id !== 'hambak_manual' ? verificationManager.getProvider(spec.provider_id) : null;
   const now = new Date().toISOString();
-  const createdRecords = validIds.map((trkId, idx) => {
+  const createdRecords: any[] = [];
+  let completedCount = 0;
+  let pendingCount = 0;
+  let failedCount = 0;
+
+  for (let idx = 0; idx < validIds.length; idx++) {
+    const trkId = validIds[idx];
     const itemRef = `${ref}_${String(idx + 1).padStart(3, '0')}`;
-    const rec = {
+    const itemPayload: Record<string, any> =
+      serviceKey === 'ipe_clearance'
+        ? spec.provider_id === '2sureverify'
+          ? { ticket_id: trkId, sub_type: validatedIpeSubType }
+          : { tracking_id: trkId }
+        : serviceKey === 'nin_personalization_2' || serviceKey === 'personalization_2'
+        ? spec.provider_id === 'thegreendome'
+          ? { tracking_id: trkId }
+          : { tracking_id: trkId, type: slipType }
+        : { tracking_id: trkId };
+
+    let status: 'pending' | 'completed' = 'pending';
+    let providerRef = itemRef;
+    let providerTxId: string | null = null;
+    let rawResp: any = null;
+    let resData: any = null;
+
+    if (adapter) {
+      const attempt = await adapter.executeService(spec.service_key, spec.provider_endpoint, itemPayload, false);
+      if (!attempt.success && !attempt.pending) {
+        failedCount++;
+        continue;
+      }
+      status = attempt.pending ? 'pending' : 'completed';
+      if (status === 'completed') completedCount++;
+      else pendingCount++;
+      providerRef = attempt.reference || itemRef;
+      providerTxId = attempt.transaction_id || null;
+      rawResp = attempt.raw_response || attempt.data || null;
+      resData = attempt.data || null;
+    } else {
+      pendingCount++;
+    }
+
+    const rec: any = {
       id: `add_${Date.now()}_${idx}`,
       request_number: itemRef,
       reference: itemRef,
       user_id: req.user.id,
-      service_key: serviceKey,
+      service_key: spec.service_key,
       service_name: srv.name,
       masked_identifier: trkId.length > 4 ? `${trkId.slice(0, 3)}***${trkId.slice(-3)}` : trkId,
       submitted_fields: {
         batch_id: ref,
         batch_index: idx + 1,
         batch_size: validIds.length,
-        ...(serviceKey === 'ipe_clearance'
-          ? { ticket_id: trkId, tracking_id: trkId, sub_type: subType }
-          : serviceKey === 'nin_personalization_2'
-          ? { tracking_id: trkId, type: slipType }
-          : { tracking_id: trkId }),
+        ...itemPayload,
       },
       customer_price: spec.total_charge,
       provider_cost: spec.base_provider_cost,
       provider_id: spec.provider_id,
+      fulfilment_mode: spec.fulfilment_mode,
       provider_tracking_id: trkId,
-      status: 'pending',
+      provider_reference: providerRef,
+      provider_transaction_id: providerTxId,
+      raw_provider_response: rawResp,
+      result_details: resData,
+      status,
       created_at: now,
       updated_at: now,
     };
+    if (resData) {
+      extractAndPersistProviderArtifacts(rec, resData, rawResp || resData, 'additional-services');
+    }
     db.data.additional_service_orders!.unshift(rec);
-    return rec;
-  });
+    createdRecords.push(rec);
+  }
+
+  let balanceAfter = debit.balance_after;
+  let refundedAmount = 0;
+  if (failedCount > 0) {
+    refundedAmount = Math.round(failedCount * spec.total_charge * 100) / 100;
+    const rfd = refundOpsWallet(debit.opsTxId, refundedAmount, `RFD_${ref}`, `${failedCount} failed ${srv.name} batch item(s)`);
+    if (rfd) balanceAfter = rfd.balance_after;
+  }
   db.saveDatabase();
 
-  res.status(201).json({
-    success: true,
+  res.status(createdRecords.length > 0 ? 201 : 502).json({
+    success: createdRecords.length > 0,
     execution_context: 'ADMIN_INTERNAL',
     batch_id: ref,
-    service_key: serviceKey,
+    service_key: spec.service_key,
     submitted_count: validIds.length,
-    accepted_count: validIds.length,
-    completed_count: 0,
-    pending_count: validIds.length,
-    failed_count: 0,
-    failed_refunded_count: 0,
+    accepted_count: createdRecords.length,
+    completed_count: completedCount,
+    pending_count: pendingCount,
+    failed_count: failedCount,
+    failed_refunded_count: failedCount,
     duplicates_ignored: duplicatesIgnored,
     invalid_count: invalidTokens.length,
     invalid_tokens: invalidTokens,
     unit_price: spec.total_charge,
     total_charged: totalCost,
-    refunded_amount: 0,
+    refunded_amount: refundedAmount,
     requests: createdRecords,
-    balance_after: debit.balance_after,
-    newBalance: debit.balance_after,
-    message: `Submitted ${validIds.length} ${srv.name} tracking ID(s) at ₦${spec.total_charge}/item via ${spec.provider_id}.`,
+    balance_after: balanceAfter,
+    newBalance: balanceAfter,
+    message: createdRecords.length > 0
+      ? `Submitted ${createdRecords.length} ${srv.name} tracking ID(s) at ₦${spec.total_charge}/item via ${spec.provider_id}.${failedCount > 0 ? ` ${failedCount} failed & refunded.` : ''}`
+      : `All ${srv.name} submissions failed and were refunded to your Ops Wallet.`,
   });
 });
