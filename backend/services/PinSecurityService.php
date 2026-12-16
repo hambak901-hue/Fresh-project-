@@ -30,7 +30,7 @@ class PinSecurityService
             'enforce_transaction_pin' => true,
             'require_pin_activation_for_all_customers' => true,
             'pin_length' => 4,
-            'allow_weak_pins' => false,
+            'allow_weak_pins' => true,
             'pin_max_attempts' => 5,
             'pin_lockout_minutes' => 15,
             'otp_reset_expiry_minutes' => 15,
@@ -146,11 +146,6 @@ class PinSecurityService
             return 'Weak PIN rejected: double-pair PINs like 1122 are not allowed.';
         }
 
-        $commonWeak = ['2580', '0852', '2468', '1357', '1990', '1995', '2000', '2020', '2024', '2025', '2026', '12345', '54321', '123456', '654321'];
-        if (in_array($pin, $commonWeak, true)) {
-            return 'Weak PIN rejected: please choose a less predictable PIN combination.';
-        }
-
         // Phone number substring check
         $phoneDigits = preg_replace('/\D/', '', (string)($user['phone_number'] ?? $user['phone_normalized'] ?? '')) ?? '';
         if (strlen($phoneDigits) >= $len && str_contains($phoneDigits, $pin)) {
@@ -158,6 +153,58 @@ class PinSecurityService
         }
 
         return null;
+    }
+
+    private function extractPinValue(array $source, array $keys): string
+    {
+        foreach ($keys as $key) {
+            if (array_key_exists($key, $source) && $source[$key] !== null && !is_array($source[$key])) {
+                $val = trim((string)$source[$key]);
+                if ($val !== '') {
+                    return $val;
+                }
+            }
+        }
+        return '';
+    }
+
+    private function verifyAgainstLegacyProfile(array $userRow, string $suppliedPin): bool
+    {
+        if ($suppliedPin === '') {
+            return false;
+        }
+        $uid = (string)($userRow['id'] ?? '');
+        $email = strtolower(trim((string)($userRow['email'] ?? '')));
+        if ($uid === '' && $email === '') {
+            return false;
+        }
+
+        try {
+            $rows = $this->db->fetchAll(
+                'SELECT cp.transactionPinHash
+                 FROM CustomerProfile cp
+                 LEFT JOIN User lu ON lu.id = cp.userId
+                 WHERE cp.transactionPinHash IS NOT NULL
+                   AND cp.transactionPinHash != ""
+                   AND (cp.userId = :uid OR (:em != "" AND LOWER(COALESCE(lu.email, "")) = :em2))
+                 ORDER BY cp.pinSetAt DESC, cp.updatedAt DESC
+                 LIMIT 5',
+                [
+                    'uid' => $uid,
+                    'em' => $email,
+                    'em2' => $email,
+                ]
+            );
+            foreach ($rows as $cp) {
+                $cpHash = trim((string)($cp['transactionPinHash'] ?? ''));
+                if ($cpHash !== '' && Security::verifyPin($suppliedPin, $cpHash)) {
+                    return true;
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        return false;
     }
 
     public function requiresPinForOperation(string $categoryKey, ?string $serviceKey = null): bool
@@ -273,8 +320,24 @@ class PinSecurityService
             Response::forbidden('Account is not active for protected operations.');
         }
 
+        $suppliedPin = $this->extractPinValue($body, ['transaction_pin', 'pin']);
         $storedHash = (string)($row['transaction_pin_hash'] ?? '');
-        if (!Security::isValidPinHash($storedHash)) {
+        $hasStoredHash = Security::isValidPinHash($storedHash);
+
+        // If users.transaction_pin_hash is missing/invalid, rescue silently when a supplied PIN matches legacy CustomerProfile
+        if (!$hasStoredHash && $suppliedPin !== '' && $this->verifyAgainstLegacyProfile($row, $suppliedPin)) {
+            try {
+                $this->db->execute(
+                    'UPDATE users SET transaction_pin_hash = :h, pin_failed_attempts = 0, pin_locked_until = NULL, pin_set_at = COALESCE(pin_set_at, NOW()), updated_at = NOW() WHERE id = :id',
+                    ['h' => Security::hashPin($suppliedPin), 'id' => $user['id']]
+                );
+            } catch (\Throwable) {
+            }
+            $this->logPinAudit($user['id'], $row['email'], $user['id'], 'PIN_LEGACY_MIGRATED', ['category' => $categoryKey]);
+            return;
+        }
+
+        if (!$hasStoredHash) {
             if (trim($storedHash) !== '') {
                 try {
                     $this->db->execute(
@@ -314,7 +377,6 @@ class PinSecurityService
             }
         }
 
-        $suppliedPin = trim((string)($body['transaction_pin'] ?? $body['pin'] ?? ''));
         if ($suppliedPin === '') {
             Response::error(
                 "Please enter your {$pinLength}-digit Transaction PIN to authorize this transaction.",
@@ -327,7 +389,10 @@ class PinSecurityService
             );
         }
 
-        if (!Security::verifyPin($suppliedPin, $storedHash)) {
+        $matchedPrimary = Security::verifyPin($suppliedPin, $storedHash);
+        $matchedLegacyProfile = !$matchedPrimary && $this->verifyAgainstLegacyProfile($row, $suppliedPin);
+
+        if (!$matchedPrimary && !$matchedLegacyProfile) {
             $attempts = ((int)($row['pin_failed_attempts'] ?? 0)) + 1;
             if ($attempts >= $maxAttempts) {
                 $lockUntil = date('Y-m-d H:i:s', time() + ($lockoutMinutes * 60));
@@ -376,12 +441,15 @@ class PinSecurityService
         }
 
         // Success: transparently upgrade legacy hashes to standard bcrypt and reset failure counters
-        if (Security::pinNeedsRehash($storedHash)) {
+        if ($matchedLegacyProfile || Security::pinNeedsRehash($storedHash)) {
             try {
                 $this->db->execute(
-                    'UPDATE users SET transaction_pin_hash = :h, pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = :id',
+                    'UPDATE users SET transaction_pin_hash = :h, pin_failed_attempts = 0, pin_locked_until = NULL, updated_at = NOW() WHERE id = :id',
                     ['h' => Security::hashPin($suppliedPin), 'id' => $user['id']]
                 );
+                if ($matchedLegacyProfile) {
+                    $this->logPinAudit($user['id'], $row['email'], $user['id'], 'PIN_LEGACY_MIGRATED', ['category' => $categoryKey]);
+                }
             } catch (\Throwable) {
             }
         } elseif ((int)($row['pin_failed_attempts'] ?? 0) > 0 || !empty($row['pin_locked_until'])) {
@@ -425,10 +493,11 @@ class PinSecurityService
             if ($curr === '') {
                 Response::error('Your current Transaction PIN is required before setting a new PIN.', 422, ['requires_pin' => true], 'PIN_REQUIRED');
             }
-            if (!Security::verifyPin($curr, $storedHash)) {
+            $currValid = Security::verifyPin($curr, $storedHash) || $this->verifyAgainstLegacyProfile($row, $curr);
+            if (!$currValid) {
                 Response::error('Current Transaction PIN is incorrect.', 401, ['invalid_pin' => true], 'INVALID_PIN');
             }
-            if (Security::verifyPin($newPin, $storedHash)) {
+            if (Security::verifyPin($newPin, $storedHash) || $this->verifyAgainstLegacyProfile($row, $newPin)) {
                 Response::error('New Transaction PIN must be different from your current PIN.', 422);
             }
         }

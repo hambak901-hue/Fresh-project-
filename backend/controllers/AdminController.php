@@ -23,6 +23,7 @@ use HambakTech\Services\ReferralEngineService;
 use HambakTech\Services\SmsService;
 use HambakTech\Services\DashboardConfigService;
 use HambakTech\Services\AdminAuditService;
+use HambakTech\Services\CustomerNotificationDispatcher;
 use HambakTech\Services\IdentityNormalizationService;
 use HambakTech\Services\FulfilmentRouterService;
 use HambakTech\Adapters\Verification\VeripineAdapter;
@@ -911,6 +912,46 @@ class AdminController
             'previous_value' => ['wallet_balance' => $balanceBefore],
             'new_value' => ['wallet_balance' => $balanceAfter],
         ], $request, 'wallet', $customerId, 'success', $finalRef);
+
+        if (empty($res['duplicate'])) {
+            try {
+                $fmtAmt = '₦' . number_format($amount, 2);
+                $fmtBal = '₦' . number_format($balanceAfter, 2);
+                $isCredit = ($type === 'credit');
+                CustomerNotificationDispatcher::dispatch($this->db, [
+                    'user_id' => $customerId,
+                    'event' => $isCredit ? 'wallet_credited' : 'wallet_debited',
+                    'event_key' => "wallet_adj:{$type}:{$finalRef}",
+                    'domain' => 'wallet',
+                    'record_id' => $finalRef,
+                    'reference' => $finalRef,
+                    'title' => $isCredit ? 'Wallet Credited' : 'Wallet Debited',
+                    'message' => $isCredit
+                        ? "Your wallet has been credited with {$fmtAmt}. New balance: {$fmtBal}. Reference: {$finalRef}."
+                        : "Your wallet has been debited {$fmtAmt}. New balance: {$fmtBal}. Reference: {$finalRef}.",
+                    'notif_type' => $isCredit ? 'success' : 'warning',
+                    'category' => 'wallet',
+                    'action_link' => '#wallet',
+                    'action_label' => 'View Wallet',
+                    'service_name' => $isCredit ? 'Wallet Credit' : 'Wallet Adjustment',
+                    'status_label' => 'Completed',
+                    'email_subject' => ($isCredit ? "Wallet Credited: {$fmtAmt}" : "Wallet Debited: {$fmtAmt}") . ' — HAMBAK TECH',
+                    'email_meta_rows' => [
+                        'Transaction Type' => $isCredit ? 'Wallet Credit' : 'Wallet Debit',
+                        'Amount' => $fmtAmt,
+                        'New Balance' => $fmtBal,
+                        'Reference' => $finalRef,
+                        'Note' => $reason !== '' ? $reason : 'Account wallet adjustment',
+                        'Status' => 'Completed',
+                    ],
+                    'send_in_app' => true,
+                    'send_message' => true,
+                    'send_email' => true,
+                    'audit_action' => $isCredit ? 'WALLET_ADJUST_CREDIT_EMAIL' : 'WALLET_ADJUST_DEBIT_EMAIL',
+                ]);
+            } catch (Throwable) {
+            }
+        }
 
         Response::success(array_merge($res, [
             'newBalance' => $balanceAfter,

@@ -1070,7 +1070,24 @@ class AvailabilityNotificationService
                 ];
             }
 
-            $eventKey = "{$event}:{$serviceType}:{$reference}";
+            $extraMeta = is_array($tx['extra_meta'] ?? null) ? $tx['extra_meta'] : [];
+            if (!empty($extraMeta)) {
+                $statusVal = $metaRows['Status'] ?? null;
+                unset($metaRows['Status']);
+                foreach ($extraMeta as $mk => $mv) {
+                    $mkStr = trim((string)$mk);
+                    $mvStr = is_scalar($mv) ? trim((string)$mv) : '';
+                    if ($mkStr !== '' && $mvStr !== '') {
+                        $metaRows[$mkStr] = $mvStr;
+                    }
+                }
+                if ($statusVal !== null) {
+                    $metaRows['Status'] = $statusVal;
+                }
+            }
+
+            $scopeId = $orderId !== '' ? $orderId : $reference;
+            $eventKey = "{$event}:{$serviceType}:{$scopeId}";
             $res = CustomerNotificationDispatcher::dispatch($this->db, [
                 'user_id' => $userId,
                 'event' => $event,
@@ -1889,10 +1906,11 @@ class AvailabilityNotificationService
                 'audit_action' => 'SERVICE_AVAILABILITY_NOTIFICATION',
             ];
             $res = $mailer->send($toEmail, $toName !== '' ? $toName : 'User', $subject, $html, null, $opts);
-            if (!empty($res['success'])) {
+            if (!empty($res['sent']) || !empty($res['smtp_delivered']) || !empty($res['success'])) {
                 return ['success' => true, 'error' => null];
             }
-            return ['success' => false, 'error' => (string)($res['message'] ?? 'SMTP send failed')];
+            $errMsg = trim((string)($res['error'] ?? ($res['message'] ?? 'SMTP send failed')));
+            return ['success' => false, 'error' => $errMsg !== '' ? $errMsg : 'SMTP send failed'];
         } catch (Throwable $e) {
             return ['success' => false, 'error' => $e->getMessage()];
         }

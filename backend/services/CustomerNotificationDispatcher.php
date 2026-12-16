@@ -681,12 +681,14 @@ class CustomerNotificationDispatcher
 
             $mailer = new MailService();
             $sendRes = $mailer->send($toEmail, $toName !== '' ? $toName : 'Customer', $subject, $html, null, $options);
-            if (!empty($sendRes['success'])) {
+            $emailSent = !empty($sendRes['sent']) || !empty($sendRes['smtp_delivered']) || !empty($sendRes['success']);
+            if ($emailSent) {
                 return ['status' => 'sent', 'error' => null];
             }
+            $errMsg = trim((string)($sendRes['error'] ?? ($sendRes['message'] ?? 'SMTP dispatch failed')));
             return [
                 'status' => 'failed',
-                'error' => substr((string)($sendRes['message'] ?? 'SMTP dispatch failed'), 0, 240),
+                'error' => substr($errMsg !== '' ? $errMsg : 'SMTP dispatch failed', 0, 240),
             ];
         } catch (Throwable $e) {
             return [

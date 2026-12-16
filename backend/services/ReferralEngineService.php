@@ -979,6 +979,12 @@ class ReferralEngineService
                 'net_credited' => $netCredit,
                 'ip' => $ip,
             ]);
+            $this->notifyReferralEvent(
+                $userId,
+                'Referral Earnings Credited to Wallet',
+                'Your referral bonus conversion of ₦' . number_format($netCredit, 2) . " has been credited to your wallet (Ref: {$ref}).",
+                true
+            );
         }
 
         return $result;
@@ -1084,6 +1090,12 @@ class ReferralEngineService
                 'naira_credited' => $nairaValue,
                 'ip' => $ip,
             ]);
+            $this->notifyReferralEvent(
+                $userId,
+                'Loyalty Points Credited to Wallet',
+                "Your conversion of {$points} loyalty points to ₦" . number_format($nairaValue, 2) . " has been credited to your wallet (Ref: {$ref}).",
+                true
+            );
         }
 
         return $res;
@@ -1772,7 +1784,9 @@ class ReferralEngineService
                         (string)$u['email'],
                         (string)($u['full_name'] ?? 'Customer'),
                         "HAMBAKTECH — {$title}",
-                        "<p>Hello " . htmlspecialchars((string)$u['full_name']) . ",</p><p>" . htmlspecialchars($message) . "</p>"
+                        "<p>Hello " . htmlspecialchars((string)$u['full_name'], ENT_QUOTES, 'UTF-8') . ",</p><p>" . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . "</p>",
+                        null,
+                        MailService::NOTIFICATION_OPTIONS + ['audit_action' => 'REFERRAL_WALLET_EMAIL']
                     );
                 }
             }

@@ -42,7 +42,7 @@ export const MandatoryPinSetupModal: React.FC<MandatoryPinSetupModalProps> = ({
   if (!isOpen || !user) return null;
 
   const expectedLength = pinPolicy?.pin_length || 4;
-  const allowWeak = Boolean(pinPolicy?.allow_weak_pins);
+  const allowWeak = pinPolicy?.allow_weak_pins ?? true;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -206,7 +206,9 @@ export const MandatoryPinSetupModal: React.FC<MandatoryPinSetupModalProps> = ({
           </div>
 
           <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-            Rules: Use {expectedLength} unique numeric digits. Avoid sequences (1234), repeated digits (1111), your phone number, or birth year.
+            {allowWeak
+              ? `Rules: Enter any ${expectedLength} numeric digits you can easily remember and keep private.`
+              : `Rules: Use ${expectedLength} unique numeric digits. Avoid sequences (1234), repeated digits (1111), or phone segments.`}
           </p>
 
           <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">

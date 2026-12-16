@@ -2348,6 +2348,20 @@ class TelecomController
                     'denomination' => $faceValue,
                 ]);
 
+                $this->sendTelecomOrderNotification(
+                    (string)$user['id'],
+                    (string)$orderId,
+                    (string)$customerSafeRef,
+                    'airtime_pin',
+                    "{$network} ₦" . number_format($faceValue) . ' Airtime PIN',
+                    (string)$cardName,
+                    (float)$totalPrice,
+                    'pending',
+                    false,
+                    '',
+                    ['Quantity' => "{$quantity} Card(s)"]
+                );
+
                 $order = StatusNormalizationService::attachStatusFields([
                     'id' => $orderId,
                     'reference' => $customerSafeRef,
@@ -2457,6 +2471,20 @@ class TelecomController
 
             $this->triggerReferralReward((string)$user['id'], 'airtime_pin', 'airtime_pin', 'TEL_' . $orderId, $totalPrice, $effectiveTotalCost);
 
+            $this->sendTelecomOrderNotification(
+                (string)$user['id'],
+                (string)$orderId,
+                (string)$customerSafeRef,
+                'airtime_pin',
+                "{$network} ₦" . number_format($faceValue) . ' Airtime PIN',
+                (string)$cardName,
+                (float)$totalPrice,
+                'successful',
+                false,
+                '',
+                ['Quantity' => count($savedVouchers) . ' Card(s)']
+            );
+
             $this->releaseOrderLock($lockKey);
             Response::success([
                 'order_id' => $orderId,
@@ -2511,6 +2539,18 @@ class TelecomController
                 'failed'
             );
             $this->logFootprint($user, 'airtime_pin', 'AIRTIME_PIN_FAILED', $reference, $totalPrice, 'failed', $this->activeProviderId, $safeMetaErr);
+            $this->sendTelecomOrderNotification(
+                (string)$user['id'],
+                (string)$orderId,
+                (string)$customerSafeRef,
+                'airtime_pin',
+                "{$network} ₦" . number_format($faceValue) . ' Airtime PIN',
+                (string)$cardName,
+                (float)$totalPrice,
+                'failed',
+                !empty($refundCheck['confirmed']),
+                (string)($refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? ''))
+            );
             $this->releaseOrderLock($lockKey);
             $classified = Security::classifyProviderError($e);
             $userMsg = !empty($refundCheck['confirmed']) ? Security::ERR_TXN_REFUNDED : Security::ERR_TXN_REFUND_PENDING;
@@ -2698,6 +2738,20 @@ class TelecomController
 
                 $this->logFootprint($user, 'data_pin', 'DATA_PIN_PENDING', $reference, $totalPrice, 'pending', $this->activeProviderId, $incomplete ? $integrityErr : null);
 
+                $this->sendTelecomOrderNotification(
+                    (string)$user['id'],
+                    (string)$orderId,
+                    (string)$customerSafeRef,
+                    'data_pin',
+                    "{$network} {$plan['size']} Data PIN",
+                    (string)$cardName,
+                    (float)$totalPrice,
+                    'pending',
+                    false,
+                    '',
+                    ['Quantity' => "{$quantity} Card(s)"]
+                );
+
                 $this->releaseOrderLock($lockKey);
                 $pendingOrder = StatusNormalizationService::attachStatusFields([
                     'id' => $orderId,
@@ -2795,6 +2849,20 @@ class TelecomController
             $this->logFootprint($user, 'data_pin', 'DATA_PIN_VENDED', $reference, $totalPrice, 'successful', $this->activeProviderId);
             $this->triggerReferralReward((string)$user['id'], 'data_pin', 'data_pin', 'TEL_' . $orderId, $totalPrice, $effectiveTotalCost);
 
+            $this->sendTelecomOrderNotification(
+                (string)$user['id'],
+                (string)$orderId,
+                (string)$customerSafeRef,
+                'data_pin',
+                "{$network} {$plan['size']} Data PIN",
+                (string)$cardName,
+                (float)$totalPrice,
+                'successful',
+                false,
+                '',
+                ['Quantity' => count($savedVouchers) . ' Card(s)']
+            );
+
             $this->releaseOrderLock($lockKey);
             Response::success([
                 'order_id' => $orderId,
@@ -2849,6 +2917,18 @@ class TelecomController
                 'failed'
             );
             $this->logFootprint($user, 'data_pin', 'DATA_PIN_FAILED', $reference, $totalPrice, 'failed', $this->activeProviderId, $safeMetaErr);
+            $this->sendTelecomOrderNotification(
+                (string)$user['id'],
+                (string)$orderId,
+                (string)$customerSafeRef,
+                'data_pin',
+                "{$network} {$plan['size']} Data PIN",
+                (string)$cardName,
+                (float)$totalPrice,
+                'failed',
+                !empty($refundCheck['confirmed']),
+                (string)($refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? ''))
+            );
             $this->releaseOrderLock($lockKey);
             $classified = Security::classifyProviderError($e);
             $userMsg = !empty($refundCheck['confirmed']) ? Security::ERR_TXN_REFUNDED : Security::ERR_TXN_REFUND_PENDING;
@@ -3005,6 +3085,23 @@ class TelecomController
                 'status' => 'pending',
                 'created_at' => date('Y-m-d H:i:s'),
             ], 'telecom', ['status' => 'pending', 'normalized_status' => StatusNormalizationService::STATUS_PENDING], false);
+
+            $this->sendTelecomOrderNotification(
+                (string)$user['id'],
+                (string)$orderId,
+                (string)($dispatch['provider_reference'] ?? $orderId),
+                'airtime_swap',
+                "{$network} ₦" . number_format($amount, 0) . ' Airtime Swap',
+                (string)$phone,
+                (float)$amount,
+                'pending',
+                false,
+                '',
+                [
+                    'Expected Payout' => '₦' . number_format($customerPayout, 2),
+                    'Conversion Rate' => "{$conversionRate}%",
+                ]
+            );
 
             $this->releaseOrderLock($lockKey);
             Response::success([
@@ -3225,6 +3322,17 @@ class TelecomController
                 $this->triggerReferralReward((string)$user['id'], 'cable', 'cable', 'TEL_' . $orderId, $amount, $wholesaleCost);
             }
 
+            $this->sendTelecomOrderNotification(
+                (string)$user['id'],
+                (string)$orderId,
+                (string)$reference,
+                'cable',
+                "{$cableNetwork} {$planLabel}",
+                (string)$smartcard,
+                (float)$amount,
+                $orderStatus === 'pending' ? 'pending' : 'successful'
+            );
+
             $this->releaseOrderLock($lockKey);
             Response::success([
                 'order_id' => $orderId,
@@ -3274,6 +3382,18 @@ class TelecomController
                 'failed'
             );
             $this->logFootprint($user, 'cable', 'CABLE_FAILED', $reference, $amount, 'failed', $this->activeProviderId, $safeMetaErr);
+            $this->sendTelecomOrderNotification(
+                (string)$user['id'],
+                (string)$orderId,
+                (string)$reference,
+                'cable',
+                "{$cableNetwork} {$planLabel}",
+                (string)$smartcard,
+                (float)$amount,
+                'failed',
+                !empty($refundCheck['confirmed']),
+                (string)($refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? ''))
+            );
             $this->releaseOrderLock($lockKey);
             $classified = Security::classifyProviderError($e);
             $userMsg = !empty($refundCheck['confirmed']) ? Security::ERR_TXN_REFUNDED : Security::ERR_TXN_REFUND_PENDING;
@@ -3467,6 +3587,29 @@ class TelecomController
                 $this->triggerReferralReward((string)$user['id'], 'electricity', 'electricity', 'TEL_' . $orderId, $amount, $wholesaleCost);
             }
 
+            $eleMeta = ['Meter Type' => ucfirst($meterType)];
+            if ($orderStatus === 'successful') {
+                if (trim((string)$token) !== '') {
+                    $eleMeta['Meter Token'] = trim((string)$token);
+                }
+                if (trim((string)$units) !== '') {
+                    $eleMeta['Units'] = trim((string)$units);
+                }
+            }
+            $this->sendTelecomOrderNotification(
+                (string)$user['id'],
+                (string)$orderId,
+                (string)$reference,
+                'electricity',
+                "{$planLabel} Electricity",
+                (string)$meterNumber,
+                (float)$amount,
+                $orderStatus === 'pending' ? 'pending' : 'successful',
+                false,
+                '',
+                $eleMeta
+            );
+
             $this->releaseOrderLock($lockKey);
             Response::success([
                 'order_id' => $orderId,
@@ -3518,6 +3661,18 @@ class TelecomController
                 'failed'
             );
             $this->logFootprint($user, 'electricity', 'ELECTRICITY_FAILED', $reference, $amount, 'failed', $this->activeProviderId, $safeMetaErr);
+            $this->sendTelecomOrderNotification(
+                (string)$user['id'],
+                (string)$orderId,
+                (string)$reference,
+                'electricity',
+                "{$planLabel} Electricity",
+                (string)$meterNumber,
+                (float)$amount,
+                'failed',
+                !empty($refundCheck['confirmed']),
+                (string)($refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? ''))
+            );
             $this->releaseOrderLock($lockKey);
             $classified = Security::classifyProviderError($e);
             $userMsg = !empty($refundCheck['confirmed']) ? Security::ERR_TXN_REFUNDED : Security::ERR_TXN_REFUND_PENDING;
@@ -3657,6 +3812,20 @@ class TelecomController
                 $this->triggerReferralReward((string)$user['id'], 'exam_pin', 'exam_pin', 'TEL_' . $orderId, $totalPrice, $wholesaleCost);
             }
 
+            $this->sendTelecomOrderNotification(
+                (string)$user['id'],
+                (string)$orderId,
+                (string)$reference,
+                'exam',
+                $planLabel,
+                'CARD_PRINT',
+                (float)$totalPrice,
+                $orderStatus === 'pending' ? 'pending' : 'successful',
+                false,
+                '',
+                ['Quantity' => "{$quantity} PIN(s)"]
+            );
+
             $this->releaseOrderLock($lockKey);
             Response::success([
                 'order_id' => $orderId,
@@ -3708,6 +3877,18 @@ class TelecomController
                 'failed'
             );
             $this->logFootprint($user, 'exam', 'EXAM_PIN_FAILED', $reference, $totalPrice, 'failed', $this->activeProviderId, $safeMetaErr);
+            $this->sendTelecomOrderNotification(
+                (string)$user['id'],
+                (string)$orderId,
+                (string)$reference,
+                'exam',
+                $planLabel,
+                'CARD_PRINT',
+                (float)$totalPrice,
+                'failed',
+                !empty($refundCheck['confirmed']),
+                (string)($refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? ''))
+            );
             $this->releaseOrderLock($lockKey);
             $classified = Security::classifyProviderError($e);
             $userMsg = !empty($refundCheck['confirmed']) ? Security::ERR_TXN_REFUNDED : Security::ERR_TXN_REFUND_PENDING;
@@ -3857,6 +4038,24 @@ class TelecomController
                 $this->triggerReferralReward((string)$user['id'], 'bulksms', 'bulksms', 'TEL_' . $orderId, $totalCost, $wholesaleTotal);
             }
 
+            $this->sendTelecomOrderNotification(
+                (string)$user['id'],
+                (string)$orderId,
+                (string)$reference,
+                'bulksms',
+                $planLabel,
+                $senderId,
+                (float)$totalCost,
+                $orderStatus === 'pending' ? 'pending' : 'successful',
+                false,
+                '',
+                [
+                    'Sender ID' => $senderId,
+                    'Recipients' => (string)count($recipients),
+                    'Units' => (string)$units,
+                ]
+            );
+
             $this->releaseOrderLock($lockKey);
             Response::success([
                 'order_id' => $orderId,
@@ -3910,6 +4109,18 @@ class TelecomController
                 'failed'
             );
             $this->logFootprint($user, 'bulksms', 'BULKSMS_FAILED', $reference, $totalCost, 'failed', $this->activeProviderId, $safeMetaErr);
+            $this->sendTelecomOrderNotification(
+                (string)$user['id'],
+                (string)$orderId,
+                (string)$reference,
+                'bulksms',
+                $planLabel,
+                $senderId,
+                (float)$totalCost,
+                'failed',
+                !empty($refundCheck['confirmed']),
+                (string)($refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? ''))
+            );
             $this->releaseOrderLock($lockKey);
             $classified = Security::classifyProviderError($e);
             $userMsg = !empty($refundCheck['confirmed']) ? Security::ERR_TXN_REFUNDED : Security::ERR_TXN_REFUND_PENDING;
@@ -4214,11 +4425,17 @@ class TelecomController
 
         if ($outcomeState === 'successful') {
             $this->triggerReferralReward((string)$order['user_id'], $this->mapTelecomReferralCategory((string)$order['service_type']), (string)$order['service_type'], 'TEL_' . $order['id'], (float)$order['amount'], $finalCostPrice);
-        } elseif ($outcomeState === 'failed_refunded') {
-            try {
-                (new ReferralEngineService($this->db))->reverseRewardsForSource('TEL_' . $order['id'], 'Telecom webhook failure refund');
-            } catch (Throwable) {
+            $freshOrder = $this->db->fetchOne('SELECT * FROM telecom_orders WHERE id = :id LIMIT 1', ['id' => $order['id']]) ?: $order;
+            $this->notifyTelecomOutcomeFromOrderRow($freshOrder, 'successful', (string)$ref);
+        } elseif ($outcomeState === 'failed_refunded' || $outcomeState === 'failed') {
+            if ($outcomeState === 'failed_refunded') {
+                try {
+                    (new ReferralEngineService($this->db))->reverseRewardsForSource('TEL_' . $order['id'], 'Telecom webhook failure refund');
+                } catch (Throwable) {
+                }
             }
+            $freshOrder = $this->db->fetchOne('SELECT * FROM telecom_orders WHERE id = :id LIMIT 1', ['id' => $order['id']]) ?: $order;
+            $this->notifyTelecomOutcomeFromOrderRow($freshOrder, 'failed', (string)$ref);
         }
 
         if ($outcomeState === 'already_processed') {
@@ -4878,6 +5095,8 @@ class TelecomController
                             $order['cost_price'] = $extracted['cost_price'];
                             $order['profit'] = $extracted['profit'];
                             $this->triggerReferralReward((string)$order['user_id'], $this->mapTelecomReferralCategory((string)$order['service_type']), (string)$order['service_type'], 'TEL_' . $order['id'], (float)$order['amount'], $extracted['cost_price']);
+                            $freshOrder = $this->db->fetchOne('SELECT * FROM telecom_orders WHERE id = :id LIMIT 1', ['id' => $order['id']]) ?: $order;
+                            $this->notifyTelecomOutcomeFromOrderRow($freshOrder, 'successful', (string)$ref);
                         } else {
                             $existingMeta['incomplete_vouchers'] = true;
                             $existingMeta['integrity_error'] = $parsed['error'];
@@ -4914,6 +5133,8 @@ class TelecomController
                         $order['cost_price'] = $extracted['cost_price'];
                         $order['profit'] = $extracted['profit'];
                         $this->triggerReferralReward((string)$order['user_id'], $this->mapTelecomReferralCategory((string)$order['service_type']), (string)$order['service_type'], 'TEL_' . $order['id'], (float)$order['amount'], $extracted['cost_price']);
+                        $freshOrder = $this->db->fetchOne('SELECT * FROM telecom_orders WHERE id = :id LIMIT 1', ['id' => $order['id']]) ?: $order;
+                        $this->notifyTelecomOutcomeFromOrderRow($freshOrder, 'successful', (string)$ref);
                     }
                 } elseif (in_array($upStatus, ['failed', 'fail', 'error', 'reversed'], true)) {
                     $txOut = $this->db->withTransaction(function (Database $db) use ($order, $extracted, $upStatus) {
@@ -4966,6 +5187,8 @@ class TelecomController
                     }
                     $order['status'] = 'failed';
                     $order['normalized_status'] = $txOut['norm'] ?? StatusNormalizationService::STATUS_FAILED;
+                    $freshOrder = $this->db->fetchOne('SELECT * FROM telecom_orders WHERE id = :id LIMIT 1', ['id' => $order['id']]) ?: $order;
+                    $this->notifyTelecomOutcomeFromOrderRow($freshOrder, 'failed', (string)$ref);
                 }
             }
 
@@ -6500,11 +6723,17 @@ class TelecomController
 
         if ($outcomeState === 'successful') {
             $this->triggerReferralReward((string)$order['user_id'], $this->mapTelecomReferralCategory((string)$order['service_type']), (string)$order['service_type'], 'TEL_' . $order['id'], (float)$order['amount'], $finalCostPrice);
-        } elseif ($outcomeState === 'failed_refunded') {
-            try {
-                (new ReferralEngineService($this->db))->reverseRewardsForSource('TEL_' . $order['id'], 'VTpass webhook failure refund');
-            } catch (Throwable) {
+            $freshOrder = $this->db->fetchOne('SELECT * FROM telecom_orders WHERE id = :id LIMIT 1', ['id' => $order['id']]) ?: $order;
+            $this->notifyTelecomOutcomeFromOrderRow($freshOrder, 'successful', (string)$ref);
+        } elseif ($outcomeState === 'failed_refunded' || $outcomeState === 'failed') {
+            if ($outcomeState === 'failed_refunded') {
+                try {
+                    (new ReferralEngineService($this->db))->reverseRewardsForSource('TEL_' . $order['id'], 'VTpass webhook failure refund');
+                } catch (Throwable) {
+                }
             }
+            $freshOrder = $this->db->fetchOne('SELECT * FROM telecom_orders WHERE id = :id LIMIT 1', ['id' => $order['id']]) ?: $order;
+            $this->notifyTelecomOutcomeFromOrderRow($freshOrder, 'failed', (string)$ref);
         }
 
         Response::success(['response' => 'success', 'status' => 'reconciled', 'outcome' => $outcomeState, 'reference' => $ref]);
@@ -6979,6 +7208,102 @@ class TelecomController
             $request
         );
         Response::success(['id' => $id, 'denomination' => $savedRow], 'Confirmed Data PIN package saved.');
+    }
+
+    private function sendTelecomOrderNotification(
+        string $userId,
+        string $orderId,
+        string $reference,
+        string $serviceType,
+        string $serviceName,
+        string $recipient,
+        float $amount,
+        string $outcome,
+        bool $refundConfirmed = false,
+        string $refundReference = '',
+        array $extraMeta = []
+    ): void {
+        try {
+            (new \HambakTech\Services\AvailabilityNotificationService($this->db))->notifyTelecomTransaction([
+                'user_id' => $userId,
+                'order_id' => $orderId,
+                'reference' => $reference,
+                'service_type' => $serviceType,
+                'service_name' => $serviceName,
+                'recipient' => $recipient,
+                'amount' => $amount,
+                'outcome' => $outcome,
+                'refund_confirmed' => $refundConfirmed,
+                'refund_reference' => $refundReference,
+                'extra_meta' => $extraMeta,
+            ]);
+        } catch (Throwable) {
+        }
+    }
+
+    private function notifyTelecomOutcomeFromOrderRow(array $orderRow, string $outcome, string $fallbackRef = ''): void
+    {
+        $orderId = (string)($orderRow['id'] ?? '');
+        $userId = (string)($orderRow['user_id'] ?? '');
+        $serviceType = (string)($orderRow['service_type'] ?? 'telecom');
+        if ($orderId === '' || $userId === '') {
+            return;
+        }
+        $meta = [];
+        if (!empty($orderRow['metadata']) && is_string($orderRow['metadata'])) {
+            $dec = json_decode($orderRow['metadata'], true);
+            if (is_array($dec)) {
+                $meta = $dec;
+            }
+        } elseif (is_array($orderRow['metadata'] ?? null)) {
+            $meta = $orderRow['metadata'];
+        }
+
+        if (in_array($serviceType, ['data', 'airtime_pin', 'data_pin'], true)) {
+            $displayRef = 'HT-' . strtoupper(substr(str_replace('-', '', $orderId), 0, 10));
+        } else {
+            $displayRef = trim((string)($meta['internal_reference'] ?? $orderRow['provider_ref'] ?? $fallbackRef));
+            if ($displayRef === '') {
+                $displayRef = 'HT-' . strtoupper(substr(str_replace('-', '', $orderId), 0, 10));
+            }
+        }
+
+        $net = trim((string)($orderRow['network'] ?? ''));
+        $plan = trim((string)($orderRow['plan'] ?? ''));
+        if ($plan !== '' && $net !== '' && stripos($plan, $net) === false) {
+            $serviceName = "{$net} {$plan}";
+        } else {
+            $serviceName = $plan !== '' ? $plan : ucwords(str_replace('_', ' ', $serviceType));
+        }
+
+        $extraMeta = [];
+        if ($outcome === 'successful') {
+            if ($serviceType === 'electricity') {
+                if (!empty($meta['token'])) {
+                    $extraMeta['Meter Token'] = (string)$meta['token'];
+                }
+                if (!empty($meta['units'])) {
+                    $extraMeta['Units'] = (string)$meta['units'];
+                }
+            }
+            if (!empty($meta['quantity'])) {
+                $extraMeta['Quantity'] = (string)$meta['quantity'];
+            }
+        }
+
+        $this->sendTelecomOrderNotification(
+            $userId,
+            $orderId,
+            $displayRef,
+            $serviceType,
+            $serviceName,
+            (string)($orderRow['phone'] ?? ''),
+            (float)($orderRow['amount'] ?? 0),
+            $outcome,
+            !empty($meta['refund_confirmed']),
+            (string)($meta['refund_reference'] ?? ''),
+            $extraMeta
+        );
     }
 
 }

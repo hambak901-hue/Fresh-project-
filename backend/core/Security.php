@@ -75,6 +75,11 @@ class Security
         return false;
     }
 
+    private static function getPinSalt(): string
+    {
+        return (string)(getenv('PIN_SALT') ?: ($_ENV['PIN_SALT'] ?? $_SERVER['PIN_SALT'] ?? self::getSalt()));
+    }
+
     public static function hashPin(string $pin): string
     {
         return password_hash(trim($pin), PASSWORD_BCRYPT, ['cost' => 10]);
@@ -95,7 +100,7 @@ class Security
         if ((str_starts_with($cleanHash, '$argon2id$') || str_starts_with($cleanHash, '$argon2i$')) && strlen($cleanHash) >= 32) {
             return true;
         }
-        if (preg_match('/^[a-f0-9]{64}$/i', $cleanHash) === 1) {
+        if (preg_match('/^[a-f0-9]{64}$/i', $cleanHash) === 1 || preg_match('/^[a-f0-9]{32}$/i', $cleanHash) === 1) {
             return true;
         }
         return false;
@@ -121,50 +126,73 @@ class Security
 
         $plainPinStr = (string)$plainPin;
         $cleanPinStr = trim($plainPinStr);
+        $strippedPinStr = preg_replace('/\s+/', '', $plainPinStr) ?? $cleanPinStr;
         $hashStr = trim((string)$hash);
 
         if ($cleanPinStr === '' || $hashStr === '') {
             return false;
         }
 
+        $candidates = array_values(array_unique(array_filter(
+            [$plainPinStr, $cleanPinStr, $strippedPinStr],
+            static fn(string $v): bool => $v !== ''
+        )));
+
         if (str_starts_with($hashStr, '$2y$') ||
             str_starts_with($hashStr, '$2a$') ||
             str_starts_with($hashStr, '$2b$') ||
             str_starts_with($hashStr, '$argon2id$') ||
             str_starts_with($hashStr, '$argon2i$')) {
-            if (str_starts_with($hashStr, '$2b$') || str_starts_with($hashStr, '$2a$')) {
-                $normalized = '$2y$' . substr($hashStr, 4);
-                if (@password_verify($plainPinStr, $normalized) || @password_verify($cleanPinStr, $normalized)) {
+            $normalized = (str_starts_with($hashStr, '$2b$') || str_starts_with($hashStr, '$2a$'))
+                ? ('$2y$' . substr($hashStr, 4))
+                : null;
+            foreach ($candidates as $cand) {
+                if ($normalized !== null && @password_verify($cand, $normalized)) {
                     return true;
                 }
-            }
-            if (@password_verify($plainPinStr, $hashStr) || @password_verify($cleanPinStr, $hashStr)) {
-                return true;
-            }
-            if (str_starts_with($hashStr, '$argon2id$') && function_exists('sodium_crypto_pwhash_str_verify')) {
-                try {
-                    if (@sodium_crypto_pwhash_str_verify($hashStr, $plainPinStr) || @sodium_crypto_pwhash_str_verify($hashStr, $cleanPinStr)) {
-                        return true;
+                if (@password_verify($cand, $hashStr)) {
+                    return true;
+                }
+                if (str_starts_with($hashStr, '$argon2id$') && function_exists('sodium_crypto_pwhash_str_verify')) {
+                    try {
+                        if (@sodium_crypto_pwhash_str_verify($hashStr, $cand)) {
+                            return true;
+                        }
+                    } catch (\Throwable) {
                     }
-                } catch (\Throwable) {
                 }
             }
         }
 
         if (preg_match('/^[a-f0-9]{64}$/i', $hashStr) === 1) {
             $lowerHash = strtolower($hashStr);
-            $salt = self::getSalt();
-            if ($salt !== '') {
-                if (hash_equals(hash('sha256', $plainPinStr . $salt), $lowerHash) ||
-                    hash_equals(hash('sha256', $cleanPinStr . $salt), $lowerHash) ||
-                    hash_equals(hash('sha256', $salt . $plainPinStr), $lowerHash) ||
-                    hash_equals(hash('sha256', $salt . $cleanPinStr), $lowerHash)) {
+            $salts = array_values(array_unique(array_filter([self::getSalt(), self::getPinSalt()], static fn(string $s): bool => $s !== '')));
+            foreach ($candidates as $cand) {
+                foreach ($salts as $salt) {
+                    if (hash_equals(hash('sha256', $cand . $salt), $lowerHash) ||
+                        hash_equals(hash('sha256', $salt . $cand), $lowerHash)) {
+                        return true;
+                    }
+                }
+                if (hash_equals(hash('sha256', $cand), $lowerHash)) {
                     return true;
                 }
             }
-            if (hash_equals(hash('sha256', $plainPinStr), $lowerHash) ||
-                hash_equals(hash('sha256', $cleanPinStr), $lowerHash)) {
-                return true;
+        }
+
+        if (preg_match('/^[a-f0-9]{32}$/i', $hashStr) === 1) {
+            $lowerHash = strtolower($hashStr);
+            $salts = array_values(array_unique(array_filter([self::getSalt(), self::getPinSalt()], static fn(string $s): bool => $s !== '')));
+            foreach ($candidates as $cand) {
+                foreach ($salts as $salt) {
+                    if (hash_equals(md5($cand . $salt), $lowerHash) ||
+                        hash_equals(md5($salt . $cand), $lowerHash)) {
+                        return true;
+                    }
+                }
+                if (hash_equals(md5($cand), $lowerHash)) {
+                    return true;
+                }
             }
         }
 

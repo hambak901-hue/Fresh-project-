@@ -75,3 +75,20 @@ flowchart TB
    - **Runtime Kill Switch:** `system_settings.hacos_master_enabled = false` immediately halts all AI execution and background workers while leaving core HambakTech Telecom/Identity/Wallet/NECO/Academy operations 100% online.
 4. **Phase O Change Request Promotion Gate:** All repository mutations require a tracked `hacos_dev_change_requests` item with rollback plan, zero failing mandatory tests (`hacos_dev_test_runs`), separate human Code & Security Review approvals (`hacos_dev_change_reviews`), staging validation, and Tier 4 CEO approval SHA-256 verification before `released` state.
 5. **Phase P Outbound Provider Safety Posture:** Seeded outbound providers start strictly in `environment_assignment = 'sandbox'` and `availability_status = 'paused'` with `credentials_encrypted = NULL`. Promoting a provider to `production` requires Tier 4 CEO approval, and operational ceiling raises above NGN `250,000` / `25,000 req/day` require Tier 3 approval.
+
+---
+
+## 5. Phase AA Hardened SFTP Deploy, Rollback Runbook & Caching Capacity Notes
+
+- **Canonical Deploy Script (`scripts/deploy_to_cpanel.mjs`):**
+  - Staging deploy: `node scripts/deploy_to_cpanel.mjs --target=staging` (requires `CPANEL_SFTP_HOST`, `CPANEL_SFTP_USER`, `CPANEL_SFTP_PASS`; defaults to port `1624`). Uses an ephemeral `0600` `--netrc-file` with sequential `curl -K` batches (`50` files per batch) to respect cPanel SSH channel limits and keep secrets out of `ps` arguments.
+  - Production guard: `--target=production` hard-aborts unless BOTH `--confirm-production` AND `CONFIRM_PRODUCTION_DEPLOY=YES` are explicitly set.
+  - Rollback: Every deploy stores a snapshot & manifest in gitignored `.deploy_backups/<backup_id>/` and restores via `node scripts/deploy_to_cpanel.mjs --target=staging --rollback=<backup_id>`.
+- **Cron Worker Isolation (`backend/cron/hacos_worker.php`):**
+  - Direct public HTTP requests to `/api/cron/*` are denied (`403`) by `backend/.htaccess`; production/staging schedules run via cPanel CLI (`php api/cron/hacos_worker.php`) with non-blocking `flock()` and exit cleanly with `lock_active: true` whenever `cron_worker = false`.
+- **Schema-Sync Caching & Measured cPanel Capacity (`2026-12-16`):**
+  - `HacosFoundationService::ensureInitialized()` caches `hacos_schema_sync_version` (`2026_12_phase_aa_v1`) in `system_settings` (with APCu fast-path when enabled), cutting repeated `INFORMATION_SCHEMA` scans on warm requests:
+    - `/api/v1/hacos/overview`: `1.685s` avg -> `0.502s` avg (**3.36x faster**, `0.262s` warm).
+    - `/api/v1/hacos/projects/overview`: `0.856s` avg -> `0.387s` avg (**2.21x faster**).
+    - `/api/v1/hacos/command-centre/overview`: `0.862s` avg -> `0.463s` avg (**1.86x faster**).
+

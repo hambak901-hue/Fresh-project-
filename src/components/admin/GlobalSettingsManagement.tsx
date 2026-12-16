@@ -577,7 +577,7 @@ const SETTINGS_CATEGORIES: CategoryConfig[] = [
           { label: '6 Digits (High Security)', value: '6' },
         ],
       },
-      { key: 'allow_weak_pins', label: 'Allow Sequential / Repeated Weak PINs', type: 'boolean', helper: 'Keep OFF in production (blocks 1234, 0000, birth-year sequences)' },
+      { key: 'allow_weak_pins', label: 'Allow Sequential / Repeated Weak PINs', type: 'boolean', helper: 'Turn ON to allow any N-digit numeric PIN; turn OFF to block 1234, 0000, and phone segments' },
       { key: 'pin_max_attempts', label: 'Max Wrong PIN Attempts Before Lockout', type: 'number', helper: 'Clamped server-side (3–10)' },
       { key: 'pin_lockout_minutes', label: 'PIN Lockout Duration (Minutes)', type: 'number', helper: 'Clamped server-side (5–120)' },
       { key: 'otp_reset_expiry_minutes', label: 'Email OTP Reset Expiry (Minutes)', type: 'number', helper: 'Validity of Email OTP for PIN recovery' },

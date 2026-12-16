@@ -1122,7 +1122,9 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
             </h3>
             <ul className="text-slate-600 dark:text-slate-400 space-y-2 list-disc list-inside leading-relaxed">
               <li>Required length: <strong className="text-slate-900 dark:text-white">{pinLength} numeric digits</strong>.</li>
-              <li>Weak sequences (e.g. 1234, 0000) and phone segments are blocked.</li>
+              {!(pinPolicy?.allow_weak_pins ?? true) && (
+                <li>Weak sequences (e.g. 1234, 0000) and phone segments are blocked.</li>
+              )}
               <li>{pinPolicy?.pin_max_attempts || 5} wrong attempts locks PIN for {pinPolicy?.pin_lockout_minutes || 15} minutes.</li>
               <li>HambakTech staff will never ask for your Transaction PIN.</li>
             </ul>
