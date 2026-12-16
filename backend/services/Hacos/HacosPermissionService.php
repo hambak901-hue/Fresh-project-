@@ -183,6 +183,36 @@ class HacosPermissionService
             );
         }
 
+        // 1b. Verify authenticated user/email is NOT registered as an AI Employee identity
+        try {
+            $emailLower = strtolower(trim((string)($user['email'] ?? '')));
+            $aiReg = $db->fetchOne(
+                'SELECT id, employee_code FROM hacos_ai_identity_registry
+                 WHERE (user_id IS NOT NULL AND user_id = :uid) OR (LOWER(email) = :em AND :em2 != "")
+                 LIMIT 1',
+                ['uid' => $userId, 'em' => $emailLower, 'em2' => $emailLower]
+            );
+            if ($aiReg) {
+                HacosFoundationService::appendAuditEvent(
+                    $db,
+                    $user,
+                    'HACOS_AI_ACTOR_BLOCKED',
+                    'security_guard',
+                    $userId ?: null,
+                    ['ai_registry_id' => $aiReg['id'], 'employee_code' => $aiReg['employee_code'] ?? null],
+                    'denied',
+                    $request
+                );
+                Response::error(
+                    'AI Employee identities cannot authenticate or access interactive HACOS endpoints.',
+                    403,
+                    ['actor_class' => 'ai_employee'],
+                    'AI_ACTOR_FORBIDDEN'
+                );
+            }
+        } catch (Throwable) {
+        }
+
         // 2. Block all external portal roles unconditionally
         if (in_array($role, DashboardConfigService::PORTAL_ROLES, true) || !Auth::isConsoleRole($role)) {
             HacosFoundationService::appendAuditEvent(
@@ -354,6 +384,8 @@ class HacosPermissionService
         return [
             'user' => $user,
             'user_id' => $userId,
+            'actor_class' => 'human',
+            'is_ai_actor' => false,
             'platform_role' => $role,
             'hacos_role' => $hacosRole,
             'is_ceo' => $isCeo,
@@ -370,6 +402,40 @@ class HacosPermissionService
             'permissions' => $isCeo ? ['*'] : $effectivePerms,
             'country_scope' => $requestedCountry,
         ];
+    }
+
+    /**
+     * Authoritative human reviewer guard: derives actor identity strictly from server-verified context
+     * AND rejects any client claim attempting to verify/approve as an AI actor.
+     */
+    public static function assertHumanReviewer(
+        array $ctx,
+        array $payload,
+        Database $db,
+        Request $request,
+        string $errorCode = 'AI_SELF_VERIFY_BLOCKED',
+        string $message = 'AI employees cannot verify or approve deliverables.'
+    ): void {
+        $claimedActorType = strtolower(trim((string)($payload['actor_type'] ?? '')));
+        $isClaimingAi = !empty($payload['actor_is_ai']) || in_array($claimedActorType, ['ai', 'ai_employee'], true);
+        if (
+            $isClaimingAi
+            || ($ctx['actor_class'] ?? 'ai_employee') !== 'human'
+            || !empty($ctx['is_ai_actor'])
+            || ($ctx['hacos_role'] ?? '') === 'ai_employee'
+        ) {
+            HacosFoundationService::appendAuditEvent(
+                $db,
+                $ctx['user'] ?? null,
+                'HACOS_AI_REVIEW_BLOCKED',
+                'security_guard',
+                $ctx['user_id'] ?? null,
+                ['error_code' => $errorCode, 'claimed_ai' => $isClaimingAi],
+                'denied',
+                $request
+            );
+            Response::error($message, 403, ['actor_class' => $ctx['actor_class'] ?? 'unknown'], $errorCode);
+        }
     }
 
     public static function hasPermissionInContext(array $ctx, string $permission): bool

@@ -171,8 +171,8 @@ test('Cross-Module HACOS A–N End-to-End Suite (7 Critical Scenarios)', async (
 
     const verifyOk = await fetch(`${baseUrl}/project-tasks/${t1Id}/status`, {
       method: 'PATCH',
-      headers: { Authorization: `Bearer ${devToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'verified', verification_notes: 'Human engineering check passed.' }),
+      headers: { Authorization: `Bearer ${ceoToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'verified', verification_notes: 'Independent human supervisor check passed.' }),
     });
     assert.equal(verifyOk.status, 200);
 

@@ -1,75 +1,324 @@
 /**
- * HAMBakTECH Production cPanel Deployment Script
- * Deploys compiled frontend bundle and updated PHP backend to hambaktech.com.ng via FTP.
+ * HambakTech Hardened SFTP cPanel Deployment Script
+ *
+ * Security guarantees:
+ * - Enforces encrypted SFTP (default port 1624); refuses plain FTP.
+ * - Requires explicit `--target=staging` or `--target=production` (never defaults to production).
+ * - Production requires BOTH `--confirm-production` AND `CONFIRM_PRODUCTION_DEPLOY=YES`.
+ * - Passes credentials via ephemeral `0600` netrc file + `curl -K` (never on CLI `ps` args).
+ * - Creates a pre-deploy manifest & snapshot in `.deploy_backups/<backup_id>/` and supports `--rollback=<backup_id>`.
  */
 
-import { execSync } from 'child_process';
+import { spawnSync } from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
-const FTP_HOST = process.env.CPANEL_SFTP_HOST || '';
-const FTP_PORT = process.env.CPANEL_FTP_PORT || '21';
-const FTP_USER = process.env.CPANEL_SFTP_USER || '';
-const FTP_PASS = process.env.CPANEL_SFTP_PASS || '';
-const REMOTE_ROOT = 'public_html';
+const args = process.argv.slice(2);
+const getArg = (prefix) => {
+  const hit = args.find((a) => a.startsWith(prefix));
+  return hit ? hit.slice(prefix.length) : '';
+};
 
-if (!FTP_HOST || !FTP_USER || !FTP_PASS) {
-  console.error('❌ CPANEL_SFTP_HOST, CPANEL_SFTP_USER, and CPANEL_SFTP_PASS environment variables are required.');
-  process.exit(1);
+const TARGET = getArg('--target=').trim().toLowerCase();
+const ROLLBACK_ID = getArg('--rollback=').trim();
+const CONFIRM_PROD_FLAG = args.includes('--confirm-production');
+const DRY_RUN = args.includes('--dry-run');
+const BATCH_SIZE = 150;
+
+const SFTP_HOST = (process.env.CPANEL_SFTP_HOST || '').trim();
+const SFTP_PORT = String(process.env.CPANEL_SFTP_PORT || '1624').trim();
+const SFTP_USER = (process.env.CPANEL_SFTP_USER || '').trim();
+const SFTP_PASS = process.env.CPANEL_SFTP_PASS || '';
+const BACKUP_ROOT = path.resolve('.deploy_backups');
+
+const TARGET_CONFIG = {
+  staging: {
+    remoteRoot: '/home/qfqzpeqx/staging.hambaktech.com.ng',
+    baseUrl: 'https://staging.hambaktech.com.ng',
+  },
+  production: {
+    remoteRoot: '/home/qfqzpeqx/public_html',
+    baseUrl: 'https://hambaktech.com.ng',
+  },
+};
+
+function fail(message, code = 1) {
+  console.error(`ERROR: ${message}`);
+  process.exit(code);
 }
 
-console.log('🚀 Starting deployment to TrueHost cPanel (hambaktech.com.ng)...');
+if (!TARGET || !Object.prototype.hasOwnProperty.call(TARGET_CONFIG, TARGET)) {
+  fail('Explicit --target=staging or --target=production is required.');
+}
 
-function uploadFile(localPath, remotePath) {
-  const url = `ftp://${FTP_HOST}:${FTP_PORT}/${remotePath}`;
-  const cmd = `curl -s -m 120 --ftp-create-dirs -T "${localPath}" --user "${FTP_USER}:${FTP_PASS}" "${url}"`;
-  try {
-    execSync(cmd, { stdio: 'pipe' });
-    console.log(`✅ Uploaded: ${remotePath}`);
-  } catch (err) {
-    console.error(`❌ Failed to upload ${localPath} -> ${remotePath}:`, err.message);
-    throw err;
+if (TARGET === 'production') {
+  if (!CONFIRM_PROD_FLAG || process.env.CONFIRM_PRODUCTION_DEPLOY !== 'YES') {
+    fail(
+      'Production deployment blocked. Both --confirm-production and CONFIRM_PRODUCTION_DEPLOY=YES are required.'
+    );
   }
 }
 
-function uploadDirectory(localDir, remoteDir, skipDirs = new Set(), skipFiles = new Set()) {
-  if (!fs.existsSync(localDir)) return;
-  const entries = fs.readdirSync(localDir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue;
-    const fullLocal = path.join(localDir, entry.name);
-    const fullRemote = `${remoteDir}/${entry.name}`;
-    if (entry.isDirectory()) {
-      if (skipDirs.has(entry.name)) continue;
-      uploadDirectory(fullLocal, fullRemote, skipDirs, skipFiles);
-    } else {
-      if (skipFiles.has(entry.name) || entry.name.endsWith('.log')) continue;
-      uploadFile(fullLocal, fullRemote);
+if (!/^\d+$/.test(SFTP_PORT)) {
+  fail('Invalid CPANEL_SFTP_PORT value.');
+}
+
+if (!DRY_RUN && (!SFTP_HOST || !SFTP_USER || !SFTP_PASS)) {
+  fail('CPANEL_SFTP_HOST, CPANEL_SFTP_USER, and CPANEL_SFTP_PASS environment variables are required.');
+}
+
+const { remoteRoot, baseUrl } = TARGET_CONFIG[TARGET];
+
+function assertSafeLocalPath(filePath, baseDir) {
+  const resolved = path.resolve(filePath);
+  const resolvedBase = path.resolve(baseDir);
+  if (!resolved.startsWith(resolvedBase + path.sep) && resolved !== resolvedBase) {
+    fail(`Unsafe local path outside ${resolvedBase}: ${filePath}`);
+  }
+  return resolved;
+}
+
+function collectFiles(localDir, remoteBase, skipDirs = new Set(), skipFiles = new Set()) {
+  const items = [];
+  if (!fs.existsSync(localDir)) return items;
+  const walk = (dir, remoteDir) => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name === '.' || entry.name === '..') continue;
+      if (entry.name.startsWith('.') && entry.name !== '.htaccess') continue;
+      const fullLocal = path.join(dir, entry.name);
+      const fullRemote = `${remoteDir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (skipDirs.has(entry.name)) continue;
+        walk(fullLocal, fullRemote);
+      } else {
+        if (skipFiles.has(entry.name) || entry.name.endsWith('.log') || entry.name.endsWith('.env')) continue;
+        items.push({ localPath: fullLocal, remotePath: fullRemote });
+      }
+    }
+  };
+  walk(localDir, remoteBase);
+  return items;
+}
+
+function escapeCurlConfigValue(val) {
+  return String(val).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function withNetrc(fn) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hambak-sftp-'));
+  const netrcPath = path.join(tmpDir, 'netrc');
+  const netrcContent = `machine ${SFTP_HOST}\nlogin ${SFTP_USER}\npassword ${SFTP_PASS}\n`;
+  fs.writeFileSync(netrcPath, netrcContent, { mode: 0o600 });
+  try {
+    return fn(tmpDir, netrcPath);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+function sleepMs(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function runCurlConfig(netrcPath, configLines, allowMissing = false) {
+  const tmpDir = path.dirname(netrcPath);
+  const cfgPath = path.join(tmpDir, `batch-${Date.now()}-${Math.random().toString(16).slice(2)}.cfg`);
+  fs.writeFileSync(cfgPath, configLines.join('\n') + '\n', { mode: 0o600 });
+  try {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const argsList = allowMissing
+        ? ['-sS', '--netrc-file', netrcPath, '-K', cfgPath]
+        : ['-sS', '--fail-with-body', '--netrc-file', netrcPath, '-K', cfgPath];
+      const res = spawnSync('curl', argsList, { encoding: 'utf-8', maxBuffer: 20 * 1024 * 1024 });
+      if (res.status === 0 || (allowMissing && res.status === 78)) {
+        return res.stdout;
+      }
+      const errText = (res.stderr || res.stdout || '').trim();
+      const isTransient = res.status === 2 || res.status === 7 || res.status === 28 || res.status === 35 || res.status === 55 || res.status === 56 || /banner|timed out|reset|connection/i.test(errText);
+      if (isTransient && attempt < 4) {
+        sleepMs(2000 * (attempt + 1));
+        continue;
+      }
+      if (!allowMissing) {
+        fail(`SFTP curl batch failed (exit ${res.status}): ${errText}`);
+      }
+      return res.stdout || '';
+    }
+    return '';
+  } finally {
+    fs.rmSync(cfgPath, { force: true });
+  }
+}
+
+function uploadBatched(netrcPath, uploads) {
+  for (let i = 0; i < uploads.length; i += BATCH_SIZE) {
+    if (i > 0) sleepMs(750);
+    const chunk = uploads.slice(i, i + BATCH_SIZE);
+    const lines = [];
+    for (const item of chunk) {
+      lines.push(`url = "sftp://${escapeCurlConfigValue(SFTP_HOST)}:${SFTP_PORT}${escapeCurlConfigValue(item.remotePath)}"`);
+      lines.push(`upload-file = "${escapeCurlConfigValue(item.localPath)}"`);
+      lines.push('ftp-create-dirs');
+      lines.push('next');
+    }
+    if (lines[lines.length - 1] === 'next') lines.pop();
+    runCurlConfig(netrcPath, lines);
+    console.log(`Uploaded batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(uploads.length / BATCH_SIZE)} (${chunk.length} files)`);
+  }
+}
+
+function listRemoteDirFiles(netrcPath, remoteDirs) {
+  const existing = new Set();
+  for (let i = 0; i < remoteDirs.length; i += BATCH_SIZE) {
+    if (i > 0) sleepMs(1500);
+    const chunk = remoteDirs.slice(i, i + BATCH_SIZE);
+    const lines = [];
+    for (const dir of chunk) {
+      lines.push(`url = "sftp://${escapeCurlConfigValue(SFTP_HOST)}:${SFTP_PORT}${escapeCurlConfigValue(dir)}/"`);
+      lines.push(`write-out = "\\n__DIR_END__:${escapeCurlConfigValue(dir)}\\n"`);
+      lines.push('next');
+    }
+    if (lines[lines.length - 1] === 'next') lines.pop();
+    const out = runCurlConfig(netrcPath, lines, true);
+    let currentEntries = [];
+    for (const rawLine of out.split('\n')) {
+      const line = rawLine.trim();
+      if (line.startsWith('__DIR_END__:')) {
+        const dir = line.slice('__DIR_END__:'.length);
+        for (const name of currentEntries) existing.add(`${dir}/${name}`);
+        currentEntries = [];
+        continue;
+      }
+      if (!line || line.startsWith('d')) continue;
+      const parts = line.split(/\s+/);
+      const name = parts.slice(8).join(' ');
+      if (name && name !== '.' && name !== '..') currentEntries.push(name);
     }
   }
+  return existing;
 }
 
-// 1. Upload Complete Dist Bundle (assets, sw.js, workbox, manifest.webmanifest, icons, index.html)
-console.log('\n📦 Step 1: Uploading Frontend Production Bundle (/dist)...');
-uploadDirectory('dist', REMOTE_ROOT);
-
-// 2. Upload Backend to /api and /backend (preserving live config/, storage/, uploads/, .env)
-console.log('\n📦 Step 2: Uploading PHP Backend Services & Controllers...');
-const skipBackendDirs = new Set(['config', 'storage', 'uploads']);
-const skipBackendFiles = new Set(['error_log', '.env']);
-uploadDirectory('backend', `${REMOTE_ROOT}/api`, skipBackendDirs, skipBackendFiles);
-uploadDirectory('backend', `${REMOTE_ROOT}/backend`, skipBackendDirs, skipBackendFiles);
-
-// 3. Verify Live Site
-console.log('\n🔍 Step 3: Verifying Live Production Endpoints...');
-try {
-  const healthRes = execSync('curl -s -m 15 "https://hambaktech.com.ng/api/health" || echo "{}"', { encoding: 'utf-8' });
-  console.log('API Health Response:', healthRes);
-} catch (e) {
-  console.log('Health check completed.');
+function downloadSnapshot(netrcPath, backupDir, remotePaths) {
+  const filesDir = path.join(backupDir, 'files');
+  fs.mkdirSync(filesDir, { recursive: true });
+  const uniqueDirs = Array.from(new Set(remotePaths.map((p) => path.posix.dirname(p))));
+  const existingRemote = listRemoteDirFiles(netrcPath, uniqueDirs);
+  const toDownload = remotePaths.filter((p) => existingRemote.has(p));
+  const saved = [];
+  for (let i = 0; i < toDownload.length; i += BATCH_SIZE) {
+    if (i > 0) sleepMs(750);
+    const chunk = toDownload.slice(i, i + BATCH_SIZE);
+    const cfgLines = [];
+    const chunkMeta = [];
+    for (const remotePath of chunk) {
+      const rel = remotePath.startsWith(remoteRoot + '/') ? remotePath.slice(remoteRoot.length + 1) : path.basename(remotePath);
+      const localDest = assertSafeLocalPath(path.join(filesDir, rel), filesDir);
+      fs.mkdirSync(path.dirname(localDest), { recursive: true });
+      cfgLines.push(`url = "sftp://${escapeCurlConfigValue(SFTP_HOST)}:${SFTP_PORT}${escapeCurlConfigValue(remotePath)}"`);
+      cfgLines.push(`output = "${escapeCurlConfigValue(localDest)}"`);
+      cfgLines.push('next');
+      chunkMeta.push({ remotePath, relPath: rel, localDest });
+    }
+    if (cfgLines[cfgLines.length - 1] === 'next') cfgLines.pop();
+    runCurlConfig(netrcPath, cfgLines, true);
+    for (const m of chunkMeta) {
+      if (fs.existsSync(m.localDest) && fs.statSync(m.localDest).size > 0) {
+        saved.push({ remotePath: m.remotePath, relPath: m.relPath });
+      } else if (fs.existsSync(m.localDest)) {
+        fs.rmSync(m.localDest, { force: true });
+      }
+    }
+  }
+  return saved;
 }
 
-const siteHeaders = execSync('curl -sI -m 15 "https://hambaktech.com.ng/"', { encoding: 'utf-8' });
-console.log('Production Site HTTP Headers:\n', siteHeaders.split('\n').slice(0, 5).join('\n'));
+function verifyHealth() {
+  const res = spawnSync('curl', ['-sS', '-m', '15', `${baseUrl}/api/health`], { encoding: 'utf-8' });
+  console.log(`Health check (${baseUrl}/api/health): ${res.stdout?.trim() || '(no response)'}`);
+  const hdr = spawnSync('curl', ['-sI', '-m', '15', `${baseUrl}/`], { encoding: 'utf-8' });
+  console.log('HTTP headers:\n' + (hdr.stdout || '').split('\n').slice(0, 6).join('\n'));
+}
 
-console.log('\n🎉 Production deployment successfully completed to hambaktech.com.ng!');
+if (ROLLBACK_ID) {
+  if (!/^[a-zA-Z0-9_-]+$/.test(ROLLBACK_ID)) {
+    fail('Invalid --rollback backup id.');
+  }
+  const backupDir = assertSafeLocalPath(path.join(BACKUP_ROOT, ROLLBACK_ID), BACKUP_ROOT);
+  const manifestPath = path.join(backupDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    fail(`Backup manifest not found: ${manifestPath}`);
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+  if (manifest.target !== TARGET) {
+    fail(`Backup ${ROLLBACK_ID} belongs to target "${manifest.target}", not "${TARGET}".`);
+  }
+  const filesDir = path.join(backupDir, 'files');
+  const restores = (manifest.files || []).map((f) => ({
+    localPath: assertSafeLocalPath(path.join(filesDir, f.relPath), filesDir),
+    remotePath: f.remotePath,
+  }));
+  if (DRY_RUN) {
+    console.log(`[DRY RUN] Would restore ${restores.length} files to ${TARGET} (${remoteRoot}) from ${ROLLBACK_ID}.`);
+    process.exit(0);
+  }
+  withNetrc((_tmp, netrcPath) => {
+    uploadBatched(netrcPath, restores);
+  });
+  verifyHealth();
+  console.log(`Rollback ${ROLLBACK_ID} restored to ${TARGET}.`);
+  process.exit(0);
+}
+
+const skipBackendDirs = new Set(['config', 'storage', 'uploads', 'logs', 'vendor']);
+const skipBackendFiles = new Set(['error_log', '.env', '.env.staging', '.env.production']);
+
+const distFiles = collectFiles('dist', remoteRoot, new Set(['aistudio']));
+const apiFiles = collectFiles('backend', `${remoteRoot}/api`, skipBackendDirs, skipBackendFiles);
+const backendMirrorFiles = collectFiles('backend', `${remoteRoot}/backend`, skipBackendDirs, skipBackendFiles);
+const allUploads = [...distFiles, ...apiFiles, ...backendMirrorFiles];
+
+if (distFiles.length === 0) {
+  fail('dist/ is missing or empty. Run `npm run build` first.');
+}
+
+if (DRY_RUN) {
+  console.log(
+    `[DRY RUN] Target=${TARGET} Remote=${remoteRoot} Port=${SFTP_PORT} Files=${allUploads.length} (dist=${distFiles.length}, api=${apiFiles.length}, backend=${backendMirrorFiles.length})`
+  );
+  process.exit(0);
+}
+
+const backupId = `${TARGET}-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+const backupDir = assertSafeLocalPath(path.join(BACKUP_ROOT, backupId), BACKUP_ROOT);
+fs.mkdirSync(backupDir, { recursive: true });
+
+withNetrc((_tmp, netrcPath) => {
+  console.log(`Creating pre-deploy backup snapshot ${backupId}...`);
+  const saved = downloadSnapshot(
+    netrcPath,
+    backupDir,
+    allUploads.map((u) => u.remotePath)
+  );
+  fs.writeFileSync(
+    path.join(backupDir, 'manifest.json'),
+    JSON.stringify(
+      {
+        backupId,
+        target: TARGET,
+        remoteRoot,
+        createdAtUtc: new Date().toISOString(),
+        files: saved,
+      },
+      null,
+      2
+    )
+  );
+  console.log(`Snapshot saved (${saved.length} existing files) at .deploy_backups/${backupId}`);
+  console.log(`Uploading ${allUploads.length} files to ${TARGET} via SFTP port ${SFTP_PORT}...`);
+  uploadBatched(netrcPath, allUploads);
+});
+
+verifyHealth();
+console.log(`Deployment to ${TARGET} complete. Rollback command: node scripts/deploy_to_cpanel.mjs --target=${TARGET} --rollback=${backupId}`);

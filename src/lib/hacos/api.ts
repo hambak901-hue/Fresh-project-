@@ -1739,12 +1739,25 @@ export const hacosApi = {
 
   executeProjectTaskAiRun(
     taskId: string,
-    payload: { ai_employee_id?: string | null } = {}
+    payload: { ai_employee_id?: string | null; idempotency_key?: string; prompt?: string } = {}
   ): Promise<{
     success: boolean;
     run_id: string;
     task_id: string;
     status: string;
+    task_status?: string;
+    provider_id?: string | null;
+    model_id?: string | null;
+    model_name?: string | null;
+    request_id?: string | null;
+    input_tokens?: number;
+    output_tokens?: number;
+    tokens_used?: number;
+    estimated_cost_usd?: number;
+    actual_cost_usd?: number | null;
+    cost_basis?: string;
+    latency_ms?: number;
+    idempotent_replay?: boolean;
     output_summary: string;
     citations: Array<{ doc_code?: string; title?: string; citation?: string }>;
   }> {

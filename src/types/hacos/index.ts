@@ -2304,7 +2304,9 @@ export type HacosProjectTaskStatus =
   | 'in_progress'
   | 'awaiting_approval'
   | 'completed_pending_verify'
+  | 'revision_requested'
   | 'verified'
+  | 'rejected'
   | 'failed'
   | 'cancelled'
   | 'archived';
@@ -2361,13 +2363,24 @@ export interface HacosTaskExecutionRun {
   id: string;
   task_id: string;
   ai_employee_id?: string | null;
+  provider_id?: string | null;
   model_id?: string | null;
   model_name?: string | null;
+  request_id?: string | null;
+  idempotency_key?: string | null;
   prompt_summary?: string | null;
   output_summary: string;
   citations?: Array<{ doc_code?: string; title?: string; citation?: string }>;
   citations_json?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  tokens_used?: number;
   estimated_cost_usd: number;
+  actual_cost_usd?: number | null;
+  cost_basis?: 'estimated' | 'provider_reported' | 'reconciled' | 'unknown';
+  latency_ms?: number;
+  error_code?: string | null;
+  error_message?: string | null;
   status: string;
   created_at: string;
 }

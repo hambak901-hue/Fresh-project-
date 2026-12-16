@@ -35,6 +35,8 @@ dump_*.sql
 
 # Local Runtime / Dev Snapshots & Tool Artifacts
 .aistudio/
+.deploy_backups/
+.playwright-cli/
 Fresh-project--main/
 app/
 assets/

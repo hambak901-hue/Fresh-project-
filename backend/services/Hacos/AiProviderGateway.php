@@ -315,6 +315,10 @@ class AiProviderGateway
                 $skipped[] = ['model_id' => $mid, 'display_name' => (string)$row['display_name'], 'reason' => 'PROVIDER_' . strtoupper((string)$row['provider_status'])];
                 continue;
             }
+            if (strtolower((string)($row['vendor_type'] ?? '')) === 'mock_sandbox' && \HambakTech\Services\Hacos\Adapters\MockAiAdapter::isProductionEnvironment()) {
+                $skipped[] = ['model_id' => $mid, 'display_name' => (string)$row['display_name'], 'reason' => 'SANDBOX_DISABLED_IN_PRODUCTION'];
+                continue;
+            }
             if (($row['circuit_state'] ?? '') === 'open' && !empty($row['open_until']) && strtotime((string)$row['open_until']) > time()) {
                 $skipped[] = ['model_id' => $mid, 'display_name' => (string)$row['display_name'], 'reason' => 'PROVIDER_CIRCUIT_OPEN'];
                 continue;

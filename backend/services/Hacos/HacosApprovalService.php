@@ -256,7 +256,14 @@ class HacosApprovalService
             $request
         );
 
-        return self::getSingleApproval($db, $approvalId);
+        $created = self::getSingleApproval($db, $approvalId);
+        HacosNotificationService::notifyApprovalEvent(
+            $db,
+            'approval_requested',
+            $created,
+            "Approval {$approvalCode} requested for {$actionType} ({$deptCode}, Tier {$tier}): {$reason}"
+        );
+        return $created;
     }
 
     public static function decideApproval(Database $db, array $ctx, string $approvalId, array $payload, Request $request): array
@@ -355,7 +362,14 @@ class HacosApprovalService
             $request
         );
 
-        return self::getSingleApproval($db, $approvalId);
+        $decided = self::getSingleApproval($db, $approvalId);
+        HacosNotificationService::notifyApprovalEvent(
+            $db,
+            $decision === 'approved' ? 'approval_approved' : 'approval_rejected',
+            $decided,
+            "Approval {$decided['approval_code']} was {$decision} by human reviewer." . ($note !== '' ? " Note: {$note}" : '')
+        );
+        return $decided;
     }
 
     public static function cancelApproval(Database $db, array $ctx, string $approvalId, array $payload, Request $request): array

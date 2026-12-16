@@ -148,7 +148,10 @@ export function approveReplyDraft(ctx: ExpressKnowledgeCtx, draftId: string, pay
   const draft = s.hacos_cs_reply_drafts.find((d: any) => d.id === draftId);
   if (!draft) return { status: 404, error: 'CS reply draft not found.' };
   if (draft.status !== 'pending_approval') return { status: 422, error: 'Only pending_approval drafts can be reviewed.' };
-  if (payload.actor_is_ai) {
+  const claimedActorType = String(payload.actor_type || '').trim().toLowerCase();
+  const isAiClaim = Boolean(payload.actor_is_ai) || claimedActorType === 'ai' || claimedActorType === 'ai_employee';
+  const registeredAi = (s.hacos_ai_identity_registry || []).some((r: any) => String(r.user_id || '') === String(ctx.user_id || ''));
+  if (isAiClaim || (ctx as any).is_ai_actor || registeredAi) {
     return { status: 403, code: 'HUMAN_APPROVAL_REQUIRED', error: 'AI employees cannot self-approve or dispatch customer replies.' };
   }
 

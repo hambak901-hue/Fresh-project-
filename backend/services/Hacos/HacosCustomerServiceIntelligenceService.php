@@ -118,9 +118,13 @@ class HacosCustomerServiceIntelligenceService
             Response::error('ticket_id is required.', 422);
         }
         $ticket = self::findSupportTicketSafe($db, $ticketId);
-        $subject = (string)($ticket['subject'] ?? 'Support Request');
+        $subject = (string)($ticket['subject'] ?? ($payload['subject'] ?? 'Support Request'));
+        $bodyExcerpt = mb_substr(trim((string)($ticket['description'] ?? ($payload['message'] ?? ''))), 0, 800);
+        $maskedCustomer = 'Customer-' . substr(hash('sha256', (string)($ticket['user_id'] ?? $ticketId)), 0, 8);
 
         $citations = [];
+        $fencedSnippets = [];
+        $flags = [];
         try {
             $flags = HacosFeatureFlagService::getFlags($db);
             if (
@@ -132,12 +136,69 @@ class HacosCustomerServiceIntelligenceService
                     'top_k' => 3,
                 ], $request);
                 $citations = $rag['results'] ?? $rag['citations'] ?? [];
+                foreach ($citations as $hit) {
+                    if (!empty($hit['fenced_content'])) {
+                        $fencedSnippets[] = (string)$hit['fenced_content'];
+                    }
+                }
             }
         } catch (Throwable) {
             $citations = [];
         }
 
         $draftText = trim((string)($payload['draft_text'] ?? ''));
+        $modelId = null;
+        $modelName = null;
+        $requestId = null;
+        $generationMode = $draftText !== '' ? 'human_written' : 'grounded_template';
+        $estimatedCostUsd = 0.0;
+        $createdByAiId = !empty($payload['ai_employee_id']) ? trim((string)$payload['ai_employee_id']) : null;
+
+        if ($draftText === '') {
+            $activeTextModel = $db->fetchOne(
+                'SELECT m.id, m.provider_model_id, m.display_name
+                 FROM hacos_ai_models m
+                 INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
+                 WHERE m.category = "text" AND m.status = "active" AND m.availability_status = "available" AND p.status = "active"
+                 ORDER BY m.is_default_for_category DESC, m.created_at ASC
+                 LIMIT 1'
+            );
+
+            if ($activeTextModel && !empty($flags['future_phases']['ai_provider_gateway'])) {
+                $idempKey = mb_substr(trim((string)($payload['idempotency_key'] ?? '')), 0, 128);
+                $sysPrompt = "You are a HambakTech Customer Service drafting assistant. Write a polite, concise reply for human supervisor review BEFORE sending.\n"
+                    . "Never promise direct wallet refunds or expose internal systems. Use ONLY provided knowledge excerpts.\n"
+                    . (!empty($fencedSnippets) ? "KNOWLEDGE BASE EXCERPTS:\n" . implode("\n", $fencedSnippets) : '');
+                $prompt = "Masked Customer: {$maskedCustomer}\nTicket Subject: {$subject}\nCustomer Issue: {$bodyExcerpt}\n"
+                    . (!empty($payload['guidance']) ? 'Agent Guidance: ' . mb_substr(trim((string)$payload['guidance']), 0, 400) : '');
+
+                $gwRes = AiProviderGateway::execute($db, $ctx, [
+                    'ai_employee_id' => $createdByAiId,
+                    'department_code' => 'CS',
+                    'country_code' => strtoupper((string)($ctx['country_scope'] ?? 'NG')),
+                    'category' => 'text',
+                    'task_type' => 'cs_reply_draft',
+                    'model_id' => !empty($payload['model_id']) ? trim((string)$payload['model_id']) : (string)$activeTextModel['id'],
+                    'idempotency_key' => $idempKey !== '' ? ('csdraft:' . $idempKey) : null,
+                    'system_prompt' => $sysPrompt,
+                    'prompt' => $prompt,
+                    'max_tokens' => 450,
+                ]);
+                if (!empty($gwRes['ok']) && !empty($gwRes['output_text'])) {
+                    $draftText = trim((string)$gwRes['output_text']);
+                    $modelId = $gwRes['model_id'] ?? (string)$activeTextModel['id'];
+                    $modelName = (string)($gwRes['model_display_name'] ?? $activeTextModel['display_name']);
+                    $requestId = $gwRes['request_id'] ?? null;
+                    $generationMode = 'ai_gateway';
+                    $estimatedCostUsd = (float)($gwRes['actual_cost_usd'] ?? $gwRes['estimated_cost_usd'] ?? 0.0);
+                } elseif (!empty($payload['require_ai'])) {
+                    Response::error((string)($gwRes['message'] ?? 'AI draft generation failed.'), 422, ['request_id' => $gwRes['request_id'] ?? null], (string)($gwRes['error_code'] ?? 'AI_DRAFT_FAILED'));
+                }
+            } elseif (!empty($payload['require_ai'])) {
+                Response::error('No active text LLM provider configured for AI reply drafting.', 422, null, 'NO_ACTIVE_MODEL_CONFIGURED');
+            }
+        }
+
         if ($draftText === '') {
             $citeList = !empty($citations)
                 ? implode(', ', array_map(fn($c) => (string)($c['doc_code'] ?? $c['title'] ?? 'KB'), $citations))
@@ -150,15 +211,24 @@ class HacosCustomerServiceIntelligenceService
 
         $db->execute(
             'INSERT INTO hacos_cs_reply_drafts
-             (id, draft_code, ticket_id, department_code, draft_text, citations_json, requires_human_review, status, created_by_user_id)
-             VALUES (:id, :code, :tid, "CS", :txt, :cit, 1, "pending_approval", :cby)',
+             (id, draft_code, ticket_id, department_code, draft_text, citations_json, model_id, model_name, request_id, generation_mode, estimated_cost_usd, requires_human_review, status, created_by_user_id, created_by_ai_id)
+             VALUES (:id, :code, :tid, "CS", :txt, :cit, :mid, :mn, :reqid, :gm, :cost, 1, "pending_approval", :cby, :cai)',
             [
                 'id' => $draftId, 'code' => $code, 'tid' => $ticketId,
-                'txt' => $draftText, 'cit' => json_encode($citations), 'cby' => $ctx['user_id'],
+                'txt' => $draftText, 'cit' => json_encode($citations),
+                'mid' => $modelId, 'mn' => $modelName, 'reqid' => $requestId,
+                'gm' => $generationMode, 'cost' => $estimatedCostUsd,
+                'cby' => $ctx['user_id'], 'cai' => $createdByAiId,
             ]
         );
 
-        HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_CS_REPLY_DRAFT_CREATED', 'cs_reply_draft', $draftId, ['ticket_id' => $ticketId, 'requires_human_review' => true], 'success', $request);
+        HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_CS_REPLY_DRAFT_CREATED', 'cs_reply_draft', $draftId, [
+            'ticket_id' => $ticketId,
+            'generation_mode' => $generationMode,
+            'model_id' => $modelId,
+            'requires_human_review' => true,
+        ], 'success', $request);
+        HacosNotificationService::notifyGovernanceAlert($db, 'cs_draft_pending', "CS Reply Draft {$code} Pending Review", "Draft for ticket {$ticketId} ({$generationMode}) awaits human approval.", 'CS', 'info', 'cs_reply_draft', $draftId);
         return $db->fetchOne('SELECT * FROM hacos_cs_reply_drafts WHERE id = :id LIMIT 1', ['id' => $draftId]) ?: [];
     }
 
@@ -175,9 +245,14 @@ class HacosCustomerServiceIntelligenceService
         if ((string)$draft['status'] !== 'pending_approval') {
             Response::error('Only pending_approval drafts can be reviewed.', 422);
         }
-        if (!empty($payload['actor_is_ai'])) {
-            Response::error('AI employees cannot self-approve or dispatch customer replies.', 403, null, 'HUMAN_APPROVAL_REQUIRED');
-        }
+        HacosPermissionService::assertHumanReviewer(
+            $ctx,
+            $payload,
+            $db,
+            $request,
+            'HUMAN_APPROVAL_REQUIRED',
+            'AI employees cannot self-approve or dispatch customer replies.'
+        );
 
         $decision = strtolower(trim((string)($payload['decision'] ?? 'approve')));
         $finalText = trim((string)($payload['edited_text'] ?? $draft['draft_text']));
@@ -254,6 +329,7 @@ class HacosCustomerServiceIntelligenceService
         );
 
         HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_CS_ESCALATED', 'cs_escalation', $escId, ['target_department_code' => $targetDept, 'linked_alert_id' => $alertId], 'escalated', $request);
+        HacosNotificationService::notifyGovernanceAlert($db, 'cs_escalation', "CS Escalation {$code} ({$targetDept})", $reason, $targetDept, $severity === 'medium' ? 'warning' : $severity, 'cs_escalation', $escId);
         return $db->fetchOne('SELECT * FROM hacos_cs_escalations WHERE id = :id LIMIT 1', ['id' => $escId]) ?: [];
     }
 

@@ -17,7 +17,9 @@ const VALID_TASK_STATUSES = new Set([
   'in_progress',
   'awaiting_approval',
   'completed_pending_verify',
+  'revision_requested',
   'verified',
+  'rejected',
   'failed',
   'cancelled',
   'archived',
@@ -293,15 +295,32 @@ export function transitionTaskStatus(ctx: ExpressKnowledgeCtx, taskId: string, p
     }
   }
 
-  if (nextStatus === 'verified') {
-    if (payload.actor_is_ai) {
-      return { status: 403, code: 'AI_SELF_VERIFY_BLOCKED', error: 'AI employees cannot self-verify deliverables.' };
+  const isReviewDecision = ['verified', 'revision_requested', 'rejected'].includes(nextStatus);
+  if (isReviewDecision) {
+    const claimedActorType = String(payload.actor_type || '').trim().toLowerCase();
+    const isAiClaim = Boolean(payload.actor_is_ai) || claimedActorType === 'ai' || claimedActorType === 'ai_employee';
+    const registeredAi = (s.hacos_ai_identity_registry || []).some((r: any) => String(r.user_id || '') === String(ctx.user_id || ''));
+    if (isAiClaim || (ctx as any).is_ai_actor || registeredAi) {
+      return { status: 403, code: 'AI_SELF_VERIFY_BLOCKED', error: 'AI employees cannot verify, request revisions on, or reject deliverables.' };
     }
     if (task.status !== 'completed_pending_verify') {
       return { status: 422, code: 'INVALID_VERIFY_TRANSITION', error: 'Task must be completed_pending_verify before verification.' };
     }
-    task.verified_by_user_id = ctx.user_id;
-    task.verified_at = new Date().toISOString();
+    if (nextStatus === 'verified' && task.assignee_type === 'ai_employee') {
+      const lastRun = (s.hacos_task_execution_runs || []).find((r: any) => r.task_id === taskId);
+      if (lastRun && lastRun.triggered_by_user_id && String(lastRun.triggered_by_user_id) === String(ctx.user_id)) {
+        appendAudit(ctx.user_id, 'HACOS_SELF_VERIFY_BLOCKED', 'project_task', taskId, { run_id: lastRun.id }, 'denied');
+        return {
+          status: 403,
+          code: 'SELF_VERIFICATION_FORBIDDEN',
+          error: 'The human operator who triggered an AI execution run cannot verify its deliverable; an independent human reviewer is required.',
+        };
+      }
+    }
+    if (nextStatus === 'verified') {
+      task.verified_by_user_id = ctx.user_id;
+      task.verified_at = new Date().toISOString();
+    }
   }
 
   const prev = task.status;
@@ -323,6 +342,35 @@ export function executeAiTaskRun(ctx: ExpressKnowledgeCtx, taskId: string, paylo
   if (!task) return { status: 404, error: 'Project task not found.' };
   if (!isDeptAllowed(ctx, task.department_code)) {
     return { status: 403, code: 'DEPARTMENT_SCOPE_DENIED', error: 'Department scope denied.' };
+  }
+
+  const idempotencyKey = String(payload.idempotency_key || '').trim().slice(0, 128);
+  if (idempotencyKey) {
+    const existingRun = (s.hacos_task_execution_runs || []).find((r: any) => r.idempotency_key === idempotencyKey);
+    if (existingRun) {
+      return {
+        status: 200,
+        data: {
+          run_id: existingRun.id,
+          task_id: existingRun.task_id,
+          status: task.status,
+          task_status: task.status,
+          model_id: existingRun.model_id ?? null,
+          model_name: existingRun.model_name ?? null,
+          request_id: existingRun.request_id ?? null,
+          input_tokens: existingRun.input_tokens ?? 0,
+          output_tokens: existingRun.output_tokens ?? 0,
+          tokens_used: existingRun.tokens_used ?? 0,
+          estimated_cost_usd: existingRun.estimated_cost_usd ?? 0,
+          actual_cost_usd: existingRun.actual_cost_usd ?? null,
+          cost_basis: existingRun.cost_basis ?? 'estimated',
+          latency_ms: existingRun.latency_ms ?? 0,
+          idempotent_replay: true,
+          output_summary: existingRun.output_summary,
+          citations: existingRun.citations || [],
+        },
+      };
+    }
   }
 
   const unverified = s.hacos_task_dependencies
@@ -353,17 +401,27 @@ export function executeAiTaskRun(ctx: ExpressKnowledgeCtx, taskId: string, paylo
   });
   const citations = (rag as any)?.data?.results || (rag as any)?.data?.citations || [];
   const output = `Supervised deliverable prepared for "${task.title}" with ${citations.length} grounded knowledge citation(s). Pending human verification.`;
+  const requestId = 'req_' + crypto.randomBytes(6).toString('hex');
 
   const run = {
     id: 'trun_' + crypto.randomBytes(6).toString('hex'),
     task_id: taskId,
     ai_employee_id: aiEmpId,
+    provider_id: null,
     model_id: null,
     model_name: 'grounded_task_synthesis',
+    request_id: requestId,
+    idempotency_key: idempotencyKey || null,
     prompt_summary: String(task.title).slice(0, 400),
     output_summary: output,
     citations,
+    input_tokens: 40,
+    output_tokens: 32,
+    tokens_used: 72,
     estimated_cost_usd: 0.0025,
+    actual_cost_usd: 0.0025,
+    cost_basis: 'estimated',
+    latency_ms: 12,
     status: 'completed',
     triggered_by_user_id: ctx.user_id,
     created_at: new Date().toISOString(),
@@ -374,7 +432,29 @@ export function executeAiTaskRun(ctx: ExpressKnowledgeCtx, taskId: string, paylo
 
   appendAudit(ctx.user_id, 'HACOS_TASK_AI_EXECUTED', 'task_execution_run', run.id, { task_id: taskId, citations: citations.length });
   db.saveDatabase();
-  return { status: 200, data: { run_id: run.id, task_id: taskId, status: 'completed_pending_verify', output_summary: output, citations } };
+  return {
+    status: 200,
+    data: {
+      run_id: run.id,
+      task_id: taskId,
+      status: 'completed_pending_verify',
+      task_status: 'completed_pending_verify',
+      provider_id: run.provider_id,
+      model_id: run.model_id,
+      model_name: run.model_name,
+      request_id: run.request_id,
+      input_tokens: run.input_tokens,
+      output_tokens: run.output_tokens,
+      tokens_used: run.tokens_used,
+      estimated_cost_usd: run.estimated_cost_usd,
+      actual_cost_usd: run.actual_cost_usd,
+      cost_basis: run.cost_basis,
+      latency_ms: run.latency_ms,
+      idempotent_replay: false,
+      output_summary: output,
+      citations,
+    },
+  };
 }
 
 export function addTaskComment(ctx: ExpressKnowledgeCtx, taskId: string, payload: Record<string, any>) {

@@ -32,8 +32,32 @@ class MockAiAdapter extends BaseHttpAiAdapter
         ];
     }
 
+    public static function isProductionEnvironment(): bool
+    {
+        $isStaging = defined('HAMBAKTECH_ENV_IS_STAGING') && HAMBAKTECH_ENV_IS_STAGING === true;
+        if ($isStaging) {
+            return false;
+        }
+        $appEnv = strtolower(trim((string)(getenv('APP_ENV') ?: ($_ENV['APP_ENV'] ?? ''))));
+        $hambakEnv = strtolower(trim((string)(getenv('HAMBAK_ENV') ?: ($_ENV['HAMBAK_ENV'] ?? ''))));
+        if ($appEnv === 'production' || $hambakEnv === 'production') {
+            return true;
+        }
+        if (defined('HAMBAKTECH_ENV_IS_STAGING') && HAMBAKTECH_ENV_IS_STAGING === false) {
+            return true;
+        }
+        $host = strtolower(trim((string)($_SERVER['HTTP_HOST'] ?? '')));
+        return $host !== '' && !str_starts_with($host, 'staging.') && str_ends_with($host, 'hambaktech.com.ng');
+    }
+
     public function validateRequest(array $model, array $request): ?array
     {
+        if (self::isProductionEnvironment()) {
+            return [
+                'code' => 'SANDBOX_DISABLED_IN_PRODUCTION',
+                'message' => 'mock_sandbox provider is strictly disabled in production environments.',
+            ];
+        }
         $category = strtolower((string)($request['category'] ?? $model['category'] ?? 'text'));
         if (!in_array($category, self::SUPPORTED_CATEGORIES, true)) {
             return ['code' => 'CAPABILITY_NOT_SUPPORTED', 'message' => "Unsupported category '{$category}'."];
@@ -44,6 +68,17 @@ class MockAiAdapter extends BaseHttpAiAdapter
     public function execute(array $provider, array $model, array $request, ?string $apiKey, ?callable $httpTransport = null): array
     {
         $category = strtolower((string)($request['category'] ?? $model['category'] ?? 'text'));
+        if (self::isProductionEnvironment()) {
+            return $this->normalizeFailure(
+                'mock_sandbox',
+                $category,
+                'SANDBOX_DISABLED_IN_PRODUCTION',
+                'mock_sandbox provider is strictly disabled in production environments.',
+                403,
+                1,
+                false
+            );
+        }
         $taskUuid = $this->generateUuidV4();
         $simErr = strtolower((string)($request['simulate_error'] ?? ''));
         if ($simErr === '429' || $simErr === 'rate_limit') {
@@ -87,6 +122,19 @@ class MockAiAdapter extends BaseHttpAiAdapter
 
     public function pollTask(array $provider, array $model, string $taskUuid, ?string $apiKey, ?callable $httpTransport = null): array
     {
+        if (self::isProductionEnvironment()) {
+            return $this->normalizeFailure(
+                'mock_sandbox',
+                'video',
+                'SANDBOX_DISABLED_IN_PRODUCTION',
+                'mock_sandbox provider is strictly disabled in production environments.',
+                403,
+                1,
+                false,
+                0,
+                $taskUuid
+            );
+        }
         return [
             'ok' => true, 'vendor_type' => 'mock_sandbox', 'category' => 'video', 'status' => 'completed',
             'progress' => 100, 'task_uuid' => $taskUuid, 'output_text' => '', 'tool_calls' => [],
@@ -99,6 +147,9 @@ class MockAiAdapter extends BaseHttpAiAdapter
 
     public function healthCheck(array $provider, ?string $apiKey, ?callable $httpTransport = null): array
     {
+        if (self::isProductionEnvironment()) {
+            return ['health_status' => 'unhealthy', 'http_status' => 403, 'latency_ms' => 1, 'message' => 'mock_sandbox is blocked in production environments.'];
+        }
         return ['health_status' => 'healthy', 'http_status' => 200, 'latency_ms' => 5, 'message' => 'Sandbox adapter healthy (no external call).'];
     }
 }

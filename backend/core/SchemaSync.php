@@ -1859,6 +1859,7 @@ class SchemaSync
             'syncHacosPhaseVResilienceSchema',
             'syncHacosPhaseXOperationsSchema',
             'syncHacosPhaseYScaleMultitenantSchema',
+            'syncHacosPhaseAAWorkforceSchema',
         ] as $syncMethod) {
             try {
                 $res = self::$syncMethod($db, true);
@@ -1866,6 +1867,21 @@ class SchemaSync
                 $errors = array_merge($errors, $res['errors'] ?? []);
             } catch (Throwable $e) {
                 $errors[] = $syncMethod . ' => ' . $e->getMessage();
+            }
+        }
+
+        if (empty($errors)) {
+            try {
+                $ver = class_exists(\HambakTech\Services\Hacos\HacosFoundationService::class)
+                    ? \HambakTech\Services\Hacos\HacosFoundationService::HACOS_SCHEMA_VERSION
+                    : '2026_12_phase_aa_v1';
+                $db->execute(
+                    'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
+                     VALUES (:id, :k, :v, "hacos", "HACOS schema sync version cache marker", NOW())
+                     ON DUPLICATE KEY UPDATE setting_value = :v2, updated_at = NOW()',
+                    ['id' => Security::generateUuid(), 'k' => 'hacos_schema_sync_version', 'v' => $ver, 'v2' => $ver]
+                );
+            } catch (Throwable) {
             }
         }
 
@@ -8633,7 +8649,7 @@ class SchemaSync
                 `supervisor_user_id` VARCHAR(36) NULL,
                 `permission_ceiling_json` JSON NOT NULL,
                 `login_blocked` TINYINT(1) NOT NULL DEFAULT 1,
-                `status` ENUM('locked_phase_d', 'inactive', 'retired') NOT NULL DEFAULT 'locked_phase_d',
+                `status` ENUM('locked_phase_d', 'inactive', 'active', 'suspended', 'retired') NOT NULL DEFAULT 'locked_phase_d',
                 `created_by_user_id` VARCHAR(36) NULL,
                 `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -12125,6 +12141,136 @@ class SchemaSync
         } catch (Throwable) {
         }
         return $res;
+    }
+
+    public static function syncHacosPhaseAAWorkforceSchema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        $applied = [];
+        $errors = [];
+
+        $ddlRes = self::applyHacosDdlMap($db, [
+            'hacos_notification_logs' => "CREATE TABLE IF NOT EXISTS `hacos_notification_logs` (
+                `id` VARCHAR(36) NOT NULL,
+                `event_type` VARCHAR(64) NOT NULL,
+                `channel` ENUM('in_app', 'email', 'sms', 'web_push') NOT NULL,
+                `recipient_user_id` VARCHAR(36) NULL,
+                `recipient_contact_masked` VARCHAR(120) NULL,
+                `department_code` VARCHAR(24) NULL,
+                `severity` ENUM('info', 'warning', 'high', 'critical') NOT NULL DEFAULT 'info',
+                `title` VARCHAR(180) NOT NULL,
+                `status` ENUM('sent', 'skipped', 'failed') NOT NULL DEFAULT 'sent',
+                `error_message` VARCHAR(240) NULL,
+                `resource_type` VARCHAR(64) NULL,
+                `resource_id` VARCHAR(64) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `idx_hnl_event_time` (`event_type`, `created_at`),
+                KEY `idx_hnl_user` (`recipient_user_id`, `created_at`),
+                KEY `idx_hnl_channel_status` (`channel`, `status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ]);
+        $applied = array_merge($applied, $ddlRes['applied']);
+        $errors = array_merge($errors, $ddlRes['errors']);
+
+        try {
+            $colRow = $db->fetchOne(
+                'SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "hacos_project_tasks" AND COLUMN_NAME = "status" LIMIT 1'
+            );
+            $colType = strtolower((string)($colRow['COLUMN_TYPE'] ?? ''));
+            if ($colType !== '' && (!str_contains($colType, 'revision_requested') || !str_contains($colType, "'rejected'"))) {
+                $db->execute(
+                    "ALTER TABLE `hacos_project_tasks`
+                     MODIFY COLUMN `status` ENUM(
+                        'draft','queued','blocked','assigned','in_progress','awaiting_approval',
+                        'completed_pending_verify','revision_requested','verified','rejected',
+                        'failed','cancelled','archived'
+                     ) NOT NULL DEFAULT 'draft'"
+                );
+                $applied[] = 'alter:hacos_project_tasks.status_enum';
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'alter:hacos_project_tasks.status_enum => ' . $e->getMessage();
+        }
+
+        try {
+            $regCol = $db->fetchOne(
+                'SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "hacos_ai_identity_registry" AND COLUMN_NAME = "status" LIMIT 1'
+            );
+            $regType = strtolower((string)($regCol['COLUMN_TYPE'] ?? ''));
+            if ($regType !== '' && (!str_contains($regType, "'active'") || !str_contains($regType, "'suspended'"))) {
+                $db->execute(
+                    "ALTER TABLE `hacos_ai_identity_registry`
+                     MODIFY COLUMN `status` ENUM('locked_phase_d','inactive','active','suspended','retired') NOT NULL DEFAULT 'locked_phase_d'"
+                );
+                $applied[] = 'alter:hacos_ai_identity_registry.status_enum';
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'alter:hacos_ai_identity_registry.status_enum => ' . $e->getMessage();
+        }
+
+        $addCols = [
+            ['hacos_task_execution_runs', 'provider_id', 'VARCHAR(36) NULL AFTER `ai_employee_id`'],
+            ['hacos_task_execution_runs', 'request_id', 'VARCHAR(80) NULL AFTER `model_name`'],
+            ['hacos_task_execution_runs', 'idempotency_key', 'VARCHAR(128) NULL AFTER `request_id`'],
+            ['hacos_task_execution_runs', 'input_tokens', 'INT UNSIGNED NOT NULL DEFAULT 0 AFTER `citations_json`'],
+            ['hacos_task_execution_runs', 'output_tokens', 'INT UNSIGNED NOT NULL DEFAULT 0 AFTER `input_tokens`'],
+            ['hacos_task_execution_runs', 'tokens_used', 'INT UNSIGNED NOT NULL DEFAULT 0 AFTER `output_tokens`'],
+            ['hacos_task_execution_runs', 'actual_cost_usd', 'DECIMAL(12, 6) NULL AFTER `estimated_cost_usd`'],
+            ['hacos_task_execution_runs', 'cost_basis', "VARCHAR(32) NOT NULL DEFAULT 'estimated' AFTER `actual_cost_usd`"],
+            ['hacos_task_execution_runs', 'latency_ms', 'INT UNSIGNED NOT NULL DEFAULT 0 AFTER `cost_basis`'],
+            ['hacos_task_execution_runs', 'error_code', 'VARCHAR(80) NULL AFTER `status`'],
+            ['hacos_task_execution_runs', 'error_message', 'VARCHAR(500) NULL AFTER `error_code`'],
+            ['hacos_cs_reply_drafts', 'model_id', 'VARCHAR(36) NULL AFTER `citations_json`'],
+            ['hacos_cs_reply_drafts', 'model_name', 'VARCHAR(160) NULL AFTER `model_id`'],
+            ['hacos_cs_reply_drafts', 'request_id', 'VARCHAR(80) NULL AFTER `model_name`'],
+            ['hacos_cs_reply_drafts', 'generation_mode', "VARCHAR(32) NOT NULL DEFAULT 'grounded_template' AFTER `request_id`"],
+            ['hacos_cs_reply_drafts', 'estimated_cost_usd', 'DECIMAL(12, 6) NOT NULL DEFAULT 0.000000 AFTER `generation_mode`'],
+        ];
+        foreach ($addCols as [$tbl, $col, $def]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                    [$tbl, $col]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$tbl}` ADD COLUMN `{$col}` {$def}");
+                    $applied[] = "col:{$tbl}.{$col}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "col:{$tbl}.{$col} => " . $e->getMessage();
+            }
+        }
+
+        $indexes = [
+            ['hacos_task_execution_runs', 'uq_hter_idem_key', 'ADD UNIQUE KEY `uq_hter_idem_key` (`idempotency_key`)'],
+            ['hacos_task_execution_runs', 'idx_hter_req', 'ADD KEY `idx_hter_req` (`request_id`)'],
+        ];
+        foreach ($indexes as [$tbl, $idxName, $alterSql]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.STATISTICS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?',
+                    [$tbl, $idxName]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$tbl}` {$alterSql}");
+                    $applied[] = "idx:{$tbl}.{$idxName}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "idx:{$tbl}.{$idxName} => " . $e->getMessage();
+            }
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
     }
 
     /**

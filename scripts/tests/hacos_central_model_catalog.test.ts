@@ -109,7 +109,9 @@ test('Express Central Model Management lifecycle: discovery, verification, snaps
       status: 'active',
       token_version: 1,
     };
-    db.data.users = [...(db.data.users || []), ceoUser, staffUser];
+    db.data.users = [...(db.data.users || []).filter((u: any) => u.id !== 'usr_cmc_ceo' && u.id !== 'usr_cmc_staff'), ceoUser, staffUser];
+    db.data.hacos_providers = (db.data.hacos_providers || []).filter((p: any) => p.provider_code !== 'CMC_OPENAI');
+    db.data.hacos_models = (db.data.hacos_models || []).filter((m: any) => !String(m.provider_model_id || '').startsWith('cmc-'));
     const ceoToken = generateToken(ceoUser.id, ceoUser.role, 3600, 1);
 
     // 1) Register OpenAI-compatible provider & verify model discovery + gateway routing

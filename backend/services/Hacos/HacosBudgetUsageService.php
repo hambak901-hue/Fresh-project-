@@ -937,6 +937,16 @@ class HacosBudgetUsageService
                     'msg' => $msg,
                 ]
             );
+            HacosNotificationService::notifyGovernanceAlert(
+                $db,
+                'ai_budget_' . $alertType,
+                sprintf('AI Budget Alert (%s): %.1f%% used', $scopeId, $util),
+                $msg,
+                !empty($alert['department_code']) ? strtoupper((string)$alert['department_code']) : 'FIN',
+                in_array($alertType, ['hard_stop_blocked', 'employee_limit_exceeded'], true) ? 'critical' : 'high',
+                'budget_alert',
+                $alert['budget_id'] ?? $scopeId
+            );
         } catch (Throwable $e) {
             Security::logPrivateError('HacosRecordBudgetAlert', $e);
         }

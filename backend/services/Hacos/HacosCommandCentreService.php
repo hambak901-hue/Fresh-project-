@@ -543,6 +543,7 @@ class HacosCommandCentreService
              LIMIT 1'
         );
 
+        $userMsgId = $userMsgId ?? Security::generateUuid();
         if ($activeTextModel && !empty($flags['future_phases']['ai_provider_gateway'])) {
             try {
                 $sysPrompt = "You are the HambakTech HACOS Chief of Staff Advisor. Use ONLY the verified live database facts and <untrusted_knowledge_data> blocks provided below. Never invent numbers, never reveal secrets, and explicitly note any missing data gaps.\n"
@@ -555,19 +556,30 @@ class HacosCommandCentreService
                     'country_code' => (string)($thread['country_code'] ?? 'NG'),
                     'category' => 'text',
                     'model_id' => (string)$activeTextModel['id'],
+                    'idempotency_key' => 'cosmsg:' . $userMsgId,
                     'system_prompt' => $sysPrompt,
                     'prompt' => $prompt,
                     'max_tokens' => 800,
                 ]);
-                if (!empty($gwRes['success']) && !empty($gwRes['output_text'])) {
+                if (!empty($gwRes['ok']) && !empty($gwRes['output_text'])) {
                     $replyText = trim((string)$gwRes['output_text']);
-                    $modelUsed = (string)($gwRes['provider_model_id'] ?? $activeTextModel['provider_model_id']);
+                    $modelUsed = (string)($gwRes['model_display_name'] ?? $gwRes['provider_code'] ?? $activeTextModel['provider_model_id']);
                     $invocationStatus = 'live_gateway';
-                    $toolTrace[] = ['tool' => 'ai_provider_gateway', 'scope' => $deptScope, 'status' => 'ok', 'summary' => "Generated via {$modelUsed}"];
+                    $toolTrace[] = [
+                        'tool' => 'ai_provider_gateway',
+                        'scope' => $deptScope,
+                        'status' => 'ok',
+                        'request_id' => $gwRes['request_id'] ?? null,
+                        'tokens_used' => (int)($gwRes['tokens_used'] ?? 0),
+                        'estimated_cost_usd' => (float)($gwRes['estimated_cost_usd'] ?? 0),
+                        'actual_cost_usd' => $gwRes['actual_cost_usd'] ?? null,
+                        'summary' => "Generated via {$modelUsed} (" . (int)($gwRes['tokens_used'] ?? 0) . ' tokens)',
+                    ];
                 } else {
-                    $missingGaps[] = 'Live text LLM gateway returned empty or degraded response; fell back to deterministic DB+RAG synthesis.';
+                    $errCode = (string)($gwRes['error_code'] ?? 'UNAVAILABLE');
+                    $missingGaps[] = "Live text LLM gateway returned degraded/blocked status ({$errCode}); fell back to deterministic DB+RAG synthesis.";
                     $invocationStatus = 'unavailable_disclosed';
-                    $toolTrace[] = ['tool' => 'ai_provider_gateway', 'scope' => $deptScope, 'status' => 'fallback', 'summary' => 'Gateway unavailable; deterministic synthesis applied.'];
+                    $toolTrace[] = ['tool' => 'ai_provider_gateway', 'scope' => $deptScope, 'status' => 'fallback', 'error_code' => $errCode, 'summary' => "Gateway returned {$errCode}; deterministic synthesis applied."];
                 }
             } catch (Throwable) {
                 $missingGaps[] = 'Live text LLM invocation unavailable; deterministic verified DB+RAG synthesis used.';
@@ -726,6 +738,38 @@ class HacosCommandCentreService
             $pendingApprovalsCnt,
             count($alerts)
         );
+        $briefModelUsed = null;
+        $activeBriefModel = self::safeFetchOne(
+            $db,
+            'SELECT m.id, m.provider_model_id, m.display_name
+             FROM hacos_ai_models m
+             INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
+             WHERE m.category = "text" AND m.status = "active" AND m.availability_status = "available" AND p.status = "active"
+             ORDER BY m.is_default_for_category DESC, m.created_at ASC
+             LIMIT 1'
+        );
+        if ($activeBriefModel && !empty($flags['future_phases']['ai_provider_gateway'])) {
+            try {
+                $gwBrief = AiProviderGateway::execute($db, $ctx, [
+                    'department_code' => $deptScope !== '*' ? $deptScope : 'EXEC',
+                    'country_code' => $country,
+                    'category' => 'text',
+                    'model_id' => (string)$activeBriefModel['id'],
+                    'idempotency_key' => 'brief:' . $periodType . ':' . $periodLabel . ':' . $country . ':' . $deptScope . ':' . gmdate('YmdH'),
+                    'system_prompt' => 'You are the HambakTech HACOS Executive Brief compiler. Summarize ONLY the verified facts below in 3-5 crisp executive sentences. Never invent metrics.',
+                    'prompt' => "Period: {$periodType} ({$periodLabel}, {$country}, scope {$deptScope})\n"
+                        . "Verified Facts: " . json_encode($verifiedFacts) . "\n"
+                        . "Missing Reports: " . count($missingReports) . "\n"
+                        . "Open Alerts: " . count($alerts),
+                    'max_tokens' => 450,
+                ]);
+                if (!empty($gwBrief['ok']) && !empty($gwBrief['output_text'])) {
+                    $summary = trim((string)$gwBrief['output_text']);
+                    $briefModelUsed = (string)($gwBrief['model_display_name'] ?? $activeBriefModel['display_name']);
+                }
+            } catch (Throwable) {
+            }
+        }
 
         $citations = [
             ['type' => 'database', 'ref' => 'DB:hacos_department_reports:' . $periodLabel, 'title' => 'Department Reporting Registry', 'timestamp' => $nowIso],
@@ -738,16 +782,18 @@ class HacosCommandCentreService
             'INSERT INTO hacos_executive_briefs
              (id, brief_code, period_type, period_label, country_code, department_scope, generated_by_user_id,
               executive_summary, verified_facts_json, missing_reports_json, active_alerts_snapshot_json, recommended_actions_json, citations_json, model_used, status)
-             VALUES (:id, :code, :pt, :pl, :cc, :ds, :uid, :sum, :vf, :mr, :aas, :ra, :cit, NULL, "published")',
+             VALUES (:id, :code, :pt, :pl, :cc, :ds, :uid, :sum, :vf, :mr, :aas, :ra, :cit, :mu, "published")',
             [
                 'id' => $id, 'code' => $code, 'pt' => $periodType, 'pl' => $periodLabel,
                 'cc' => substr($country, 0, 4), 'ds' => $deptScope, 'uid' => $ctx['user_id'],
                 'sum' => $summary, 'vf' => json_encode($verifiedFacts), 'mr' => json_encode($missingReports),
                 'aas' => json_encode($alerts), 'ra' => json_encode($recommendedActions), 'cit' => json_encode($citations),
+                'mu' => $briefModelUsed,
             ]
         );
 
-        HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_EXECUTIVE_BRIEF_GENERATED', 'executive_brief', $id, ['period_type' => $periodType, 'missing_reports' => count($missingReports)], 'success', $request);
+        HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_EXECUTIVE_BRIEF_GENERATED', 'executive_brief', $id, ['period_type' => $periodType, 'missing_reports' => count($missingReports), 'model_used' => $briefModelUsed], 'success', $request);
+        HacosNotificationService::notifyGovernanceAlert($db, 'executive_brief_published', "Executive Brief {$code} Published", $summary, 'EXEC', 'info', 'executive_brief', $id);
         $list = self::listBriefs($db, $ctx, $request);
         return $list[0] ?? ['id' => $id, 'brief_code' => $code];
     }

@@ -87,6 +87,14 @@ class HacosAiProviderService
         if (!in_array($status, ['active', 'paused', 'disabled'], true)) {
             Response::error('status must be active, paused, or disabled.', 422);
         }
+        if ($vendorType === 'mock_sandbox' && \HambakTech\Services\Hacos\Adapters\MockAiAdapter::isProductionEnvironment()) {
+            Response::error(
+                'mock_sandbox providers cannot be registered or activated in production.',
+                403,
+                ['vendor_type' => 'mock_sandbox'],
+                'SANDBOX_DISABLED_IN_PRODUCTION'
+            );
+        }
 
         self::assertSafeProviderUrl($baseUrl);
 

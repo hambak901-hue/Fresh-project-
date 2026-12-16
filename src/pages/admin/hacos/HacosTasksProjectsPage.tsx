@@ -13,6 +13,8 @@ import {
   UserCheck,
   RefreshCw,
   MessageSquare,
+  RotateCcw,
+  XCircle,
 } from 'lucide-react';
 import { hacosApi } from '../../../lib/hacos/api';
 import { hasHacosPermission } from '../../../lib/hacos/permissions';
@@ -37,8 +39,8 @@ const DEPARTMENTS = ['EXEC', 'FIN', 'OPS', 'CS', 'TECH', 'DEV', 'MKT', 'SALES', 
 
 function taskTone(status: string): 'emerald' | 'amber' | 'red' | 'indigo' | 'slate' {
   if (status === 'verified' || status === 'active' || status === 'completed') return 'emerald';
-  if (status === 'blocked' || status === 'failed' || status === 'cancelled') return 'red';
-  if (status === 'completed_pending_verify' || status === 'awaiting_approval') return 'amber';
+  if (status === 'blocked' || status === 'failed' || status === 'cancelled' || status === 'rejected') return 'red';
+  if (status === 'completed_pending_verify' || status === 'awaiting_approval' || status === 'revision_requested') return 'amber';
   if (status === 'in_progress' || status === 'assigned') return 'indigo';
   return 'slate';
 }
@@ -70,6 +72,7 @@ export function HacosTasksProjectsPage({
   const [depUpstreamId, setDepUpstreamId] = useState('');
   const [commentTaskId, setCommentTaskId] = useState('');
   const [commentText, setCommentText] = useState('');
+  const [reviewNotesByTask, setReviewNotesByTask] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const canManageProjects = Boolean(capabilities.can_manage_projects ?? hasHacosPermission(actor, 'hacos.projects.manage'));
@@ -185,7 +188,16 @@ export function HacosTasksProjectsPage({
     setBusyId(task.id);
     setFeedback(null);
     try {
-      await hacosApi.transitionProjectTaskStatus(task.id, { status: nextStatus });
+      const notes = (reviewNotesByTask[task.id] || '').trim();
+      await hacosApi.transitionProjectTaskStatus(task.id, {
+        status: nextStatus,
+        ...(notes ? { verification_notes: notes } : {}),
+      });
+      setReviewNotesByTask(prev => {
+        const next = { ...prev };
+        delete next[task.id];
+        return next;
+      });
       setFeedback({ type: 'success', text: `Task ${task.task_code} transitioned to ${nextStatus}.` });
       await loadOverview();
     } catch (err: any) {
@@ -199,10 +211,14 @@ export function HacosTasksProjectsPage({
     setBusyId(task.id);
     setFeedback(null);
     try {
+      const idempotencyKey = `ui-${task.id}-${Date.now()}`;
       const res = await hacosApi.executeProjectTaskAiRun(task.id, {
         ai_employee_id: task.assignee_ai_employee_id || undefined,
+        idempotency_key: idempotencyKey,
       });
-      setFeedback({ type: 'success', text: res.output_summary });
+      const costStr = res.actual_cost_usd != null ? `$${Number(res.actual_cost_usd).toFixed(4)}` : `$${Number(res.estimated_cost_usd ?? 0).toFixed(4)}`;
+      const metaStr = res.model_name ? ` [${res.model_name} · ${res.tokens_used ?? 0} tokens · ${costStr}]` : '';
+      setFeedback({ type: 'success', text: `${res.output_summary}${metaStr}` });
       await loadOverview();
     } catch (err: any) {
       setFeedback({ type: 'error', text: err?.message || 'AI execution failed.' });
@@ -452,7 +468,9 @@ export function HacosTasksProjectsPage({
               <option value="blocked">Blocked</option>
               <option value="in_progress">In Progress</option>
               <option value="completed_pending_verify">Pending Verify</option>
+              <option value="revision_requested">Revision Requested</option>
               <option value="verified">Verified</option>
+              <option value="rejected">Rejected</option>
             </select>
             <button
               type="button"
@@ -471,6 +489,7 @@ export function HacosTasksProjectsPage({
           <div className="space-y-3">
             {visibleTasks.map(task => {
               const taskDeps = (data.dependencies || []).filter(d => d.task_id === task.id);
+              const latestRun = (data.execution_runs || []).find(r => r.task_id === task.id);
               return (
                 <div
                   key={task.id}
@@ -494,6 +513,21 @@ export function HacosTasksProjectsPage({
                   {task.deliverable_summary && (
                     <p className="text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 px-3 py-2 rounded-lg">
                       {task.deliverable_summary}
+                    </p>
+                  )}
+
+                  {task.verification_notes && (
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-900 px-3 py-1.5 rounded-lg">
+                      Review note: {task.verification_notes}
+                    </p>
+                  )}
+
+                  {latestRun && (
+                    <p className="text-[11px] font-mono text-slate-500">
+                      Latest AI run: {latestRun.model_name || latestRun.model_id || 'gateway'} · {latestRun.status}
+                      {typeof latestRun.tokens_used === 'number' && latestRun.tokens_used > 0 ? ` · ${latestRun.tokens_used} tokens` : ''}
+                      {` · $${Number(latestRun.actual_cost_usd ?? latestRun.estimated_cost_usd ?? 0).toFixed(4)}`}
+                      {latestRun.latency_ms ? ` · ${latestRun.latency_ms}ms` : ''}
                     </p>
                   )}
 
@@ -531,18 +565,18 @@ export function HacosTasksProjectsPage({
                       </>
                     )}
 
-                    {canManageProjects && ['queued', 'assigned', 'blocked'].includes(task.status) && (
+                    {canManageProjects && ['queued', 'assigned', 'blocked', 'revision_requested'].includes(task.status) && (
                       <button
                         type="button"
                         disabled={busyId === task.id}
                         onClick={() => handleTransition(task, 'in_progress')}
                         className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-800 text-white text-[11px] font-semibold whitespace-nowrap disabled:opacity-50"
                       >
-                        Start Task
+                        {task.status === 'revision_requested' ? 'Resume Task' : 'Start Task'}
                       </button>
                     )}
 
-                    {canExecuteAi && !['verified', 'cancelled', 'archived'].includes(task.status) && (
+                    {canExecuteAi && !['verified', 'rejected', 'cancelled', 'archived'].includes(task.status) && (
                       <button
                         type="button"
                         disabled={busyId === task.id}
@@ -566,15 +600,43 @@ export function HacosTasksProjectsPage({
                     )}
 
                     {canVerifyTasks && task.status === 'completed_pending_verify' && (
-                      <button
-                        type="button"
-                        disabled={busyId === task.id}
-                        onClick={() => handleTransition(task, 'verified')}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Verify Deliverable</span>
-                      </button>
+                      <>
+                        <input
+                          type="text"
+                          value={reviewNotesByTask[task.id] || ''}
+                          onChange={e => setReviewNotesByTask(prev => ({ ...prev, [task.id]: e.target.value }))}
+                          placeholder="Reviewer notes..."
+                          aria-label={`Review notes for ${task.task_code}`}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] text-slate-900 dark:text-white min-w-[160px]"
+                        />
+                        <button
+                          type="button"
+                          disabled={busyId === task.id}
+                          onClick={() => handleTransition(task, 'verified')}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Verify Deliverable</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === task.id}
+                          onClick={() => handleTransition(task, 'revision_requested')}
+                          className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Request Revisions</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === task.id}
+                          onClick={() => handleTransition(task, 'rejected')}
+                          className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Reject</span>
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>

@@ -91,4 +91,7 @@ flowchart TB
     - `/api/v1/hacos/overview`: `1.685s` avg -> `0.502s` avg (**3.36x faster**, `0.262s` warm).
     - `/api/v1/hacos/projects/overview`: `0.856s` avg -> `0.387s` avg (**2.21x faster**).
     - `/api/v1/hacos/command-centre/overview`: `0.862s` avg -> `0.463s` avg (**1.86x faster**).
-
+- **Independent Acceptance Verification Note (`2026-12-16`):**
+  - `scripts/deploy_to_cpanel.mjs` has been hardened in this workspace (SFTP port `1624`, ephemeral `0600` `--netrc-file`, `curl -K` batches of `50`, explicit `--target`, dual production guard, `.deploy_backups/` snapshot & `--rollback`). Legacy `deploy_ftp.py` now exits non-zero and refuses plain FTP / default-production uploads.
+  - **Pre-deploy warning:** Do **not** deploy local `backend/` over Staging until Phase AA PHP/SQL files currently on Staging (`hacos_worker.php`, `HacosNotificationService.php`, upgraded `HacosTaskProjectService.php`, `HacosFoundationService.php`, `HacosCustomerServiceIntelligenceService.php`, `SchemaSync.php`, Phase AA migrations) are pulled back into the local repository.
+  - **Worker hardening before enabling `cron_worker`:** Remove `$_GET['token']` fallback and replace the wildcard `superadmin`/`ceo` context (`permissions: ['*']`) in `hacos_worker.php` with a least-privilege scoped service context.

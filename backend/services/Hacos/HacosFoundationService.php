@@ -24,12 +24,40 @@ use Throwable;
 
 class HacosFoundationService
 {
-    public static function ensureInitialized(Database $db): void
+    public const HACOS_SCHEMA_VERSION = '2026_12_phase_aa_v2';
+
+    public static function ensureInitialized(Database $db, bool $force = false): void
     {
         static $ready = false;
-        if ($ready) {
+        if ($ready && !$force) {
             return;
         }
+
+        $cacheKey = 'hacos_schema_ready_' . self::HACOS_SCHEMA_VERSION;
+        $hasApcu = function_exists('apcu_fetch') && function_exists('apcu_store') && function_exists('apcu_enabled') && @apcu_enabled();
+
+        if (!$force) {
+            if ($hasApcu && @apcu_fetch($cacheKey) === true) {
+                $ready = true;
+                return;
+            }
+            try {
+                $row = $db->fetchOne(
+                    'SELECT setting_value FROM system_settings WHERE setting_key = :k LIMIT 1',
+                    ['k' => 'hacos_schema_sync_version']
+                );
+                if ($row && trim((string)($row['setting_value'] ?? '')) === self::HACOS_SCHEMA_VERSION) {
+                    if ($hasApcu) {
+                        @apcu_store($cacheKey, true, 300);
+                    }
+                    $ready = true;
+                    return;
+                }
+            } catch (Throwable) {
+                // system_settings table may not exist yet on fresh DB; proceed to full sync
+            }
+        }
+
         $ready = true;
         SchemaSync::syncHacosFoundationSchema($db);
         SchemaSync::syncHacosIdentityPhaseDSchema($db);
@@ -54,6 +82,25 @@ class HacosFoundationService
         SchemaSync::syncHacosPhaseVResilienceSchema($db);
         SchemaSync::syncHacosPhaseXOperationsSchema($db);
         SchemaSync::syncHacosPhaseYScaleMultitenantSchema($db);
+        SchemaSync::syncHacosPhaseAAWorkforceSchema($db, $force);
+
+        try {
+            $db->execute(
+                'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
+                 VALUES (:id, :k, :v, "hacos", "HACOS schema sync version cache marker", NOW())
+                 ON DUPLICATE KEY UPDATE setting_value = :v2, updated_at = NOW()',
+                [
+                    'id' => Security::generateUuid(),
+                    'k' => 'hacos_schema_sync_version',
+                    'v' => self::HACOS_SCHEMA_VERSION,
+                    'v2' => self::HACOS_SCHEMA_VERSION,
+                ]
+            );
+            if ($hasApcu) {
+                @apcu_store($cacheKey, true, 300);
+            }
+        } catch (Throwable) {
+        }
     }
 
     /**
