@@ -167,6 +167,25 @@ try {
     $cronEnabled = !empty($flags['future_phases']['cron_worker']);
     $orchestrationEnabled = !empty($flags['future_phases']['task_orchestration']);
 
+    if ($isCli) {
+        try {
+            $hbJson = json_encode([
+                'last_tick_at_utc' => gmdate('c'),
+                'last_tick_epoch' => time(),
+                'sapi' => php_sapi_name(),
+                'cron_worker_enabled' => $cronEnabled,
+                'worker_script' => basename(__FILE__),
+            ], JSON_UNESCAPED_SLASHES);
+            $db->execute(
+                'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
+                 VALUES (:id, "hacos_cron_worker_heartbeat", :v, "hacos", "Verified CLI cron heartbeat for HACOS worker", NOW())
+                 ON DUPLICATE KEY UPDATE setting_value = :v2, updated_at = NOW()',
+                ['id' => Security::generateUuid(), 'v' => $hbJson, 'v2' => $hbJson]
+            );
+        } catch (Throwable) {
+        }
+    }
+
     $dueSchedulesCount = 0;
     $blockedTasksCount = 0;
     try {

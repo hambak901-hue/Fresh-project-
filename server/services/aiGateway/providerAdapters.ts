@@ -238,7 +238,31 @@ export class GeminiAiAdapter implements AiProviderAdapter {
         headers[provider.auth_header_name || 'x-goog-api-key'] = apiKey;
       }
     }
-    const prompt = request.prompt?.trim() || (request.messages || []).map(m => m.content).join('\n');
+    const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+    const systemTexts: string[] = [];
+    if (request.system_prompt && request.system_prompt.trim()) {
+      systemTexts.push(request.system_prompt.trim());
+    }
+    if (Array.isArray(request.messages) && request.messages.length > 0) {
+      for (const msg of request.messages) {
+        const role = String(msg.role || 'user').toLowerCase();
+        const textVal = String(msg.content || '').trim();
+        if (!textVal) continue;
+        if (role === 'system') {
+          systemTexts.push(textVal);
+          continue;
+        }
+        contents.push({
+          role: role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: textVal }],
+        });
+      }
+    }
+    const prompt = request.prompt?.trim() || (request.messages || []).map((m) => m.content).join('\n').trim();
+    if (contents.length === 0 && prompt) {
+      contents.push({ role: 'user', parts: [{ text: prompt }] });
+    }
+
     let payload: Record<string, any>;
     if (category === 'embedding') {
       payload = { content: { parts: [{ text: prompt }] } };
@@ -256,11 +280,11 @@ export class GeminiAiAdapter implements AiProviderAdapter {
         }
       }
       payload = {
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        contents,
         generationConfig,
       };
-      if (request.system_prompt) {
-        payload.systemInstruction = { parts: [{ text: request.system_prompt }] };
+      if (systemTexts.length > 0) {
+        payload.systemInstruction = { parts: [{ text: systemTexts.join('\n\n') }] };
       }
       if (Array.isArray(request.tools) && request.tools.length > 0 && model.supports_tool_calling) {
         const declarations = request.tools.map((t: any) => t.function || t).filter((d: any) => d && d.name);
@@ -278,8 +302,16 @@ export class GeminiAiAdapter implements AiProviderAdapter {
       const code = http.http_status === 429 ? 'AI_RATE_LIMITED' : (http.http_status === 401 || http.http_status === 403 ? 'AI_AUTH_ERROR' : 'AI_PROVIDER_ERROR');
       return baseFail(this.vendorType, category, code, decoded?.error?.message || `HTTP ${http.http_status}`, http.http_status, http.latency_ms, isTransientStatus(http.http_status), extractRetryAfterSec(http.headers));
     }
-    const parts = decoded.candidates?.[0]?.content?.parts || [];
-    const text = parts.map((p: any) => String(p.text || '')).join('');
+    const candidate = decoded.candidates?.[0] || {};
+    const parts: any[] = candidate.content?.parts || [];
+    const answerParts: string[] = [];
+    const thoughtFallback: string[] = [];
+    for (const p of parts) {
+      if (typeof p?.text === 'string' && p.text.length > 0) {
+        if (p.thought) thoughtFallback.push(p.text);
+        else answerParts.push(p.text);
+      }
+    }
     const toolCalls = parts
       .filter((p: any) => p.functionCall && typeof p.functionCall === 'object')
       .map((p: any, idx: number) => ({
@@ -290,13 +322,18 @@ export class GeminiAiAdapter implements AiProviderAdapter {
           arguments: typeof p.functionCall.args === 'string' ? p.functionCall.args : JSON.stringify(p.functionCall.args || {}),
         },
       }));
+    const text = answerParts.length > 0 ? answerParts.join('') : (toolCalls.length > 0 ? '' : thoughtFallback.join(''));
+    const finishReason = String(candidate.finishReason || 'STOP');
+    if (category !== 'embedding' && !text.trim() && toolCalls.length === 0) {
+      return baseFail(this.vendorType, category, 'AI_EMPTY_RESPONSE', `Gemini returned no output text (finishReason: ${finishReason}).`, http.http_status, http.latency_ms, false);
+    }
     const usage = decoded.usageMetadata || {};
     return {
       ok: true, vendor_type: this.vendorType, category, status: 'completed', task_uuid: null,
       output_text: text, tool_calls: toolCalls, media: [], embeddings: decoded.embedding ?? undefined,
       input_tokens: Number(usage.promptTokenCount || 0), output_tokens: Number(usage.candidatesTokenCount || 0),
       media_units: 0, actual_cost_usd: null, cost_basis: 'estimated', latency_ms: http.latency_ms,
-      http_status: http.http_status, finish_reason: String(decoded.candidates?.[0]?.finishReason || 'STOP'),
+      http_status: http.http_status, finish_reason: finishReason,
     };
   }
 

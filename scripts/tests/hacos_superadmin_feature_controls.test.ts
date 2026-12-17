@@ -285,8 +285,27 @@ test('Express Super Admin 5-Feature Governance Controls E2E: RBAC, prerequisites
     const orchBlockedAgain = await reqJson(`${hacosUrl}/project-tasks/orchestrate`, 'POST', ceoToken, {});
     assert.equal(orchBlockedAgain.status, 403);
 
-    // 6) Verify cron_worker can be enabled once CRON_SECRET exists, and immediately disabled
+    // 6) Verify CRON_SECRET alone stays blocked (422) until active schedule + verified CLI cron heartbeat exist
     process.env.CRON_SECRET = 'super_secure_cron_secret_token_2026';
+    const cronSecretOnlyBlocked = await reqJson(`${hacosUrl}/settings/flags`, 'PUT', ceoToken, {
+      future_phases: { cron_worker: true },
+      confirm_activation: true,
+    });
+    assert.equal(cronSecretOnlyBlocked.status, 422);
+    assert.equal(cronSecretOnlyBlocked.json.code, 'PREREQUISITE_NOT_SATISFIED');
+
+    ((db.data as any).hacos_automation_schedules ||= []).push({
+      id: 'sch_ctrl_test_1',
+      title: 'Test Morning Digest Schedule',
+      status: 'active',
+    });
+    (db.data as any).hacos_cron_worker_heartbeat = {
+      sapi: 'cli',
+      last_tick_epoch: Math.floor(Date.now() / 1000),
+      last_tick_at_utc: new Date().toISOString(),
+    };
+    db.saveDatabase();
+
     const cronEnable = await reqJson(`${hacosUrl}/settings/flags`, 'PUT', ceoToken, {
       future_phases: { cron_worker: true },
       confirm_activation: true,

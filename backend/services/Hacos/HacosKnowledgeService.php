@@ -32,6 +32,8 @@ class HacosKnowledgeService
     public const CLASSIFICATIONS = ['public', 'internal', 'confidential', 'restricted'];
     public const AUDIENCE_SCOPES = ['internal_staff', 'customer_approved', 'executive_only'];
     public const LIFECYCLE_STATUSES = ['draft', 'pending_approval', 'published', 'stale', 'archived', 'rejected'];
+    public const LEARNING_SOURCE_TYPES = ['ai_task_run', 'cos_feedback', 'incident_resolution', 'manual_lesson'];
+    public const LEARNING_STATUSES = ['pending_approval', 'approved_published', 'rejected'];
 
     private const PROMPT_INJECTION_PATTERNS = [
         'ignore_previous_instructions' => '/ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+(?:instructions|prompts|rules)/i',
@@ -96,6 +98,36 @@ class HacosKnowledgeService
         );
         $chunkRow = $db->fetchOne('SELECT COUNT(*) AS total_chunks FROM hacos_knowledge_chunks');
         $openConfRow = $db->fetchOne('SELECT COUNT(*) AS open_conflicts FROM hacos_knowledge_conflicts WHERE status = "open"');
+        $learningLessons = [];
+        $learningStats = [
+            'total_lessons' => 0,
+            'pending_approval_count' => 0,
+            'approved_published_count' => 0,
+            'rejected_count' => 0,
+            'helpful_total' => 0,
+        ];
+        try {
+            $learningLessons = self::listLearningLessons($db, $ctx, $request, ['limit' => 60]);
+            $lsRow = $db->fetchOne(
+                'SELECT
+                    COUNT(*) AS total_lessons,
+                    SUM(CASE WHEN status = "pending_approval" THEN 1 ELSE 0 END) AS pending_approval_count,
+                    SUM(CASE WHEN status = "approved_published" THEN 1 ELSE 0 END) AS approved_published_count,
+                    SUM(CASE WHEN status = "rejected" THEN 1 ELSE 0 END) AS rejected_count,
+                    SUM(helpful_count) AS helpful_total
+                 FROM hacos_learning_lessons'
+            );
+            if ($lsRow) {
+                $learningStats = [
+                    'total_lessons' => (int)($lsRow['total_lessons'] ?? 0),
+                    'pending_approval_count' => (int)($lsRow['pending_approval_count'] ?? 0),
+                    'approved_published_count' => (int)($lsRow['approved_published_count'] ?? 0),
+                    'rejected_count' => (int)($lsRow['rejected_count'] ?? 0),
+                    'helpful_total' => (int)($lsRow['helpful_total'] ?? 0),
+                ];
+            }
+        } catch (Throwable) {
+        }
 
         return [
             'stats' => [
@@ -108,6 +140,8 @@ class HacosKnowledgeService
                 'total_chunks' => (int)($chunkRow['total_chunks'] ?? 0),
                 'open_conflicts' => (int)($openConfRow['open_conflicts'] ?? 0),
             ],
+            'learning_stats' => $learningStats,
+            'learning_lessons' => $learningLessons,
             'documents' => $docs['documents'] ?? [],
             'conflicts' => $conflicts,
             'ingestion_jobs' => $jobs,
@@ -993,6 +1027,483 @@ class HacosKnowledgeService
         }
 
         return ['articles' => $articles, 'count' => count($articles)];
+    }
+
+    // ---- CONTINUOUS COMPANY LEARNING (GOVERNED LESSON CAPTURE, DISTILLATION & PUBLISHING) ----
+
+    public static function listLearningLessons(Database $db, array $ctx, Request $request, array $filters = []): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.knowledge.read', $db, $request);
+
+        $where = ['1=1'];
+        $params = [];
+        if (empty($ctx['is_ceo']) && empty($ctx['is_chief_of_staff']) && empty($ctx['is_auditor'])) {
+            $where[] = "l.classification IN ('public', 'internal')";
+            $where[] = "l.audience_scope != 'executive_only'";
+            if (!empty($ctx['is_department_scoped'])) {
+                $depts = array_values(array_unique(array_map('strtoupper', $ctx['scoped_departments'] ?? [])));
+                if (!empty($depts)) {
+                    $conds = ["l.department_code = 'EXEC'"];
+                    foreach ($depts as $idx => $dc) {
+                        $k = 'lld_' . $idx;
+                        $conds[] = "l.department_code = :{$k}";
+                        $params[$k] = $dc;
+                    }
+                    $where[] = '(' . implode(' OR ', $conds) . ')';
+                }
+            }
+        }
+
+        $status = strtolower(trim((string)($filters['status'] ?? '')));
+        if ($status !== '' && in_array($status, self::LEARNING_STATUSES, true)) {
+            $where[] = 'l.status = :st';
+            $params['st'] = $status;
+        }
+        $dept = strtoupper(trim((string)($filters['department'] ?? '')));
+        if ($dept !== '') {
+            $where[] = 'l.department_code = :dc';
+            $params['dc'] = $dept;
+        }
+        $limit = max(1, min(120, (int)($filters['limit'] ?? 60)));
+
+        $rows = $db->fetchAll(
+            'SELECT l.*, cu.full_name AS created_by_name, ru.full_name AS reviewed_by_name
+             FROM hacos_learning_lessons l
+             LEFT JOIN users cu ON cu.id = l.created_by_user_id
+             LEFT JOIN users ru ON ru.id = l.reviewed_by_user_id
+             WHERE ' . implode(' AND ', $where) . '
+             ORDER BY FIELD(l.status, "pending_approval", "approved_published", "rejected"), l.updated_at DESC, l.created_at DESC
+             LIMIT ' . $limit,
+            $params
+        );
+        foreach ($rows as &$r) {
+            $r = self::hydrateLearningRow($r);
+        }
+        unset($r);
+        return $rows;
+    }
+
+    public static function captureLearningLesson(Database $db, array $ctx, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.knowledge.write', $db, $request);
+
+        $title = mb_substr(trim((string)($payload['title'] ?? '')), 0, 200);
+        $rawText = trim((string)($payload['lesson_text'] ?? $payload['content'] ?? ''));
+        if ($title === '' || $rawText === '') {
+            Response::error('Lesson title and lesson_text are required.', 422);
+        }
+
+        $sourceType = strtolower(trim((string)($payload['source_type'] ?? 'manual_lesson')));
+        if (!in_array($sourceType, self::LEARNING_SOURCE_TYPES, true)) {
+            $sourceType = 'manual_lesson';
+        }
+        $sourceRefId = mb_substr(trim((string)($payload['source_ref_id'] ?? '')), 0, 80) ?: null;
+        $deptCode = strtoupper(trim((string)($payload['department_code'] ?? 'EXEC'))) ?: 'EXEC';
+        if (!empty($ctx['is_department_scoped'])) {
+            HacosPermissionService::assertDepartmentScope($ctx, $deptCode, $db, $request);
+        }
+        $countryCode = strtoupper(trim((string)($payload['country_code'] ?? $ctx['country_scope'] ?? 'NG'))) ?: 'NG';
+        $classification = strtolower(trim((string)($payload['classification'] ?? 'internal')));
+        if (!in_array($classification, self::CLASSIFICATIONS, true)) {
+            $classification = 'internal';
+        }
+        $audienceScope = strtolower(trim((string)($payload['audience_scope'] ?? 'internal_staff')));
+        if (!in_array($audienceScope, self::AUDIENCE_SCOPES, true)) {
+            $audienceScope = 'internal_staff';
+        }
+        if ($audienceScope === 'customer_approved' && $classification !== 'public') {
+            $classification = 'public';
+        }
+        $topicKey = mb_substr(strtolower(preg_replace('/[^a-zA-Z0-9_.-]/', '_', trim((string)($payload['topic_key'] ?? ''))) ?: ''), 0, 96) ?: null;
+        $distillMode = strtolower(trim((string)($payload['distillation_mode'] ?? 'deterministic'))) === 'live_gateway' ? 'live_gateway' : 'deterministic';
+
+        // Security hygiene: PII / secret redaction + prompt-injection stripping
+        $piiRes = self::redactLearningPii($rawText);
+        $injScan = self::scanPromptInjection($piiRes['text']);
+        $titleScan = self::scanPromptInjection(self::redactLearningPii($title)['text']);
+
+        $cleanTitle = mb_substr($titleScan['sanitized_text'], 0, 200);
+        $cleanBody = mb_substr($injScan['sanitized_text'], 0, 8000);
+        $flagged = $injScan['flagged'] || $titleScan['flagged'];
+
+        $id = 'hll_' . substr(bin2hex(random_bytes(8)), 0, 16);
+        $code = 'LRN-' . gmdate('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 4));
+
+        $db->execute(
+            'INSERT INTO hacos_learning_lessons
+             (id, lesson_code, source_type, source_ref_id, department_code, country_code, topic_key,
+              title, lesson_text, classification, audience_scope, prompt_injection_flagged, pii_redacted,
+              status, distillation_mode, created_by_user_id)
+             VALUES
+             (:id, :lc, :st, :srid, :dc, :cc, :tk, :ttl, :txt, :cls, :aud, :pif, :pii, "pending_approval", :dm, :cby)',
+            [
+                'id' => $id, 'lc' => $code, 'st' => $sourceType, 'srid' => $sourceRefId,
+                'dc' => $deptCode, 'cc' => $countryCode, 'tk' => $topicKey,
+                'ttl' => $cleanTitle, 'txt' => $cleanBody, 'cls' => $classification,
+                'aud' => $audienceScope, 'pif' => $flagged ? 1 : 0, 'pii' => $piiRes['redacted'] ? 1 : 0,
+                'dm' => $distillMode, 'cby' => $ctx['user_id'],
+            ]
+        );
+
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_LEARNING_LESSON_CAPTURED',
+            'learning_lesson',
+            $id,
+            ['lesson_code' => $code, 'source_type' => $sourceType, 'department_code' => $deptCode, 'pii_redacted' => $piiRes['redacted'], 'injection_flagged' => $flagged],
+            'success',
+            $request
+        );
+
+        $row = $db->fetchOne(
+            'SELECT l.*, cu.full_name AS created_by_name, ru.full_name AS reviewed_by_name
+             FROM hacos_learning_lessons l
+             LEFT JOIN users cu ON cu.id = l.created_by_user_id
+             LEFT JOIN users ru ON ru.id = l.reviewed_by_user_id
+             WHERE l.id = :id LIMIT 1',
+            ['id' => $id]
+        );
+        return $row ? self::hydrateLearningRow($row) : [];
+    }
+
+    public static function distillLearningCandidates(Database $db, array $ctx, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.knowledge.write', $db, $request);
+
+        $limit = max(1, min(10, (int)($payload['limit'] ?? 4)));
+        $deptFilter = strtoupper(trim((string)($payload['department_code'] ?? '')));
+        if ($deptFilter !== '' && !empty($ctx['is_department_scoped'])) {
+            HacosPermissionService::assertDepartmentScope($ctx, $deptFilter, $db, $request);
+        }
+
+        $candidates = [];
+        // 1. Recent completed AI Task Runs not yet captured
+        try {
+            $runWhere = ['r.status = "completed"', 'r.output_summary IS NOT NULL', 'CHAR_LENGTH(r.output_summary) > 30'];
+            $runParams = [];
+            if ($deptFilter !== '') {
+                $runWhere[] = 'r.department_code = :rd';
+                $runParams['rd'] = $deptFilter;
+            }
+            $runs = $db->fetchAll(
+                'SELECT r.id, r.run_code, r.department_code, r.country_code, r.task_title, r.output_summary
+                 FROM hacos_ai_task_runs r
+                 WHERE ' . implode(' AND ', $runWhere) . '
+                 ORDER BY r.finished_at DESC LIMIT 12',
+                $runParams
+            );
+            foreach ($runs as $run) {
+                $exists = $db->fetchOne('SELECT id FROM hacos_learning_lessons WHERE source_ref_id = :sid LIMIT 1', ['sid' => $run['id']]);
+                if ($exists) {
+                    continue;
+                }
+                $candidates[] = [
+                    'source_type' => 'ai_task_run',
+                    'source_ref_id' => (string)$run['id'],
+                    'department_code' => (string)($run['department_code'] ?? 'EXEC'),
+                    'country_code' => (string)($run['country_code'] ?? 'NG'),
+                    'raw_title' => 'AI Run Pattern: ' . (string)$run['task_title'],
+                    'raw_body' => "Task [{$run['run_code']}]: {$run['task_title']}\nVerified Deliverable:\n" . mb_substr((string)$run['output_summary'], 0, 1200),
+                ];
+            }
+        } catch (Throwable) {
+        }
+
+        // 2. Resolved Executive Alerts / Incident Resolutions not yet captured
+        try {
+            $alertRows = $db->fetchAll(
+                'SELECT id, alert_code, department_code, title, summary, resolution_note
+                 FROM hacos_executive_alerts
+                 WHERE status = "resolved"
+                 ORDER BY resolved_at DESC LIMIT 8'
+            );
+            foreach ($alertRows as $al) {
+                $exists = $db->fetchOne('SELECT id FROM hacos_learning_lessons WHERE source_ref_id = :sid LIMIT 1', ['sid' => $al['id']]);
+                if ($exists) {
+                    continue;
+                }
+                $dept = strtoupper(trim((string)($al['department_code'] ?? 'EXEC'))) ?: 'EXEC';
+                if ($deptFilter !== '' && $dept !== $deptFilter) {
+                    continue;
+                }
+                $candidates[] = [
+                    'source_type' => 'incident_resolution',
+                    'source_ref_id' => (string)$al['id'],
+                    'department_code' => $dept,
+                    'country_code' => 'NG',
+                    'raw_title' => 'Incident Lesson: ' . (string)$al['title'],
+                    'raw_body' => "Alert [{$al['alert_code']}]: {$al['summary']}\nResolution Applied: " . ((string)($al['resolution_note'] ?? 'Resolved with governance oversight.')),
+                ];
+            }
+        } catch (Throwable) {
+        }
+
+        $created = [];
+        $activeText = null;
+        try {
+            $flags = HacosFeatureFlagService::getFlags($db);
+            if (!empty($flags['future_phases']['ai_provider_gateway'])) {
+                $activeText = $db->fetchOne(
+                    'SELECT m.id FROM hacos_ai_models m INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
+                     WHERE m.category = "text" AND m.status = "active" AND m.availability_status = "available" AND p.status = "active" LIMIT 1'
+                );
+            }
+        } catch (Throwable) {
+        }
+
+        foreach (array_slice($candidates, 0, $limit) as $cand) {
+            $title = $cand['raw_title'];
+            $lessonText = $cand['raw_body'];
+            $distillMode = 'deterministic';
+
+            if ($activeText) {
+                try {
+                    $gw = AiProviderGateway::execute($db, $ctx, [
+                        'department_code' => $cand['department_code'],
+                        'country_code' => $cand['country_code'],
+                        'category' => 'text',
+                        'task_type' => 'learning_distillation',
+                        'system_prompt' => 'Distill the verified operational event below into 1 concise, reusable company SOP lesson (under 120 words). Remove any personal names, emails, or account IDs. Never invent policies.',
+                        'prompt' => $cand['raw_title'] . "\n" . $cand['raw_body'],
+                        'max_tokens' => 260,
+                    ]);
+                    if (!empty($gw['ok']) && !empty($gw['output_text'])) {
+                        $lessonText = trim((string)$gw['output_text']);
+                        $distillMode = 'live_gateway';
+                    }
+                } catch (Throwable) {
+                }
+            }
+
+            $created[] = self::captureLearningLesson($db, $ctx, [
+                'source_type' => $cand['source_type'],
+                'source_ref_id' => $cand['source_ref_id'],
+                'department_code' => $cand['department_code'],
+                'country_code' => $cand['country_code'],
+                'title' => $title,
+                'lesson_text' => $lessonText,
+                'distillation_mode' => $distillMode,
+            ], $request);
+        }
+
+        return [
+            'distilled_count' => count($created),
+            'created_lessons' => $created,
+            'candidate_pool_checked' => count($candidates),
+        ];
+    }
+
+    public static function reviewLearningLesson(Database $db, array $ctx, string $lessonId, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.knowledge.publish', $db, $request);
+
+        $lesson = $db->fetchOne('SELECT * FROM hacos_learning_lessons WHERE id = :id LIMIT 1', ['id' => $lessonId]);
+        if (!$lesson) {
+            Response::notFound('Learning lesson not found.');
+        }
+
+        // Dual-control safeguard: non-CEO authors cannot self-approve their own lesson
+        $isCeo = !empty($ctx['is_ceo']);
+        $sameAuthor = ((string)($lesson['created_by_user_id'] ?? '') === (string)($ctx['user_id'] ?? ''));
+        if (!$isCeo && $sameAuthor) {
+            Response::error('Dual-control safeguard: Authors cannot self-approve their own company lesson without CEO or peer reviewer approval.', 403, null, 'SELF_APPROVAL_BLOCKED');
+        }
+
+        $decision = strtolower(trim((string)($payload['decision'] ?? 'approve')));
+        $note = mb_substr(trim((string)($payload['notes'] ?? $payload['review_note'] ?? '')), 0, 500) ?: null;
+
+        if ($decision === 'reject') {
+            $db->execute(
+                'UPDATE hacos_learning_lessons
+                 SET status = "rejected", reviewed_by_user_id = :rby, review_note = :rn, reviewed_at = NOW()
+                 WHERE id = :id',
+                ['rby' => $ctx['user_id'], 'rn' => $note, 'id' => $lessonId]
+            );
+            HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_LEARNING_LESSON_REJECTED', 'learning_lesson', $lessonId, ['note' => $note], 'success', $request);
+            $updated = $db->fetchOne('SELECT * FROM hacos_learning_lessons WHERE id = :id LIMIT 1', ['id' => $lessonId]);
+            return ['lesson' => $updated ? self::hydrateLearningRow($updated) : null, 'published_document' => null];
+        }
+
+        if (!empty($lesson['prompt_injection_flagged']) && empty($payload['acknowledge_sanitized'])) {
+            Response::error(
+                'Lesson contained flagged prompt-injection patterns. Review sanitized text and pass acknowledge_sanitized=true to approve.',
+                422,
+                ['prompt_injection_flagged' => true],
+                'KNOWLEDGE_INJECTION_REVIEW_REQUIRED'
+            );
+        }
+
+        // Automatically publish into hacos_knowledge_documents + chunks so hybrid RAG uses it immediately
+        $docId = $lesson['published_document_id'] ?: ('hkd_' . substr(bin2hex(random_bytes(8)), 0, 16));
+        $docCode = 'KB-' . preg_replace('/[^A-Z0-9_-]/', '', strtoupper((string)$lesson['lesson_code']));
+        if ($db->fetchOne('SELECT id FROM hacos_knowledge_documents WHERE doc_code = :dc AND id <> :id LIMIT 1', ['dc' => $docCode, 'id' => $docId])) {
+            $docCode .= '-' . strtoupper(substr(bin2hex(random_bytes(2)), 0, 4));
+        }
+
+        $cleanText = (string)$lesson['lesson_text'];
+        $checksum = hash('sha256', $cleanText);
+        $chunks = self::chunkText($cleanText);
+        if (empty($chunks)) {
+            $chunks = [[
+                'chunk_index' => 0,
+                'heading_path' => 'Verified Lesson',
+                'content_text' => $cleanText,
+                'token_count' => max(1, (int)ceil(str_word_count($cleanText) * 1.3)),
+                'keywords' => self::extractKeywords($cleanText, 10),
+                'embedding_vector' => self::computeFeatureVector($lesson['title'] . ' ' . $cleanText),
+            ]];
+        }
+        $embeddingModelId = self::resolveEmbeddingModelId($db);
+
+        $existingDoc = $db->fetchOne('SELECT id, current_version FROM hacos_knowledge_documents WHERE id = :id LIMIT 1', ['id' => $docId]);
+        $ver = $existingDoc ? ((int)$existingDoc['current_version'] + 1) : 1;
+
+        if (!$existingDoc) {
+            $db->execute(
+                'INSERT INTO hacos_knowledge_documents
+                 (id, doc_code, title, summary, source_type, source_checksum, topic_key, department_code,
+                  shared_departments_json, country_code, classification, audience_scope, owner_user_id,
+                  approved_by_user_id, approved_at, published_at, current_version, processing_status, lifecycle_status,
+                  prompt_injection_flagged, tags_json, created_by_user_id, updated_by_user_id)
+                 VALUES
+                 (:id, :dc, :ttl, :sum, "manual", :chk, :tk, :dep, "[]", :cc, :cls, :aud, :own,
+                  :aby, NOW(), NOW(), 1, "indexed", "published", :pif, :tags, :cby, :uby)',
+                [
+                    'id' => $docId, 'dc' => $docCode, 'ttl' => $lesson['title'],
+                    'sum' => mb_substr($cleanText, 0, 260), 'chk' => $checksum, 'tk' => $lesson['topic_key'],
+                    'dep' => $lesson['department_code'], 'cc' => $lesson['country_code'],
+                    'cls' => $lesson['classification'], 'aud' => $lesson['audience_scope'],
+                    'own' => $lesson['created_by_user_id'], 'aby' => $ctx['user_id'],
+                    'pif' => (int)($lesson['prompt_injection_flagged'] ?? 0),
+                    'tags' => json_encode(['continuous_learning', (string)$lesson['source_type']]),
+                    'cby' => $lesson['created_by_user_id'], 'uby' => $ctx['user_id'],
+                ]
+            );
+        } else {
+            $db->execute(
+                'UPDATE hacos_knowledge_documents
+                 SET current_version = :ver, source_checksum = :chk, lifecycle_status = "published",
+                     approved_by_user_id = :aby, approved_at = NOW(), published_at = NOW(), updated_by_user_id = :uby
+                 WHERE id = :id',
+                ['ver' => $ver, 'chk' => $checksum, 'aby' => $ctx['user_id'], 'uby' => $ctx['user_id'], 'id' => $docId]
+            );
+        }
+
+        self::insertVersionAndChunks(
+            $db,
+            $docId,
+            $ver,
+            $cleanText,
+            $checksum,
+            $chunks,
+            $embeddingModelId,
+            (string)$lesson['department_code'],
+            (string)$lesson['country_code'],
+            (string)$lesson['classification'],
+            (string)$lesson['audience_scope'],
+            'Published from continuous learning lesson ' . $lesson['lesson_code'],
+            $ctx['user_id']
+        );
+        $db->execute(
+            'UPDATE hacos_knowledge_versions SET status = "published", approved_by_user_id = :aby, approved_at = NOW() WHERE document_id = :did AND version_number = :ver',
+            ['aby' => $ctx['user_id'], 'did' => $docId, 'ver' => $ver]
+        );
+
+        $db->execute(
+            'UPDATE hacos_learning_lessons
+             SET status = "approved_published", published_document_id = :did,
+                 reviewed_by_user_id = :rby, review_note = :rn, reviewed_at = NOW()
+             WHERE id = :id',
+            ['did' => $docId, 'rby' => $ctx['user_id'], 'rn' => $note, 'id' => $lessonId]
+        );
+
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_LEARNING_LESSON_PUBLISHED',
+            'learning_lesson',
+            $lessonId,
+            ['lesson_code' => $lesson['lesson_code'], 'published_document_id' => $docId],
+            'success',
+            $request
+        );
+
+        $updated = $db->fetchOne(
+            'SELECT l.*, cu.full_name AS created_by_name, ru.full_name AS reviewed_by_name
+             FROM hacos_learning_lessons l
+             LEFT JOIN users cu ON cu.id = l.created_by_user_id
+             LEFT JOIN users ru ON ru.id = l.reviewed_by_user_id
+             WHERE l.id = :id LIMIT 1',
+            ['id' => $lessonId]
+        );
+        return [
+            'lesson' => $updated ? self::hydrateLearningRow($updated) : null,
+            'published_document_id' => $docId,
+            'doc_code' => $docCode,
+        ];
+    }
+
+    public static function recordLearningFeedback(Database $db, array $ctx, string $lessonId, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.knowledge.read', $db, $request);
+
+        $lesson = $db->fetchOne('SELECT id FROM hacos_learning_lessons WHERE id = :id LIMIT 1', ['id' => $lessonId]);
+        if (!$lesson) {
+            Response::notFound('Learning lesson not found.');
+        }
+
+        $verdict = strtolower(trim((string)($payload['verdict'] ?? 'helpful')));
+        if ($verdict === 'needs_revision' || $verdict === 'unhelpful') {
+            $db->execute('UPDATE hacos_learning_lessons SET needs_revision_count = needs_revision_count + 1 WHERE id = :id', ['id' => $lessonId]);
+        } else {
+            $verdict = 'helpful';
+            $db->execute('UPDATE hacos_learning_lessons SET helpful_count = helpful_count + 1 WHERE id = :id', ['id' => $lessonId]);
+        }
+
+        HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_LEARNING_FEEDBACK', 'learning_lesson', $lessonId, ['verdict' => $verdict], 'success', $request);
+        $updated = $db->fetchOne(
+            'SELECT l.*, cu.full_name AS created_by_name, ru.full_name AS reviewed_by_name
+             FROM hacos_learning_lessons l
+             LEFT JOIN users cu ON cu.id = l.created_by_user_id
+             LEFT JOIN users ru ON ru.id = l.reviewed_by_user_id
+             WHERE l.id = :id LIMIT 1',
+            ['id' => $lessonId]
+        );
+        return $updated ? self::hydrateLearningRow($updated) : [];
+    }
+
+    private static function redactLearningPii(string $text): array
+    {
+        $redacted = false;
+        $patterns = [
+            '/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i' => '[REDACTED_EMAIL]',
+            '/\b(?:\+?234|0)[789][01]\d{8}\b|\+\d{10,15}\b/' => '[REDACTED_PHONE]',
+            '/\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|rw_[A-Za-z0-9_-]{12,})\b/' => '[REDACTED_SECRET_KEY]',
+        ];
+        $out = $text;
+        foreach ($patterns as $rx => $repl) {
+            $replaced = preg_replace($rx, $repl, $out, -1, $count);
+            if ($replaced !== null && $count > 0) {
+                $redacted = true;
+                $out = $replaced;
+            }
+        }
+        return ['text' => $out, 'redacted' => $redacted];
+    }
+
+    private static function hydrateLearningRow(array $row): array
+    {
+        $row['prompt_injection_flagged'] = !empty($row['prompt_injection_flagged']);
+        $row['pii_redacted'] = !empty($row['pii_redacted']);
+        $row['helpful_count'] = (int)($row['helpful_count'] ?? 0);
+        $row['needs_revision_count'] = (int)($row['needs_revision_count'] ?? 0);
+        return $row;
     }
 
     public static function scanPromptInjection(string $text): array

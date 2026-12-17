@@ -124,6 +124,47 @@ class HacosKnowledgeController
         Response::success($res, 'Knowledge conflict updated');
     }
 
+    public function listLearning(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        $rows = HacosKnowledgeService::listLearningLessons($this->db, $ctx, $request, [
+            'status' => $request->query('status', ''),
+            'department' => $request->query('department', ''),
+            'limit' => $request->query('limit', 60),
+        ]);
+        Response::success(['lessons' => $rows, 'count' => count($rows)], 'Continuous learning lessons loaded');
+    }
+
+    public function captureLearning(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        $lesson = HacosKnowledgeService::captureLearningLesson($this->db, $ctx, $request->getBody(), $request);
+        Response::success(['lesson' => $lesson], 'Company lesson captured for governance review', 201);
+    }
+
+    public function distillLearning(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        $res = HacosKnowledgeService::distillLearningCandidates($this->db, $ctx, $request->getBody(), $request);
+        Response::success($res, 'Learning candidate distillation completed');
+    }
+
+    public function reviewLearning(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $res = HacosKnowledgeService::reviewLearningLesson($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success($res, 'Learning lesson review processed');
+    }
+
+    public function learningFeedback(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $lesson = HacosKnowledgeService::recordLearningFeedback($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success(['lesson' => $lesson], 'Learning feedback recorded');
+    }
+
     /**
      * Read-only approved knowledge endpoint for public / customer portal help view.
      * Strictly returns only published + customer_approved + public + non-expired articles.

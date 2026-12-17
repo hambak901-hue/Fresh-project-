@@ -160,13 +160,19 @@ class GeminiAiAdapter extends BaseHttpAiAdapter
         }
 
         $usage = is_array($decoded['usageMetadata'] ?? null) ? $decoded['usageMetadata'] : [];
-        $parts = $decoded['candidates'][0]['content']['parts'] ?? [];
-        $text = '';
+        $candidate = is_array($decoded['candidates'][0] ?? null) ? $decoded['candidates'][0] : [];
+        $parts = $candidate['content']['parts'] ?? [];
+        $answerParts = [];
+        $thoughtFallback = [];
         $toolCalls = [];
         if (is_array($parts)) {
             foreach ($parts as $idx => $p) {
-                if (isset($p['text'])) {
-                    $text .= (string)$p['text'];
+                if (isset($p['text']) && is_string($p['text']) && $p['text'] !== '') {
+                    if (!empty($p['thought'])) {
+                        $thoughtFallback[] = $p['text'];
+                    } else {
+                        $answerParts[] = $p['text'];
+                    }
                 }
                 if (is_array($p['functionCall'] ?? null)) {
                     $fc = $p['functionCall'];
@@ -181,6 +187,19 @@ class GeminiAiAdapter extends BaseHttpAiAdapter
                 }
             }
         }
+        $text = !empty($answerParts) ? implode('', $answerParts) : (!empty($toolCalls) ? '' : implode('', $thoughtFallback));
+        $finishReason = (string)($candidate['finishReason'] ?? 'STOP');
+        if ($category !== 'embedding' && trim($text) === '' && empty($toolCalls)) {
+            return $this->normalizeFailure(
+                'google_gemini',
+                $category,
+                'AI_EMPTY_RESPONSE',
+                "Gemini returned no output text (finishReason: {$finishReason}).",
+                $http['http_status'],
+                $http['latency_ms'],
+                false
+            );
+        }
 
         return [
             'ok' => true, 'vendor_type' => 'google_gemini', 'category' => $category, 'status' => 'completed',
@@ -190,7 +209,7 @@ class GeminiAiAdapter extends BaseHttpAiAdapter
             'output_tokens' => (int)($usage['candidatesTokenCount'] ?? 0),
             'media_units' => 0, 'actual_cost_usd' => null, 'cost_basis' => 'estimated',
             'latency_ms' => $http['latency_ms'], 'http_status' => $http['http_status'],
-            'finish_reason' => (string)($decoded['candidates'][0]['finishReason'] ?? 'STOP'),
+            'finish_reason' => $finishReason,
         ];
     }
 

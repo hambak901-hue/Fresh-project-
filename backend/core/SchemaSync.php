@@ -10119,8 +10119,11 @@ class SchemaSync
                 `tool_trace_json` JSON NULL,
                 `action_preview_json` JSON NULL,
                 `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `seq_no` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
                 PRIMARY KEY (`id`),
-                KEY `idx_hcm_thread_time` (`thread_id`, `created_at`)
+                UNIQUE KEY `uq_hcm_seq` (`seq_no`),
+                KEY `idx_hcm_thread_time` (`thread_id`, `created_at`),
+                KEY `idx_hcm_thread_order` (`thread_id`, `created_at`, `seq_no`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
 
             'hacos_executive_briefs' => "CREATE TABLE IF NOT EXISTS `hacos_executive_briefs` (
@@ -12348,7 +12351,76 @@ class SchemaSync
             }
         }
 
+        // Monotonic same-second ordering key for Chief of Staff messages
+        try {
+            $seqExists = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                ['hacos_cos_messages', 'seq_no']
+            );
+            if ((int)($seqExists['cnt'] ?? 0) === 0) {
+                $db->execute(
+                    'ALTER TABLE `hacos_cos_messages`
+                     ADD COLUMN `seq_no` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                     ADD UNIQUE KEY `uq_hcm_seq` (`seq_no`),
+                     ADD KEY `idx_hcm_thread_order` (`thread_id`, `created_at`, `seq_no`)'
+                );
+                $applied[] = 'col:hacos_cos_messages.seq_no';
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'col:hacos_cos_messages.seq_no => ' . $e->getMessage();
+        }
+
         return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Phase AC-1 — Governed Continuous Company Learning Lessons Table.
+     * @return array{applied: array<int, string>, errors: array<int, string>}
+     */
+    public static function syncHacosPhaseACLearningSchema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        return self::applyHacosDdlMap($db, [
+            'hacos_learning_lessons' => "
+                CREATE TABLE `hacos_learning_lessons` (
+                    `id` VARCHAR(64) NOT NULL,
+                    `lesson_code` VARCHAR(64) NOT NULL,
+                    `source_type` ENUM('ai_task_run','cos_feedback','incident_resolution','manual_lesson') NOT NULL DEFAULT 'manual_lesson',
+                    `source_ref_id` VARCHAR(80) NULL,
+                    `department_code` VARCHAR(32) NOT NULL DEFAULT 'EXEC',
+                    `country_code` VARCHAR(8) NOT NULL DEFAULT 'NG',
+                    `topic_key` VARCHAR(96) NULL,
+                    `title` VARCHAR(200) NOT NULL,
+                    `lesson_text` TEXT NOT NULL,
+                    `classification` ENUM('public','internal','confidential','restricted') NOT NULL DEFAULT 'internal',
+                    `audience_scope` ENUM('internal_staff','customer_approved','executive_only') NOT NULL DEFAULT 'internal_staff',
+                    `prompt_injection_flagged` TINYINT(1) NOT NULL DEFAULT 0,
+                    `pii_redacted` TINYINT(1) NOT NULL DEFAULT 0,
+                    `status` ENUM('pending_approval','approved_published','rejected') NOT NULL DEFAULT 'pending_approval',
+                    `published_document_id` VARCHAR(64) NULL,
+                    `distillation_mode` ENUM('deterministic','live_gateway') NOT NULL DEFAULT 'deterministic',
+                    `helpful_count` INT UNSIGNED NOT NULL DEFAULT 0,
+                    `needs_revision_count` INT UNSIGNED NOT NULL DEFAULT 0,
+                    `created_by_user_id` VARCHAR(64) NOT NULL,
+                    `reviewed_by_user_id` VARCHAR(64) NULL,
+                    `review_note` VARCHAR(500) NULL,
+                    `reviewed_at` DATETIME NULL,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    PRIMARY KEY (`id`),
+                    UNIQUE KEY `uq_hll_code` (`lesson_code`),
+                    KEY `idx_hll_status_dept` (`status`, `department_code`),
+                    KEY `idx_hll_source` (`source_type`, `source_ref_id`),
+                    KEY `idx_hll_topic` (`topic_key`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            ",
+        ]);
     }
 
     /**

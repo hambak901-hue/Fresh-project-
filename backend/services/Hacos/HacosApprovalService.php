@@ -525,16 +525,23 @@ class HacosApprovalService
         $channel = trim((string)($payload['decision_channel'] ?? 'natural_language')) ?: 'natural_language';
         $detectedLanguage = self::detectSimpleLanguage($phrase, (string)($payload['preferred_language'] ?? 'auto'));
 
-        // Strict intent parsing: general questions or non-decision chatter MUST NEVER trigger an approval
-        $isApprove = (bool)preg_match('/\b(i\s+approve|approve|accept|authorize|authorise|grant|go\s+ahead\s+with|yes\s+approve|confirm\s+approval|fọwọsi|kwado|amin|approuver|aprobar)\b/i', $phrase);
-        $isReject = (bool)preg_match('/\b(i\s+reject|reject|decline|deny|refuse|turn\s+down|do\s+not\s+approve|don\'?t\s+approve|reject\s+this|kọ|ajụ|refuser|rechazar)\b/i', $phrase);
-        $isClarify = (bool)preg_match('/\b(ask\s+for\s+clarification|request\s+clarification|need\s+clarification|ask\s+why|more\s+information|clarify\s+this)\b/i', $phrase);
-
-        // Negations like "do not approve" should flip approve off
-        if (preg_match('/\b(do\s+not|don\'?t|never|stop)\s+(?:approve|accept|grant|authorize)\b/i', $phrase)) {
-            $isApprove = false;
-            $isReject = true;
-        }
+        // Strict intent parsing across all 9 languages (negations evaluated cleanly)
+        $hasNegation = (bool)preg_match(
+            '/(?<![\p{L}\p{M}\p{N}])(do\s+not\s+(?:approve|accept|grant|authorize|authorise)|don\'?t\s+(?:approve|accept|grant|authorize|authorise)|never\s+(?:approve|accept)|no\s+gree|i\s+no\s+gree|ne\s+(?:pas\s+|l\'?)?approuv(?:er|e)|no\s+aprobar|ban\s+amince\s+ba|ekwegh[ịi]|mà\s+fọwọ́?sí)(?![\p{L}\p{M}\p{N}])|(?:لا\s*توافق|لا\s*أوافق|لا\s*تعتمد|不同意|不批准|不要批准)/iu',
+            $phrase
+        );
+        $isApprove = !$hasNegation && (bool)preg_match(
+            '/(?<![\p{L}\p{M}\p{N}])(i\s+approve|approve|accept|authorize|authorise|grant|go\s+ahead\s+with|yes\s+approve|confirm\s+approval|abeg\s+gree|i\s+gree|gree|fọwọ́?sí|fowosi|kwado|ekwenyere|amince|amin|approuver|approuve|j\'approuve|valider|aprobar|apruebo)(?![\p{L}\p{M}\p{N}])|(?:وافق|أوافق|موافق|اعتمد|批准|同意|通过)/iu',
+            $phrase
+        );
+        $isReject = $hasNegation || (bool)preg_match(
+            '/(?<![\p{L}\p{M}\p{N}])(i\s+reject|reject|decline|deny|refuse|turn\s+down|reject\s+this|no\s+gree|kọ̀|kọ|ajụ|jụ|ƙi|refuser|refuse|rejeter|rechazar|rechazo|denegar)(?![\p{L}\p{M}\p{N}])|(?:ارفض|أرفض|رفض|نرفض|拒绝|驳回|不同意)/iu',
+            $phrase
+        );
+        $isClarify = (bool)preg_match(
+            '/(?<![\p{L}\p{M}\p{N}])(ask\s+for\s+clarification|request\s+clarification|need\s+clarification|ask\s+why|more\s+information|clarify\s+this|clarify|ṣàlàyé|salaye|bayani|clarifier|préciser|aclarar)(?![\p{L}\p{M}\p{N}])|(?:توضيح|استفسار|澄清|说明)/iu',
+            $phrase
+        );
 
         // Contradictory phrase or general conversation never executes
         if (($isApprove && $isReject) || (!$isApprove && !$isReject && !$isClarify)) {
@@ -555,7 +562,7 @@ class HacosApprovalService
         $intent = $isReject ? 'rejected' : ($isClarify ? 'clarify' : 'approved');
 
         // Extract APR code if mentioned in natural text
-        if ($explicitCode === '' && preg_match('/\b(APR-\d{8}-[A-Z0-9]{4,8})\b/i', $phrase, $m)) {
+        if ($explicitCode === '' && preg_match('/(?<![\p{L}\p{N}])(APR-\d{8}-[A-Z0-9]{4,8})(?![\p{L}\p{N}])/iu', $phrase, $m)) {
             $explicitCode = strtoupper($m[1]);
         }
 
@@ -604,7 +611,7 @@ class HacosApprovalService
                 $matched[] = $scored[0]['item'];
             } elseif (count($scored) > 1) {
                 $matched = array_map(fn($s) => $s['item'], array_slice($scored, 0, 5));
-            } elseif (count($openItems) === 1 && preg_match('/\b(this\s+(?:proposal|request|approval)|only\s+pending)\b/i', $phrase)) {
+            } elseif (count($openItems) === 1 && preg_match('/(?<![\p{L}\p{N}])(this\s+(?:proposal|request|approval)|only\s+pending|eyi|nke\s+a|wannan|cette|esta)(?![\p{L}\p{N}])|(?:هذا|这个|此项)/iu', $phrase)) {
                 $matched[] = $openItems[0];
             }
         }
@@ -992,12 +999,15 @@ class HacosApprovalService
         }
         if (preg_match('/[\x{0600}-\x{06FF}]/u', $text)) return 'ar';
         if (preg_match('/[\x{4E00}-\x{9FFF}]/u', $text)) return 'zh';
-        if (preg_match('/\b(abeg|una|wetin|dey|wahala|don|no\s+wahala)\b/i', $text)) return 'pcm';
-        if (preg_match('/\b(jọwọ|ṣe|fọwọsi|ròyìn|ṣàlàyé|owo)\b/iu', $text)) return 'yo';
-        if (preg_match('/\b(biko|kedu|kwado|ego|akụkọ)\b/iu', $text)) return 'ig';
-        if (preg_match('/\b(don\s+allah|amin|rahoton|kuɗi)\b/iu', $text)) return 'ha';
-        if (preg_match('/\b(bonjour|merci|rapport|approuver|refuser|pourquoi)\b/i', $text)) return 'fr';
-        if (preg_match('/\b(hola|aprobar|rechazar|informe|por\s+favor)\b/i', $text)) return 'es';
+        if (preg_match('/(?<![\p{L}\p{M}\p{N}])(abeg|una|wetin|dey|wahala|don\s+happen|no\s+wahala|how\s+far|gree|no\s+gree|make\s+we|oga)(?![\p{L}\p{M}\p{N}])/iu', $text)) return 'pcm';
+        if (preg_match('/(?<![\p{L}\p{M}\p{N}])(bonjour|bonsoir|merci|veuillez|rapport|approuver|approuve|refuser|refuse|pourquoi|aujourd\'?hui)(?![\p{L}\p{M}\p{N}])/iu', $text)) return 'fr';
+        if (preg_match('/(?<![\p{L}\p{M}\p{N}])(hola|gracias|aprobar|apruebo|rechazar|rechazo|informe|por\s+favor|hoy)(?![\p{L}\p{M}\p{N}])/iu', $text)) return 'es';
+        if (preg_match('/(?<![\p{L}\p{M}\p{N}])(jọ̀?wọ́?|káàrọ̀|kaaro|káàsán|báwo|fọwọ́?sí|fowosi|ìfọwọ́?sí|ìròyìn|ròyìn|royin|ṣàlàyé|salaye|lónìí|òní|owó|àwọn|fún\s+mi|kọ̀)(?![\p{L}\p{M}\p{N}])/iu', $text)) return 'yo';
+        if (preg_match('/(?<![\p{L}\p{M}\p{N}])(biko|kedụ|kedu|kwado|ego|akụkọ|ọrụ|ajụ|nkwado|nke\s+a)(?![\p{L}\p{M}\p{N}])/iu', $text)) return 'ig';
+        if (preg_match('/(?<![\p{L}\p{M}\p{N}])(don\s+allah|sannu|ina\s+kwana|barka|amince|amin|rahoton|kuɗi|kudi|aiki|yaya|ƙi)(?![\p{L}\p{M}\p{N}])/iu', $text)) return 'ha';
+        if (preg_match('/[ẹṣẸṢ]/u', $text)) return 'yo';
+        if (preg_match('/[ịụỊỤ]/u', $text)) return 'ig';
+        if (preg_match('/[ɓɗƙƴƁƊƘƳ]/u', $text)) return 'ha';
         return 'en';
     }
 

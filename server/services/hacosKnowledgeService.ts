@@ -60,6 +60,7 @@ function ensureKnowledgeCollections() {
   if (!Array.isArray(s.hacos_knowledge_ingestion_jobs)) s.hacos_knowledge_ingestion_jobs = [];
   if (!Array.isArray(s.hacos_knowledge_conflicts)) s.hacos_knowledge_conflicts = [];
   if (!Array.isArray(s.hacos_knowledge_retrieval_logs)) s.hacos_knowledge_retrieval_logs = [];
+  if (!Array.isArray(s.hacos_learning_lessons)) s.hacos_learning_lessons = [];
   return s;
 }
 
@@ -387,6 +388,7 @@ export function getKnowledgeOverview(ctx: ExpressKnowledgeCtx, departments: any[
   const s = ensureKnowledgeCollections();
   refreshExpiredDocuments();
   const visibleDocs = s.hacos_knowledge_documents.filter((d: any) => canActorSeeDoc(ctx, d));
+  const visibleLessons = listLearningLessons(ctx, { limit: 60 });
   return {
     stats: {
       total_documents: s.hacos_knowledge_documents.length,
@@ -398,6 +400,14 @@ export function getKnowledgeOverview(ctx: ExpressKnowledgeCtx, departments: any[
       total_chunks: s.hacos_knowledge_chunks.length,
       open_conflicts: s.hacos_knowledge_conflicts.filter((c: any) => c.status === 'open').length,
     },
+    learning_stats: {
+      total_lessons: s.hacos_learning_lessons.length,
+      pending_approval_count: s.hacos_learning_lessons.filter((l: any) => l.status === 'pending_approval').length,
+      approved_published_count: s.hacos_learning_lessons.filter((l: any) => l.status === 'approved_published').length,
+      rejected_count: s.hacos_learning_lessons.filter((l: any) => l.status === 'rejected').length,
+      helpful_total: s.hacos_learning_lessons.reduce((sum: number, l: any) => sum + Number(l.helpful_count || 0), 0),
+    },
+    learning_lessons: visibleLessons,
     documents: visibleDocs.slice(0, 80),
     conflicts: s.hacos_knowledge_conflicts.slice(0, 100),
     ingestion_jobs: s.hacos_knowledge_ingestion_jobs.slice(0, 40),
@@ -1040,4 +1050,351 @@ export function listCustomerApprovedKnowledge(q = '', department = '') {
     .slice(0, 40);
 
   return { articles, count: articles.length };
+}
+
+// ---- CONTINUOUS COMPANY LEARNING PARITY ----
+
+function redactLearningPii(text: string): { text: string; redacted: boolean } {
+  let out = String(text || '');
+  let redacted = false;
+  const patterns: Array<[RegExp, string]> = [
+    [/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[REDACTED_EMAIL]'],
+    [/\b(?:\+?234|0)[789][01]\d{8}\b|\+\d{10,15}\b/g, '[REDACTED_PHONE]'],
+    [/\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|rw_[A-Za-z0-9_-]{12,})\b/g, '[REDACTED_SECRET_KEY]'],
+  ];
+  for (const [rx, repl] of patterns) {
+    if (rx.test(out)) {
+      redacted = true;
+      rx.lastIndex = 0;
+      out = out.replace(rx, repl);
+    }
+  }
+  return { text: out, redacted };
+}
+
+function canActorSeeLesson(ctx: ExpressKnowledgeCtx, lesson: any): boolean {
+  if (ctx.is_ceo || ctx.is_chief_of_staff || ctx.is_auditor) return true;
+  if (['confidential', 'restricted'].includes(String(lesson.classification || '').toLowerCase())) return false;
+  if (String(lesson.audience_scope || '') === 'executive_only') return false;
+  if (ctx.is_department_scoped) {
+    const depts = new Set(ctx.scoped_departments.map((d) => d.toUpperCase()));
+    const lDept = String(lesson.department_code || 'EXEC').toUpperCase();
+    return lDept === 'EXEC' || depts.has(lDept);
+  }
+  return true;
+}
+
+export function listLearningLessons(
+  ctx: ExpressKnowledgeCtx,
+  filters: { status?: string; department?: string; limit?: number } = {}
+) {
+  const s = ensureKnowledgeCollections();
+  const status = String(filters.status || '').toLowerCase().trim();
+  const dept = String(filters.department || '').toUpperCase().trim();
+  const limit = Math.max(1, Math.min(120, Number(filters.limit || 60)));
+
+  return (s.hacos_learning_lessons as any[])
+    .filter((l) => canActorSeeLesson(ctx, l))
+    .filter((l) => (!status || l.status === status))
+    .filter((l) => (!dept || String(l.department_code || '').toUpperCase() === dept))
+    .sort((a, b) => {
+      const order: Record<string, number> = { pending_approval: 0, approved_published: 1, rejected: 2 };
+      const oa = order[a.status] ?? 3;
+      const ob = order[b.status] ?? 3;
+      if (oa !== ob) return oa - ob;
+      return String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at));
+    })
+    .slice(0, limit);
+}
+
+export function getApprovedLearningLessonsForPrompt(deptScope = '*', isCeo = false, limit = 6) {
+  const s = ensureKnowledgeCollections();
+  const scope = String(deptScope || '*').toUpperCase();
+  return (s.hacos_learning_lessons as any[])
+    .filter((l) => l.status === 'approved_published')
+    .filter((l) => scope === '*' || l.department_code === scope || l.department_code === 'EXEC')
+    .filter((l) => isCeo || l.audience_scope !== 'executive_only')
+    .slice(0, limit);
+}
+
+export function captureLearningLesson(ctx: ExpressKnowledgeCtx, payload: Record<string, any>) {
+  const s = ensureKnowledgeCollections();
+  const titleRaw = String(payload.title || '').trim();
+  const bodyRaw = String(payload.lesson_text || payload.content || '').trim();
+  if (!titleRaw || !bodyRaw) {
+    return { status: 422, error: 'Lesson title and lesson_text are required.' };
+  }
+
+  const validSources = ['ai_task_run', 'cos_feedback', 'incident_resolution', 'manual_lesson'];
+  const sourceType = validSources.includes(String(payload.source_type || '')) ? String(payload.source_type) : 'manual_lesson';
+  const sourceRefId = String(payload.source_ref_id || '').trim().slice(0, 80) || null;
+  const deptCode = String(payload.department_code || 'EXEC').trim().toUpperCase() || 'EXEC';
+  if (ctx.is_department_scoped && !ctx.scoped_departments.map((d) => d.toUpperCase()).includes(deptCode)) {
+    return { status: 403, code: 'DEPARTMENT_SCOPE_DENIED', error: `Department scope denied for ${deptCode}.` };
+  }
+  const countryCode = String(payload.country_code || ctx.country_scope || 'NG').trim().toUpperCase() || 'NG';
+  const classification = (KNOWLEDGE_CLASSIFICATIONS as readonly string[]).includes(String(payload.classification || 'internal'))
+    ? String(payload.classification)
+    : 'internal';
+  const audienceScope = (KNOWLEDGE_AUDIENCE_SCOPES as readonly string[]).includes(String(payload.audience_scope || 'internal_staff'))
+    ? String(payload.audience_scope)
+    : 'internal_staff';
+  const finalClass = audienceScope === 'customer_approved' ? 'public' : classification;
+  const topicKey = String(payload.topic_key || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '_').slice(0, 96) || null;
+  const distillMode = payload.distillation_mode === 'live_gateway' ? 'live_gateway' : 'deterministic';
+
+  const piiTitle = redactLearningPii(titleRaw);
+  const piiBody = redactLearningPii(bodyRaw);
+  const injTitle = scanPromptInjection(piiTitle.text);
+  const injBody = scanPromptInjection(piiBody.text);
+
+  const now = new Date().toISOString();
+  const lesson = {
+    id: 'hll_' + crypto.randomBytes(6).toString('hex'),
+    lesson_code: `LRN-${now.slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+    source_type: sourceType,
+    source_ref_id: sourceRefId,
+    department_code: deptCode,
+    country_code: countryCode,
+    topic_key: topicKey,
+    title: injTitle.sanitized_text.slice(0, 200),
+    lesson_text: injBody.sanitized_text.slice(0, 8000),
+    classification: finalClass,
+    audience_scope: audienceScope,
+    prompt_injection_flagged: injTitle.flagged || injBody.flagged,
+    pii_redacted: piiTitle.redacted || piiBody.redacted,
+    status: 'pending_approval',
+    published_document_id: null,
+    distillation_mode: distillMode,
+    helpful_count: 0,
+    needs_revision_count: 0,
+    created_by_user_id: ctx.user_id,
+    created_by_name: ctx.full_name,
+    reviewed_by_user_id: null,
+    reviewed_by_name: null,
+    review_note: null,
+    reviewed_at: null,
+    created_at: now,
+    updated_at: now,
+  };
+
+  s.hacos_learning_lessons.unshift(lesson);
+  db.saveDatabase();
+  return { status: 201, data: { lesson } };
+}
+
+export function distillLearningCandidates(ctx: ExpressKnowledgeCtx, payload: Record<string, any> = {}) {
+  const s = ensureKnowledgeCollections();
+  const limit = Math.max(1, Math.min(10, Number(payload.limit || 4)));
+  const deptFilter = String(payload.department_code || '').trim().toUpperCase();
+  const existingRefs = new Set((s.hacos_learning_lessons as any[]).map((l) => l.source_ref_id).filter(Boolean));
+  const candidates: Array<{
+    source_type: string;
+    source_ref_id: string;
+    department_code: string;
+    country_code: string;
+    title: string;
+    lesson_text: string;
+  }> = [];
+
+  for (const run of ((s.hacos_ai_task_runs || []) as any[]).filter((r) => r.status === 'completed' && r.output_summary)) {
+    if (existingRefs.has(run.id)) continue;
+    if (deptFilter && String(run.department_code || '').toUpperCase() !== deptFilter) continue;
+    candidates.push({
+      source_type: 'ai_task_run',
+      source_ref_id: run.id,
+      department_code: String(run.department_code || 'EXEC').toUpperCase(),
+      country_code: String(run.country_code || 'NG').toUpperCase(),
+      title: `AI Run Pattern: ${String(run.task_title || 'Completed Task')}`,
+      lesson_text: `Task [${run.run_code || run.id}]: ${run.task_title}\nVerified Deliverable:\n${String(run.output_summary).slice(0, 1200)}`,
+    });
+  }
+
+  for (const al of ((s.hacos_executive_alerts || []) as any[]).filter((a) => a.status === 'resolved')) {
+    if (existingRefs.has(al.id)) continue;
+    const dc = String(al.department_code || 'EXEC').toUpperCase();
+    if (deptFilter && dc !== deptFilter) continue;
+    candidates.push({
+      source_type: 'incident_resolution',
+      source_ref_id: al.id,
+      department_code: dc,
+      country_code: 'NG',
+      title: `Incident Lesson: ${String(al.title || 'Resolved Alert')}`,
+      lesson_text: `Alert [${al.alert_code || al.id}]: ${al.summary || ''}\nResolution Applied: ${al.resolution_note || 'Resolved with governance oversight.'}`,
+    });
+  }
+
+  const createdLessons: any[] = [];
+  for (const cand of candidates.slice(0, limit)) {
+    const res = captureLearningLesson(ctx, { ...cand, distillation_mode: 'deterministic' });
+    if (res.status === 201 && (res as any).data?.lesson) {
+      createdLessons.push((res as any).data.lesson);
+    }
+  }
+
+  return {
+    status: 200,
+    data: {
+      distilled_count: createdLessons.length,
+      created_lessons: createdLessons,
+      candidate_pool_checked: candidates.length,
+    },
+  };
+}
+
+export function reviewLearningLesson(ctx: ExpressKnowledgeCtx, lessonId: string, payload: Record<string, any> = {}) {
+  const s = ensureKnowledgeCollections();
+  const lesson = (s.hacos_learning_lessons as any[]).find((l) => l.id === lessonId);
+  if (!lesson) return { status: 404, error: 'Learning lesson not found.' };
+
+  if (!ctx.is_ceo && String(lesson.created_by_user_id) === String(ctx.user_id)) {
+    return {
+      status: 403,
+      code: 'SELF_APPROVAL_BLOCKED',
+      error: 'Dual-control safeguard: Authors cannot self-approve their own company lesson without CEO or peer reviewer approval.',
+    };
+  }
+
+  const decision = String(payload.decision || 'approve').toLowerCase().trim();
+  const note = String(payload.notes || payload.review_note || '').trim().slice(0, 500) || null;
+  const now = new Date().toISOString();
+
+  if (decision === 'reject') {
+    lesson.status = 'rejected';
+    lesson.reviewed_by_user_id = ctx.user_id;
+    lesson.reviewed_by_name = ctx.full_name;
+    lesson.review_note = note;
+    lesson.reviewed_at = now;
+    lesson.updated_at = now;
+    db.saveDatabase();
+    return { status: 200, data: { lesson, published_document_id: null } };
+  }
+
+  if (lesson.prompt_injection_flagged && !payload.acknowledge_sanitized) {
+    return {
+      status: 422,
+      code: 'KNOWLEDGE_INJECTION_REVIEW_REQUIRED',
+      error: 'Lesson contained flagged prompt-injection patterns. Review sanitized text and pass acknowledge_sanitized=true to approve.',
+    };
+  }
+
+  // Publish into Corporate Knowledge Base immediately for Hybrid RAG retrieval
+  const docId = lesson.published_document_id || ('hkd_' + crypto.randomBytes(6).toString('hex'));
+  const docCode = `KB-${String(lesson.lesson_code || 'LRN').replace(/[^A-Z0-9_-]/gi, '').toUpperCase()}`;
+  const cleanText = String(lesson.lesson_text || '');
+  const checksum = crypto.createHash('sha256').update(cleanText).digest('hex');
+  const existingDoc = (s.hacos_knowledge_documents as any[]).find((d) => d.id === docId);
+  const ver = existingDoc ? Number(existingDoc.current_version || 1) + 1 : 1;
+
+  if (!existingDoc) {
+    s.hacos_knowledge_documents.unshift({
+      id: docId,
+      doc_code: docCode,
+      title: lesson.title,
+      summary: cleanText.slice(0, 260),
+      source_type: 'manual',
+      original_filename: null,
+      mime_type: 'text/plain',
+      file_size_bytes: Buffer.byteLength(cleanText, 'utf8'),
+      storage_ref: null,
+      source_checksum: checksum,
+      topic_key: lesson.topic_key,
+      department_code: lesson.department_code,
+      shared_departments: [],
+      country_code: lesson.country_code,
+      classification: lesson.classification,
+      audience_scope: lesson.audience_scope,
+      owner_user_id: lesson.created_by_user_id,
+      owner_name: lesson.created_by_name,
+      approved_by_user_id: ctx.user_id,
+      approved_by_name: ctx.full_name,
+      approved_at: now,
+      published_at: now,
+      review_due_at: null,
+      expires_at: null,
+      current_version: 1,
+      processing_status: 'indexed',
+      lifecycle_status: 'published',
+      prompt_injection_flagged: Boolean(lesson.prompt_injection_flagged),
+      injection_findings: [],
+      conflict_count: 0,
+      tags: ['continuous_learning', lesson.source_type],
+      extraction_error: null,
+      created_by_user_id: lesson.created_by_user_id,
+      created_at: now,
+      updated_at: now,
+    });
+  } else {
+    existingDoc.current_version = ver;
+    existingDoc.source_checksum = checksum;
+    existingDoc.lifecycle_status = 'published';
+    existingDoc.approved_by_user_id = ctx.user_id;
+    existingDoc.approved_by_name = ctx.full_name;
+    existingDoc.approved_at = now;
+    existingDoc.published_at = now;
+    existingDoc.updated_at = now;
+  }
+
+  const rawChunks = chunkKnowledgeText(cleanText);
+  const chunks = (rawChunks.length > 0 ? rawChunks : [{ heading_path: 'Verified Lesson', content_text: cleanText, token_count: Math.max(1, Math.ceil(cleanText.split(/\s+/).length * 1.3)) }]);
+  s.hacos_knowledge_versions.unshift({
+    id: 'hkv_' + crypto.randomBytes(6).toString('hex'),
+    document_id: docId,
+    version_number: ver,
+    extracted_text: cleanText,
+    content_checksum: checksum,
+    chunk_count: chunks.length,
+    change_notes: `Published from continuous learning lesson ${lesson.lesson_code}`,
+    created_by_user_id: ctx.user_id,
+    created_by_name: ctx.full_name,
+    approved_by_user_id: ctx.user_id,
+    approved_by_name: ctx.full_name,
+    approved_at: now,
+    status: 'published',
+    created_at: now,
+  });
+  chunks.forEach((ch, idx) => {
+    s.hacos_knowledge_chunks.push({
+      id: 'hkch_' + crypto.randomBytes(6).toString('hex'),
+      document_id: docId,
+      version_number: ver,
+      chunk_index: idx,
+      heading_path: ch.heading_path,
+      content_text: ch.content_text,
+      token_count: ch.token_count,
+      keywords: extractKeywords(ch.content_text, 10),
+      embedding_vector: computeFeatureVector(`${lesson.title} ${ch.content_text}`),
+      department_code: lesson.department_code,
+      country_code: lesson.country_code,
+      classification: lesson.classification,
+      audience_scope: lesson.audience_scope,
+      created_at: now,
+    });
+  });
+
+  lesson.status = 'approved_published';
+  lesson.published_document_id = docId;
+  lesson.reviewed_by_user_id = ctx.user_id;
+  lesson.reviewed_by_name = ctx.full_name;
+  lesson.review_note = note;
+  lesson.reviewed_at = now;
+  lesson.updated_at = now;
+  db.saveDatabase();
+
+  return { status: 200, data: { lesson, published_document_id: docId, doc_code: docCode } };
+}
+
+export function recordLearningFeedback(ctx: ExpressKnowledgeCtx, lessonId: string, payload: Record<string, any> = {}) {
+  const s = ensureKnowledgeCollections();
+  const lesson = (s.hacos_learning_lessons as any[]).find((l) => l.id === lessonId);
+  if (!lesson) return { status: 404, error: 'Learning lesson not found.' };
+  const verdict = String(payload.verdict || 'helpful').toLowerCase().trim();
+  if (verdict === 'needs_revision' || verdict === 'unhelpful') {
+    lesson.needs_revision_count = Number(lesson.needs_revision_count || 0) + 1;
+  } else {
+    lesson.helpful_count = Number(lesson.helpful_count || 0) + 1;
+  }
+  lesson.updated_at = new Date().toISOString();
+  db.saveDatabase();
+  return { status: 200, data: { lesson } };
 }

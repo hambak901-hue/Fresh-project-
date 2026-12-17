@@ -3,6 +3,21 @@
 -- Cleanly reverts Phase AB additive columns and status enum without dropping core tables
 -- ============================================================================
 
+SET @hcm_seq_exists := (
+  SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hacos_cos_messages' AND COLUMN_NAME = 'seq_no'
+);
+SET @hcm_seq_rb_ddl := IF(@hcm_seq_exists > 0,
+  'ALTER TABLE `hacos_cos_messages`
+     DROP INDEX `idx_hcm_thread_order`,
+     DROP INDEX `uq_hcm_seq`,
+     DROP COLUMN `seq_no`',
+  'SELECT 1'
+);
+PREPARE hcm_seq_rb_stmt FROM @hcm_seq_rb_ddl;
+EXECUTE hcm_seq_rb_stmt;
+DEALLOCATE PREPARE hcm_seq_rb_stmt;
+
 SET @hcm_col_exists := (
   SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
   WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hacos_cos_messages' AND COLUMN_NAME = 'detected_language'

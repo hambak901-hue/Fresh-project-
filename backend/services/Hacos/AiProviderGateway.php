@@ -397,7 +397,7 @@ class AiProviderGateway
      */
     public static function invoke(Database $db, array $ctx, array $aiEmployee, string $promptSummary, array $options = []): array
     {
-        return self::execute($db, $ctx, [
+        $payload = [
             'ai_employee' => $aiEmployee,
             'ai_employee_id' => $aiEmployee['id'] ?? null,
             'department_code' => (string)($aiEmployee['department_code'] ?? 'EXEC'),
@@ -407,7 +407,23 @@ class AiProviderGateway
             'max_tokens' => (int)($options['max_tokens'] ?? $aiEmployee['max_tokens_per_run'] ?? 1024),
             'run_id' => $options['run_id'] ?? null,
             'model_id' => $options['model_id'] ?? null,
-        ]);
+        ];
+        if (!empty($options['system_prompt'])) {
+            $payload['system_prompt'] = (string)$options['system_prompt'];
+        }
+        if (!empty($options['messages']) && is_array($options['messages'])) {
+            $payload['messages'] = $options['messages'];
+        }
+        if (!empty($options['task_type'])) {
+            $payload['task_type'] = (string)$options['task_type'];
+        }
+        if (!empty($options['idempotency_key'])) {
+            $payload['idempotency_key'] = (string)$options['idempotency_key'];
+        }
+        if (isset($options['temperature']) && is_numeric($options['temperature'])) {
+            $payload['temperature'] = (float)$options['temperature'];
+        }
+        return self::execute($db, $ctx, $payload);
     }
 
     /**

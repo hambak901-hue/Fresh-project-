@@ -32,16 +32,19 @@ test('Phase AB upgrade and rollback SQL migrations have clean symmetry and prote
   assert.match(upgradeSql, /'clarification_requested'/);
   assert.match(upgradeSql, /ADD COLUMN `detected_language`/i);
   assert.match(upgradeSql, /ADD COLUMN `action_preview_json`/i);
+  assert.match(upgradeSql, /`seq_no`\s+BIGINT\s+UNSIGNED\s+NOT\s+NULL\s+AUTO_INCREMENT/i);
 
   assert.match(rollbackSql, /DROP COLUMN `plain_summary_json`/i);
   assert.match(rollbackSql, /DROP COLUMN `decision_channel`/i);
   assert.match(rollbackSql, /DROP COLUMN `clarification_question`/i);
   assert.match(rollbackSql, /DROP COLUMN `detected_language`/i);
   assert.match(rollbackSql, /DROP COLUMN `action_preview_json`/i);
+  assert.match(rollbackSql, /DROP COLUMN `seq_no`/i);
   assert.ok(!/DROP TABLE/i.test(rollbackSql), 'Phase AB rollback must never drop core HACOS tables');
 
   const schemaSyncPhp = fs.readFileSync(path.join(ROOT, 'backend/core/SchemaSync.php'), 'utf8');
   assert.match(schemaSyncPhp, /function syncHacosPhaseABNlCommsSchema/);
+  assert.match(schemaSyncPhp, /`?seq_no`?\s+BIGINT UNSIGNED NOT NULL AUTO_INCREMENT/);
 });
 
 test('PHP Phase AB natural-language, 8-point approval, clarification Q&A and PII safety invariants exist', () => {
@@ -61,6 +64,7 @@ test('PHP Phase AB natural-language, 8-point approval, clarification Q&A and PII
   assert.match(cosPhp, /function handleNaturalLanguageIntent/);
   assert.match(cosPhp, /explain_payment_or_order/);
   assert.match(cosPhp, /draft_activation_plan/);
+  assert.match(cosPhp, /getAuthorizationGate/);
 
   const aiPhp = fs.readFileSync(path.join(ROOT, 'backend/services/Hacos/HacosAiEmployeeService.php'), 'utf8');
   assert.match(aiPhp, /function buildHumanRunReport/);
@@ -240,11 +244,11 @@ test('Express Phase AB E2E: plain-English CoS, dept scope, 6-part AI report, 8-p
     const hr = runsJson.task_runs[0].human_report;
     assert.ok(hr && hr.requested && hr.completed && hr.unfinished && hr.blockers && hr.cost_comparison && hr.needs_human_review);
 
-    // 5) PII-masked failed payment explanation
+    // 5) PII-masked failed payment explanation (including "Why are some customer payments failing?")
     const payMsgRes = await fetch(`${baseUrl}/command-centre/threads/${ceoThreadId}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${ceoToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'Explain recent failed payments' }),
+      body: JSON.stringify({ message: 'Why are some customer payments failing?' }),
     });
     assert.equal(payMsgRes.status, 200);
     const payReply = ((await payMsgRes.json()) as any).messages.at(-1);
@@ -256,7 +260,7 @@ test('Express Phase AB E2E: plain-English CoS, dept scope, 6-part AI report, 8-p
     const actMsgRes = await fetch(`${baseUrl}/command-centre/threads/${ceoThreadId}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${ceoToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'What is needed to enable live billing and Runware access?' }),
+      body: JSON.stringify({ message: 'What is the readiness and activation plan for cron and live billing?' }),
     });
     assert.equal(actMsgRes.status, 200);
     const actReply = ((await actMsgRes.json()) as any).messages.at(-1);
@@ -265,15 +269,15 @@ test('Express Phase AB E2E: plain-English CoS, dept scope, 6-part AI report, 8-p
     assert.equal(actReply.action_preview.safety_locks.live_wallet_billing_enabled, false);
     assert.equal(actReply.action_preview.safety_locks.runware_standalone_api_blocked, true);
 
-    // 7) Multilingual greeting & restricted multilingual refusal
-    const yoMsgRes = await fetch(`${baseUrl}/command-centre/threads/${ceoThreadId}/messages`, {
+    // 7) Multilingual auto-detection (no preferred_language) & restricted multilingual refusal
+    const yoAutoRes = await fetch(`${baseUrl}/command-centre/threads/${ceoThreadId}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${ceoToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'Jọwọ fún mi ní ròyìn òní', preferred_language: 'yo' }),
+      body: JSON.stringify({ message: 'Ẹ káàrọ̀, fún mi ní ìròyìn òní' }),
     });
-    assert.equal(yoMsgRes.status, 200);
-    const yoReply = ((await yoMsgRes.json()) as any).messages.at(-1);
-    assert.equal(yoReply.response_language, 'yo');
+    assert.equal(yoAutoRes.status, 200);
+    const yoAutoReply = ((await yoAutoRes.json()) as any).messages.at(-1);
+    assert.equal(yoAutoReply.response_language, 'yo');
 
     const frRefuseRes = await fetch(`${baseUrl}/command-centre/threads/${ceoThreadId}/messages`, {
       method: 'POST',
@@ -284,6 +288,41 @@ test('Express Phase AB E2E: plain-English CoS, dept scope, 6-part AI report, 8-p
     const frRefusal = ((await frRefuseRes.json()) as any).messages.at(-1);
     assert.equal(frRefusal.routing_mode, 'policy_refusal');
     assert.equal(frRefusal.model_invocation_status, 'refused');
+
+    // Verify same-second message ordering via monotonic seq_no
+    const rapidThrRes = await fetch(`${baseUrl}/command-centre/threads`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ceoToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Ordering Thread', department_scope: '*' }),
+    });
+    assert.equal(rapidThrRes.status, 201);
+    const rapidThrId = ((await rapidThrRes.json()) as any).thread.id;
+    await fetch(`${baseUrl}/command-centre/threads/${rapidThrId}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ceoToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'First ping: give daily company report' }),
+    });
+    await fetch(`${baseUrl}/command-centre/threads/${rapidThrId}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ceoToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Second ping: what is waiting for my approval?' }),
+    });
+    const rapidListRes = await fetch(`${baseUrl}/command-centre/threads/${rapidThrId}/messages`, {
+      headers: { Authorization: `Bearer ${ceoToken}` },
+    });
+    assert.equal(rapidListRes.status, 200);
+    const rapidMsgs = ((await rapidListRes.json()) as any).messages || [];
+    assert.equal(rapidMsgs.length, 4);
+    assert.equal(rapidMsgs[0].sender_role, 'executive');
+    assert.match(rapidMsgs[0].message_text, /First ping/i);
+    assert.equal(rapidMsgs[1].sender_role, 'chief_of_staff');
+    assert.equal(rapidMsgs[2].sender_role, 'executive');
+    assert.match(rapidMsgs[2].message_text, /Second ping/i);
+    assert.equal(rapidMsgs[3].sender_role, 'chief_of_staff');
+    assert.equal(rapidMsgs[3].intent_key, 'pending_approvals');
+    for (let i = 1; i < rapidMsgs.length; i++) {
+      assert.ok(Number(rapidMsgs[i].seq_no) > Number(rapidMsgs[i - 1].seq_no), 'seq_no must be strictly monotonic');
+    }
 
     // 8) 8-Point Approvals, Disambiguation, Anti-self-approval, Tier 4 CEO Lock & Clarification Q&A
     const aprCreate1 = await fetch(`${baseUrl}/approvals`, {
@@ -329,6 +368,40 @@ test('Express Phase AB E2E: plain-English CoS, dept scope, 6-part AI report, 8-p
     });
     assert.equal(aprCreate2.status, 201);
     const apr2 = ((await aprCreate2.json()) as any).approval;
+
+    // Verify "What is waiting for my approval?" lists pending approvals via CoS
+    const listPendingMsg = await fetch(`${baseUrl}/command-centre/threads/${ceoThreadId}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ceoToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'What is waiting for my approval?' }),
+    });
+    assert.equal(listPendingMsg.status, 200);
+    const listPendingReply = ((await listPendingMsg.json()) as any).messages.at(-1);
+    assert.equal(listPendingReply.intent_key, 'pending_approvals');
+
+    // Verify Pidgin, Arabic, Chinese, Igbo, Hausa approval & negation parsing (dry-run confirmation checks)
+    const nlCases: Array<{ phrase: string; expectedIntent: string; expectedLang: string }> = [
+      { phrase: `Abeg gree ${apr1.approval_code}`, expectedIntent: 'approved', expectedLang: 'pcm' },
+      { phrase: `No gree ${apr1.approval_code}`, expectedIntent: 'rejected', expectedLang: 'pcm' },
+      { phrase: `وافق على ${apr1.approval_code}`, expectedIntent: 'approved', expectedLang: 'ar' },
+      { phrase: `ارفض ${apr1.approval_code}`, expectedIntent: 'rejected', expectedLang: 'ar' },
+      { phrase: `批准 ${apr1.approval_code}`, expectedIntent: 'approved', expectedLang: 'zh' },
+      { phrase: `拒绝 ${apr1.approval_code}`, expectedIntent: 'rejected', expectedLang: 'zh' },
+      { phrase: `Kwado ${apr1.approval_code}`, expectedIntent: 'approved', expectedLang: 'ig' },
+      { phrase: `Amince da ${apr1.approval_code}`, expectedIntent: 'approved', expectedLang: 'ha' },
+    ];
+    for (const nc of nlCases) {
+      const r = await fetch(`${baseUrl}/approvals/interpret-decision`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${ceoToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phrase: nc.phrase }),
+      });
+      assert.equal(r.status, 200);
+      const rj: any = await r.json();
+      assert.equal(rj.intent, nc.expectedIntent, `Expected ${nc.expectedIntent} for phrase: ${nc.phrase}`);
+      assert.equal(rj.detected_language, nc.expectedLang, `Expected language ${nc.expectedLang} for phrase: ${nc.phrase}`);
+      assert.equal(rj.executed, false);
+    }
 
     // General conversation never triggers approval decision
     const nonCmdRes = await fetch(`${baseUrl}/approvals/interpret-decision`, {
@@ -434,7 +507,11 @@ test('Express Phase AB E2E: plain-English CoS, dept scope, 6-part AI report, 8-p
     assert.equal(((await rejectWithNote.json()) as any).approval.status, 'rejected');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    for (const k of Object.keys(db.data as any)) {
+      if (!(k in snapshot)) delete (db.data as any)[k];
+    }
     Object.assign(db.data, snapshot);
     db.saveDatabase();
   }
 });
+

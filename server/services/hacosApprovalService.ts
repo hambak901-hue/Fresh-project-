@@ -91,12 +91,15 @@ export function detectSimpleLanguage(text: string, preferred = 'auto'): string {
   if (pref && pref !== 'auto') return pref.replace(/[^a-z0-9_-]/g, '').slice(0, 16) || 'en';
   if (/[\u0600-\u06FF]/.test(text)) return 'ar';
   if (/[\u4E00-\u9FFF]/.test(text)) return 'zh';
-  if (/\b(abeg|una|wetin|dey|wahala|don\s+happen|no\s+wahala)\b/i.test(text)) return 'pcm';
-  if (/\b(jọwọ|ṣe|fọwọsi|ròyìn|ṣàlàyé|owo)\b/iu.test(text)) return 'yo';
-  if (/\b(biko|kedu|kwado|ego|akụkọ)\b/iu.test(text)) return 'ig';
-  if (/\b(don\s+allah|amin|rahoton|kuɗi)\b/iu.test(text)) return 'ha';
-  if (/\b(bonjour|merci|rapport|approuver|refuser|pourquoi)\b/i.test(text)) return 'fr';
-  if (/\b(hola|aprobar|rechazar|informe|por\s+favor)\b/i.test(text)) return 'es';
+  if (/(?<![\p{L}\p{M}\p{N}])(abeg|una|wetin|dey|wahala|don\s+happen|no\s+wahala|how\s+far|gree|no\s+gree|make\s+we|oga)(?![\p{L}\p{M}\p{N}])/iu.test(text)) return 'pcm';
+  if (/(?<![\p{L}\p{M}\p{N}])(bonjour|bonsoir|merci|veuillez|rapport|approuver|approuve|refuser|refuse|pourquoi|aujourd'?hui|paiements?)(?![\p{L}\p{M}\p{N}])/iu.test(text)) return 'fr';
+  if (/(?<![\p{L}\p{M}\p{N}])(hola|gracias|aprobar|apruebo|rechazar|rechazo|informe|por\s+favor|hoy|pagos?)(?![\p{L}\p{M}\p{N}])/iu.test(text)) return 'es';
+  if (/(?<![\p{L}\p{M}\p{N}])(jọ̀?wọ́?|káàrọ̀|kaaro|káàsán|báwo|fọwọ́?sí|fowosi|ìfọwọ́?sí|ìròyìn|ròyìn|royin|ṣàlàyé|salaye|lónìí|òní|owó|àwọn|fún\s+mi|kọ̀)(?![\p{L}\p{M}\p{N}])/iu.test(text)) return 'yo';
+  if (/(?<![\p{L}\p{M}\p{N}])(biko|kedụ|kedu|kwado|ego|akụkọ|ọrụ|ajụ|nkwado|nke\s+a)(?![\p{L}\p{M}\p{N}])/iu.test(text)) return 'ig';
+  if (/(?<![\p{L}\p{M}\p{N}])(don\s+allah|sannu|ina\s+kwana|barka|amince|amin|rahoton|kuɗi|kudi|aiki|yaya|ƙi)(?![\p{L}\p{M}\p{N}])/iu.test(text)) return 'ha';
+  if (/[ẹṣẸṢ]/u.test(text)) return 'yo';
+  if (/[ịụỊỤ]/u.test(text)) return 'ig';
+  if (/[ɓɗƙƴƁƊƘƳ]/u.test(text)) return 'ha';
   return 'en';
 }
 
@@ -499,14 +502,10 @@ export function interpretNaturalLanguageDecision(ctx: ExpressApprovalCtx, body: 
   const channel = String(body.decision_channel || 'natural_language').trim() || 'natural_language';
   const detectedLanguage = detectSimpleLanguage(phrase, String(body.preferred_language || 'auto'));
 
-  let isApprove = /\b(i\s+approve|approve|accept|authorize|authorise|grant|go\s+ahead\s+with|yes\s+approve|confirm\s+approval|fọwọsi|kwado|amin|approuver|aprobar)\b/i.test(phrase);
-  let isReject = /\b(i\s+reject|reject|decline|deny|refuse|turn\s+down|do\s+not\s+approve|don'?t\s+approve|reject\s+this|kọ|ajụ|refuser|rechazar)\b/i.test(phrase);
-  const isClarify = /\b(ask\s+for\s+clarification|request\s+clarification|need\s+clarification|ask\s+why|more\s+information|clarify\s+this)\b/i.test(phrase);
-
-  if (/\b(do\s+not|don'?t|never|stop)\s+(?:approve|accept|grant|authorize)\b/i.test(phrase)) {
-    isApprove = false;
-    isReject = true;
-  }
+  const hasNegation = /(?<![\p{L}\p{M}\p{N}])(do\s+not\s+(?:approve|accept|grant|authorize|authorise)|don'?t\s+(?:approve|accept|grant|authorize|authorise)|never\s+(?:approve|accept)|no\s+gree|i\s+no\s+gree|ne\s+(?:pas\s+|l'?)?approuv(?:er|e)|no\s+aprobar|ban\s+amince\s+ba|ekwegh[ịi]|mà\s+fọwọ́?sí)(?![\p{L}\p{M}\p{N}])|(?:لا\s*توافق|لا\s*أوافق|لا\s*تعتمد|不同意|不批准|不要批准)/iu.test(phrase);
+  const isApprove = !hasNegation && /(?<![\p{L}\p{M}\p{N}])(i\s+approve|approve|accept|authorize|authorise|grant|go\s+ahead\s+with|yes\s+approve|confirm\s+approval|abeg\s+gree|i\s+gree|gree|fọwọ́?sí|fowosi|kwado|ekwenyere|amince|amin|approuver|approuve|j'approuve|valider|aprobar|apruebo)(?![\p{L}\p{M}\p{N}])|(?:وافق|أوافق|موافق|اعتمد|批准|同意|通过)/iu.test(phrase);
+  const isReject = hasNegation || /(?<![\p{L}\p{M}\p{N}])(i\s+reject|reject|decline|deny|refuse|turn\s+down|reject\s+this|no\s+gree|kọ̀|kọ|ajụ|jụ|ƙi|refuser|refuse|rejeter|rechazar|rechazo|denegar)(?![\p{L}\p{M}\p{N}])|(?:ارفض|أرفض|رفض|نرفض|拒绝|驳回|不同意)/iu.test(phrase);
+  const isClarify = /(?<![\p{L}\p{M}\p{N}])(ask\s+for\s+clarification|request\s+clarification|need\s+clarification|ask\s+why|more\s+information|clarify\s+this|clarify|ṣàlàyé|salaye|bayani|clarifier|préciser|aclarar)(?![\p{L}\p{M}\p{N}])|(?:توضيح|استفسار|澄清|说明)/iu.test(phrase);
 
   if ((isApprove && isReject) || (!isApprove && !isReject && !isClarify)) {
     return {
@@ -529,7 +528,7 @@ export function interpretNaturalLanguageDecision(ctx: ExpressApprovalCtx, body: 
 
   const intent: 'approved' | 'rejected' | 'clarify' = isReject ? 'rejected' : isClarify ? 'clarify' : 'approved';
   if (!explicitCode) {
-    const m = phrase.match(/\b(APR-\d{8}-[A-Z0-9]{4,8})\b/i);
+    const m = phrase.match(/(?<![\p{L}\p{M}\p{N}])(APR-\d{8}-[A-Z0-9]{4,8})(?![\p{L}\p{M}\p{N}])/iu);
     if (m) explicitCode = m[1].toUpperCase();
   }
 
@@ -564,7 +563,7 @@ export function interpretNaturalLanguageDecision(ctx: ExpressApprovalCtx, body: 
       matched = [scored[0].item];
     } else if (scored.length > 1) {
       matched = scored.slice(0, 5).map((x) => x.item);
-    } else if (openItems.length === 1 && /\b(this\s+(?:proposal|request|approval)|only\s+pending)\b/i.test(phrase)) {
+    } else if (openItems.length === 1 && /(?<![\p{L}\p{M}\p{N}])(this\s+(?:proposal|request|approval)|only\s+pending|eyi|nke\s+a|wannan|cette|esta)(?![\p{L}\p{M}\p{N}])|(?:هذا|这个|此项)/iu.test(phrase)) {
       matched = [openItems[0]];
     }
   }

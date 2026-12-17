@@ -235,11 +235,29 @@ export class RunwareAiAdapter implements AiProviderAdapter {
       };
     }
 
-    const messages = Array.isArray(request.messages) && request.messages.length > 0
-      ? [...request.messages]
-      : [{ role: 'user', content: request.prompt!.trim() }];
-    if (request.system_prompt) {
-      messages.unshift({ role: 'system', content: request.system_prompt });
+    const rawMessages = Array.isArray(request.messages) && request.messages.length > 0
+      ? request.messages
+      : [{ role: 'user' as const, content: String(request.prompt || '').trim() }];
+    const systemBlocks: string[] = [];
+    if (request.system_prompt && request.system_prompt.trim()) {
+      systemBlocks.push(request.system_prompt.trim());
+    }
+    const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [];
+    for (const m of rawMessages) {
+      const role = String(m?.role || 'user').toLowerCase();
+      const content = String(m?.content || '').trim();
+      if (!content) continue;
+      if (role === 'system') {
+        systemBlocks.push(content);
+      } else {
+        messages.push({ role: role === 'assistant' ? 'assistant' : 'user', content });
+      }
+    }
+    if (messages.length === 0) {
+      messages.push({ role: 'user', content: String(request.prompt || '').trim() });
+    }
+    if (systemBlocks.length > 0) {
+      messages.unshift({ role: 'system', content: systemBlocks.join('\n\n') });
     }
     const maxTokens = Math.min(Math.max(64, model.max_output_tokens || 4096), Math.max(64, Number(request.max_tokens ?? 1024)));
     return {
@@ -353,7 +371,18 @@ export class RunwareAiAdapter implements AiProviderAdapter {
         toolCalls = first.message.tool_calls;
       }
     }
-    const usage = first.usage || {};
+    if (!outputText && Array.isArray(first.choices) && first.choices[0]?.message) {
+      const choiceMsg = first.choices[0].message;
+      if (typeof choiceMsg.content === 'string') {
+        outputText = choiceMsg.content;
+      }
+      if (toolCalls.length === 0 && Array.isArray(choiceMsg.tool_calls)) {
+        toolCalls = choiceMsg.tool_calls;
+      }
+    }
+    const usage = (first.usage && typeof first.usage === 'object')
+      ? first.usage
+      : ((decoded?.usage && typeof decoded.usage === 'object') ? decoded.usage : {});
 
     return {
       ok: true,

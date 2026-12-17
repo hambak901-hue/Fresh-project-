@@ -256,12 +256,37 @@ class RunwareAiAdapter extends BaseHttpAiAdapter
         }
 
         // textInference
-        $messages = is_array($request['messages'] ?? null) && !empty($request['messages'])
+        $rawMessages = is_array($request['messages'] ?? null) && !empty($request['messages'])
             ? $request['messages']
             : [['role' => 'user', 'content' => trim((string)($request['prompt'] ?? ''))]];
-
+        $messages = [];
+        $systemBlocks = [];
         if (!empty($request['system_prompt'])) {
-            array_unshift($messages, ['role' => 'system', 'content' => (string)$request['system_prompt']]);
+            $systemBlocks[] = trim((string)$request['system_prompt']);
+        }
+        foreach ($rawMessages as $m) {
+            if (!is_array($m)) {
+                continue;
+            }
+            $role = strtolower(trim((string)($m['role'] ?? 'user')));
+            $content = trim((string)($m['content'] ?? ''));
+            if ($content === '') {
+                continue;
+            }
+            if ($role === 'system') {
+                $systemBlocks[] = $content;
+                continue;
+            }
+            $messages[] = [
+                'role' => $role === 'assistant' ? 'assistant' : 'user',
+                'content' => $content,
+            ];
+        }
+        if (empty($messages)) {
+            $messages[] = ['role' => 'user', 'content' => trim((string)($request['prompt'] ?? ''))];
+        }
+        if (!empty($systemBlocks)) {
+            array_unshift($messages, ['role' => 'system', 'content' => implode("\n\n", $systemBlocks)]);
         }
 
         $maxTokens = min(
@@ -424,8 +449,19 @@ class RunwareAiAdapter extends BaseHttpAiAdapter
                 $toolCalls = $first['message']['tool_calls'];
             }
         }
+        if ($outputText === '' && !empty($first['choices'][0]['message']) && is_array($first['choices'][0]['message'])) {
+            $choiceMsg = $first['choices'][0]['message'];
+            if (isset($choiceMsg['content']) && is_string($choiceMsg['content'])) {
+                $outputText = $choiceMsg['content'];
+            }
+            if (empty($toolCalls) && !empty($choiceMsg['tool_calls']) && is_array($choiceMsg['tool_calls'])) {
+                $toolCalls = $choiceMsg['tool_calls'];
+            }
+        }
 
-        $usage = is_array($first['usage'] ?? null) ? $first['usage'] : [];
+        $usage = is_array($first['usage'] ?? null)
+            ? $first['usage']
+            : (is_array($decoded['usage'] ?? null) ? $decoded['usage'] : []);
         $inTokens = (int)($usage['inputTokens'] ?? $usage['prompt_tokens'] ?? 0);
         $outTokens = (int)($usage['outputTokens'] ?? $usage['completion_tokens'] ?? 0);
 

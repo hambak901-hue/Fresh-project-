@@ -276,6 +276,16 @@ class HacosFeatureFlagService
                 'label' => 'Cryptographic cron secret token configured (min 16 chars)',
                 'met' => $cronTokenConfigured,
             ],
+            [
+                'key' => 'active_schedules_configured',
+                'label' => "At least 1 active automation schedule configured ({$activeSchedulesCount} active)",
+                'met' => $activeSchedulesCount >= 1,
+            ],
+            [
+                'key' => 'cron_job_scheduled_verified',
+                'label' => self::describeCronScheduleCheck($db),
+                'met' => self::isCronJobScheduledAndVerified($db),
+            ],
         ];
         $cronMissing = array_values(array_map(fn($c) => $c['label'], array_filter($cronChecks, fn($c) => !$c['met'])));
 
@@ -290,6 +300,7 @@ class HacosFeatureFlagService
             'cron_worker' => [
                 'ready' => count($cronMissing) === 0,
                 'active_schedules_count' => $activeSchedulesCount,
+                'cron_job_verified' => self::isCronJobScheduledAndVerified($db),
                 'checks' => $cronChecks,
                 'missing' => $cronMissing,
             ],
@@ -490,5 +501,78 @@ class HacosFeatureFlagService
         );
 
         return $next;
+    }
+
+    /**
+     * Confirm an actual scheduled cPanel cron job exists either via active crontab entry
+     * referencing hacos_worker.php OR via a verified CLI worker heartbeat within the last 24 hours.
+     */
+    public static function isCronJobScheduledAndVerified(Database $db): bool
+    {
+        // 1. Check crontab if exec() is available and permitted
+        try {
+            $disabled = array_map('trim', explode(',', strtolower((string)ini_get('disable_functions'))));
+            if (function_exists('exec') && !in_array('exec', $disabled, true)) {
+                $out = [];
+                $exitCode = 1;
+                @exec('crontab -l 2>/dev/null', $out, $exitCode);
+                if ($exitCode === 0 && !empty($out)) {
+                    foreach ($out as $line) {
+                        $trimmed = trim((string)$line);
+                        if ($trimmed === '' || str_starts_with($trimmed, '#')) {
+                            continue;
+                        }
+                        if (str_contains($trimmed, 'hacos_worker.php')) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable) {
+        }
+
+        // 2. Check readable spool files if permitted
+        try {
+            $user = function_exists('get_current_user') ? (string)get_current_user() : '';
+            foreach (['/var/spool/cron/' . $user, '/var/spool/cron/crontabs/' . $user] as $spoolPath) {
+                if ($user !== '' && @is_readable($spoolPath)) {
+                    $content = @file_get_contents($spoolPath);
+                    if (is_string($content) && preg_match('/^[^#\r\n]*hacos_worker\.php/m', $content)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable) {
+        }
+
+        // 3. Check verified CLI heartbeat recorded by hacos_worker.php (within last 24 hours)
+        try {
+            $row = $db->fetchOne(
+                'SELECT setting_value FROM system_settings WHERE setting_key = "hacos_cron_worker_heartbeat" LIMIT 1'
+            );
+            if ($row && !empty($row['setting_value'])) {
+                $hb = json_decode((string)$row['setting_value'], true);
+                if (is_array($hb) && ($hb['sapi'] ?? '') === 'cli') {
+                    $epoch = (int)($hb['last_tick_epoch'] ?? 0);
+                    if ($epoch <= 0 && !empty($hb['last_tick_at_utc'])) {
+                        $epoch = (int)strtotime((string)$hb['last_tick_at_utc']);
+                    }
+                    if ($epoch > 0 && (time() - $epoch) <= 86400) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable) {
+        }
+
+        return false;
+    }
+
+    private static function describeCronScheduleCheck(Database $db): string
+    {
+        if (self::isCronJobScheduledAndVerified($db)) {
+            return 'Verified cPanel cron job / CLI worker execution detected for hacos_worker.php';
+        }
+        return 'Scheduled cPanel cron job executing hacos_worker.php verified (crontab entry or CLI heartbeat missing)';
     }
 }

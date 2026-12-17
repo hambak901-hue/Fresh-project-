@@ -1151,6 +1151,11 @@ $router->post('/api/v1/hacos/knowledge/documents/:id/archive', [HacosKnowledgeCo
 $router->post('/api/v1/hacos/knowledge/retrieve', [HacosKnowledgeController::class, 'retrieve']);
 $router->post('/api/v1/hacos/knowledge/scan-freshness', [HacosKnowledgeController::class, 'scanFreshness']);
 $router->post('/api/v1/hacos/knowledge/conflicts/:id/resolve', [HacosKnowledgeController::class, 'resolveConflict']);
+$router->get('/api/v1/hacos/knowledge/learning', [HacosKnowledgeController::class, 'listLearning']);
+$router->post('/api/v1/hacos/knowledge/learning', [HacosKnowledgeController::class, 'captureLearning']);
+$router->post('/api/v1/hacos/knowledge/learning/distill', [HacosKnowledgeController::class, 'distillLearning']);
+$router->post('/api/v1/hacos/knowledge/learning/:id/review', [HacosKnowledgeController::class, 'reviewLearning']);
+$router->post('/api/v1/hacos/knowledge/learning/:id/feedback', [HacosKnowledgeController::class, 'learningFeedback']);
 $router->get('/api/v1/hacos/knowledge/customer-portal', [HacosKnowledgeController::class, 'publicPortal']);
 $router->get('/api/v1/knowledge/public', [HacosKnowledgeController::class, 'publicPortal']);
 

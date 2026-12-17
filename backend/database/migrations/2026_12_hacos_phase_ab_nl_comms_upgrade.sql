@@ -52,3 +52,18 @@ SET @hcm_ddl := IF(@hcm_col_exists = 0,
 PREPARE hcm_stmt FROM @hcm_ddl;
 EXECUTE hcm_stmt;
 DEALLOCATE PREPARE hcm_stmt;
+
+SET @hcm_seq_exists := (
+  SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hacos_cos_messages' AND COLUMN_NAME = 'seq_no'
+);
+SET @hcm_seq_ddl := IF(@hcm_seq_exists = 0,
+  'ALTER TABLE `hacos_cos_messages`
+     ADD COLUMN `seq_no` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+     ADD UNIQUE KEY `uq_hcm_seq` (`seq_no`),
+     ADD KEY `idx_hcm_thread_order` (`thread_id`, `created_at`, `seq_no`)',
+  'SELECT 1'
+);
+PREPARE hcm_seq_stmt FROM @hcm_seq_ddl;
+EXECUTE hcm_seq_stmt;
+DEALLOCATE PREPARE hcm_seq_stmt;
