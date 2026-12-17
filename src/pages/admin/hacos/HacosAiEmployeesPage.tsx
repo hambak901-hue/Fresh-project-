@@ -74,6 +74,8 @@ export function HacosAiEmployeesPage({ actor, refreshSignal }: HacosAiEmployeesP
   const canManageAi = hasHacosPermission(actor, 'hacos.ai_employees.manage');
   const canManageTools = hasHacosPermission(actor, 'hacos.tools.manage');
   const canExecute = hasHacosPermission(actor, 'hacos.tools.execute');
+  const canReadAudit = hasHacosPermission(actor, 'hacos.audit.read');
+  const [showRunTechnical, setShowRunTechnical] = useState(false);
 
   // Create / Edit Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -878,28 +880,79 @@ export function HacosAiEmployeesPage({ actor, refreshSignal }: HacosAiEmployeesP
                     </form>
                   )}
 
-                  <div className="space-y-2">
-                    <p className="text-[11px] font-mono uppercase text-slate-500">Recent Task Runs ({detailRuns.length})</p>
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold uppercase text-slate-500">Recent Task Reports ({detailRuns.length})</p>
+                      {canReadAudit && (
+                        <button
+                          type="button"
+                          onClick={() => setShowRunTechnical(v => !v)}
+                          className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                        >
+                          {showRunTechnical ? 'Hide Technical Details' : 'Technical Details'}
+                        </button>
+                      )}
+                    </div>
                     {detailRuns.length === 0 ? (
                       <p className="text-slate-500 italic">No task runs executed yet.</p>
                     ) : (
                       detailRuns.map(run => (
-                        <div key={run.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+                        <div key={run.id} className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-slate-900 dark:text-white">{run.task_title} <span className="font-mono text-slate-500">({run.run_code})</span></span>
-                            <HacosStatusBadge label={run.status} tone={run.status === 'completed' ? 'emerald' : run.status === 'failed' || run.status === 'blocked' ? 'red' : 'amber'} />
+                            <span className="font-bold text-slate-900 dark:text-white">
+                              {run.task_title} <span className="font-mono text-slate-500">({run.run_code})</span>
+                            </span>
+                            <HacosStatusBadge
+                              label={run.status.replace(/_/g, ' ')}
+                              tone={run.status === 'completed' ? 'emerald' : run.status === 'failed' || run.status === 'blocked' ? 'red' : 'amber'}
+                            />
                           </div>
-                          {run.output_summary && (
-                            <p className="text-[11px] text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-200 dark:border-slate-800">
-                              {run.output_summary}
-                            </p>
+
+                          {run.human_report ? (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px]">
+                              <div>
+                                <span className="font-semibold text-slate-500 block">1. What Was Requested</span>
+                                <span className="text-slate-800 dark:text-slate-200">{run.human_report.requested}</span>
+                              </div>
+                              <div>
+                                <span className="font-semibold text-emerald-600 block">2. What Was Completed</span>
+                                <span className="text-slate-800 dark:text-slate-200">{run.human_report.completed}</span>
+                              </div>
+                              <div>
+                                <span className="font-semibold text-amber-600 block">3. Still Unfinished</span>
+                                <span className="text-slate-800 dark:text-slate-200">{run.human_report.unfinished}</span>
+                              </div>
+                              <div>
+                                <span className="font-semibold text-red-600 block">4. Blockers / Limits</span>
+                                <span className="text-slate-800 dark:text-slate-200">{run.human_report.blockers}</span>
+                              </div>
+                              <div>
+                                <span className="font-semibold text-indigo-600 block">5. Estimated vs Actual Cost</span>
+                                <span className="text-slate-800 dark:text-slate-200">{run.human_report.cost_comparison}</span>
+                              </div>
+                              <div>
+                                <span className="font-semibold text-slate-600 dark:text-slate-400 block">6. Needs Human Review</span>
+                                <span className="text-slate-800 dark:text-slate-200">{run.human_report.needs_human_review}</span>
+                              </div>
+                            </div>
+                          ) : (
+                            run.output_summary && (
+                              <p className="text-[11px] text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-200 dark:border-slate-800">
+                                {run.output_summary}
+                              </p>
+                            )
                           )}
-                          {run.error_message && (
-                            <p className="text-[11px] text-red-600 dark:text-red-400">{run.error_code}: {run.error_message}</p>
+
+                          {showRunTechnical && canReadAudit && (
+                            <div className="space-y-1 pt-1 border-t border-slate-200 dark:border-slate-800 text-[10px] font-mono text-slate-500">
+                              {run.error_message && (
+                                <p className="text-red-600 dark:text-red-400">{run.error_code}: {run.error_message}</p>
+                              )}
+                              <p>
+                                Tokens: {run.tokens_used} &bull; Est: ${Number(run.estimated_cost_usd).toFixed(4)} &bull; {run.duration_ms}ms
+                              </p>
+                            </div>
                           )}
-                          <p className="text-[10px] font-mono text-slate-500">
-                            Tokens: {run.tokens_used} &bull; Est: ${Number(run.estimated_cost_usd).toFixed(4)} &bull; {run.duration_ms}ms
-                          </p>
                         </div>
                       ))
                     )}

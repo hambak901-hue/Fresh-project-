@@ -921,6 +921,15 @@ export interface HacosAiToolExecutionLog {
   executed_at: string;
 }
 
+export interface HacosAiTaskHumanReport {
+  requested: string;
+  completed: string;
+  unfinished: string;
+  blockers: string;
+  cost_comparison: string;
+  needs_human_review: string;
+}
+
 export interface HacosAiTaskRun {
   id: string;
   run_code: string;
@@ -942,7 +951,19 @@ export interface HacosAiTaskRun {
   duration_ms: number;
   error_code?: string | null;
   error_message?: string | null;
+  human_report?: HacosAiTaskHumanReport;
   created_at: string;
+}
+
+export interface HacosApprovalPlainSummary {
+  requester: string;
+  proposed_action: string;
+  why_needed: string;
+  estimated_cost: string;
+  risks: string;
+  impact_if_approved: string;
+  impact_if_rejected: string;
+  reversibility: string;
 }
 
 export interface HacosApproval {
@@ -964,7 +985,14 @@ export interface HacosApproval {
   required_role: string;
   payload_snapshot: Record<string, unknown>;
   payload_sha256: string;
-  status: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'expired' | 'executed' | 'failed';
+  status: 'pending' | 'clarification_requested' | 'approved' | 'rejected' | 'cancelled' | 'expired' | 'executed' | 'failed';
+  plain_summary?: HacosApprovalPlainSummary;
+  decision_channel?: string;
+  original_phrase?: string | null;
+  interpreted_action?: string | null;
+  decision_language?: string;
+  clarification_question?: string | null;
+  clarification_response?: string | null;
   decided_by_name?: string | null;
   decision_note?: string | null;
   decided_at?: string | null;
@@ -2100,6 +2128,78 @@ export interface HacosCosMessageCitation {
   timestamp: string;
 }
 
+export interface HacosApprovalDecisionInterpretation {
+  matched: boolean;
+  executed: boolean;
+  confirmation_required: boolean;
+  ambiguity?: boolean;
+  intent: 'approved' | 'rejected' | 'clarify' | 'none';
+  detected_language: string;
+  interpreted_action: string;
+  approval?: HacosApproval;
+  candidates?: HacosApproval[];
+  reply: string;
+}
+
+export type HacosCosActionPreview =
+  | {
+      type: 'company_summary';
+      date: string;
+      reports_submitted: number;
+      active_departments: number;
+      missing_reports: number;
+      open_tasks: number;
+      pending_approvals: number;
+      open_alerts: number;
+    }
+  | {
+      type: 'department_status';
+      department_code: string;
+      department_name: string;
+      open_tasks: number;
+      escalated_tasks: number;
+      latest_report?: HacosDepartmentReport | null;
+    }
+  | {
+      type: 'task_created';
+      task: HacosDepartmentTask;
+    }
+  | {
+      type: 'ai_report';
+      report: HacosAiTaskHumanReport;
+      recent_runs?: HacosAiTaskRun[];
+    }
+  | {
+      type: 'pending_approvals';
+      approvals: HacosApproval[];
+    }
+  | {
+      type: 'approval_decision';
+      decision: HacosApprovalDecisionInterpretation;
+    }
+  | {
+      type: 'activation_plan';
+      safety_locks: {
+        customer_api_access_enabled: boolean;
+        live_wallet_billing_enabled: boolean;
+        runware_standalone_api_blocked: boolean;
+      };
+      prerequisites: {
+        orchestration_ready: boolean;
+        cron_ready: boolean;
+      };
+    }
+  | {
+      type: 'payment_issues';
+      issues: Array<{
+        kind: string;
+        customer_ref: string;
+        amount_ngn: string;
+        status: string;
+        plain_explanation: string;
+      }>;
+    };
+
 export interface HacosCosMessage {
   id: string;
   thread_id: string;
@@ -2107,6 +2207,10 @@ export interface HacosCosMessage {
   sender_user_id?: string | null;
   sender_name?: string | null;
   message_text: string;
+  detected_language?: string;
+  response_language?: string;
+  intent_key?: string | null;
+  action_preview?: HacosCosActionPreview | null;
   routing_mode: 'structured_db' | 'knowledge_rag' | 'hybrid' | 'policy_refusal' | 'brief';
   model_used?: string | null;
   model_invocation_status?: 'live_gateway' | 'grounded_synthesis' | 'unavailable_disclosed' | 'refused';

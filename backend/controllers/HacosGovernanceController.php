@@ -90,6 +90,29 @@ class HacosGovernanceController
         Response::success($data, 'Approval audit history loaded');
     }
 
+    public function clarifyApproval(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request, 'approvals');
+        $id = trim((string)($params['id'] ?? ''));
+        $approval = HacosApprovalService::requestClarification($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success(['approval' => $approval], 'Clarification question sent to requester');
+    }
+
+    public function respondApprovalClarification(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request, 'approvals');
+        $id = trim((string)($params['id'] ?? ''));
+        $approval = HacosApprovalService::respondClarification($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success(['approval' => $approval], 'Clarification answer recorded');
+    }
+
+    public function interpretApprovalDecision(Request $request): void
+    {
+        $ctx = $this->boot($request, 'approvals');
+        $result = HacosApprovalService::interpretNaturalLanguageDecision($this->db, $ctx, $request->getBody(), $request);
+        Response::success($result, !empty($result['executed']) ? 'Executive approval decision processed' : 'Approval interpretation ready');
+    }
+
     // ---- BUDGETS, USAGE LEDGER & PERFORMANCE ANALYTICS ----
 
     public function listBudgets(Request $request): void

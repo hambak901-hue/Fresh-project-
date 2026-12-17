@@ -162,6 +162,10 @@ class HacosAiEmployeeService
             'SELECT * FROM hacos_ai_task_runs WHERE ai_employee_id = :eid ORDER BY created_at DESC LIMIT 20',
             ['eid' => $aiId]
         );
+        foreach ($recentRuns as &$rr) {
+            $rr = self::hydrateTaskRunRow($rr);
+        }
+        unset($rr);
 
         return [
             'ai_employee' => self::hydrateAiEmployeeRow($ai),
@@ -515,7 +519,7 @@ class HacosAiEmployeeService
         }
 
         $whereSql = implode(' AND ', $where);
-        return $db->fetchAll(
+        $rows = $db->fetchAll(
             "SELECT r.*, ae.employee_code, ae.display_name AS ai_employee_name,
                     u.full_name AS initiated_by_name, p.provider_code, m.display_name AS model_name
              FROM hacos_ai_task_runs r
@@ -528,6 +532,11 @@ class HacosAiEmployeeService
              LIMIT {$limit}",
             $params
         );
+        foreach ($rows as &$r) {
+            $r = self::hydrateTaskRunRow($r);
+        }
+        unset($r);
+        return $rows;
     }
 
     /**
@@ -610,7 +619,8 @@ class HacosAiEmployeeService
                         'id' => $runId,
                     ]
                 );
-                return $db->fetchOne('SELECT * FROM hacos_ai_task_runs WHERE id = :id LIMIT 1', ['id' => $runId]) ?: [];
+                $row = $db->fetchOne('SELECT * FROM hacos_ai_task_runs WHERE id = :id LIMIT 1', ['id' => $runId]);
+                return $row ? self::hydrateTaskRunRow($row) : [];
             }
             $toolSummary = json_encode($toolRes['output'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         }
@@ -661,7 +671,67 @@ class HacosAiEmployeeService
             $request
         );
 
-        return $db->fetchOne('SELECT * FROM hacos_ai_task_runs WHERE id = :id LIMIT 1', ['id' => $runId]) ?: [];
+        $final = $db->fetchOne('SELECT * FROM hacos_ai_task_runs WHERE id = :id LIMIT 1', ['id' => $runId]);
+        return $final ? self::hydrateTaskRunRow($final) : [];
+    }
+
+    public static function buildHumanRunReport(array $run): array
+    {
+        $status = strtolower((string)($run['status'] ?? 'queued'));
+        $title = trim((string)($run['task_title'] ?? 'Supervised Task'));
+        $input = trim((string)($run['input_summary'] ?? ''));
+        $out = trim((string)($run['output_summary'] ?? ''));
+        $errMsg = trim((string)($run['error_message'] ?? ''));
+        $est = (float)($run['estimated_cost_usd'] ?? 0);
+        $act = isset($run['actual_cost_usd']) && $run['actual_cost_usd'] !== null ? (float)$run['actual_cost_usd'] : null;
+
+        $requested = $input !== '' ? "{$title} — {$input}" : $title;
+        if ($status === 'completed') {
+            $completed = $out !== '' ? mb_substr($out, 0, 500) : "Completed '{$title}' within assigned limits.";
+            $unfinished = 'None — all requested steps finished.';
+            $blockers = 'No blockers reported.';
+            $needsReview = 'Please review the completed deliverable before sharing or applying it externally.';
+        } elseif ($status === 'pending_approval') {
+            $completed = 'Initial preparation finished and paused safely before taking a governed action.';
+            $unfinished = "Final execution of '{$title}' is waiting for human approval.";
+            $blockers = $errMsg !== '' ? $errMsg : 'Waiting for authorized reviewer approval.';
+            $needsReview = 'Needs a human decision in the Approvals Queue before continuing.';
+        } elseif (in_array($status, ['failed', 'blocked', 'cancelled'], true)) {
+            $completed = 'No live changes were committed.';
+            $unfinished = "'{$title}' did not complete.";
+            $blockers = $errMsg !== '' ? $errMsg : 'Stopped by safety rules, missing provider setup, or spending cap.';
+            $needsReview = 'Needs supervisor review to resolve the blocker or retry with updated settings.';
+        } else {
+            $completed = 'Work is currently in progress.';
+            $unfinished = 'Final output is not yet ready.';
+            $blockers = 'No blockers reported yet.';
+            $needsReview = 'No immediate decision required until the task finishes.';
+        }
+
+        $costComparison = $act !== null
+            ? sprintf('Estimated cost: $%s USD · Actual billed cost: $%s USD', number_format($est, 4), number_format($act, 4))
+            : sprintf('Estimated cost: $%s USD · Actual billed cost: Pending or $0.00 (no live provider charge)', number_format($est, 4));
+
+        return [
+            'requested' => $requested,
+            'completed' => $completed,
+            'unfinished' => $unfinished,
+            'blockers' => $blockers,
+            'cost_comparison' => $costComparison,
+            'needs_human_review' => $needsReview,
+        ];
+    }
+
+    private static function hydrateTaskRunRow(array $run): array
+    {
+        $run['steps_taken'] = (int)($run['steps_taken'] ?? 0);
+        $run['tool_calls_count'] = (int)($run['tool_calls_count'] ?? 0);
+        $run['tokens_used'] = (int)($run['tokens_used'] ?? 0);
+        $run['estimated_cost_usd'] = (float)($run['estimated_cost_usd'] ?? 0);
+        $run['actual_cost_usd'] = isset($run['actual_cost_usd']) && $run['actual_cost_usd'] !== null ? (float)$run['actual_cost_usd'] : null;
+        $run['duration_ms'] = (int)($run['duration_ms'] ?? 0);
+        $run['human_report'] = self::buildHumanRunReport($run);
+        return $run;
     }
 
     private static function cleanStringArray(mixed $val): array

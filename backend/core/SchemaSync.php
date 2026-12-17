@@ -1860,6 +1860,7 @@ class SchemaSync
             'syncHacosPhaseXOperationsSchema',
             'syncHacosPhaseYScaleMultitenantSchema',
             'syncHacosPhaseAAWorkforceSchema',
+            'syncHacosPhaseABNlCommsSchema',
         ] as $syncMethod) {
             try {
                 $res = self::$syncMethod($db, true);
@@ -9010,15 +9011,22 @@ class SchemaSync
                 `country_code` CHAR(2) NOT NULL DEFAULT 'NG',
                 `risk_level` ENUM('low', 'medium', 'high', 'critical') NOT NULL DEFAULT 'high',
                 `reason` VARCHAR(500) NOT NULL,
+                `plain_summary_json` JSON NULL,
                 `requested_by_type` ENUM('human', 'ai_employee', 'system') NOT NULL DEFAULT 'human',
                 `requested_by_user_id` VARCHAR(36) NULL,
                 `requested_by_ai_id` VARCHAR(36) NULL,
                 `required_role` VARCHAR(48) NOT NULL DEFAULT 'ceo',
                 `payload_snapshot_json` JSON NOT NULL,
                 `payload_sha256` CHAR(64) NOT NULL,
-                `status` ENUM('pending', 'approved', 'rejected', 'cancelled', 'expired', 'executed', 'failed') NOT NULL DEFAULT 'pending',
+                `status` ENUM('pending', 'clarification_requested', 'approved', 'rejected', 'cancelled', 'expired', 'executed', 'failed') NOT NULL DEFAULT 'pending',
                 `decided_by_user_id` VARCHAR(36) NULL,
                 `decision_note` VARCHAR(500) NULL,
+                `decision_channel` VARCHAR(32) NOT NULL DEFAULT 'queue_ui',
+                `original_phrase` TEXT NULL,
+                `interpreted_action` VARCHAR(64) NULL,
+                `decision_language` VARCHAR(24) NOT NULL DEFAULT 'en',
+                `clarification_question` TEXT NULL,
+                `clarification_response` TEXT NULL,
                 `decided_at` DATETIME NULL,
                 `expires_at` DATETIME NOT NULL,
                 `executed_by_user_id` VARCHAR(36) NULL,
@@ -10101,11 +10109,15 @@ class SchemaSync
                 `routing_mode` VARCHAR(48) NOT NULL DEFAULT 'hybrid',
                 `model_used` VARCHAR(160) NULL,
                 `model_invocation_status` VARCHAR(48) NOT NULL DEFAULT 'grounded_synthesis',
+                `detected_language` VARCHAR(24) NOT NULL DEFAULT 'en',
+                `response_language` VARCHAR(24) NOT NULL DEFAULT 'en',
+                `intent_key` VARCHAR(64) NULL,
                 `verified_facts_json` JSON NULL,
                 `missing_data_gaps_json` JSON NULL,
                 `recommended_actions_json` JSON NULL,
                 `citations_json` JSON NULL,
                 `tool_trace_json` JSON NULL,
+                `action_preview_json` JSON NULL,
                 `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (`id`),
                 KEY `idx_hcm_thread_time` (`thread_id`, `created_at`)
@@ -12267,6 +12279,72 @@ class SchemaSync
                 }
             } catch (Throwable $e) {
                 $errors[] = "idx:{$tbl}.{$idxName} => " . $e->getMessage();
+            }
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Phase AB — Natural Language Executive Communication, 8-Point Approvals & Multilingual Audit Columns.
+     * @return array{applied: array<int, string>, errors: array<int, string>}
+     */
+    public static function syncHacosPhaseABNlCommsSchema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        $applied = [];
+        $errors = [];
+
+        try {
+            $colRow = $db->fetchOne(
+                'SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "hacos_approvals" AND COLUMN_NAME = "status" LIMIT 1'
+            );
+            $colType = strtolower((string)($colRow['COLUMN_TYPE'] ?? ''));
+            if ($colType !== '' && !str_contains($colType, 'clarification_requested')) {
+                $db->execute(
+                    "ALTER TABLE `hacos_approvals`
+                     MODIFY COLUMN `status` ENUM(
+                        'pending','clarification_requested','approved','rejected','cancelled','expired','executed','failed'
+                     ) NOT NULL DEFAULT 'pending'"
+                );
+                $applied[] = 'alter:hacos_approvals.status_enum';
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'alter:hacos_approvals.status_enum => ' . $e->getMessage();
+        }
+
+        $addCols = [
+            ['hacos_approvals', 'plain_summary_json', 'JSON NULL AFTER `reason`'],
+            ['hacos_approvals', 'decision_channel', "VARCHAR(32) NOT NULL DEFAULT 'queue_ui' AFTER `decision_note`"],
+            ['hacos_approvals', 'original_phrase', 'TEXT NULL AFTER `decision_channel`'],
+            ['hacos_approvals', 'interpreted_action', 'VARCHAR(64) NULL AFTER `original_phrase`'],
+            ['hacos_approvals', 'decision_language', "VARCHAR(24) NOT NULL DEFAULT 'en' AFTER `interpreted_action`"],
+            ['hacos_approvals', 'clarification_question', 'TEXT NULL AFTER `decision_language`'],
+            ['hacos_approvals', 'clarification_response', 'TEXT NULL AFTER `clarification_question`'],
+            ['hacos_cos_messages', 'detected_language', "VARCHAR(24) NOT NULL DEFAULT 'en' AFTER `model_invocation_status`"],
+            ['hacos_cos_messages', 'response_language', "VARCHAR(24) NOT NULL DEFAULT 'en' AFTER `detected_language`"],
+            ['hacos_cos_messages', 'intent_key', 'VARCHAR(64) NULL AFTER `response_language`'],
+            ['hacos_cos_messages', 'action_preview_json', 'JSON NULL AFTER `tool_trace_json`'],
+        ];
+        foreach ($addCols as [$tbl, $col, $def]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                    [$tbl, $col]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$tbl}` ADD COLUMN `{$col}` {$def}");
+                    $applied[] = "col:{$tbl}.{$col}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "col:{$tbl}.{$col} => " . $e->getMessage();
             }
         }
 

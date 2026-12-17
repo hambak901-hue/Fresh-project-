@@ -707,9 +707,63 @@ export const hacosApi = {
 
   decideApproval(
     approvalId: string,
-    payload: { decision: 'approved' | 'rejected'; note?: string }
+    payload: {
+      decision: 'approved' | 'rejected';
+      note?: string;
+      decision_channel?: string;
+      original_phrase?: string;
+      interpreted_action?: string;
+      decision_language?: string;
+    }
   ): Promise<{ success: boolean; approval: HacosApproval }> {
     return hacosRequest(`/api/v1/hacos/approvals/${encodeURIComponent(approvalId)}/decide`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  clarifyApproval(
+    approvalId: string,
+    payload: { question: string; decision_channel?: string; decision_language?: string }
+  ): Promise<{ success: boolean; approval: HacosApproval }> {
+    return hacosRequest(`/api/v1/hacos/approvals/${encodeURIComponent(approvalId)}/clarify`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  respondApprovalClarification(
+    approvalId: string,
+    payload: { response: string }
+  ): Promise<{ success: boolean; approval: HacosApproval }> {
+    return hacosRequest(`/api/v1/hacos/approvals/${encodeURIComponent(approvalId)}/respond-clarification`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  interpretApprovalDecision(payload: {
+    phrase: string;
+    approval_id?: string;
+    approval_code?: string;
+    confirm?: boolean;
+    note?: string;
+    preferred_language?: string;
+    decision_channel?: string;
+  }): Promise<{
+    success: boolean;
+    matched: boolean;
+    executed: boolean;
+    confirmation_required: boolean;
+    ambiguity?: boolean;
+    intent: 'approved' | 'rejected' | 'clarify' | 'none';
+    detected_language: string;
+    interpreted_action: string;
+    approval?: HacosApproval;
+    candidates?: HacosApproval[];
+    reply: string;
+  }> {
+    return hacosRequest('/api/v1/hacos/approvals/interpret-decision', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -1570,7 +1624,13 @@ export const hacosApi = {
 
   sendCosMessage(
     threadId: string,
-    payload: { message: string }
+    payload: {
+      message: string;
+      preferred_language?: string;
+      confirm_approval_id?: string;
+      confirm?: boolean;
+      note?: string;
+    }
   ): Promise<{
     success: boolean;
     thread: HacosCosThread;

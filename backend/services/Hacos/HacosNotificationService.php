@@ -231,10 +231,19 @@ class HacosNotificationService
                 $uids[] = (string)$task['created_by_user_id'];
             }
             $dept = strtoupper((string)($task['department_code'] ?? 'EXEC')) ?: 'EXEC';
+            $eventLabelMap = [
+                'task_assigned' => 'New Task Assigned',
+                'task_pending_verification' => 'Ready for Review',
+                'task_verified' => 'Work Verified',
+                'task_rejected' => 'Task Declined',
+                'task_revision_requested' => 'Changes Requested',
+            ];
+            $friendlyEvent = $eventLabelMap[$eventType] ?? ucwords(str_replace('_', ' ', $eventType));
+            $taskRef = trim((string)($task['title'] ?? $task['task_code'] ?? 'Department Task'));
             self::dispatch(
                 $db,
                 $eventType,
-                sprintf('Task %s · %s', (string)($task['task_code'] ?? ''), str_replace('_', ' ', $eventType)),
+                mb_substr("{$friendlyEvent}: {$taskRef}", 0, 175),
                 $message,
                 array_values(array_unique(array_filter($uids))),
                 [
@@ -251,7 +260,7 @@ class HacosNotificationService
     }
 
     /**
-     * Convenience wrapper for Tier 1-4 Governance Approval requests & decisions.
+     * Convenience wrapper for Governance Approval requests & decisions.
      */
     public static function notifyApprovalEvent(Database $db, string $eventType, array $approval, string $message): void
     {
@@ -266,11 +275,23 @@ class HacosNotificationService
             $tier = (int)($approval['tier'] ?? 3);
             $severity = $tier >= 4 ? 'high' : 'info';
             $dept = strtoupper((string)($approval['department_code'] ?? 'EXEC')) ?: 'EXEC';
+            $code = (string)($approval['approval_code'] ?? '');
+            $proposed = (string)($approval['plain_summary']['proposed_action'] ?? ucwords(str_replace('_', ' ', (string)($approval['action_type'] ?? 'Governance Action'))));
+            $prefixMap = [
+                'approval_requested' => $tier >= 4 ? 'CEO Decision Needed' : 'Approval Requested',
+                'approval_approved' => 'Request Approved',
+                'approval_rejected' => 'Request Declined',
+                'approval_executed' => 'Approved Action Completed',
+                'approval_clarification_requested' => 'Reviewer Asked a Question',
+                'approval_clarification_responded' => 'Question Answered — Ready for Review',
+            ];
+            $prefix = $prefixMap[$eventType] ?? 'Approval Update';
+            $humanTitle = mb_substr("{$prefix} ({$code}): {$proposed}", 0, 175);
 
             self::dispatch(
                 $db,
                 $eventType,
-                sprintf('Tier %d Approval %s (%s)', $tier, (string)($approval['approval_code'] ?? ''), (string)($approval['action_type'] ?? '')),
+                $humanTitle,
                 $message,
                 $uids,
                 [
@@ -279,7 +300,7 @@ class HacosNotificationService
                     'resource_type' => 'approval',
                     'resource_id' => (string)($approval['id'] ?? ''),
                     'action_link' => '/admin/hacos/approvals',
-                    'include_ceo' => ($tier >= 4 || $eventType === 'approval_requested'),
+                    'include_ceo' => ($tier >= 4 || $eventType === 'approval_requested' || $eventType === 'approval_clarification_responded'),
                 ]
             );
         } catch (Throwable) {

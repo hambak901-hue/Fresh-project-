@@ -24,7 +24,7 @@ use Throwable;
 
 class HacosFoundationService
 {
-    public const HACOS_SCHEMA_VERSION = '2026_12_phase_aa_v2';
+    public const HACOS_SCHEMA_VERSION = '2026_12_phase_ab_v1';
 
     public static function ensureInitialized(Database $db, bool $force = false): void
     {
@@ -83,6 +83,7 @@ class HacosFoundationService
         SchemaSync::syncHacosPhaseXOperationsSchema($db);
         SchemaSync::syncHacosPhaseYScaleMultitenantSchema($db);
         SchemaSync::syncHacosPhaseAAWorkforceSchema($db, $force);
+        SchemaSync::syncHacosPhaseABNlCommsSchema($db, $force);
 
         try {
             $db->execute(

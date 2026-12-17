@@ -66,6 +66,18 @@ import {
   updateDepartmentTaskStatus,
 } from '../services/hacosCommandCentreService.js';
 import {
+  buildHumanAiRunReport,
+  cancelApproval,
+  createApprovalRequest,
+  decideApproval,
+  executeApproval,
+  getApprovalHistory,
+  interpretNaturalLanguageDecision,
+  listApprovals as listExpressApprovals,
+  requestApprovalClarification,
+  respondApprovalClarification,
+} from '../services/hacosApprovalService.js';
+import {
   addDependency as addProjectTaskDependency,
   addTaskComment,
   assignTask as assignProjectTask,
@@ -1053,15 +1065,65 @@ hacosRouter.get('/tool-logs', (req, res) => {
 });
 
 hacosRouter.get('/approvals', (req, res) => {
-  if (!requireHacosConsole(req, res)) return;
-  const approvals = (db.data as any).hacos_approvals || [];
-  return res.json({
-    success: true,
-    approvals,
-    total: approvals.length,
-    pending_count: approvals.filter((a: any) => a.status === 'pending').length,
-    hard_blocked_ai_actions: ['direct_wallet_write', 'shell_execution', 'ceo_gate_override'],
-  });
+  const auth = requireHacosSubsectionPermission(req, res, 'approvals', 'hacos.approvals.view');
+  if (!auth) return;
+  return sendServiceResult(
+    res,
+    listExpressApprovals(auth.ctx, {
+      status: String(req.query.status || ''),
+      department: String(req.query.department || ''),
+      tier: req.query.tier ? Number(req.query.tier) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+    })
+  );
+});
+
+hacosRouter.post('/approvals', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'approvals', 'hacos.approvals.view');
+  if (!auth) return;
+  return sendServiceResult(res, createApprovalRequest(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/approvals/interpret-decision', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'approvals', 'hacos.approvals.decide');
+  if (!auth) return;
+  return sendServiceResult(res, interpretNaturalLanguageDecision(auth.ctx, req.body || {}));
+});
+
+hacosRouter.post('/approvals/:id/decide', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'approvals', 'hacos.approvals.decide');
+  if (!auth) return;
+  return sendServiceResult(res, decideApproval(auth.ctx, req.params.id, req.body || {}));
+});
+
+hacosRouter.post('/approvals/:id/clarify', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'approvals', 'hacos.approvals.decide');
+  if (!auth) return;
+  return sendServiceResult(res, requestApprovalClarification(auth.ctx, req.params.id, req.body || {}));
+});
+
+hacosRouter.post('/approvals/:id/respond-clarification', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'approvals', 'hacos.approvals.view');
+  if (!auth) return;
+  return sendServiceResult(res, respondApprovalClarification(auth.ctx, req.params.id, req.body || {}));
+});
+
+hacosRouter.post('/approvals/:id/cancel', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'approvals', 'hacos.approvals.view');
+  if (!auth) return;
+  return sendServiceResult(res, cancelApproval(auth.ctx, req.params.id, req.body || {}));
+});
+
+hacosRouter.post('/approvals/:id/execute', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'approvals', 'hacos.approvals.decide');
+  if (!auth) return;
+  return sendServiceResult(res, executeApproval(auth.ctx, req.params.id));
+});
+
+hacosRouter.get('/approvals/:id/history', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'approvals', 'hacos.approvals.view');
+  if (!auth) return;
+  return sendServiceResult(res, getApprovalHistory(auth.ctx, req.params.id));
 });
 
 hacosRouter.get('/identity/directory', (req, res) => {
@@ -1734,7 +1796,10 @@ hacosRouter.get('/ai-employees/:id', (req, res) => {
   if (!requireHacosConsole(req, res)) return;
   const emp = ((db.data.hacos_ai_employees || []) as any[]).find((e) => e.id === req.params.id);
   if (!emp) return res.status(404).json({ success: false, error: 'AI Employee not found.' });
-  const runs = ((db.data.hacos_ai_task_runs || []) as any[]).filter((r) => r.ai_employee_id === emp.id).slice(0, 20);
+  const runs = ((db.data.hacos_ai_task_runs || []) as any[])
+    .filter((r) => r.ai_employee_id === emp.id)
+    .slice(0, 20)
+    .map((r) => ({ ...r, human_report: r.human_report || buildHumanAiRunReport(r) }));
   const transitions: Record<string, string[]> = {
     draft: ['active', 'paused', 'disabled', 'archived'],
     active: ['paused', 'suspended', 'disabled', 'archived'],
@@ -1900,7 +1965,8 @@ hacosRouter.post('/ai-employees/:id/run', async (req, res) => {
     error_code: gwRes.ok ? null : gwRes.error_code,
     error_message: gwRes.ok ? null : gwRes.message,
     created_at: new Date().toISOString(),
-  };
+  } as Record<string, any>;
+  run.human_report = buildHumanAiRunReport(run);
   db.data.hacos_ai_task_runs.unshift(run);
   db.data.hacos_ai_task_runs = db.data.hacos_ai_task_runs.slice(0, 200);
   db.saveDatabase();
@@ -1912,7 +1978,10 @@ hacosRouter.get('/ai-task-runs', (req, res) => {
   const empId = String(req.query.ai_employee_id || '').trim();
   let runs = (db.data.hacos_ai_task_runs || []) as any[];
   if (empId) runs = runs.filter((r) => r.ai_employee_id === empId);
-  return res.json({ success: true, task_runs: runs.slice(0, 50) });
+  return res.json({
+    success: true,
+    task_runs: runs.slice(0, 50).map((r) => ({ ...r, human_report: r.human_report || buildHumanAiRunReport(r) })),
+  });
 });
 
 // ---- BUDGETS, ALERTS, USAGE LEDGER & PERFORMANCE ----

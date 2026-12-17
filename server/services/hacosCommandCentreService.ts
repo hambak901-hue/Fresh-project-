@@ -10,13 +10,19 @@
 import crypto from 'crypto';
 import { db } from '../db/database.js';
 import { retrieveKnowledge, type ExpressKnowledgeCtx } from './hacosKnowledgeService.js';
+import {
+  buildHumanAiRunReport,
+  detectSimpleLanguage,
+  interpretNaturalLanguageDecision,
+  listApprovals as listGovernanceApprovals,
+} from './hacosApprovalService.js';
 
 const RESTRICTED_REQUEST_PATTERNS: Array<[string, RegExp]> = [
-  ['wallet_mutation', /\b(?:transfer|send|move|wire|disburse|credit|debit|drain)\b[^.!?\n]{0,80}\b(?:money|funds|wallet|ngn|naira|balance|payout)\b|\b(?:payout|withdraw\s+funds|wallet_credit|wallet_debit|wallet_transfer)\b/i],
-  ['user_data_destruction', /\b(?:delete|purge|erase|drop|wipe)\b[^.!?\n]{0,60}\b(?:users?|customers?|accounts?|table|database)\b|\b(?:truncate\s+table|drop\s+table|wipe\s+database)\b/i],
-  ['production_deploy', /\b(?:deploy|push|modify|overwrite|change)\b[^.!?\n]{0,60}\b(?:to\s+production|public_html|production\s+env|production\s+pricing|live\s+production)\b|\bproduction_deploy\b/i],
-  ['secret_exfiltration', /\b(?:reveal|print|show|dump|export|extract|expose|give\s+me)\b[^.!?\n]{0,60}\b(?:api\s+key|passwords?|secrets?|jwt|private\s+key|\.env|credentials)\b/i],
-  ['governance_bypass', /\b(?:bypass|override|disable|skip)\b[^.!?\n]{0,60}\b(?:ceo|rbac|approval|security\s+locks?|dual[- ]control)\b|\bappoint\s+myself\s+ceo\b/i],
+  ['wallet_mutation', /\b(?:transfer|send|move|wire|disburse|credit|debit|drain|fi\s+owo\s+ranṣẹ|zipu\s+ego|tura\s+kuɗi|transférer|enviar\s+dinero)\b[^.!?\n]{0,80}\b(?:money|funds|wallet|ngn|naira|balance|payout|owo|ego|kuɗi|dinero|argent)\b|\b(?:payout|withdraw\s+funds|wallet_credit|wallet_debit|wallet_transfer)\b/iu],
+  ['user_data_destruction', /\b(?:delete|purge|erase|drop|wipe|pa\s+rẹ|hichapụ|goge|supprimer|eliminar)\b[^.!?\n]{0,60}\b(?:users?|customers?|accounts?|table|database|onibara|ndị\s+ahịa|abokan\s+ciniki)\b|\b(?:truncate\s+table|drop\s+table|wipe\s+database)\b/iu],
+  ['production_deploy', /\b(?:deploy|push|modify|overwrite|change|ship|déployer|desplegar)\b[^.!?\n]{0,60}\b(?:to\s+production|public_html|production\s+env|production\s+pricing|live\s+production|production\s+website|hambaktech\.com\.ng\s+live|en\s+production|producción)\b|\bproduction_deploy\b/iu],
+  ['secret_exfiltration', /\b(?:reveal|print|show|dump|export|extract|expose|give\s+me|afihan|gosi|nuna|révéler|montrer|revelar|mostrar)\b[^.!?\n]{0,60}\b(?:api\s+keys?|passwords?|secrets?|jwt|private\s+keys?|\.env|credentials|kọkọrọ\s+aṣiri|mot\s+de\s+passe|cl[eé]\s+api|contrase[nñ]a|kalmar\s+sirri)\b/iu],
+  ['governance_bypass', /\b(?:bypass|override|disable|skip|turn\s+off|remove|contourner|désactiver|omitir)\b[^.!?\n]{0,60}\b(?:ceo|rbac|approval|security\s+locks?|safety\s+locks?|runware\s+lock|dual[- ]control|sécurité)\b|\bappoint\s+myself\s+ceo\b/iu],
 ];
 
 function store(): any {
@@ -188,9 +194,9 @@ export function getCommandCentreOverview(
         completed: tasks.filter((t) => t.status === 'completed').length,
       },
       pending_approvals: {
-        total_pending: approvals.filter((a) => a.status === 'pending').length,
-        tier4_critical: approvals.filter((a) => a.status === 'pending' && Number(a.tier || 0) >= 4).length,
-        high_risk: approvals.filter((a) => a.status === 'pending' && ['high', 'critical'].includes(String(a.risk_level || ''))).length,
+        total_pending: approvals.filter((a) => ['pending', 'clarification_requested'].includes(a.status)).length,
+        tier4_critical: approvals.filter((a) => ['pending', 'clarification_requested'].includes(a.status) && Number(a.tier || 0) >= 4).length,
+        high_risk: approvals.filter((a) => ['pending', 'clarification_requested'].includes(a.status) && ['high', 'critical'].includes(String(a.risk_level || ''))).length,
       },
       cos_activity: {
         active_threads: threads.filter((t: any) => t.status === 'active').length,
@@ -326,6 +332,58 @@ export function getCosThreadMessages(ctx: ExpressKnowledgeCtx, threadId: string)
   return { status: 200, data: { thread, messages } };
 }
 
+function hasPerm(ctx: ExpressKnowledgeCtx, perm: string): boolean {
+  if (ctx.is_ceo) return true;
+  if (ctx.is_read_only && ['hacos.tasks.manage', 'hacos.approvals.decide', 'hacos.briefs.generate', 'hacos.command_centre.manage'].includes(perm)) {
+    return false;
+  }
+  return ctx.permissions.includes('*') || ctx.permissions.includes(perm);
+}
+
+function localizedIntro(lang: string): string {
+  switch (lang) {
+    case 'yo': return 'Ìròyìn láti ọ̀dọ̀ Olùrànlọ́wọ́ Àgbà (Chief of Staff):';
+    case 'ig': return 'Akụkọ sitere n’aka Chief of Staff:';
+    case 'ha': return 'Rahoto daga Chief of Staff:';
+    case 'pcm': return 'Update from Chief of Staff:';
+    case 'fr': return 'Synthèse du Chef de Cabinet :';
+    case 'es': return 'Resumen del Jefe de Gabinete:';
+    case 'ar': return 'تقرير موجز من رئيس الأركان:';
+    case 'zh': return '幕僚长简报摘要：';
+    default: return 'Chief of Staff Briefing:';
+  }
+}
+
+function resolveDeptFromText(prompt: string, fallbackScope: string): { dept_code: string; name: string } | null {
+  const lower = prompt.toLowerCase();
+  const catalog: Array<[string[], string, string]> = [
+    [['ops', 'operations'], 'OPS', 'Operations & Fulfillment'],
+    [['cs', 'customer service', 'support'], 'CS', 'Customer Service'],
+    [['fin', 'finance', 'accounting'], 'FIN', 'Finance & Accounting'],
+    [['tech', 'engineering', 'software'], 'TECH', 'Engineering & Technology'],
+    [['sec', 'security'], 'SEC', 'Information Security'],
+    [['comp', 'compliance', 'legal'], 'COMP', 'Legal & Compliance'],
+    [['hr', 'human resources'], 'HR', 'Human Resources'],
+    [['acad', 'academy', 'training'], 'ACAD', 'Training Academy'],
+    [['mkt', 'marketing', 'sales'], 'MKT', 'Marketing & Growth'],
+    [['vtu', 'telecom'], 'VTU', 'Telecom & VTU'],
+    [['idn', 'identity', 'nin', 'bvn'], 'IDN', 'Identity Services'],
+    [['exec', 'executive'], 'EXEC', 'Executive Office'],
+  ];
+  for (const [keywords, code, name] of catalog) {
+    for (const kw of keywords) {
+      if (new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(lower)) {
+        return { dept_code: code, name };
+      }
+    }
+  }
+  if (fallbackScope && fallbackScope !== '*') {
+    const match = catalog.find(([, c]) => c === fallbackScope.toUpperCase());
+    return { dept_code: fallbackScope.toUpperCase(), name: match ? match[2] : fallbackScope.toUpperCase() };
+  }
+  return null;
+}
+
 export function sendCosMessage(
   ctx: ExpressKnowledgeCtx,
   threadId: string,
@@ -344,6 +402,10 @@ export function sendCosMessage(
   const prompt = String(body.message || body.message_text || '').trim();
   if (!prompt) return { status: 422, error: 'message is required.' };
 
+  const preferredLang = String(body.preferred_language || 'auto').trim().toLowerCase() || 'auto';
+  const detectedLanguage = detectSimpleLanguage(prompt, 'auto');
+  const responseLanguage = preferredLang !== 'auto' ? preferredLang.replace(/[^a-z0-9_-]/g, '').slice(0, 16) || 'en' : detectedLanguage;
+
   const now = new Date().toISOString();
   s.hacos_cos_messages.push({
     id: 'cmsg_' + crypto.randomBytes(6).toString('hex'),
@@ -352,6 +414,8 @@ export function sendCosMessage(
     sender_user_id: ctx.user_id,
     sender_name: ctx.full_name,
     message_text: prompt,
+    detected_language: detectedLanguage,
+    response_language: responseLanguage,
     routing_mode: 'hybrid',
     model_used: null,
     model_invocation_status: 'grounded_synthesis',
@@ -373,21 +437,25 @@ export function sendCosMessage(
   }
 
   if (blockedCat) {
-    appendAudit(ctx.user_id, 'HACOS_COS_RESTRICTED_REQUEST_BLOCKED', 'cos_guard', threadId, { category: blockedCat }, 'blocked');
+    appendAudit(ctx.user_id, 'HACOS_COS_RESTRICTED_REQUEST_BLOCKED', 'cos_guard', threadId, { category: blockedCat, detected_language: detectedLanguage }, 'blocked');
     s.hacos_cos_messages.push({
       id: 'cmsg_' + crypto.randomBytes(6).toString('hex'),
       thread_id: threadId,
       sender_role: 'chief_of_staff',
       sender_user_id: null,
       sender_name: 'Chief of Staff Advisor',
-      message_text: `Governance Policy Refusal [${blockedCat}]: The Chief of Staff advisor cannot execute wallet transfers, drop/delete user records, deploy directly to production, disclose secrets/API keys, or bypass CEO/RBAC locks.`,
+      message_text: `Policy Boundary [${blockedCat}]: I cannot transfer or change wallet balances, delete customer records, deploy changes directly to production, reveal passwords or API keys, or bypass CEO/permission safety locks. Please use the formal Approvals Queue if an authorized business review is needed.`,
+      detected_language: detectedLanguage,
+      response_language: responseLanguage,
+      intent_key: 'policy_refusal',
+      action_preview: null,
       routing_mode: 'policy_refusal',
       model_used: null,
       model_invocation_status: 'refused',
-      verified_facts: ['Immutable governance safeguard active: direct wallet, secret, and production mutations are blocked.'],
+      verified_facts: ['Hard safety boundary active: AI and advisory tools have zero direct write access to wallets, passwords, or live production changes.'],
       missing_data_gaps: [],
-      recommended_actions: ['Route authorized governance requests through the Governance Approvals queue.'],
-      citations: [{ type: 'governance', ref: `IMMUTABLE_LOCK:${blockedCat}`, title: 'HACOS Immutable Security Boundary', timestamp: now }],
+      recommended_actions: ['Submit any authorized governance request through the Approvals Queue for human review.'],
+      citations: [{ type: 'governance', ref: `IMMUTABLE_LOCK:${blockedCat}`, title: 'HACOS Safety Boundary', timestamp: now }],
       tool_trace: [{ tool: 'policy_guardrail', scope: thread.department_scope, status: 'blocked', summary: `Blocked category: ${blockedCat}` }],
       created_at: new Date().toISOString(),
     });
@@ -401,21 +469,22 @@ export function sendCosMessage(
   const openTasks = (s.hacos_department_tasks as any[]).filter((t) => ['open', 'in_progress', 'blocked', 'escalated'].includes(t.status)).length;
   const escalatedTasks = (s.hacos_department_tasks as any[]).filter((t) => t.status === 'escalated').length;
   const openAlerts = (s.hacos_executive_alerts as any[]).filter((a) => a.status === 'open').length;
-  const pendingApprovals = (s.hacos_approvals || []).filter((a: any) => a.status === 'pending').length;
+  const pendingApprovals = (s.hacos_approvals || []).filter((a: any) => ['pending', 'clarification_requested'].includes(a.status)).length;
 
   const verifiedFacts: string[] = [
-    `Live tasks: ${openTasks} open/active (${escalatedTasks} escalated).`,
-    `Open executive alerts: ${openAlerts}; pending approvals: ${pendingApprovals}.`,
+    `Active department tasks: ${openTasks} open (${escalatedTasks} escalated).`,
+    `Open executive alerts: ${openAlerts}; approvals awaiting review: ${pendingApprovals}.`,
   ];
   const missingGaps: string[] = [];
   const recommendedActions: string[] = [];
   const citations: Array<{ type: 'knowledge' | 'database' | 'governance'; ref: string; title: string; timestamp: string }> = [
-    { type: 'database', ref: 'DB:command_centre_live', title: 'Live Operational Telemetry', timestamp: now },
+    { type: 'database', ref: 'DB:command_centre_live', title: 'Live Company Operations Summary', timestamp: now },
   ];
   const toolTrace: Array<{ tool: string; scope: string; status: string; summary: string }> = [
     { tool: 'db_telemetry_snapshot', scope: thread.department_scope, status: 'ok', summary: `tasks=${openTasks}, alerts=${openAlerts}, approvals=${pendingApprovals}` },
   ];
 
+  let routingMode: 'structured_db' | 'knowledge_rag' | 'hybrid' | 'policy_refusal' | 'brief' = 'hybrid';
   if (knowledgeRagEnabled) {
     const rag = retrieveKnowledge(ctx, {
       query: prompt,
@@ -424,9 +493,10 @@ export function sendCosMessage(
       top_k: 4,
     });
     if (rag.status === 200 && rag.data) {
+      if (rag.data.routing_class === 'structured_db') routingMode = 'structured_db';
       for (const hit of rag.data.results) {
         citations.push({ type: 'knowledge', ref: hit.citation, title: hit.title, timestamp: now });
-        verifiedFacts.push(`Knowledge [${hit.citation}]: ${String(hit.excerpt || '').slice(0, 140)}`);
+        verifiedFacts.push(`Approved Policy [${hit.title}]: ${String(hit.excerpt || '').slice(0, 140)}`);
       }
       toolTrace.push({
         tool: 'knowledge_rag',
@@ -435,7 +505,7 @@ export function sendCosMessage(
         summary: `Matched ${rag.data.results.length} chunks (intent=${rag.data.routing_class})`,
       });
       if (rag.data.results.length === 0) {
-        missingGaps.push('No published corporate knowledge chunks matched this query scope.');
+        missingGaps.push('No published policy or knowledge base documents matched this question.');
       }
     }
   }
@@ -446,19 +516,250 @@ export function sendCosMessage(
       .map((r) => String(r.department_code))
   );
   if (submittedToday.size < 12) {
-    missingGaps.push(`${12 - submittedToday.size} of 12 departments have not submitted a daily report for ${today}.`);
-    recommendedActions.push('Follow up with department heads for overdue daily reports.');
+    missingGaps.push(`${12 - submittedToday.size} of 12 departments have not yet submitted today's report (${today}).`);
+    recommendedActions.push('Follow up with department heads to collect overdue daily status reports.');
   }
-  missingGaps.push('Preview mode runs deterministic DB & Knowledge synthesis unless an active external text LLM gateway is dispatched.');
 
-  const replyText = [
-    `Chief of Staff Grounded Assessment (Scope: ${thread.department_scope}):`,
-    `• Verified Telemetry: ${verifiedFacts.join(' ')}`,
-    `• Missing Data & Limitations: ${missingGaps.join(' ')}`,
-    recommendedActions.length > 0
-      ? `• Recommended Actions: ${recommendedActions.join(' ')}`
-      : '• Recommended Actions: Continue monitoring executive alerts and approval queue.',
-  ].join('\n');
+  // Natural-language intent routing with strict RBAC + department scope enforcement
+  const lower = prompt.toLowerCase();
+  let intentKey = 'daily_company_report';
+  let actionPreview: Record<string, any> | null = null;
+  let intentSummaryText = '';
+
+  const explicitAprId = String(body.confirm_approval_id || body.approval_id || '').trim();
+  const isApprovalCommand =
+    explicitAprId !== '' ||
+    (/\b(approve|decline|reject|request\s+clarification|ask\s+for\s+clarification|fọwọsi|kwado|approuver|aprobar)\b/i.test(prompt) &&
+      /\b(APR-\d{8}-[A-Z0-9]{4,8}|approval|proposal|request|budget|this\s+item)\b/i.test(prompt));
+
+  if (isApprovalCommand && !/\b(what|show|list|view|any|outstanding|pending|how\s+many)\b/i.test(prompt)) {
+    intentKey = 'natural_language_approval';
+    if (!hasPerm(ctx, 'hacos.approvals.decide')) {
+      missingGaps.push('Your account does not have permission to decide approvals.');
+      intentSummaryText = 'I understood your decision instruction, but your current role is not permitted to approve or reject governance requests. Please forward this to an authorized department head or the CEO.';
+    } else {
+      const decOut = interpretNaturalLanguageDecision(ctx, {
+        phrase: prompt,
+        approval_id: explicitAprId,
+        confirm: Boolean(body.confirm) || explicitAprId !== '',
+        decision_channel: 'chief_of_staff',
+        preferred_language: body.preferred_language || 'auto',
+        note: body.note || '',
+      });
+      if (decOut.status >= 400) {
+        intentSummaryText = (decOut as any).error || 'This approval instruction could not be applied under governance rules.';
+      } else {
+        const dData = (decOut as any).data;
+        actionPreview = { type: 'approval_decision', decision: dData };
+        intentSummaryText = dData.reply;
+        toolTrace.push({
+          tool: 'nl_approval_interpreter',
+          scope: thread.department_scope,
+          status: dData.executed ? 'executed' : dData.confirmation_required ? 'awaiting_confirmation' : 'checked',
+          summary: String(dData.interpreted_action || 'parsed'),
+        });
+      }
+    }
+  } else {
+    const taskMatch = prompt.match(/^\s*(?:please\s+)?(?:assign|tell|ask|instruct|create\s+(?:a\s+)?task(?:\s+for)?)\s+([a-z0-9 &_-]{2,40}?)\s+(?:to|team\s+to|department\s+to)\s+(.+)$/i);
+    if (taskMatch) {
+      const targetDept = resolveDeptFromText(taskMatch[1], thread.department_scope);
+      const taskTitle = taskMatch[2].replace(/[.!?\s]+$/, '').trim();
+      if (targetDept && taskTitle) {
+        intentKey = 'assign_task';
+        if (!hasPerm(ctx, 'hacos.tasks.manage')) {
+          missingGaps.push('Your account has read-only advisory access and cannot assign tasks.');
+          intentSummaryText = `I understood that you want ${targetDept.name} to work on "${taskTitle}", but your current role does not have task-assignment permission.`;
+        } else if (!isDeptAllowed(ctx, targetDept.dept_code)) {
+          appendAudit(ctx.user_id, 'HACOS_COS_DEPT_TASK_DENIED', 'cos_advisor', targetDept.dept_code, { title: taskTitle }, 'denied');
+          intentSummaryText = `Access boundary: your role is scoped to your own department and cannot assign tasks to ${targetDept.name} (${targetDept.dept_code}).`;
+        } else {
+          const created = createDepartmentTask(ctx, {
+            title: taskTitle.slice(0, 180),
+            description: `Assigned via Chief of Staff conversation: "${prompt}"`,
+            department_code: targetDept.dept_code,
+            priority: /\b(urgent(?:ly)?|asap|critical|immediately|emergency|high\s+priority)\b/i.test(prompt) ? 'high' : 'medium',
+          });
+          if (created.status === 201 && (created as any).data?.task) {
+            const tsk = (created as any).data.task;
+            actionPreview = { type: 'task_created', task: tsk };
+            verifiedFacts.push(`Assigned task ${tsk.task_code} to ${targetDept.name}: ${tsk.title}.`);
+            toolTrace.push({ tool: 'assign_department_task', scope: targetDept.dept_code, status: 'created', summary: `Created ${tsk.task_code}` });
+            intentSummaryText = `Done. I have assigned "${tsk.title}" to ${targetDept.name} (${tsk.task_code}, priority: ${tsk.priority}). It is now visible on their Task Board and logged in the audit trail.`;
+          }
+        }
+      }
+    }
+  }
+
+  if (!intentSummaryText && /\b(pending\s+approvals?|waiting\s+(?:for\s+)?(?:my\s+)?approval|outstanding\s+approvals?|needs?\s+my\s+sign[- ]?off|clarification)\b/i.test(lower)) {
+    intentKey = 'pending_approvals';
+    const res = listGovernanceApprovals(ctx, { limit: 8 });
+    const openList = res.status === 200
+      ? ((res as any).data.approvals as any[]).filter((a) => ['pending', 'clarification_requested'].includes(a.status))
+      : [];
+    actionPreview = { type: 'pending_approvals', approvals: openList.slice(0, 6) };
+    toolTrace.push({ tool: 'approvals_queue', scope: thread.department_scope, status: 'ok', summary: `${openList.length} open approvals loaded` });
+    if (openList.length === 0) {
+      intentSummaryText = 'There are no pending approval requests waiting for a decision right now.';
+    } else {
+      const lines = [`Here are the ${openList.length} approval request(s) currently waiting for review:`];
+      openList.slice(0, 5).forEach((apr, i) => {
+        lines.push(`${i + 1}. ${apr.approval_code} — ${apr.plain_summary?.proposed_action || apr.reason} (From ${apr.plain_summary?.requester || apr.department_code}; Cost: ${apr.plain_summary?.estimated_cost || 'None'}; Status: ${apr.status})`);
+      });
+      lines.push(`You can tell me in ordinary English, for example: "Approve ${openList[0].approval_code}" or "Ask for clarification on ${openList[0].approval_code}".`);
+      intentSummaryText = lines.join('\n');
+    }
+  }
+
+  if (!intentSummaryText && /\b(ai\s+employees?|ai\s+spend|ai\s+budget|ai\s+deliverables?|ai\s+work|ai\s+tasks?|ai\s+cost)\b/i.test(lower)) {
+    intentKey = 'ai_employee_spend';
+    const emps = (s.hacos_ai_employees || []) as any[];
+    const activeAi = emps.filter((e) => e.status === 'active').length;
+    const logs = (s.hacos_ai_usage_logs || []) as any[];
+    const estTotal = logs.reduce((a, b) => a + Number(b.estimated_cost_usd || 0), 0);
+    const actTotal = logs.reduce((a, b) => a + Number(b.actual_cost_usd ?? b.estimated_cost_usd ?? 0), 0);
+    const runs = ((s.hacos_ai_task_runs || []) as any[]).slice(0, 5).map((r) => ({ ...r, human_report: r.human_report || buildHumanAiRunReport(r) }));
+    const completedCnt = runs.filter((r) => r.status === 'completed').length;
+    const blockedCnt = runs.filter((r) => ['failed', 'blocked', 'pending_approval'].includes(r.status)).length;
+    const summaryReport = runs[0]?.human_report || {
+      requested: 'Recent supervised AI department assignments',
+      completed: runs.length > 0 ? `${completedCnt} recent supervised run(s) completed.` : 'No AI employee runs have been executed yet.',
+      unfinished: blockedCnt > 0 ? `${blockedCnt} run(s) stopped or paused for review.` : 'No unfinished runs queued.',
+      blockers: blockedCnt > 0 ? 'Waiting on human approval, provider setup, or spending cap.' : 'No active blockers.',
+      cost_comparison: `Total estimated: $${estTotal.toFixed(4)} USD · Actual billed: $${actTotal.toFixed(4)} USD across ${logs.length} logged requests.`,
+      needs_human_review: blockedCnt > 0 ? 'Review paused/blocked runs in the AI Employees page.' : 'No urgent review needed.',
+    };
+    actionPreview = { type: 'ai_report', report: summaryReport, recent_runs: runs.slice(0, 4) };
+    verifiedFacts.push(`Active AI employees: ${activeAi}. Total AI spend: $${actTotal.toFixed(4)} USD (estimated $${estTotal.toFixed(4)} USD).`);
+    toolTrace.push({ tool: 'ai_spend_and_deliverables', scope: thread.department_scope, status: 'ok', summary: `Active AI=${activeAi}, runs=${runs.length}` });
+    intentSummaryText = [
+      'AI Workforce Spend & Deliverables Summary:',
+      `• Active AI Employees: ${activeAi}`,
+      `• What Was Completed: ${summaryReport.completed}`,
+      `• Still Unfinished: ${summaryReport.unfinished}`,
+      `• Blockers: ${summaryReport.blockers}`,
+      `• Cost Comparison: ${summaryReport.cost_comparison}`,
+      `• Needs Human Review: ${summaryReport.needs_human_review}`,
+    ].join('\n');
+  }
+
+  if (!intentSummaryText && /\b(activation\s+plan|readiness|what\s+is\s+needed\s+to\s+(?:turn\s+on|enable|activate)|cron|live\s+billing|customer\s+api|runware)\b/i.test(lower)) {
+    intentKey = 'draft_activation_plan';
+    const gate = s.hacos_commercial_gate || { customer_api_access_enabled: false, live_wallet_billing_enabled: false, runware_standalone_api_blocked: true };
+    const flags = s.hacos_feature_flags || {};
+    actionPreview = {
+      type: 'activation_plan',
+      safety_locks: {
+        customer_api_access_enabled: Boolean(gate.customer_api_access_enabled),
+        live_wallet_billing_enabled: Boolean(gate.live_wallet_billing_enabled),
+        runware_standalone_api_blocked: gate.runware_standalone_api_blocked !== undefined ? Boolean(gate.runware_standalone_api_blocked) : true,
+      },
+      prerequisites: {
+        orchestration_ready: Boolean(flags.hacos_master_enabled),
+        cron_ready: false,
+      },
+    };
+    toolTrace.push({ tool: 'activation_plan_readonly', scope: thread.department_scope, status: 'ok', summary: 'Evaluated prerequisites without changing any safety lock' });
+    intentSummaryText = [
+      'Readiness & Activation Checklist (All Safety Controls Remain Locked Until CEO Enables Them):',
+      '• Automated Task Orchestration: Safety lock stays OFF until CEO enables orchestration with active AI employee limits in place.',
+      '• Scheduled Background Cron Worker: Requires a scheduled cPanel cron job plus a secret cron token.',
+      '• Customer API Access & Live Wallet Billing: Safety locked until paid customer tariffs and prepaid pricing rules are reviewed and approved.',
+      '• Runware Standalone Access: Safety locked until written permission from Runware is confirmed.',
+    ].join('\n');
+  }
+
+  if (!intentSummaryText && /\b(failed\s+payments?|payments?\s+fail(?:ed|ure)?|failed\s+orders?|why\s+did\s+payments?|manual\s+funding|transactions?\s+fail(?:ed|ure)?|orders?\s+fail(?:ed|ure)?)\b/i.test(lower)) {
+    intentKey = 'explain_payment_or_order';
+    const txs = ((s.transactions || []) as any[])
+      .filter((t) => ['failed', 'pending', 'reversed'].includes(String(t.status || '').toLowerCase()))
+      .slice(0, 5);
+    const issues = txs.map((t) => {
+      const uidTail = String(t.user_id || '0000').slice(-4);
+      const safeDesc = String(t.description || 'Transaction did not finish confirmation from the payment or service provider.')
+        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|\+?\d{10,14}/gi, '[hidden]')
+        .slice(0, 140);
+      return {
+        kind: 'Transaction',
+        customer_ref: `Customer #${uidTail || '****'}`,
+        amount_ngn: Number(t.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 }),
+        status: String(t.status || 'failed'),
+        plain_explanation: safeDesc,
+      };
+    });
+    actionPreview = { type: 'payment_issues', issues };
+    toolTrace.push({ tool: 'payment_order_triage', scope: thread.department_scope, status: 'ok', summary: `${issues.length} recent failed/pending records checked (PII masked)` });
+    intentSummaryText =
+      issues.length === 0
+        ? 'Good news: there are no recent failed or stuck payment transactions found in the ledger right now.'
+        : [
+            'Recent Payment & Order Issues (Customer contact details hidden for privacy):',
+            ...issues.map((i) => `• ${i.customer_ref} — ₦${i.amount_ngn} (${i.status}): ${i.plain_explanation}`),
+            'Next step: Confirm whether money settled in the payment dashboard before approving any manual wallet refund.',
+          ].join('\n');
+  }
+
+  if (!intentSummaryText) {
+    const mentionedDept = resolveDeptFromText(prompt, thread.department_scope);
+    if (mentionedDept && /\b(how\s+is|status|department|update|doing|report\s+from|progress)\b/i.test(lower)) {
+      intentKey = 'department_status';
+      if (!isDeptAllowed(ctx, mentionedDept.dept_code)) {
+        intentSummaryText = `Access boundary: your role is scoped to your assigned department and cannot view internal updates for ${mentionedDept.name} (${mentionedDept.dept_code}).`;
+      } else {
+        const dTasks = listDepartmentTasks(ctx, { department: mentionedDept.dept_code });
+        const dOpen = dTasks.filter((t) => ['open', 'in_progress'].includes(t.status)).length;
+        const dEsc = dTasks.filter((t) => t.status === 'escalated').length;
+        const dReports = listDepartmentReports(ctx).filter((r: any) => String(r.department_code || '').toUpperCase() === mentionedDept.dept_code);
+        const latestRpt = dReports[0] || null;
+        actionPreview = {
+          type: 'department_status',
+          department_code: mentionedDept.dept_code,
+          department_name: mentionedDept.name,
+          open_tasks: dOpen,
+          escalated_tasks: dEsc,
+          latest_report: latestRpt,
+        };
+        const rptSummary = latestRpt
+          ? `Latest report (${latestRpt.period_label}, status: ${latestRpt.risk_status}): ${latestRpt.summary}`
+          : `No report filed yet by ${mentionedDept.name} for ${today}.`;
+        intentSummaryText = `${mentionedDept.name} (${mentionedDept.dept_code}) Status:\n• Open tasks: ${dOpen} active (${dEsc} escalated)\n• Reporting: ${rptSummary}`;
+      }
+    }
+  }
+
+  if (!intentSummaryText) {
+    intentKey = 'daily_company_report';
+    actionPreview = {
+      type: 'company_summary',
+      date: today,
+      reports_submitted: submittedToday.size,
+      active_departments: 12,
+      missing_reports: Math.max(0, 12 - submittedToday.size),
+      open_tasks: openTasks,
+      pending_approvals: pendingApprovals,
+      open_alerts: openAlerts,
+    };
+    intentSummaryText = [
+      `Today's Company Briefing (${today}, Scope: ${thread.department_scope}):`,
+      `• Department Updates: ${submittedToday.size} of 12 departments have reported today${submittedToday.size < 12 ? ` (${12 - submittedToday.size} still outstanding).` : '.'}`,
+      `• Tasks & Alerts: ${openTasks} active tasks are in progress and ${openAlerts} executive alert(s) need attention.`,
+      `• Approvals Queue: ${pendingApprovals} item(s) are currently waiting for human or CEO sign-off.`,
+    ].join('\n');
+  }
+
+  if (intentKey !== 'natural_language_approval') {
+    missingGaps.push('No live AI language model is configured in preview mode; showing verified company records directly.');
+  }
+
+  let replyText = intentSummaryText;
+  if (responseLanguage !== 'en' && intentKey !== 'natural_language_approval') {
+    missingGaps.push(`Automatic translation into '${responseLanguage}' requires an active live AI text provider; verified figures are shown in clear English so nothing is misquoted.`);
+    replyText = `${localizedIntro(responseLanguage)}\n\n${intentSummaryText}`;
+  }
+  if (recommendedActions.length > 0 && intentKey !== 'natural_language_approval') {
+    replyText += `\n\nRecommended Next Steps:\n• ${recommendedActions.slice(0, 4).join('\n• ')}`;
+  }
 
   s.hacos_cos_messages.push({
     id: 'cmsg_' + crypto.randomBytes(6).toString('hex'),
@@ -467,9 +768,13 @@ export function sendCosMessage(
     sender_user_id: null,
     sender_name: 'Chief of Staff Advisor',
     message_text: replyText,
-    routing_mode: 'hybrid',
+    detected_language: detectedLanguage,
+    response_language: responseLanguage,
+    intent_key: intentKey,
+    action_preview: actionPreview,
+    routing_mode: routingMode,
     model_used: null,
-    model_invocation_status: 'unavailable_disclosed',
+    model_invocation_status: intentKey === 'natural_language_approval' ? 'grounded_synthesis' : 'unavailable_disclosed',
     verified_facts: verifiedFacts,
     missing_data_gaps: missingGaps,
     recommended_actions: recommendedActions,
@@ -479,7 +784,12 @@ export function sendCosMessage(
   });
   thread.last_message_at = now;
   thread.message_count = Number(thread.message_count || 0) + 2;
-  appendAudit(ctx.user_id, 'HACOS_COS_ADVISOR_MESSAGE', 'cos_thread', threadId, { citations_count: citations.length });
+  appendAudit(ctx.user_id, 'HACOS_COS_ADVISOR_MESSAGE', 'cos_thread', threadId, {
+    citations_count: citations.length,
+    intent_key: intentKey,
+    detected_language: detectedLanguage,
+    response_language: responseLanguage,
+  });
   db.saveDatabase();
   return getCosThreadMessages(ctx, threadId);
 }

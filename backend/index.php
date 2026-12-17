@@ -1080,7 +1080,10 @@ $router->get('/api/v1/hacos/tool-logs', [HacosAiController::class, 'listToolLogs
 // HACOS Phase E — Human/CEO Approvals, AI Budgets, Usage Logs & Performance Analytics
 $router->get('/api/v1/hacos/approvals', [HacosGovernanceController::class, 'listApprovals']);
 $router->post('/api/v1/hacos/approvals', [HacosGovernanceController::class, 'createApproval']);
+$router->post('/api/v1/hacos/approvals/interpret-decision', [HacosGovernanceController::class, 'interpretApprovalDecision']);
 $router->post('/api/v1/hacos/approvals/:id/decide', [HacosGovernanceController::class, 'decideApproval']);
+$router->post('/api/v1/hacos/approvals/:id/clarify', [HacosGovernanceController::class, 'clarifyApproval']);
+$router->post('/api/v1/hacos/approvals/:id/respond-clarification', [HacosGovernanceController::class, 'respondApprovalClarification']);
 $router->post('/api/v1/hacos/approvals/:id/cancel', [HacosGovernanceController::class, 'cancelApproval']);
 $router->post('/api/v1/hacos/approvals/:id/execute', [HacosGovernanceController::class, 'executeApproval']);
 $router->get('/api/v1/hacos/approvals/:id/history', [HacosGovernanceController::class, 'approvalHistory']);

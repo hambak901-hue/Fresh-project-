@@ -100,7 +100,7 @@ class HacosApprovalService
 
         $whereSql = implode(' AND ', $where);
         $cnt = $db->fetchOne("SELECT COUNT(*) AS cnt FROM hacos_approvals a WHERE {$whereSql}", $params);
-        $pendingRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status = "pending"');
+        $pendingRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status IN ("pending", "clarification_requested")');
 
         $rows = $db->fetchAll(
             "SELECT a.*,
@@ -114,17 +114,13 @@ class HacosApprovalService
              LEFT JOIN users du ON du.id = a.decided_by_user_id
              LEFT JOIN users eu ON eu.id = a.executed_by_user_id
              WHERE {$whereSql}
-             ORDER BY FIELD(a.status, 'pending', 'approved', 'failed', 'executed', 'rejected', 'cancelled', 'expired'), a.tier DESC, a.created_at DESC
+             ORDER BY FIELD(a.status, 'pending', 'clarification_requested', 'approved', 'failed', 'executed', 'rejected', 'cancelled', 'expired'), a.tier DESC, a.created_at DESC
              LIMIT {$limit} OFFSET {$offset}",
             $params
         );
 
         foreach ($rows as &$r) {
-            $r['tier'] = (int)$r['tier'];
-            $r['payload_snapshot'] = json_decode((string)($r['payload_snapshot_json'] ?? '{}'), true) ?: [];
-            $r['execution_result'] = json_decode((string)($r['execution_result_json'] ?? 'null'), true);
-            $r['is_ai_hard_blocked_action'] = self::isHardBlockedAiAction((string)$r['action_type']);
-            unset($r['payload_snapshot_json'], $r['execution_result_json']);
+            $r = self::hydrateApprovalRow($db, $r);
         }
         unset($r);
 
@@ -200,25 +196,44 @@ class HacosApprovalService
         $expiresAt = gmdate('Y-m-d H:i:s', time() + ($expiresHours * 3600));
         $reqByType = $aiEmployeeId !== null ? 'ai_employee' : 'human';
 
+        $plainSummary = self::buildPlainSummary($db, [
+            'action_type' => $actionType,
+            'resource_type' => $resourceType,
+            'resource_id' => $resourceId,
+            'department_code' => $deptCode,
+            'country_code' => $countryCode,
+            'tier' => $tier,
+            'risk_level' => $riskLevel,
+            'reason' => $reason,
+            'requested_by_type' => $reqByType,
+            'requested_by_user_id' => $ctx['user_id'] ?? null,
+            'requested_by_user_name' => $ctx['user']['full_name'] ?? ($ctx['full_name'] ?? null),
+            'requested_by_ai_id' => $aiEmployeeId,
+            'required_role' => $requiredRole,
+            'payload_snapshot' => $snapshot,
+            'plain_summary_overrides' => is_array($payload['plain_summary'] ?? null) ? $payload['plain_summary'] : [],
+        ]);
+        $plainSummaryJson = json_encode($plainSummary, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
         $db->withTransaction(function (Database $tx) use (
             $approvalId, $approvalCode, $tier, $actionType, $resourceType, $resourceId,
-            $deptCode, $countryCode, $riskLevel, $reason, $reqByType, $ctx, $aiEmployeeId,
+            $deptCode, $countryCode, $riskLevel, $reason, $plainSummaryJson, $reqByType, $ctx, $aiEmployeeId,
             $requiredRole, $canonicalJson, $payloadSha, $expiresAt, $auditRef
         ): void {
             $tx->execute(
                 'INSERT INTO hacos_approvals
                  (id, approval_code, tier, action_type, resource_type, resource_id, department_code, country_code,
-                  risk_level, reason, requested_by_type, requested_by_user_id, requested_by_ai_id, required_role,
+                  risk_level, reason, plain_summary_json, requested_by_type, requested_by_user_id, requested_by_ai_id, required_role,
                   payload_snapshot_json, payload_sha256, status, expires_at, audit_ref)
                  VALUES
                  (:id, :code, :tier, :act, :rt, :rid, :dc, :cc,
-                  :risk, :rsn, :rbt, :rbu, :rba, :rrole,
+                  :risk, :rsn, :psjson, :rbt, :rbu, :rba, :rrole,
                   :pjson, :psha, "pending", :exp, :aref)',
                 [
                     'id' => $approvalId, 'code' => $approvalCode, 'tier' => $tier,
                     'act' => $actionType, 'rt' => $resourceType, 'rid' => $resourceId,
                     'dc' => $deptCode, 'cc' => substr($countryCode, 0, 2),
-                    'risk' => $riskLevel, 'rsn' => $reason,
+                    'risk' => $riskLevel, 'rsn' => $reason, 'psjson' => $plainSummaryJson,
                     'rbt' => $reqByType,
                     'rbu' => $ctx['user_id'] ?? null,
                     'rba' => $aiEmployeeId,
@@ -261,7 +276,7 @@ class HacosApprovalService
             $db,
             'approval_requested',
             $created,
-            "Approval {$approvalCode} requested for {$actionType} ({$deptCode}, Tier {$tier}): {$reason}"
+            ($plainSummary['proposed_action'] ?? "Approval {$approvalCode} requested") . ". Reason: {$reason}"
         );
         return $created;
     }
@@ -273,6 +288,11 @@ class HacosApprovalService
 
         $decision = strtolower(trim((string)($payload['decision'] ?? '')));
         $note = mb_substr(trim((string)($payload['note'] ?? '')), 0, 500);
+        $decisionChannel = substr(preg_replace('/[^a-z0-9_]/', '', strtolower(trim((string)($payload['decision_channel'] ?? 'queue_ui')))) ?: 'queue_ui', 0, 32);
+        $originalPhrase = isset($payload['original_phrase']) ? mb_substr(trim((string)$payload['original_phrase']), 0, 1000) : null;
+        $interpretedAction = isset($payload['interpreted_action']) ? mb_substr(trim((string)$payload['interpreted_action']), 0, 64) : ($decision !== '' ? $decision : null);
+        $decisionLanguage = substr(preg_replace('/[^a-z0-9_-]/', '', strtolower(trim((string)($payload['decision_language'] ?? 'en')))) ?: 'en', 0, 24);
+
         if (!in_array($decision, ['approved', 'rejected'], true)) {
             Response::error('decision must be approved or rejected.', 422);
         }
@@ -282,7 +302,10 @@ class HacosApprovalService
 
         $auditRef = AdminAuditService::resolveRequestReference($request);
 
-        $db->withTransaction(function (Database $tx) use ($ctx, $request, $approvalId, $decision, $note, $auditRef): void {
+        $db->withTransaction(function (Database $tx) use (
+            $ctx, $request, $approvalId, $decision, $note, $auditRef,
+            $decisionChannel, $originalPhrase, $interpretedAction, $decisionLanguage
+        ): void {
             $row = $tx->fetchOne('SELECT * FROM hacos_approvals WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $approvalId]);
             if (!$row) {
                 Response::notFound('Approval request not found.');
@@ -290,21 +313,22 @@ class HacosApprovalService
 
             HacosPermissionService::assertDepartmentScope($ctx, (string)$row['department_code'], $tx, $request);
 
-            if ((string)$row['status'] !== 'pending') {
-                Response::error("Approval is already in '{$row['status']}' state and cannot be modified.", 409);
+            $currentStatus = (string)$row['status'];
+            if (!in_array($currentStatus, ['pending', 'clarification_requested'], true)) {
+                Response::error("Approval is already in '{$currentStatus}' state and cannot be modified.", 409);
             }
 
             if (strtotime((string)$row['expires_at']) <= time()) {
                 $tx->execute('UPDATE hacos_approvals SET status = "expired" WHERE id = :id', ['id' => $approvalId]);
                 $tx->execute(
                     'INSERT INTO hacos_approval_history (id, approval_id, from_status, to_status, actor_type, actor_user_id, note, audit_ref)
-                     VALUES (:id, :aid, "pending", "expired", "system", NULL, "Expired before decision", :aref)',
-                    ['id' => Security::generateUuid(), 'aid' => $approvalId, 'aref' => $auditRef]
+                     VALUES (:id, :aid, :fst, "expired", "system", NULL, "Expired before decision", :aref)',
+                    ['id' => Security::generateUuid(), 'aid' => $approvalId, 'fst' => $currentStatus, 'aref' => $auditRef]
                 );
                 Response::error('Approval request has expired.', 422, null, 'APPROVAL_EXPIRED');
             }
 
-            // Anti-self-approval enforcement (strict across ALL roles, including superadmin on non-system requests)
+            // Anti-self-approval enforcement
             if (!empty($row['requested_by_user_id']) && (string)$row['requested_by_user_id'] === (string)$ctx['user_id'] && empty($ctx['is_primary_superadmin'])) {
                 HacosFoundationService::appendAuditEvent($tx, $ctx['user'], 'HACOS_SELF_APPROVAL_BLOCKED', 'approval', $approvalId, ['action_type' => $row['action_type']], 'denied', $request);
                 Response::error('Security policy blocks self-approval of your own request.', 403, null, 'SELF_APPROVAL_FORBIDDEN');
@@ -326,26 +350,34 @@ class HacosApprovalService
 
             $tx->execute(
                 'UPDATE hacos_approvals
-                 SET status = :st, decided_by_user_id = :duid, decision_note = :note, decided_at = NOW()
+                 SET status = :st, decided_by_user_id = :duid, decision_note = :note,
+                     decision_channel = :dch, original_phrase = :ophr, interpreted_action = :iact, decision_language = :dlang,
+                     decided_at = NOW()
                  WHERE id = :id',
                 [
                     'st' => $decision,
                     'duid' => $ctx['user_id'],
-                    'note' => $note ?: ($decision === 'approved' ? 'Approved by governance reviewer' : 'Rejected'),
+                    'note' => $note ?: ($decision === 'approved' ? 'Approved by authorized reviewer' : 'Rejected'),
+                    'dch' => $decisionChannel,
+                    'ophr' => $originalPhrase !== '' ? $originalPhrase : null,
+                    'iact' => $interpretedAction,
+                    'dlang' => $decisionLanguage,
                     'id' => $approvalId,
                 ]
             );
 
+            $histNote = ($note ?: $decision) . ($decisionChannel !== 'queue_ui' ? " [via {$decisionChannel} ({$decisionLanguage})]" : '');
             $tx->execute(
                 'INSERT INTO hacos_approval_history
                  (id, approval_id, from_status, to_status, actor_type, actor_user_id, note, audit_ref)
-                 VALUES (:id, :aid, "pending", :to_st, "human", :auid, :note, :aref)',
+                 VALUES (:id, :aid, :fst, :to_st, "human", :auid, :note, :aref)',
                 [
                     'id' => Security::generateUuid(),
                     'aid' => $approvalId,
+                    'fst' => $currentStatus,
                     'to_st' => $decision,
                     'auid' => $ctx['user_id'],
-                    'note' => $note ?: $decision,
+                    'note' => mb_substr($histNote, 0, 500),
                     'aref' => $auditRef,
                 ]
             );
@@ -357,19 +389,339 @@ class HacosApprovalService
             $decision === 'approved' ? 'HACOS_APPROVAL_APPROVED' : 'HACOS_APPROVAL_REJECTED',
             'approval',
             $approvalId,
-            ['decision' => $decision, 'note' => $note],
+            [
+                'decision' => $decision,
+                'note' => $note,
+                'decision_channel' => $decisionChannel,
+                'original_phrase' => $originalPhrase,
+                'interpreted_action' => $interpretedAction,
+                'decision_language' => $decisionLanguage,
+            ],
             'success',
             $request
         );
 
         $decided = self::getSingleApproval($db, $approvalId);
+        $decisionWord = $decision === 'approved' ? 'approved' : 'declined';
         HacosNotificationService::notifyApprovalEvent(
             $db,
             $decision === 'approved' ? 'approval_approved' : 'approval_rejected',
             $decided,
-            "Approval {$decided['approval_code']} was {$decision} by human reviewer." . ($note !== '' ? " Note: {$note}" : '')
+            "Request {$decided['approval_code']} was {$decisionWord}." . ($note !== '' ? " Reviewer note: {$note}" : '')
         );
         return $decided;
+    }
+
+    public static function requestClarification(Database $db, array $ctx, string $approvalId, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.approvals.decide', $db, $request);
+
+        $question = mb_substr(trim((string)($payload['question'] ?? $payload['note'] ?? '')), 0, 1000);
+        if ($question === '') {
+            Response::error('Please enter a clear question for the requester.', 422);
+        }
+        $channel = substr(preg_replace('/[^a-z0-9_]/', '', strtolower(trim((string)($payload['decision_channel'] ?? 'queue_ui')))) ?: 'queue_ui', 0, 32);
+        $originalPhrase = isset($payload['original_phrase']) ? mb_substr(trim((string)$payload['original_phrase']), 0, 1000) : null;
+        $lang = substr(preg_replace('/[^a-z0-9_-]/', '', strtolower(trim((string)($payload['decision_language'] ?? 'en')))) ?: 'en', 0, 24);
+        $auditRef = AdminAuditService::resolveRequestReference($request);
+
+        $db->withTransaction(function (Database $tx) use ($ctx, $request, $approvalId, $question, $channel, $originalPhrase, $lang, $auditRef): void {
+            $row = $tx->fetchOne('SELECT * FROM hacos_approvals WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $approvalId]);
+            if (!$row) {
+                Response::notFound('Approval request not found.');
+            }
+            HacosPermissionService::assertDepartmentScope($ctx, (string)$row['department_code'], $tx, $request);
+            $currentStatus = (string)$row['status'];
+            if (!in_array($currentStatus, ['pending', 'clarification_requested'], true)) {
+                Response::error("Clarification can only be requested on pending items (current: {$currentStatus}).", 409);
+            }
+            if ((int)$row['tier'] >= 4 || (string)$row['required_role'] === 'ceo' || (string)$row['risk_level'] === 'critical') {
+                HacosPermissionService::requireCeo($ctx, $tx, $request, 'clarify_tier4_approval');
+            }
+
+            $tx->execute(
+                'UPDATE hacos_approvals
+                 SET status = "clarification_requested", clarification_question = :q,
+                     decision_channel = :dch, original_phrase = COALESCE(:ophr, original_phrase),
+                     interpreted_action = "clarification_requested", decision_language = :dl
+                 WHERE id = :id',
+                ['q' => $question, 'dch' => $channel, 'ophr' => $originalPhrase, 'dl' => $lang, 'id' => $approvalId]
+            );
+            $tx->execute(
+                'INSERT INTO hacos_approval_history (id, approval_id, from_status, to_status, actor_type, actor_user_id, note, audit_ref)
+                 VALUES (:id, :aid, :fst, "clarification_requested", "human", :auid, :note, :aref)',
+                [
+                    'id' => Security::generateUuid(), 'aid' => $approvalId, 'fst' => $currentStatus,
+                    'auid' => $ctx['user_id'], 'note' => mb_substr("Clarification requested: {$question}", 0, 500), 'aref' => $auditRef,
+                ]
+            );
+        });
+
+        HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_APPROVAL_CLARIFICATION_REQUESTED', 'approval', $approvalId, ['question' => $question, 'channel' => $channel], 'success', $request);
+        $updated = self::getSingleApproval($db, $approvalId);
+        HacosNotificationService::notifyApprovalEvent($db, 'approval_clarification_requested', $updated, "Reviewer asked a question on {$updated['approval_code']}: {$question}");
+        return $updated;
+    }
+
+    public static function respondClarification(Database $db, array $ctx, string $approvalId, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.approvals.view', $db, $request);
+
+        $answer = mb_substr(trim((string)($payload['response'] ?? $payload['answer'] ?? '')), 0, 1500);
+        if ($answer === '') {
+            Response::error('Please provide an explanation to answer the reviewer question.', 422);
+        }
+        $auditRef = AdminAuditService::resolveRequestReference($request);
+
+        $db->withTransaction(function (Database $tx) use ($ctx, $request, $approvalId, $answer, $auditRef): void {
+            $row = $tx->fetchOne('SELECT * FROM hacos_approvals WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $approvalId]);
+            if (!$row) {
+                Response::notFound('Approval request not found.');
+            }
+            HacosPermissionService::assertDepartmentScope($ctx, (string)$row['department_code'], $tx, $request);
+            if ((string)$row['status'] !== 'clarification_requested') {
+                Response::error("This approval is not waiting for clarification (current: {$row['status']}).", 409);
+            }
+
+            $tx->execute(
+                'UPDATE hacos_approvals SET status = "pending", clarification_response = :resp WHERE id = :id',
+                ['resp' => $answer, 'id' => $approvalId]
+            );
+            $tx->execute(
+                'INSERT INTO hacos_approval_history (id, approval_id, from_status, to_status, actor_type, actor_user_id, note, audit_ref)
+                 VALUES (:id, :aid, "clarification_requested", "pending", "human", :auid, :note, :aref)',
+                [
+                    'id' => Security::generateUuid(), 'aid' => $approvalId,
+                    'auid' => $ctx['user_id'], 'note' => mb_substr("Clarification answered: {$answer}", 0, 500), 'aref' => $auditRef,
+                ]
+            );
+        });
+
+        HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_APPROVAL_CLARIFICATION_RESPONDED', 'approval', $approvalId, ['response' => $answer], 'success', $request);
+        $updated = self::getSingleApproval($db, $approvalId);
+        HacosNotificationService::notifyApprovalEvent($db, 'approval_clarification_responded', $updated, "Clarification answered for {$updated['approval_code']}: {$answer}");
+        return $updated;
+    }
+
+    /**
+     * Interpret an ordinary natural-language executive decision safely with strict disambiguation,
+     * high-risk/financial/Tier-3-4 confirmation preview, and full audit trail recording.
+     */
+    public static function interpretNaturalLanguageDecision(Database $db, array $ctx, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.approvals.decide', $db, $request);
+
+        $phrase = trim((string)($payload['phrase'] ?? $payload['message'] ?? ''));
+        if ($phrase === '') {
+            Response::error('Please type or select an executive decision instruction.', 422);
+        }
+        $explicitId = trim((string)($payload['approval_id'] ?? ''));
+        $explicitCode = strtoupper(trim((string)($payload['approval_code'] ?? '')));
+        $confirm = !empty($payload['confirm']);
+        $note = trim((string)($payload['note'] ?? ''));
+        $channel = trim((string)($payload['decision_channel'] ?? 'natural_language')) ?: 'natural_language';
+        $detectedLanguage = self::detectSimpleLanguage($phrase, (string)($payload['preferred_language'] ?? 'auto'));
+
+        // Strict intent parsing: general questions or non-decision chatter MUST NEVER trigger an approval
+        $isApprove = (bool)preg_match('/\b(i\s+approve|approve|accept|authorize|authorise|grant|go\s+ahead\s+with|yes\s+approve|confirm\s+approval|fọwọsi|kwado|amin|approuver|aprobar)\b/i', $phrase);
+        $isReject = (bool)preg_match('/\b(i\s+reject|reject|decline|deny|refuse|turn\s+down|do\s+not\s+approve|don\'?t\s+approve|reject\s+this|kọ|ajụ|refuser|rechazar)\b/i', $phrase);
+        $isClarify = (bool)preg_match('/\b(ask\s+for\s+clarification|request\s+clarification|need\s+clarification|ask\s+why|more\s+information|clarify\s+this)\b/i', $phrase);
+
+        // Negations like "do not approve" should flip approve off
+        if (preg_match('/\b(do\s+not|don\'?t|never|stop)\s+(?:approve|accept|grant|authorize)\b/i', $phrase)) {
+            $isApprove = false;
+            $isReject = true;
+        }
+
+        // Contradictory phrase or general conversation never executes
+        if (($isApprove && $isReject) || (!$isApprove && !$isReject && !$isClarify)) {
+            return [
+                'matched' => false,
+                'executed' => false,
+                'confirmation_required' => false,
+                'intent' => 'none',
+                'detected_language' => $detectedLanguage,
+                'interpreted_action' => $isApprove && $isReject ? 'ambiguous_mixed_intent' : 'no_decision_intent',
+                'candidates' => [],
+                'reply' => ($isApprove && $isReject)
+                    ? 'Your message contains both approval and rejection words. Please state clearly whether you want to approve, decline, or request clarification.'
+                    : 'No approval or rejection decision was triggered from general conversation. Say clearly, for example: "Approve APR-..." or "Decline APR-... because ...".',
+            ];
+        }
+
+        $intent = $isReject ? 'rejected' : ($isClarify ? 'clarify' : 'approved');
+
+        // Extract APR code if mentioned in natural text
+        if ($explicitCode === '' && preg_match('/\b(APR-\d{8}-[A-Z0-9]{4,8})\b/i', $phrase, $m)) {
+            $explicitCode = strtoupper($m[1]);
+        }
+
+        $activeList = self::listApprovals($db, $ctx, $request, ['limit' => 50])['approvals'] ?? [];
+        $openItems = array_values(array_filter($activeList, fn($a) => in_array((string)$a['status'], ['pending', 'clarification_requested'], true)));
+
+        $matched = [];
+        if ($explicitId !== '' || $explicitCode !== '') {
+            foreach ($openItems as $item) {
+                if (($explicitId !== '' && (string)$item['id'] === $explicitId) || ($explicitCode !== '' && strtoupper((string)$item['approval_code']) === $explicitCode)) {
+                    $matched[] = $item;
+                }
+            }
+        } else {
+            // Keyword-based candidate scoring from natural text
+            $lowerPhrase = strtolower($phrase);
+            $scored = [];
+            foreach ($openItems as $item) {
+                $score = 0;
+                $haystack = strtolower(
+                    (string)$item['action_type'] . ' ' .
+                    str_replace('_', ' ', (string)$item['action_type']) . ' ' .
+                    (string)$item['department_code'] . ' ' .
+                    (string)$item['reason'] . ' ' .
+                    (string)($item['plain_summary']['proposed_action'] ?? '')
+                );
+                if (str_contains($lowerPhrase, strtolower((string)$item['department_code']))) {
+                    $score += 3;
+                }
+                if (str_contains($lowerPhrase, strtolower(str_replace('_', ' ', (string)$item['action_type'])))) {
+                    $score += 4;
+                }
+                foreach (preg_split('/\s+/', preg_replace('/[^a-z0-9\s]/', ' ', $haystack)) ?: [] as $w) {
+                    if (strlen($w) >= 4 && !in_array($w, ['this', 'that', 'with', 'from', 'approval', 'request', 'please'], true) && str_contains($lowerPhrase, $w)) {
+                        $score += 1;
+                    }
+                }
+                if ($score > 0) {
+                    $scored[] = ['score' => $score, 'item' => $item];
+                }
+            }
+            usort($scored, fn($a, $b) => $b['score'] <=> $a['score']);
+            if (count($scored) === 1) {
+                $matched[] = $scored[0]['item'];
+            } elseif (count($scored) > 1 && $scored[0]['score'] >= ($scored[1]['score'] + 3)) {
+                $matched[] = $scored[0]['item'];
+            } elseif (count($scored) > 1) {
+                $matched = array_map(fn($s) => $s['item'], array_slice($scored, 0, 5));
+            } elseif (count($openItems) === 1 && preg_match('/\b(this\s+(?:proposal|request|approval)|only\s+pending)\b/i', $phrase)) {
+                $matched[] = $openItems[0];
+            }
+        }
+
+        if (count($matched) === 0) {
+            return [
+                'matched' => false,
+                'executed' => false,
+                'confirmation_required' => false,
+                'intent' => $intent,
+                'detected_language' => $detectedLanguage,
+                'interpreted_action' => $intent . '_unmatched',
+                'candidates' => array_slice($openItems, 0, 5),
+                'reply' => count($openItems) === 0
+                    ? 'There are no pending approval requests awaiting your decision right now.'
+                    : 'I could not tell which pending request you mean. Please name the request code or choose one from the pending list below.',
+            ];
+        }
+
+        if (count($matched) > 1) {
+            return [
+                'matched' => false,
+                'executed' => false,
+                'confirmation_required' => true,
+                'ambiguity' => true,
+                'intent' => $intent,
+                'detected_language' => $detectedLanguage,
+                'interpreted_action' => $intent . '_needs_disambiguation',
+                'candidates' => $matched,
+                'reply' => sprintf('More than one pending approval matches your message (%d matches). Please confirm which specific item you wish to act on.', count($matched)),
+            ];
+        }
+
+        $target = $matched[0];
+        $tier = (int)($target['tier'] ?? 3);
+        $risk = strtolower((string)($target['risk_level'] ?? 'high'));
+        $act = strtolower((string)$target['action_type']);
+        $isSensitive = $tier >= 3
+            || in_array($risk, ['high', 'critical'], true)
+            || (bool)preg_match('/(budget|financial|payment|refund|wallet|commercial|production|deploy|security|provider|release|ceo)/i', $act)
+            || (string)$target['status'] === 'clarification_requested';
+
+        // Reject unauthorized self-approval / non-CEO on Tier 4 cleanly before confirming
+        if (!empty($target['requested_by_user_id']) && (string)$target['requested_by_user_id'] === (string)$ctx['user_id'] && empty($ctx['is_primary_superadmin'])) {
+            Response::error('Security policy blocks approving your own submission.', 403, null, 'SELF_APPROVAL_FORBIDDEN');
+        }
+        if (($tier >= 4 || (string)$target['required_role'] === 'ceo' || $risk === 'critical') && empty($ctx['is_ceo'])) {
+            HacosPermissionService::requireCeo($ctx, $db, $request, 'interpret_tier4_approval');
+        }
+
+        if ($isSensitive && !$confirm) {
+            $summary = $target['plain_summary'] ?? self::buildPlainSummary($db, $target);
+            return [
+                'matched' => true,
+                'executed' => false,
+                'confirmation_required' => true,
+                'intent' => $intent,
+                'detected_language' => $detectedLanguage,
+                'interpreted_action' => "confirm_{$intent}:{$target['approval_code']}",
+                'approval' => $target,
+                'candidates' => [$target],
+                'reply' => sprintf(
+                    'Please confirm before I %s %s (%s). Cost: %s. Impact: %s',
+                    $intent === 'rejected' ? 'decline' : ($intent === 'clarify' ? 'ask clarification on' : 'approve'),
+                    (string)$target['approval_code'],
+                    (string)($summary['proposed_action'] ?? $target['action_type']),
+                    (string)($summary['estimated_cost'] ?? 'None specified'),
+                    (string)($intent === 'rejected' ? ($summary['impact_if_rejected'] ?? '') : ($summary['impact_if_approved'] ?? ''))
+                ),
+            ];
+        }
+
+        // Execute verified decision
+        if ($intent === 'clarify') {
+            $qText = $note !== '' ? $note : $phrase;
+            $updated = self::requestClarification($db, $ctx, (string)$target['id'], [
+                'question' => $qText,
+                'decision_channel' => $channel,
+                'original_phrase' => $phrase,
+                'decision_language' => $detectedLanguage,
+            ], $request);
+            return [
+                'matched' => true,
+                'executed' => true,
+                'confirmation_required' => false,
+                'intent' => 'clarify',
+                'detected_language' => $detectedLanguage,
+                'interpreted_action' => "clarification_requested:{$updated['approval_code']}",
+                'approval' => $updated,
+                'reply' => "Clarification requested on {$updated['approval_code']}. The requester has been notified.",
+            ];
+        }
+
+        $reasonNote = $note !== '' ? $note : ($intent === 'rejected' ? $phrase : "Approved in ordinary language: \"{$phrase}\"");
+        $updated = self::decideApproval($db, $ctx, (string)$target['id'], [
+            'decision' => $intent,
+            'note' => mb_substr($reasonNote, 0, 500),
+            'decision_channel' => $channel,
+            'original_phrase' => $phrase,
+            'interpreted_action' => "{$intent}:{$target['approval_code']}",
+            'decision_language' => $detectedLanguage,
+        ], $request);
+
+        return [
+            'matched' => true,
+            'executed' => true,
+            'confirmation_required' => false,
+            'intent' => $intent,
+            'detected_language' => $detectedLanguage,
+            'interpreted_action' => "{$intent}:{$updated['approval_code']}",
+            'approval' => $updated,
+            'reply' => sprintf(
+                '%s has been marked as %s and recorded in the audit ledger.',
+                (string)$updated['approval_code'],
+                $intent === 'approved' ? 'Approved' : 'Declined'
+            ),
+        ];
     }
 
     public static function cancelApproval(Database $db, array $ctx, string $approvalId, array $payload, Request $request): array
@@ -383,8 +735,9 @@ class HacosApprovalService
             if (!$row) {
                 Response::notFound('Approval request not found.');
             }
-            if ((string)$row['status'] !== 'pending') {
-                Response::error("Cannot cancel approval in '{$row['status']}' state.", 409);
+            $currentStatus = (string)$row['status'];
+            if (!in_array($currentStatus, ['pending', 'clarification_requested'], true)) {
+                Response::error("Cannot cancel approval in '{$currentStatus}' state.", 409);
             }
             $isRequester = !empty($row['requested_by_user_id']) && (string)$row['requested_by_user_id'] === (string)$ctx['user_id'];
             if (!$isRequester && empty($ctx['is_ceo'])) {
@@ -394,8 +747,8 @@ class HacosApprovalService
             $tx->execute('UPDATE hacos_approvals SET status = "cancelled", decision_note = :note WHERE id = :id', ['note' => $note, 'id' => $approvalId]);
             $tx->execute(
                 'INSERT INTO hacos_approval_history (id, approval_id, from_status, to_status, actor_type, actor_user_id, note, audit_ref)
-                 VALUES (:id, :aid, "pending", "cancelled", "human", :auid, :note, :aref)',
-                ['id' => Security::generateUuid(), 'aid' => $approvalId, 'auid' => $ctx['user_id'], 'note' => $note, 'aref' => $auditRef]
+                 VALUES (:id, :aid, :fst, "cancelled", "human", :auid, :note, :aref)',
+                ['id' => Security::generateUuid(), 'aid' => $approvalId, 'fst' => $currentStatus, 'auid' => $ctx['user_id'], 'note' => $note, 'aref' => $auditRef]
             );
         });
 
@@ -437,7 +790,7 @@ class HacosApprovalService
             // Recompute SHA-256 over canonical stored payload snapshot to detect tampering
             $decoded = json_decode((string)($row['payload_snapshot_json'] ?? '{}'), true);
             $recomputed = hash('sha256', self::canonicalJson(is_array($decoded) ? $decoded : []));
-            if (!hash_equals((string)$row['payload_sha256'], $recomputed) && !hash_equals((string)$row['payload_sha256'], hash('sha256', (string)$row['payload_snapshot_json']))) {
+            if (!hash_equals((string)$row['payload_sha256'], $recomputed) && !hash_equals((string)$row['payload_sha256'], hash('sha256', (string)($row['payload_snapshot_json'] ?? '')))) {
                 $tx->execute('UPDATE hacos_approvals SET status = "failed" WHERE id = :id', ['id' => $approvalId]);
                 Response::error('Approval payload SHA-256 verification failed. Execution aborted.', 409, null, 'APPROVAL_PAYLOAD_TAMPERED');
             }
@@ -512,6 +865,140 @@ class HacosApprovalService
             'approval' => $approval,
             'history' => $history,
         ];
+    }
+
+    public static function buildPlainSummary(Database $db, array $row): array
+    {
+        $overrides = is_array($row['plain_summary_overrides'] ?? null) ? $row['plain_summary_overrides'] : [];
+        $actionType = strtolower(trim((string)($row['action_type'] ?? 'governance_action')));
+        $dept = strtoupper(trim((string)($row['department_code'] ?? 'EXEC'))) ?: 'EXEC';
+        $tier = (int)($row['tier'] ?? 3);
+        $risk = strtolower(trim((string)($row['risk_level'] ?? 'high')));
+        $snap = is_array($row['payload_snapshot'] ?? null)
+            ? $row['payload_snapshot']
+            : (json_decode((string)($row['payload_snapshot_json'] ?? '{}'), true) ?: []);
+
+        $deptName = $dept;
+        try {
+            $dRow = $db->fetchOne('SELECT name FROM hacos_departments WHERE dept_code = :dc LIMIT 1', ['dc' => $dept]);
+            if ($dRow && !empty($dRow['name'])) {
+                $deptName = "{$dRow['name']} ({$dept})";
+            }
+        } catch (\Throwable) {
+        }
+
+        $reqByType = (string)($row['requested_by_type'] ?? 'human');
+        if ($reqByType === 'ai_employee') {
+            $aiName = (string)($row['requested_by_ai_name'] ?? '');
+            $requester = $aiName !== '' ? "{$aiName} (AI Employee · {$deptName})" : "AI Employee ({$deptName})";
+        } elseif ($reqByType === 'system') {
+            $requester = "Automated Governance System ({$deptName})";
+        } else {
+            $userName = (string)($row['requested_by_user_name'] ?? 'Staff Member');
+            $requester = "{$userName} ({$deptName})";
+        }
+
+        $humanActionMap = [
+            'budget_increase' => 'Increase department or AI spending limit',
+            'ai_employee_activate' => 'Activate a supervised AI team member',
+            'carrier_failover' => 'Switch active telecom/identity service provider route',
+            'release_deploy' => 'Approve release of reviewed software changes',
+            'commercial_enable' => 'Enable customer commercial API access setting',
+            'refund_review' => 'Process reviewed customer refund request',
+            'finance_correction' => 'Apply reviewed accounting ledger correction',
+        ];
+        $friendlyAction = $humanActionMap[$actionType] ?? ucwords(str_replace('_', ' ', $actionType));
+        if (!empty($row['resource_id'])) {
+            $friendlyAction .= " (Target: {$row['resource_id']})";
+        }
+        $proposedAction = trim((string)($overrides['proposed_action'] ?? "{$friendlyAction} in {$deptName}"));
+
+        $whyNeeded = trim((string)($overrides['why_needed'] ?? ($row['reason'] ?? 'Operational business request awaiting review.')));
+
+        $estimatedCost = trim((string)($overrides['estimated_cost'] ?? ''));
+        if ($estimatedCost === '') {
+            if (isset($snap['requested_limit_usd'])) {
+                $estimatedCost = sprintf('Spending ceiling update to $%s USD', number_format((float)$snap['requested_limit_usd'], 2));
+            } elseif (isset($snap['estimated_cost_usd'])) {
+                $estimatedCost = sprintf('Estimated AI/API cost: $%s USD', number_format((float)$snap['estimated_cost_usd'], 4));
+            } elseif (isset($snap['amount_ngn'])) {
+                $estimatedCost = sprintf('₦%s NGN', number_format((float)$snap['amount_ngn'], 2));
+            } else {
+                $estimatedCost = 'No direct cash outlay attached to this approval';
+            }
+        }
+
+        $riskMap = [
+            'low' => 'Low operational risk — routine action within department boundaries.',
+            'medium' => 'Moderate operational risk — affects department workflow or supervised AI activity.',
+            'high' => 'High business risk — impacts service delivery, spending limits, or live workflows.',
+            'critical' => 'Critical governance action — locked to CEO review only before anything changes.',
+        ];
+        $risks = trim((string)($overrides['risks'] ?? ($riskMap[$risk] ?? $riskMap['high']) . ($tier >= 4 ? ' Dual-control CEO sign-off enforced.' : '')));
+
+        $impactApproved = trim((string)($overrides['impact_if_approved'] ?? match ($actionType) {
+            'budget_increase' => 'The updated spending ceiling takes effect once executed so department work continues uninterrupted.',
+            'ai_employee_activate' => 'The AI assistant becomes active under its supervisor and strict permission limits.',
+            default => "The {$deptName} team is authorized to proceed with the sealed request as proposed.",
+        }));
+
+        $impactRejected = trim((string)($overrides['impact_if_rejected'] ?? 'Nothing changes on the live system. The requester is notified of your reason and must submit a revised proposal if still needed.'));
+
+        $reversibility = trim((string)($overrides['reversibility'] ?? match ($actionType) {
+            'budget_increase' => 'Reversible — spending caps can be lowered or paused anytime.',
+            'ai_employee_activate' => 'Reversible — the AI assistant can be paused or suspended immediately.',
+            default => in_array($risk, ['critical'], true)
+                ? 'Partially reversible — requires manual rollback or CEO reversal once executed.'
+                : 'Reversible through standard department controls or follow-up governance action.',
+        }));
+
+        return [
+            'requester' => $requester,
+            'proposed_action' => $proposedAction,
+            'why_needed' => $whyNeeded,
+            'estimated_cost' => $estimatedCost,
+            'risks' => $risks,
+            'impact_if_approved' => $impactApproved,
+            'impact_if_rejected' => $impactRejected,
+            'reversibility' => $reversibility,
+        ];
+    }
+
+    private static function hydrateApprovalRow(Database $db, array $r): array
+    {
+        $r['tier'] = (int)$r['tier'];
+        $r['payload_snapshot'] = json_decode((string)($r['payload_snapshot_json'] ?? '{}'), true) ?: [];
+        $r['execution_result'] = json_decode((string)($r['execution_result_json'] ?? 'null'), true);
+        $decodedSummary = json_decode((string)($r['plain_summary_json'] ?? 'null'), true);
+        $r['plain_summary'] = is_array($decodedSummary) && !empty($decodedSummary['requester'])
+            ? $decodedSummary
+            : self::buildPlainSummary($db, $r);
+        $r['decision_channel'] = (string)($r['decision_channel'] ?? 'queue_ui');
+        $r['original_phrase'] = $r['original_phrase'] ?? null;
+        $r['interpreted_action'] = $r['interpreted_action'] ?? null;
+        $r['decision_language'] = (string)($r['decision_language'] ?? 'en');
+        $r['clarification_question'] = $r['clarification_question'] ?? null;
+        $r['clarification_response'] = $r['clarification_response'] ?? null;
+        $r['is_ai_hard_blocked_action'] = self::isHardBlockedAiAction((string)$r['action_type']);
+        unset($r['payload_snapshot_json'], $r['execution_result_json'], $r['plain_summary_json']);
+        return $r;
+    }
+
+    private static function detectSimpleLanguage(string $text, string $preferred = 'auto'): string
+    {
+        $pref = strtolower(trim($preferred));
+        if ($pref !== '' && $pref !== 'auto') {
+            return substr(preg_replace('/[^a-z0-9_-]/', '', $pref) ?: 'en', 0, 16);
+        }
+        if (preg_match('/[\x{0600}-\x{06FF}]/u', $text)) return 'ar';
+        if (preg_match('/[\x{4E00}-\x{9FFF}]/u', $text)) return 'zh';
+        if (preg_match('/\b(abeg|una|wetin|dey|wahala|don|no\s+wahala)\b/i', $text)) return 'pcm';
+        if (preg_match('/\b(jọwọ|ṣe|fọwọsi|ròyìn|ṣàlàyé|owo)\b/iu', $text)) return 'yo';
+        if (preg_match('/\b(biko|kedu|kwado|ego|akụkọ)\b/iu', $text)) return 'ig';
+        if (preg_match('/\b(don\s+allah|amin|rahoton|kuɗi)\b/iu', $text)) return 'ha';
+        if (preg_match('/\b(bonjour|merci|rapport|approuver|refuser|pourquoi)\b/i', $text)) return 'fr';
+        if (preg_match('/\b(hola|aprobar|rechazar|informe|por\s+favor)\b/i', $text)) return 'es';
+        return 'en';
     }
 
     public static function assertExecutableApproval(
@@ -595,12 +1082,7 @@ class HacosApprovalService
         if (!$row) {
             return [];
         }
-        $row['tier'] = (int)$row['tier'];
-        $row['payload_snapshot'] = json_decode((string)($row['payload_snapshot_json'] ?? '{}'), true) ?: [];
-        $row['execution_result'] = json_decode((string)($row['execution_result_json'] ?? 'null'), true);
-        $row['is_ai_hard_blocked_action'] = self::isHardBlockedAiAction((string)$row['action_type']);
-        unset($row['payload_snapshot_json'], $row['execution_result_json']);
-        return $row;
+        return self::hydrateApprovalRow($db, $row);
     }
 
     public static function canonicalJson(array $data): string

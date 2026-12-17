@@ -58,7 +58,7 @@ test('Phase AA PHP services enforce gateway execution, anti-self-verification, s
   assert.match(notifPhp, /recipient_contact_masked/);
 
   const foundPhp = fs.readFileSync(path.join(ROOT, 'backend/services/Hacos/HacosFoundationService.php'), 'utf8');
-  assert.match(foundPhp, /2026_12_phase_aa_v2/);
+  assert.match(foundPhp, /2026_12_phase_a[ab]_v\d+/);
 });
 
 test('Deploy script enforces SFTP netrc credentials, explicit target, production guard, and aistudio exclusion', () => {

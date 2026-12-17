@@ -6,6 +6,7 @@
 import crypto from 'crypto';
 import { db } from '../db/database.js';
 import { retrieveKnowledge, type ExpressKnowledgeCtx } from './hacosKnowledgeService.js';
+import { buildHumanAiRunReport } from './hacosApprovalService.js';
 
 const CONSOLE_ROLES = new Set(['admin', 'superadmin', 'manager', 'staff', 'support']);
 const VALID_PROJECT_STATUSES = new Set(['draft', 'active', 'blocked', 'completed', 'cancelled', 'archived']);
@@ -532,7 +533,15 @@ export function executeAiTaskRun(ctx: ExpressKnowledgeCtx, taskId: string, paylo
     status: 'completed',
     triggered_by_user_id: ctx.user_id,
     created_at: new Date().toISOString(),
-  };
+  } as Record<string, any>;
+  run.human_report = buildHumanAiRunReport({
+    task_title: task.title,
+    input_summary: task.description || '',
+    output_summary: output,
+    estimated_cost_usd: run.estimated_cost_usd,
+    actual_cost_usd: run.actual_cost_usd,
+    status: 'completed',
+  });
   s.hacos_task_execution_runs.unshift(run);
   task.status = 'completed_pending_verify';
   task.deliverable_summary = output;
@@ -559,6 +568,7 @@ export function executeAiTaskRun(ctx: ExpressKnowledgeCtx, taskId: string, paylo
       latency_ms: run.latency_ms,
       idempotent_replay: false,
       output_summary: output,
+      human_report: run.human_report,
       citations,
     },
   };
