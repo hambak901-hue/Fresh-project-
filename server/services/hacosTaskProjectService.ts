@@ -344,6 +344,27 @@ export function executeAiTaskRun(ctx: ExpressKnowledgeCtx, taskId: string, paylo
     return { status: 403, code: 'DEPARTMENT_SCOPE_DENIED', error: 'Department scope denied.' };
   }
 
+  const executionMode = String(payload.execution_mode || 'supervised').trim().toLowerCase();
+  const savedFlags = s.hacos_feature_flags || {};
+  const masterEnabled = savedFlags.hacos_master_enabled !== undefined ? Boolean(savedFlags.hacos_master_enabled) : true;
+  const orchestrationEnabled = Boolean(savedFlags.future_phases?.task_orchestration);
+  if (executionMode === 'automated' && (!masterEnabled || !orchestrationEnabled)) {
+    appendAudit(
+      ctx.user_id,
+      'HACOS_TASK_ORCHESTRATION_DISABLED_BLOCK',
+      'project_task',
+      taskId,
+      { execution_mode: executionMode },
+      'blocked'
+    );
+    db.saveDatabase();
+    return {
+      status: 403,
+      code: 'TASK_ORCHESTRATION_DISABLED',
+      error: 'Automated AI task orchestration is currently disabled by Super Admin governance control.',
+    };
+  }
+
   const idempotencyKey = String(payload.idempotency_key || '').trim().slice(0, 128);
   if (idempotencyKey) {
     const existingRun = (s.hacos_task_execution_runs || []).find((r: any) => r.idempotency_key === idempotencyKey);
@@ -387,6 +408,92 @@ export function executeAiTaskRun(ctx: ExpressKnowledgeCtx, taskId: string, paylo
     if (!ai || String(ai.status || '').toLowerCase() !== 'active') {
       return { status: 422, code: 'ASSIGNEE_SUSPENDED', error: 'Assigned AI employee is suspended or inactive.' };
     }
+
+    const aiDept = String(ai.department_code || '').trim().toUpperCase();
+    const taskDept = String(task.department_code || '').trim().toUpperCase();
+    const dataScopes: string[] = Array.isArray(ai.data_access_scopes) ? ai.data_access_scopes : [];
+    const crossDeptAllowed = dataScopes.includes('*') || dataScopes.includes(`dept:${taskDept}`);
+    if (aiDept && taskDept && aiDept !== taskDept && !crossDeptAllowed) {
+      appendAudit(
+        ctx.user_id,
+        'HACOS_AI_DEPARTMENT_EXCEEDED',
+        'project_task',
+        taskId,
+        { ai_employee_id: aiEmpId, ai_dept: aiDept, task_dept: taskDept },
+        'denied'
+      );
+      db.saveDatabase();
+      return {
+        status: 403,
+        code: 'AI_DEPARTMENT_FORBIDDEN',
+        error: `AI employee '${ai.employee_code || aiEmpId}' belongs to department '${aiDept}' and cannot execute tasks in '${taskDept}'.`,
+      };
+    }
+
+    const reqAiPerm = String(payload.required_permission_key || 'hacos.tools.execute').trim() || 'hacos.tools.execute';
+    const forbiddenPerms = new Set([
+      'hacos.ceo.governance',
+      'hacos.roles.manage',
+      'hacos.permissions.manage',
+      'hacos.wallet.write',
+      'hacos.ledger.write',
+      'hacos.shell.exec',
+    ]);
+    const permRows = (s.hacos_ai_employee_permissions || []).filter(
+      (p: any) => String(p.ai_employee_id) === aiEmpId && String(p.status || 'active') === 'active'
+    );
+    let hasExplicitDeny = forbiddenPerms.has(reqAiPerm);
+    let hasExplicitAllow = false;
+    for (const pr of permRows) {
+      if (String(pr.permission_key) === reqAiPerm || String(pr.permission_key) === '*') {
+        if (pr.effect === 'deny') hasExplicitDeny = true;
+        if (pr.effect === 'allow') hasExplicitAllow = true;
+      }
+    }
+    const ceiling: string[] = Array.isArray(ai.permission_ceiling) ? ai.permission_ceiling : [];
+    const outsideCeiling = ceiling.length > 0 && !ceiling.includes(reqAiPerm) && !ceiling.includes('*');
+    const exceedsDefault = reqAiPerm !== 'hacos.tools.execute' && !hasExplicitAllow && ceiling.length === 0;
+    if (hasExplicitDeny || (outsideCeiling && !hasExplicitAllow) || exceedsDefault) {
+      appendAudit(
+        ctx.user_id,
+        'HACOS_AI_PERMISSION_EXCEEDED',
+        'project_task',
+        taskId,
+        { ai_employee_id: aiEmpId, required_permission_key: reqAiPerm },
+        'denied'
+      );
+      db.saveDatabase();
+      return {
+        status: 403,
+        code: 'AI_PERMISSION_DENIED',
+        error: `AI employee lacks permission '${reqAiPerm}' or it is blocked by permission ceiling/deny rule.`,
+      };
+    }
+
+    const riskRank: Record<string, number> = { low: 1, medium: 2, high: 3, critical: 4 };
+    const taskRisk = riskRank[String(task.priority || 'medium').toLowerCase()] ?? 2;
+    const aiMaxRisk = riskRank[String(ai.approval_required_risk_level || 'high').toLowerCase()] ?? 3;
+    if (Boolean(task.requires_approval) || taskRisk > aiMaxRisk) {
+      const approvalId = String(payload.approval_id || task.approval_id || '').trim();
+      if (!approvalId) {
+        appendAudit(ctx.user_id, 'HACOS_TASK_APPROVAL_REQUIRED_BLOCK', 'project_task', taskId, { ai_employee_id: aiEmpId }, 'blocked');
+        db.saveDatabase();
+        return {
+          status: 403,
+          code: 'HUMAN_APPROVAL_REQUIRED',
+          error: 'Human governance approval is required before an AI employee may execute this task.',
+        };
+      }
+      const appr = (s.hacos_approvals || []).find((a: any) => String(a.id) === approvalId);
+      if (!appr || !['approved', 'executed'].includes(String(appr.status || '').toLowerCase())) {
+        return {
+          status: 403,
+          code: 'HUMAN_APPROVAL_REQUIRED',
+          error: 'Referenced governance approval record is missing or not approved.',
+        };
+      }
+    }
+
     const spent = Number(ai.spent_today_usd || 0);
     const cap = Number(ai.budget_daily_usd || 0);
     if (cap > 0 && spent + 0.0025 > cap) {
@@ -477,4 +584,93 @@ export function addTaskComment(ctx: ExpressKnowledgeCtx, taskId: string, payload
   s.hacos_task_comments.unshift(comment);
   db.saveDatabase();
   return { status: 201, data: { comment } };
+}
+
+export function orchestrateReadyTasks(ctx: ExpressKnowledgeCtx, payload: Record<string, any>) {
+  const s = store();
+  const savedFlags = s.hacos_feature_flags || {};
+  const masterEnabled = savedFlags.hacos_master_enabled !== undefined ? Boolean(savedFlags.hacos_master_enabled) : true;
+  const orchestrationEnabled = Boolean(savedFlags.future_phases?.task_orchestration);
+  if (!masterEnabled || !orchestrationEnabled) {
+    appendAudit(ctx.user_id, 'HACOS_TASK_ORCHESTRATION_DISABLED_BLOCK', 'feature_flag', 'future_phases.task_orchestration', {}, 'blocked');
+    db.saveDatabase();
+    return {
+      status: 403,
+      code: 'TASK_ORCHESTRATION_DISABLED',
+      error: 'Automated AI task orchestration is currently disabled by Super Admin governance control.',
+    };
+  }
+
+  const limit = Math.max(1, Math.min(50, Number(payload.limit || 20)));
+  const deptFilter = String(payload.department_code || '').trim().toUpperCase();
+  if (deptFilter && !isDeptAllowed(ctx, deptFilter)) {
+    return { status: 403, code: 'DEPARTMENT_SCOPE_DENIED', error: `Department scope denied for ${deptFilter}.` };
+  }
+
+  const unblocked: Array<Record<string, any>> = [];
+  for (const bt of s.hacos_project_tasks.filter((t: any) => t.status === 'blocked').slice(0, limit)) {
+    if (!isDeptAllowed(ctx, bt.department_code)) continue;
+    if (deptFilter && String(bt.department_code || '').toUpperCase() !== deptFilter) continue;
+    const unverified = s.hacos_task_dependencies
+      .filter((d: any) => d.task_id === bt.id)
+      .map((d: any) => s.hacos_project_tasks.find((t: any) => t.id === d.depends_on_task_id))
+      .filter((up: any) => up && up.status !== 'verified');
+    if (unverified.length === 0) {
+      bt.status = 'queued';
+      unblocked.push({ id: bt.id, task_code: bt.task_code, department_code: bt.department_code });
+    }
+  }
+
+  const readyForDispatch: Array<Record<string, any>> = [];
+  const haltedByGuardrails: Array<Record<string, any>> = [];
+  const riskRank: Record<string, number> = { low: 1, medium: 2, high: 3, critical: 4 };
+  const candidates = s.hacos_project_tasks
+    .filter((t: any) => ['queued', 'assigned'].includes(t.status) && t.assignee_type === 'ai_employee' && t.assignee_ai_employee_id)
+    .slice(0, limit);
+
+  for (const t of candidates) {
+    const tDept = String(t.department_code || '').trim().toUpperCase();
+    if (!isDeptAllowed(ctx, tDept)) continue;
+    if (deptFilter && tDept !== deptFilter) continue;
+    const ai = (s.hacos_ai_employees || []).find((e: any) => String(e.id) === String(t.assignee_ai_employee_id));
+    if (!ai || String(ai.status || '').toLowerCase() !== 'active') {
+      haltedByGuardrails.push({ id: t.id, task_code: t.task_code, reason: 'ASSIGNEE_SUSPENDED' });
+      continue;
+    }
+    const aiDept = String(ai.department_code || '').trim().toUpperCase();
+    if (aiDept && tDept && aiDept !== tDept) {
+      haltedByGuardrails.push({ id: t.id, task_code: t.task_code, reason: 'AI_DEPARTMENT_FORBIDDEN' });
+      continue;
+    }
+    const tRisk = riskRank[String(t.priority || 'medium').toLowerCase()] ?? 2;
+    const aiMaxRisk = riskRank[String(ai.approval_required_risk_level || 'high').toLowerCase()] ?? 3;
+    if (Boolean(t.requires_approval) || tRisk > aiMaxRisk) {
+      haltedByGuardrails.push({ id: t.id, task_code: t.task_code, reason: 'HUMAN_APPROVAL_REQUIRED' });
+      continue;
+    }
+    const spent = Number(ai.spent_today_usd || 0);
+    const cap = Number(ai.budget_daily_usd || 0);
+    if (cap > 0 && spent + 0.0025 > cap) {
+      haltedByGuardrails.push({ id: t.id, task_code: t.task_code, reason: 'BUDGET_HARD_STOP_REACHED' });
+      continue;
+    }
+    readyForDispatch.push({ id: t.id, task_code: t.task_code, department_code: tDept, ai_employee_id: ai.id });
+  }
+
+  appendAudit(ctx.user_id, 'HACOS_TASK_ORCHESTRATION_CYCLE', 'project_task', 'batch', {
+    unblocked_count: unblocked.length,
+    ready_count: readyForDispatch.length,
+    halted_count: haltedByGuardrails.length,
+  });
+  db.saveDatabase();
+
+  return {
+    status: 200,
+    data: {
+      task_orchestration_enabled: true,
+      unblocked_tasks: unblocked,
+      ready_for_dispatch: readyForDispatch,
+      halted_by_guardrails: haltedByGuardrails,
+    },
+  };
 }

@@ -103,6 +103,13 @@ class HacosTaskProjectController
         Response::success($run, 'Supervised AI task run executed');
     }
 
+    public function orchestrate(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        $res = HacosTaskProjectService::orchestrateReadyTasks($this->db, $ctx, $request->getBody(), $request);
+        Response::success($res, 'Automated task orchestration cycle completed');
+    }
+
     public function addComment(Request $request, array $params): void
     {
         $ctx = $this->boot($request);

@@ -4,10 +4,16 @@
  */
 
 import React, { useEffect, useState, useCallback } from 'react';
-import { Power, Lock, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { Power, Lock, ShieldCheck, AlertTriangle, CheckCircle2, XCircle, Cpu, Clock } from 'lucide-react';
 import { hacosApi } from '../../../lib/hacos/api';
 import { formatFuturePhaseLabel, formatHacosLockLabel } from '../../../lib/hacos/permissions';
-import type { HacosActorContext, HacosFeatureFlags, HacosSettingsResponse } from '../../../types/hacos';
+import type {
+  HacosActorContext,
+  HacosCommercialAuthorizationGate,
+  HacosFeatureFlags,
+  HacosFeaturePrerequisiteState,
+  HacosSettingsResponse,
+} from '../../../types/hacos';
 import { HacosDataPanel } from '../../../components/hacos/HacosDataPanel';
 import { HacosStatusBadge } from '../../../components/hacos/HacosStatusBadge';
 import { HacosConfirmDialog } from '../../../components/hacos/HacosConfirmDialog';
@@ -55,7 +61,7 @@ const PHASE_RUNTIME_KEYS: ReadonlyArray<keyof HacosFeatureFlags['future_phases']
   'ceo_command_centre',
 ];
 
-const PHASE_IJ_LOCKED_KEYS: ReadonlyArray<keyof HacosFeatureFlags['future_phases']> = [
+const CONTROLLED_SAFETY_KEYS: ReadonlyArray<'task_orchestration' | 'cron_worker'> = [
   'task_orchestration',
   'cron_worker',
 ];
@@ -67,14 +73,17 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [pendingAction, setPendingAction] = useState<{
+    kind: 'flags' | 'commercial_gate';
     title: string;
     description: string;
     tone: 'danger' | 'primary';
-    payload: {
+    flagPayload?: {
       hacos_master_enabled?: boolean;
       subsections?: Partial<HacosFeatureFlags['subsections']>;
       future_phases?: Partial<HacosFeatureFlags['future_phases']>;
+      confirm_activation?: boolean;
     };
+    commercialPayload?: Partial<HacosCommercialAuthorizationGate>;
   } | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -100,13 +109,39 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
     setSaving(true);
     setFeedback(null);
     try {
-      const res = await hacosApi.updateFeatureFlags(pendingAction.payload);
-      setData(prev => (prev ? { ...prev, feature_flags: res.feature_flags } : prev));
-      onFlagsUpdated(res.feature_flags);
-      setFeedback({ type: 'success', text: res.message || 'Governance feature flags updated.' });
+      if (pendingAction.kind === 'commercial_gate' && pendingAction.commercialPayload) {
+        const res = await hacosApi.updateCommercialAuthorizations(pendingAction.commercialPayload);
+        setData(prev =>
+          prev
+            ? {
+                ...prev,
+                commercial_authorizations: res.authorizations,
+                prerequisites: res.prerequisites ?? prev.prerequisites,
+              }
+            : prev
+        );
+        setFeedback({
+          type: 'success',
+          text: 'Commercialization safeguard gate updated and recorded in governance audit ledger.',
+        });
+      } else if (pendingAction.flagPayload) {
+        const res = await hacosApi.updateFeatureFlags(pendingAction.flagPayload);
+        setData(prev =>
+          prev
+            ? {
+                ...prev,
+                feature_flags: res.feature_flags,
+                prerequisites: res.prerequisites ?? prev.prerequisites,
+              }
+            : prev
+        );
+        onFlagsUpdated(res.feature_flags);
+        setFeedback({ type: 'success', text: res.message || 'Governance feature flags updated.' });
+      }
       setPendingAction(null);
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err?.message || 'Unable to update governance flags.' });
+      setFeedback({ type: 'error', text: err?.message || 'Unable to update governance controls.' });
+      setPendingAction(null);
     } finally {
       setSaving(false);
     }
@@ -119,14 +154,36 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
 
   const flags = data.feature_flags;
   const canMutate = Boolean(actor.is_ceo && data.can_mutate_flags);
+  const prereqs = data.prerequisites || {};
+  const gate = data.commercial_authorizations;
+
+  const renderPrereqChecklist = (state?: HacosFeaturePrerequisiteState) => {
+    if (!state || !Array.isArray(state.checks) || state.checks.length === 0) return null;
+    return (
+      <div className="mt-2.5 space-y-1 border-t border-slate-200/80 dark:border-slate-800/80 pt-2.5">
+        {state.checks.map(chk => (
+          <div key={chk.key} className="flex items-start gap-2 text-[11px]">
+            {chk.met ? (
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            ) : (
+              <XCircle className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+            )}
+            <span className={chk.met ? 'text-slate-700 dark:text-slate-300' : 'text-red-700 dark:text-red-300 font-medium'}>
+              {chk.label}
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 min-w-0">
       {!actor.is_ceo && (
         <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-2.5">
           <Lock className="w-4 h-4 shrink-0" />
           <span>
-            Read-only view: Only the verified CEO (Super Admin) can toggle the Master Kill Switch, subsection flags, or Phase E–I runtime modules.
+            Read-only view: Only the verified Super Admin CEO can toggle the Master Kill Switch, subsection flags, or production safety-controlled capabilities.
           </span>
         </div>
       )}
@@ -149,7 +206,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
         description="Immediately disables all operational HACOS endpoints across all console roles while keeping CEO recovery access intact."
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-          <div className="flex items-start gap-3">
+          <div className="flex items-start gap-3 min-w-0">
             <div
               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
                 flags.hacos_master_enabled
@@ -159,7 +216,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
             >
               <Power className="w-5 h-5" />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs font-bold text-slate-900 dark:text-white">
                   HACOS Master Runtime Switch
@@ -169,7 +226,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
                   tone={flags.hacos_master_enabled ? 'emerald' : 'red'}
                 />
               </div>
-              <p className="text-[11px] text-slate-600 dark:text-slate-400">
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 break-words">
                 {flags.updated_by
                   ? `Last modified by ${flags.updated_by}`
                   : 'Initialized with Phase E governance defaults.'}
@@ -182,15 +239,16 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
               type="button"
               onClick={() =>
                 setPendingAction({
+                  kind: 'flags',
                   title: flags.hacos_master_enabled ? 'Disable HACOS Module?' : 'Re-Enable HACOS Module?',
                   description: flags.hacos_master_enabled
                     ? 'All non-CEO operational HACOS API routes and subsections will immediately return HTTP 403 HACOS_MODULE_DISABLED until you re-enable this switch.'
                     : 'Restores HACOS operational access according to individual subsection flags and RBAC roles.',
                   tone: flags.hacos_master_enabled ? 'danger' : 'primary',
-                  payload: { hacos_master_enabled: !flags.hacos_master_enabled },
+                  flagPayload: { hacos_master_enabled: !flags.hacos_master_enabled },
                 })
               }
-              className={`px-4 py-2 rounded-xl text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+              className={`px-4 py-2 rounded-xl text-xs font-semibold transition whitespace-nowrap shrink-0 self-start sm:self-center ${
                 flags.hacos_master_enabled
                   ? 'bg-red-600 hover:bg-red-500 text-white'
                   : 'bg-emerald-600 hover:bg-emerald-500 text-white'
@@ -204,6 +262,247 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
         </div>
       </HacosDataPanel>
 
+      {/* Production Safety & Prerequisite-Controlled Capabilities */}
+      <HacosDataPanel
+        title="Production Safety-Controlled Runtime Capabilities"
+        description="Super Admin controls for automated AI task orchestration and unattended background cron execution. Activation requires satisfied live prerequisites and explicit confirmation; disabling takes effect immediately."
+      >
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {CONTROLLED_SAFETY_KEYS.map(fk => {
+            const info = formatFuturePhaseLabel(fk);
+            const enabled = Boolean(flags.future_phases[fk]);
+            const prereq = prereqs[fk];
+            const ready = Boolean(prereq?.ready);
+            const Icon = fk === 'task_orchestration' ? Cpu : Clock;
+
+            return (
+              <div
+                key={fk}
+                className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3 text-xs min-w-0"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                          enabled
+                            ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                            : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-slate-900 dark:text-white">{info.label}</span>
+                          <span className="text-[10px] font-mono text-slate-500">({fk})</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <HacosStatusBadge
+                            label={enabled ? 'Enabled' : 'Disabled (Safe)'}
+                            tone={enabled ? 'emerald' : 'amber'}
+                          />
+                          {prereq && (
+                            <HacosStatusBadge
+                              label={ready ? 'Prerequisites Ready' : `Blocked (${prereq.missing.length})`}
+                              tone={ready ? 'emerald' : 'red'}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {canMutate ? (
+                      <button
+                        type="button"
+                        disabled={!enabled && !ready}
+                        title={
+                          !enabled && !ready
+                            ? `Blocked by unmet prerequisites: ${(prereq?.missing || []).join('; ')}`
+                            : undefined
+                        }
+                        onClick={() =>
+                          setPendingAction({
+                            kind: 'flags',
+                            title: enabled
+                              ? `Disable ${info.label}?`
+                              : `Activate ${info.label}?`,
+                            description: enabled
+                              ? `Disables '${fk}' immediately. Future automated calls or worker ticks will fail closed with HTTP 403.`
+                              : `All live governance prerequisites are satisfied. Confirm activation of '${fk}' — all runs remain bound by AI department boundaries, permission ceilings, budgets, and human approvals.`,
+                            tone: enabled ? 'danger' : 'primary',
+                            flagPayload: {
+                              future_phases: { [fk]: !enabled },
+                              ...(enabled ? {} : { confirm_activation: true }),
+                            },
+                          })
+                        }
+                        className={`px-3.5 py-2 rounded-xl text-[11px] font-semibold transition whitespace-nowrap shrink-0 self-start ${
+                          enabled
+                            ? 'bg-red-600 hover:bg-red-500 text-white'
+                            : ready
+                              ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                              : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        {enabled ? 'Turn Off Immediately' : 'Activate Capability'}
+                      </button>
+                    ) : (
+                      <HacosStatusBadge label="Super Admin Only" tone="slate" />
+                    )}
+                  </div>
+
+                  <p className="mt-2 text-[11px] text-slate-600 dark:text-slate-400">{info.summary}</p>
+                  {renderPrereqChecklist(prereq)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </HacosDataPanel>
+
+      {/* Commercial API, Live Wallet Billing & Runware Safety Posture */}
+      {gate && (
+        <HacosDataPanel
+          title="Commercial API, Live Wallet Billing & Runware Safety Gates"
+          description="Live governance posture and Super Admin controls for external customer API traffic, atomic wallet billing, and Runware standalone resale lock. Open Commercial AI & Billing -> CEO Commercialization Gate for Runware written-consent reference updates."
+        >
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {/* Gate 1: Customer API Access */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3 text-xs min-w-0">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900 dark:text-white">Customer API Access</span>
+                  <HacosStatusBadge
+                    label={gate.customer_api_access_enabled ? 'ENABLED' : 'LOCKED OFF'}
+                    tone={gate.customer_api_access_enabled ? 'emerald' : 'red'}
+                  />
+                </div>
+                <p className="mt-1 text-[11px] font-mono text-slate-500">customer_api_access_enabled</p>
+                <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  Disabling immediately blocks all `/api/v1/public/*` consumer API keys with HTTP 403 `PUBLIC_API_DISABLED`.
+                </p>
+                {renderPrereqChecklist(prereqs.customer_api_access_enabled)}
+              </div>
+              {canMutate && (
+                <button
+                  type="button"
+                  disabled={!gate.customer_api_access_enabled && !prereqs.customer_api_access_enabled?.ready}
+                  onClick={() =>
+                    setPendingAction({
+                      kind: 'commercial_gate',
+                      title: gate.customer_api_access_enabled
+                        ? 'Disable Customer API Access?'
+                        : 'Enable Customer API Access?',
+                      description: gate.customer_api_access_enabled
+                        ? 'All external `/api/v1/public/*` consumer API requests will immediately fail closed with HTTP 403 PUBLIC_API_DISABLED.'
+                        : 'Allows authenticated external customer API keys to invoke enabled public API gateway endpoints (sandbox/billing rules still apply).',
+                      tone: gate.customer_api_access_enabled ? 'danger' : 'primary',
+                      commercialPayload: {
+                        customer_api_access_enabled: !gate.customer_api_access_enabled,
+                        ...(gate.customer_api_access_enabled ? { live_wallet_billing_enabled: false } : {}),
+                      },
+                    })
+                  }
+                  className={`w-full px-3 py-2 rounded-xl text-[11px] font-semibold transition ${
+                    gate.customer_api_access_enabled
+                      ? 'bg-red-600 hover:bg-red-500 text-white'
+                      : prereqs.customer_api_access_enabled?.ready
+                        ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                  }`}
+                >
+                  {gate.customer_api_access_enabled ? 'Disable Customer API' : 'Enable Customer API'}
+                </button>
+              )}
+            </div>
+
+            {/* Gate 2: Live Wallet Billing */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3 text-xs min-w-0">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900 dark:text-white">Live Wallet Billing</span>
+                  <HacosStatusBadge
+                    label={gate.live_wallet_billing_enabled ? 'LIVE NGN DEBIT' : 'LOCKED OFF'}
+                    tone={gate.live_wallet_billing_enabled ? 'emerald' : 'amber'}
+                  />
+                </div>
+                <p className="mt-1 text-[11px] font-mono text-slate-500">live_wallet_billing_enabled</p>
+                <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  Disabling immediately blocks production live NGN wallet debits (`LIVE_WALLET_BILLING_DISABLED`).
+                </p>
+                {renderPrereqChecklist(prereqs.live_wallet_billing_enabled)}
+              </div>
+              {canMutate && (
+                <button
+                  type="button"
+                  disabled={!gate.live_wallet_billing_enabled && !prereqs.live_wallet_billing_enabled?.ready}
+                  onClick={() =>
+                    setPendingAction({
+                      kind: 'commercial_gate',
+                      title: gate.live_wallet_billing_enabled
+                        ? 'Disable Live NGN Wallet Billing?'
+                        : 'Enable Live NGN Wallet Billing?',
+                      description: gate.live_wallet_billing_enabled
+                        ? 'Immediately halts live production NGN wallet debits on `/api/v1/public/*` and commercial usage execution.'
+                        : 'Permits atomic NGN WalletService debits on production public API requests (with compensating automatic refund if outbound fulfillment fails).',
+                      tone: gate.live_wallet_billing_enabled ? 'danger' : 'primary',
+                      commercialPayload: {
+                        live_wallet_billing_enabled: !gate.live_wallet_billing_enabled,
+                      },
+                    })
+                  }
+                  className={`w-full px-3 py-2 rounded-xl text-[11px] font-semibold transition ${
+                    gate.live_wallet_billing_enabled
+                      ? 'bg-red-600 hover:bg-red-500 text-white'
+                      : prereqs.live_wallet_billing_enabled?.ready
+                        ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                  }`}
+                >
+                  {gate.live_wallet_billing_enabled ? 'Disable Live Billing' : 'Enable Live Billing'}
+                </button>
+              )}
+            </div>
+
+            {/* Gate 3: Runware Standalone API Block */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3 text-xs min-w-0">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900 dark:text-white">Runware Standalone Lock</span>
+                  <HacosStatusBadge
+                    label={gate.runware_standalone_api_blocked ? 'BLOCKED (SAFE)' : 'UNLOCKED'}
+                    tone={gate.runware_standalone_api_blocked ? 'emerald' : 'red'}
+                  />
+                </div>
+                <p className="mt-1 text-[11px] font-mono text-slate-500">runware_standalone_api_blocked</p>
+                <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  Requires written Runware owner consent and valid contract reference ID (min 8 chars) to unlock.
+                </p>
+                {renderPrereqChecklist(prereqs.runware_standalone_api_blocked)}
+              </div>
+              {canMutate && !gate.runware_standalone_api_blocked && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPendingAction({
+                      kind: 'commercial_gate',
+                      title: 'Re-Lock Runware Standalone API Resale?',
+                      description: 'Immediately blocks all standalone Runware resale routes across Public API and Commercial Usage.',
+                      tone: 'primary',
+                      commercialPayload: { runware_standalone_api_blocked: true },
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-xl text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition"
+                >
+                  Re-Enable Runware Safety Block
+                </button>
+              )}
+            </div>
+          </div>
+        </HacosDataPanel>
+      )}
+
       {/* Subsection Flags */}
       <HacosDataPanel
         title="Workspace Subsection Controls (Phases C–N)"
@@ -215,7 +514,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
             return (
               <div
                 key={sub.key}
-                className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3"
+                className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -233,15 +532,16 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
                     type="button"
                     onClick={() =>
                       setPendingAction({
+                        kind: 'flags',
                         title: `${enabled ? 'Disable' : 'Enable'} ${sub.label}?`,
                         description: `Backend API endpoints for '${sub.key}' will ${
                           enabled ? 'return HTTP 403 HACOS_SUBSECTION_DISABLED' : 'resume normal RBAC enforcement'
                         }.`,
                         tone: enabled ? 'danger' : 'primary',
-                        payload: { subsections: { [sub.key]: !enabled } },
+                        flagPayload: { subsections: { [sub.key]: !enabled } },
                       })
                     }
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold transition whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold transition whitespace-nowrap shrink-0 self-start sm:self-center ${
                       enabled
                         ? 'bg-slate-200 dark:bg-slate-800 hover:bg-red-600 hover:text-white text-slate-800 dark:text-slate-200'
                         : 'bg-indigo-600 hover:bg-indigo-500 text-white'
@@ -270,7 +570,7 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
             return (
               <div
                 key={fk}
-                className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 text-xs"
+                className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -288,13 +588,14 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
                     type="button"
                     onClick={() =>
                       setPendingAction({
+                        kind: 'flags',
                         title: `${enabled ? 'Pause' : 'Activate'} ${info.label}?`,
                         description: `Runtime module '${fk}' will immediately be ${enabled ? 'paused' : 'activated'} across HACOS.`,
                         tone: enabled ? 'danger' : 'primary',
-                        payload: { future_phases: { [fk]: !enabled } },
+                        flagPayload: { future_phases: { [fk]: !enabled } },
                       })
                     }
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold transition whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold transition whitespace-nowrap shrink-0 self-start sm:self-center ${
                       enabled
                         ? 'bg-slate-200 dark:bg-slate-800 hover:bg-red-600 hover:text-white text-slate-800 dark:text-slate-200'
                         : 'bg-indigo-600 hover:bg-indigo-500 text-white'
@@ -311,56 +612,28 @@ export function HacosSettingsPage({ actor, refreshSignal, onFlagsUpdated }: Haco
         </div>
       </HacosDataPanel>
 
-      {/* Immutable Governance Security Locks + Phase F Locked Capabilities */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <HacosDataPanel
-          title="Immutable Governance Security Locks"
-          description="Hard-coded safeguards that cannot be disabled by any role, including Chief of Staff."
-        >
-          <div className="space-y-2">
-            {data.immutable_locks.map(lockKey => (
-              <div
-                key={lockKey}
-                className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                    {formatHacosLockLabel(lockKey)}
-                  </span>
-                </div>
-                <HacosStatusBadge label="Locked On" tone="emerald" />
+      {/* Immutable Governance Security Locks */}
+      <HacosDataPanel
+        title="Immutable Governance Security Locks"
+        description="Hard-coded safeguards that cannot be disabled by any role, including Chief of Staff."
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          {data.immutable_locks.map(lockKey => (
+            <div
+              key={lockKey}
+              className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                  {formatHacosLockLabel(lockKey)}
+                </span>
               </div>
-            ))}
-          </div>
-        </HacosDataPanel>
-
-        <HacosDataPanel
-          title="Deferred Phase I/J Capabilities (Locked)"
-          description="Explicitly out-of-scope until CEO authorizes Phase I/J. Server rejects any activation attempt with HTTP 422."
-        >
-          <div className="space-y-2">
-            {PHASE_IJ_LOCKED_KEYS.map(fk => {
-              const info = formatFuturePhaseLabel(fk);
-              return (
-                <div
-                  key={fk}
-                  className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3 text-xs"
-                >
-                  <div className="min-w-0">
-                    <p className="font-semibold text-slate-900 dark:text-white">
-                      {info.label}{' '}
-                      <span className="text-[10px] font-mono text-slate-500">({info.phase})</span>
-                    </p>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-400">{info.summary}</p>
-                  </div>
-                  <HacosStatusBadge label="Phase I/J Locked" tone="slate" />
-                </div>
-              );
-            })}
-          </div>
-        </HacosDataPanel>
-      </div>
+              <HacosStatusBadge label="Locked On" tone="emerald" />
+            </div>
+          ))}
+        </div>
+      </HacosDataPanel>
 
       {data.ceo_recovery_mode && (
         <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-red-700 dark:text-red-300 text-xs flex items-center gap-2">

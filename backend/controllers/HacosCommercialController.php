@@ -47,7 +47,11 @@ class HacosCommercialController
     {
         $ctx = $this->boot($request);
         $gate = HacosCommercialService::updateAuthorizations($this->db, $ctx, $request->getBody(), $request);
-        Response::success(['authorizations' => $gate], 'Commercial authorization safeguard policy updated');
+        $prereqs = HacosCommercialService::evaluateCommercialPrerequisites($this->db, $gate);
+        Response::success([
+            'authorizations' => $gate,
+            'prerequisites' => $prereqs,
+        ], 'Commercial authorization safeguard policy updated');
     }
 
     public function syncProviderCatalogue(Request $request, array $params): void

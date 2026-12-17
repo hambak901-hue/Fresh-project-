@@ -60,6 +60,11 @@ class HacosFeatureFlagService
         'cron_worker',
     ];
 
+    public const CONTROLLED_SAFETY_KEYS = [
+        'task_orchestration',
+        'cron_worker',
+    ];
+
     public const FUTURE_PHASE_KEYS = [
         'ai_employee_runtime',
         'ai_provider_gateway',
@@ -163,15 +168,11 @@ class HacosFeatureFlagService
                         }
                     }
                     if (isset($decoded['future_phases']) && is_array($decoded['future_phases'])) {
-                        foreach (self::PHASE_E_FUTURE_KEYS as $eKey) {
-                            if (array_key_exists($eKey, $decoded['future_phases'])) {
-                                $flags['future_phases'][$eKey] = (bool)$decoded['future_phases'][$eKey];
+                        foreach (self::FUTURE_PHASE_KEYS as $fKey) {
+                            if (array_key_exists($fKey, $decoded['future_phases'])) {
+                                $flags['future_phases'][$fKey] = (bool)$decoded['future_phases'][$fKey];
                             }
                         }
-                    }
-                    // Phase F keys (knowledge_rag, task_orchestration, cron_worker) & governance locks remain hard-locked in Phase E
-                    foreach (self::PHASE_F_LOCKED_KEYS as $fKey) {
-                        $flags['future_phases'][$fKey] = false;
                     }
                     $flags['updated_at'] = $decoded['updated_at'] ?? ($row['updated_at'] ?? null);
                     $flags['updated_by'] = $decoded['updated_by'] ?? null;
@@ -181,6 +182,121 @@ class HacosFeatureFlagService
         } catch (Throwable) {
         }
         return $defaults;
+    }
+
+    /**
+     * Evaluate live DB & governance prerequisites for safety-controlled HACOS capabilities.
+     *
+     * @param array<string, mixed>|null $candidateFlags
+     * @return array<string, mixed>
+     */
+    public static function evaluatePrerequisites(Database $db, ?array $candidateFlags = null): array
+    {
+        $flags = $candidateFlags ?? self::getFlags($db);
+        $masterOn = !empty($flags['hacos_master_enabled']);
+        $sub = is_array($flags['subsections'] ?? null) ? $flags['subsections'] : [];
+        $fp = is_array($flags['future_phases'] ?? null) ? $flags['future_phases'] : [];
+
+        $activeDeptsCount = 0;
+        $activeAiCount = 0;
+        $activeSchedulesCount = 0;
+        $cronTokenConfigured = false;
+        try {
+            $r = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_departments WHERE status = "active"');
+            $activeDeptsCount = (int)($r['cnt'] ?? 0);
+        } catch (Throwable) {
+        }
+        try {
+            $r = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE status = "active"');
+            $activeAiCount = (int)($r['cnt'] ?? 0);
+        } catch (Throwable) {
+        }
+        try {
+            $r = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_automation_schedules WHERE status = "active"');
+            $activeSchedulesCount = (int)($r['cnt'] ?? 0);
+        } catch (Throwable) {
+        }
+        try {
+            $accCfg = (new \HambakTech\Services\AccountingService($db))->getConfig();
+            $tok = trim((string)($accCfg['cron_secret_token'] ?? ''));
+            $envTok = trim((string)(getenv('CRON_SECRET') ?: getenv('HACOS_CRON_SECRET') ?: ''));
+            $cronTokenConfigured = (strlen($tok) >= 16) || (strlen($envTok) >= 16);
+        } catch (Throwable) {
+            $envTok = trim((string)(getenv('CRON_SECRET') ?: getenv('HACOS_CRON_SECRET') ?: ''));
+            $cronTokenConfigured = strlen($envTok) >= 16;
+        }
+
+        $orchChecks = [
+            [
+                'key' => 'master_enabled',
+                'label' => 'HACOS Master Kill Switch is ON',
+                'met' => $masterOn,
+            ],
+            [
+                'key' => 'tasks_projects_subsection',
+                'label' => 'Tasks & Projects subsection is active',
+                'met' => !empty($sub['tasks_projects']),
+            ],
+            [
+                'key' => 'ai_employee_runtime',
+                'label' => 'AI Employee Runtime flag is active',
+                'met' => !empty($fp['ai_employee_runtime']),
+            ],
+            [
+                'key' => 'approval_workflows',
+                'label' => 'Human Approval Workflows flag is active',
+                'met' => !empty($fp['approval_workflows']),
+            ],
+            [
+                'key' => 'active_departments',
+                'label' => "At least 1 active HACOS department ({$activeDeptsCount} active)",
+                'met' => $activeDeptsCount >= 1,
+            ],
+            [
+                'key' => 'active_ai_employees',
+                'label' => "At least 1 active AI employee profile ({$activeAiCount} active)",
+                'met' => $activeAiCount >= 1,
+            ],
+        ];
+        $orchMissing = array_values(array_map(fn($c) => $c['label'], array_filter($orchChecks, fn($c) => !$c['met'])));
+
+        $cronChecks = [
+            [
+                'key' => 'master_enabled',
+                'label' => 'HACOS Master Kill Switch is ON',
+                'met' => $masterOn,
+            ],
+            [
+                'key' => 'reports_automation_subsection',
+                'label' => 'Reports & Automation subsection is active',
+                'met' => !empty($sub['reports_automation']),
+            ],
+            [
+                'key' => 'cron_secret_configured',
+                'label' => 'Cryptographic cron secret token configured (min 16 chars)',
+                'met' => $cronTokenConfigured,
+            ],
+        ];
+        $cronMissing = array_values(array_map(fn($c) => $c['label'], array_filter($cronChecks, fn($c) => !$c['met'])));
+
+        $commercial = HacosCommercialService::evaluateCommercialPrerequisites($db, null, $flags);
+
+        return [
+            'task_orchestration' => [
+                'ready' => count($orchMissing) === 0,
+                'checks' => $orchChecks,
+                'missing' => $orchMissing,
+            ],
+            'cron_worker' => [
+                'ready' => count($cronMissing) === 0,
+                'active_schedules_count' => $activeSchedulesCount,
+                'checks' => $cronChecks,
+                'missing' => $cronMissing,
+            ],
+            'customer_api_access_enabled' => $commercial['customer_api_access_enabled'] ?? ['ready' => false, 'checks' => [], 'missing' => []],
+            'live_wallet_billing_enabled' => $commercial['live_wallet_billing_enabled'] ?? ['ready' => false, 'checks' => [], 'missing' => []],
+            'runware_standalone_api_blocked' => $commercial['runware_standalone_api_blocked'] ?? ['ready' => false, 'checks' => [], 'missing' => []],
+        ];
     }
 
     public static function assertModuleEnabled(Database $db, array $ctx, Request $request, bool $allowCeoRecovery = false): array
@@ -244,30 +360,6 @@ class HacosFeatureFlagService
     {
         HacosPermissionService::requireCeo($ctx, $db, $request, 'update_feature_flags');
 
-        // Reject attempts to enable Phase F+ features (Knowledge RAG, Task Orchestration, Cron Worker) during Phase E
-        if (isset($payload['future_phases']) && is_array($payload['future_phases'])) {
-            foreach ($payload['future_phases'] as $k => $v) {
-                if (in_array((string)$k, self::PHASE_F_LOCKED_KEYS, true) && (bool)$v === true) {
-                    HacosFoundationService::appendAuditEvent(
-                        $db,
-                        $ctx['user'],
-                        'HACOS_FUTURE_PHASE_ENABLE_REJECTED',
-                        'feature_flag',
-                        "future_phases.{$k}",
-                        ['key' => $k],
-                        'blocked',
-                        $request
-                    );
-                    Response::error(
-                        "Cannot enable Phase F capability '{$k}' during Phase E.",
-                        422,
-                        ['field' => "future_phases.{$k}"],
-                        'FUTURE_PHASE_UNAVAILABLE'
-                    );
-                }
-            }
-        }
-
         // Reject attempts to weaken immutable governance locks
         if (isset($payload['governance_locks']) && is_array($payload['governance_locks'])) {
             foreach ($payload['governance_locks'] as $k => $v) {
@@ -306,14 +398,61 @@ class HacosFeatureFlagService
             }
         }
         if (isset($payload['future_phases']) && is_array($payload['future_phases'])) {
-            foreach (self::PHASE_E_FUTURE_KEYS as $eKey) {
-                if (array_key_exists($eKey, $payload['future_phases'])) {
-                    $next['future_phases'][$eKey] = (bool)$payload['future_phases'][$eKey];
+            foreach (self::FUTURE_PHASE_KEYS as $fKey) {
+                if (array_key_exists($fKey, $payload['future_phases'])) {
+                    $next['future_phases'][$fKey] = (bool)$payload['future_phases'][$fKey];
                 }
             }
         }
-        foreach (self::PHASE_F_LOCKED_KEYS as $fKey) {
-            $next['future_phases'][$fKey] = false;
+
+        // Safety-controlled capabilities (task_orchestration, cron_worker):
+        // Enabling from false -> true requires BOTH explicit Super Admin confirmation AND satisfied live prerequisites.
+        // Disabling (true -> false) is always immediate and unconditional.
+        $confirmActivation = !empty($payload['confirm_activation']) || !empty($payload['confirm_production_safety']);
+        $prereqs = self::evaluatePrerequisites($db, $next);
+        foreach (self::CONTROLLED_SAFETY_KEYS as $sKey) {
+            $wantsEnabled = isset($payload['future_phases'])
+                && is_array($payload['future_phases'])
+                && array_key_exists($sKey, $payload['future_phases'])
+                && (bool)$payload['future_phases'][$sKey] === true;
+            if ($wantsEnabled && empty($previous['future_phases'][$sKey])) {
+                if (!$confirmActivation) {
+                    HacosFoundationService::appendAuditEvent(
+                        $db,
+                        $ctx['user'],
+                        'HACOS_FUTURE_PHASE_ENABLE_REJECTED',
+                        'feature_flag',
+                        "future_phases.{$sKey}",
+                        ['key' => $sKey, 'reason' => 'CONFIRMATION_REQUIRED'],
+                        'blocked',
+                        $request
+                    );
+                    Response::error(
+                        "Enabling safety-controlled capability '{$sKey}' requires explicit Super Admin confirmation (confirm_activation: true) after reviewing prerequisites.",
+                        422,
+                        ['field' => "future_phases.{$sKey}", 'prerequisites' => $prereqs[$sKey] ?? null],
+                        'FUTURE_PHASE_UNAVAILABLE'
+                    );
+                }
+                if (empty($prereqs[$sKey]['ready'])) {
+                    HacosFoundationService::appendAuditEvent(
+                        $db,
+                        $ctx['user'],
+                        'HACOS_PREREQUISITE_NOT_SATISFIED',
+                        'feature_flag',
+                        "future_phases.{$sKey}",
+                        ['key' => $sKey, 'missing' => $prereqs[$sKey]['missing'] ?? []],
+                        'blocked',
+                        $request
+                    );
+                    Response::error(
+                        "Cannot enable '{$sKey}' because required prerequisites are not satisfied: " . implode('; ', $prereqs[$sKey]['missing'] ?? ['Unknown']),
+                        422,
+                        ['field' => "future_phases.{$sKey}", 'missing_prerequisites' => $prereqs[$sKey]['missing'] ?? []],
+                        'PREREQUISITE_NOT_SATISFIED'
+                    );
+                }
+            }
         }
 
         $next['phase'] = 'Phases C–N — Complete HACOS Executive Operating System & Operations Suite';

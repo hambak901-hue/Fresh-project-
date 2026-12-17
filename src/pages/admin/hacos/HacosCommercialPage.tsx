@@ -8,6 +8,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -24,6 +25,7 @@ import {
   Store,
   Users,
   X,
+  XCircle,
 } from 'lucide-react';
 import { hacosApi } from '../../../lib/hacos/api';
 import { hasHacosPermission } from '../../../lib/hacos/permissions';
@@ -36,6 +38,7 @@ import type {
   HacosStaffModelAssignment,
 } from '../../../types/hacos';
 import { HacosDataPanel } from '../../../components/hacos/HacosDataPanel';
+import { HacosConfirmDialog } from '../../../components/hacos/HacosConfirmDialog';
 import { HacosPublicGatewayTab } from '../../../components/hacos/HacosPublicGatewayTab';
 import { HacosCommercialBillingTab } from '../../../components/hacos/HacosCommercialBillingTab';
 import { HacosStatusBadge, type HacosBadgeTone } from '../../../components/hacos/HacosStatusBadge';
@@ -693,8 +696,33 @@ export function HacosCommercialPage({
     }
   };
 
-  const handleSaveCeoGate = async (e: React.FormEvent) => {
+  const [pendingGateConfirm, setPendingGateConfirm] = useState<{
+    title: string;
+    description: string;
+    tone: 'danger' | 'primary';
+  } | null>(null);
+
+  const handleSaveCeoGate = (e: React.FormEvent) => {
     e.preventDefault();
+    setNotice(null);
+    const enablingRisky =
+      gateForm.customer_api_access_enabled ||
+      gateForm.live_wallet_billing_enabled ||
+      !gateForm.runware_standalone_api_blocked;
+    setPendingGateConfirm({
+      title: 'Confirm CEO Commercialization Gate Update?',
+      description: `Apply gate settings: Customer API Access = ${
+        gateForm.customer_api_access_enabled ? 'ENABLED' : 'LOCKED OFF'
+      }, Live NGN Wallet Billing = ${
+        gateForm.live_wallet_billing_enabled ? 'ENABLED' : 'OFF'
+      }, Runware Standalone Block = ${
+        gateForm.runware_standalone_api_blocked ? 'BLOCKED (SAFE)' : 'UNLOCKED'
+      }. Server will verify prerequisites and hash-chain this update in the governance audit ledger.`,
+      tone: enablingRisky ? 'danger' : 'primary',
+    });
+  };
+
+  const confirmSaveCeoGate = async () => {
     setBusyKey('ceo_gate');
     setNotice(null);
     try {
@@ -707,8 +735,10 @@ export function HacosCommercialPage({
         terms_review_notes: gateForm.terms_review_notes,
       });
       setNotice({ type: 'success', text: 'CEO Commercialization Authorization Gate updated and hash-chained in audit ledger.' });
+      setPendingGateConfirm(null);
       await loadData();
     } catch (err: any) {
+      setPendingGateConfirm(null);
       setNotice({ type: 'error', text: err?.message || 'Failed to update CEO commercialization gate.' });
     } finally {
       setBusyKey(null);
@@ -2643,6 +2673,49 @@ export function HacosCommercialPage({
               </div>
             )}
 
+            {data.prerequisites && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                {(
+                  [
+                    { key: 'customer_api_access_enabled', title: 'Customer API Prerequisites' },
+                    { key: 'live_wallet_billing_enabled', title: 'Live Wallet Billing Prerequisites' },
+                    { key: 'runware_standalone_api_blocked', title: 'Runware Unlock Prerequisites' },
+                  ] as const
+                ).map(item => {
+                  const st = data.prerequisites?.[item.key];
+                  if (!st) return null;
+                  return (
+                    <div
+                      key={item.key}
+                      className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900 dark:text-white">{item.title}</span>
+                        <HacosStatusBadge
+                          label={st.ready ? 'Ready' : `Blocked (${st.missing.length})`}
+                          tone={st.ready ? 'emerald' : 'red'}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        {st.checks.map(chk => (
+                          <div key={chk.key} className="flex items-start gap-1.5 text-[11px]">
+                            {chk.met ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                            ) : (
+                              <XCircle className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+                            )}
+                            <span className={chk.met ? 'text-slate-700 dark:text-slate-300' : 'text-red-700 dark:text-red-300'}>
+                              {chk.label}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             <form onSubmit={handleSaveCeoGate} className="space-y-4 text-xs">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <label className="flex items-start gap-2.5 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60">
@@ -2774,6 +2847,16 @@ export function HacosCommercialPage({
           onNotice={setNotice}
         />
       )}
+
+      <HacosConfirmDialog
+        open={pendingGateConfirm !== null}
+        title={pendingGateConfirm?.title || ''}
+        description={pendingGateConfirm?.description || ''}
+        tone={pendingGateConfirm?.tone || 'primary'}
+        loading={busyKey === 'ceo_gate'}
+        onCancel={() => setPendingGateConfirm(null)}
+        onConfirm={confirmSaveCeoGate}
+      />
     </div>
   );
 }

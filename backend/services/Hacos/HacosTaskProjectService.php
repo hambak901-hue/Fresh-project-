@@ -466,18 +466,158 @@ class HacosTaskProjectService
             Response::error('Upstream dependency tasks must be verified before execution.', 422, ['unverified_dependencies' => $unverified], 'DEPENDENCY_INCOMPLETE');
         }
 
+        $executionMode = strtolower(trim((string)($payload['execution_mode'] ?? 'supervised')));
+        if ($executionMode === 'automated') {
+            $flags = HacosFeatureFlagService::getFlags($db);
+            if (empty($flags['hacos_master_enabled']) || empty($flags['future_phases']['task_orchestration'])) {
+                HacosFoundationService::appendAuditEvent(
+                    $db,
+                    $ctx['user'] ?? null,
+                    'HACOS_TASK_ORCHESTRATION_DISABLED_BLOCK',
+                    'project_task',
+                    $taskId,
+                    ['execution_mode' => $executionMode],
+                    'blocked',
+                    $request,
+                    (string)$task['department_code']
+                );
+                Response::error(
+                    'Automated AI task orchestration is currently disabled by governance feature control.',
+                    403,
+                    ['task_orchestration' => false],
+                    'TASK_ORCHESTRATION_DISABLED'
+                );
+            }
+        }
+
         $aiEmpId = trim((string)($payload['ai_employee_id'] ?? $task['assignee_ai_employee_id'] ?? ''));
         $ai = null;
         if ($aiEmpId !== '') {
             $ai = $db->fetchOne(
                 'SELECT id, employee_code, display_name, department_code, country_code, status, primary_model_id, fallback_model_id,
                         max_tokens_per_run, max_concurrent_tasks, retry_limit, daily_request_limit, monthly_request_limit,
-                        budget_daily_usd, budget_monthly_usd
+                        budget_daily_usd, budget_monthly_usd, data_access_scopes_json, permission_ceiling_json, approval_required_risk_level
                  FROM hacos_ai_employees WHERE id = :id LIMIT 1',
                 ['id' => $aiEmpId]
             );
             if (!$ai || ($ai['status'] ?? '') !== 'active') {
                 Response::error('Assigned AI employee is suspended or inactive.', 422, ['ai_employee_id' => $aiEmpId], 'ASSIGNEE_SUSPENDED');
+            }
+
+            // 1) Department boundary check: AI employee cannot exceed assigned department
+            $aiDept = strtoupper(trim((string)($ai['department_code'] ?? '')));
+            $taskDept = strtoupper(trim((string)($task['department_code'] ?? '')));
+            $dataScopes = json_decode((string)($ai['data_access_scopes_json'] ?? '[]'), true) ?: [];
+            $crossDeptAllowed = in_array('*', $dataScopes, true) || in_array('dept:' . $taskDept, $dataScopes, true);
+            if ($aiDept !== '' && $taskDept !== '' && $aiDept !== $taskDept && !$crossDeptAllowed) {
+                HacosFoundationService::appendAuditEvent(
+                    $db,
+                    $ctx['user'] ?? null,
+                    'HACOS_AI_DEPARTMENT_EXCEEDED',
+                    'project_task',
+                    $taskId,
+                    ['ai_employee_id' => $aiEmpId, 'ai_dept' => $aiDept, 'task_dept' => $taskDept],
+                    'denied',
+                    $request,
+                    $taskDept
+                );
+                Response::error(
+                    "AI employee '{$ai['employee_code']}' belongs to department '{$aiDept}' and cannot execute tasks in '{$taskDept}'.",
+                    403,
+                    ['ai_department' => $aiDept, 'task_department' => $taskDept],
+                    'AI_DEPARTMENT_FORBIDDEN'
+                );
+            }
+
+            // 2) AI permission ceiling & explicit deny enforcement
+            $reqAiPerm = trim((string)($payload['required_permission_key'] ?? 'hacos.tools.execute')) ?: 'hacos.tools.execute';
+            $permRows = $db->fetchAll(
+                'SELECT permission_key, effect FROM hacos_ai_employee_permissions WHERE ai_employee_id = :eid AND status = "active"',
+                ['eid' => $aiEmpId]
+            );
+            $hasExplicitDeny = false;
+            $hasExplicitAllow = false;
+            foreach ($permRows as $pr) {
+                if ((string)$pr['permission_key'] === $reqAiPerm || (string)$pr['permission_key'] === '*') {
+                    if ((string)$pr['effect'] === 'deny') {
+                        $hasExplicitDeny = true;
+                    } elseif ((string)$pr['effect'] === 'allow') {
+                        $hasExplicitAllow = true;
+                    }
+                }
+            }
+            $ceiling = json_decode((string)($ai['permission_ceiling_json'] ?? '[]'), true) ?: [];
+            if (in_array($reqAiPerm, HacosAiEmployeeService::FORBIDDEN_AI_PERMISSIONS, true)) {
+                $hasExplicitDeny = true;
+            }
+            $outsideCeiling = !empty($ceiling) && !in_array($reqAiPerm, $ceiling, true) && !in_array('*', $ceiling, true);
+            $exceedsExplicitDefault = ($reqAiPerm !== 'hacos.tools.execute' && !$hasExplicitAllow && empty($ceiling));
+            if ($hasExplicitDeny || ($outsideCeiling && !$hasExplicitAllow) || $exceedsExplicitDefault) {
+                HacosFoundationService::appendAuditEvent(
+                    $db,
+                    $ctx['user'] ?? null,
+                    'HACOS_AI_PERMISSION_EXCEEDED',
+                    'project_task',
+                    $taskId,
+                    ['ai_employee_id' => $aiEmpId, 'required_permission_key' => $reqAiPerm],
+                    'denied',
+                    $request,
+                    $taskDept
+                );
+                Response::error(
+                    "AI employee lacks permission '{$reqAiPerm}' or it is blocked by permission ceiling/deny rule.",
+                    403,
+                    ['ai_employee_id' => $aiEmpId, 'required_permission_key' => $reqAiPerm],
+                    'AI_PERMISSION_DENIED'
+                );
+            }
+
+            // 3) Human approval requirement gate (task requires_approval OR priority exceeds AI risk ceiling)
+            $riskRank = ['low' => 1, 'medium' => 2, 'high' => 3, 'critical' => 4];
+            $taskRisk = $riskRank[strtolower((string)($task['priority'] ?? 'medium'))] ?? 2;
+            $aiMaxRisk = $riskRank[strtolower((string)($ai['approval_required_risk_level'] ?? 'high'))] ?? 3;
+            $needsApproval = !empty($task['requires_approval']) || ($taskRisk > $aiMaxRisk);
+            if ($needsApproval) {
+                $approvalId = trim((string)($payload['approval_id'] ?? $task['approval_id'] ?? ''));
+                if ($approvalId === '') {
+                    HacosFoundationService::appendAuditEvent(
+                        $db,
+                        $ctx['user'] ?? null,
+                        'HACOS_TASK_APPROVAL_REQUIRED_BLOCK',
+                        'project_task',
+                        $taskId,
+                        ['ai_employee_id' => $aiEmpId, 'priority' => $task['priority'], 'ai_risk_ceiling' => $ai['approval_required_risk_level'] ?? 'high'],
+                        'blocked',
+                        $request,
+                        $taskDept
+                    );
+                    Response::error(
+                        'Human governance approval is required before an AI employee may execute this task.',
+                        403,
+                        ['task_id' => $taskId, 'requires_approval' => true],
+                        'HUMAN_APPROVAL_REQUIRED'
+                    );
+                }
+                $checkAppr = HacosApprovalService::assertExecutableApproval($db, $approvalId, $taskDept, $aiEmpId);
+                if (empty($checkAppr['ok'])) {
+                    HacosFoundationService::appendAuditEvent(
+                        $db,
+                        $ctx['user'] ?? null,
+                        'HACOS_TASK_APPROVAL_INVALID_BLOCK',
+                        'project_task',
+                        $taskId,
+                        ['approval_id' => $approvalId, 'code' => $checkAppr['code'] ?? 'INVALID_APPROVAL'],
+                        'denied',
+                        $request,
+                        $taskDept
+                    );
+                    Response::error(
+                        (string)($checkAppr['message'] ?? 'Approval is missing or not executable.'),
+                        403,
+                        ['approval_id' => $approvalId],
+                        (string)($checkAppr['code'] ?? 'HUMAN_APPROVAL_REQUIRED')
+                    );
+                }
             }
 
             $maxConc = max(1, (int)($ai['max_concurrent_tasks'] ?? 2));
@@ -697,6 +837,130 @@ class HacosTaskProjectService
             ['id' => $id, 'tid' => $taskId, 'uid' => $ctx['user_id'], 'txt' => $text]
         );
         return ['id' => $id, 'task_id' => $taskId, 'comment_text' => $text];
+    }
+
+    /**
+     * Automated task orchestration cycle (DAG unblocking + safe dispatch checks).
+     * Strictly refused (HTTP 403 TASK_ORCHESTRATION_DISABLED) when `task_orchestration` is OFF.
+     */
+    public static function orchestrateReadyTasks(Database $db, array $ctx, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.projects.manage', $db, $request);
+
+        $flags = HacosFeatureFlagService::getFlags($db);
+        if (empty($flags['hacos_master_enabled']) || empty($flags['future_phases']['task_orchestration'])) {
+            HacosFoundationService::appendAuditEvent(
+                $db,
+                $ctx['user'] ?? null,
+                'HACOS_TASK_ORCHESTRATION_DISABLED_BLOCK',
+                'feature_flag',
+                'future_phases.task_orchestration',
+                ['path' => $request->getPath()],
+                'blocked',
+                $request
+            );
+            Response::error(
+                'Automated AI task orchestration is currently disabled by Super Admin governance control.',
+                403,
+                ['task_orchestration' => false],
+                'TASK_ORCHESTRATION_DISABLED'
+            );
+        }
+
+        $limit = max(1, min(50, (int)($payload['limit'] ?? 20)));
+        $deptFilter = strtoupper(trim((string)($payload['department_code'] ?? '')));
+        if ($deptFilter !== '') {
+            HacosPermissionService::assertDepartmentScope($ctx, $deptFilter, $db, $request);
+        }
+
+        // 1) Unblock DAG-blocked tasks whose upstream dependencies are all verified
+        $unblocked = [];
+        $blockedTasks = $db->fetchAll(
+            'SELECT id, task_code, department_code FROM hacos_project_tasks WHERE status = "blocked" ORDER BY created_at ASC LIMIT ' . $limit
+        );
+        foreach ($blockedTasks as $bt) {
+            if (!empty($ctx['is_department_scoped']) && !in_array(strtoupper((string)$bt['department_code']), array_map('strtoupper', $ctx['scoped_departments'] ?? []), true)) {
+                continue;
+            }
+            if ($deptFilter !== '' && strtoupper((string)$bt['department_code']) !== $deptFilter) {
+                continue;
+            }
+            $unverifiedRow = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt
+                 FROM hacos_task_dependencies d
+                 JOIN hacos_project_tasks up ON up.id = d.depends_on_task_id
+                 WHERE d.task_id = :tid AND up.status <> "verified"',
+                ['tid' => $bt['id']]
+            );
+            if ((int)($unverifiedRow['cnt'] ?? 0) === 0) {
+                $db->execute(
+                    'UPDATE hacos_project_tasks SET status = "queued" WHERE id = :id AND status = "blocked"',
+                    ['id' => $bt['id']]
+                );
+                $unblocked[] = ['id' => $bt['id'], 'task_code' => $bt['task_code'], 'department_code' => $bt['department_code']];
+            }
+        }
+
+        // 2) Evaluate queued/assigned AI tasks against permissions, budget, department scope, and human approval gates
+        $readyTasks = [];
+        $haltedTasks = [];
+        $candidates = $db->fetchAll(
+            'SELECT * FROM hacos_project_tasks
+             WHERE status IN ("queued", "assigned") AND assignee_type = "ai_employee" AND assignee_ai_employee_id IS NOT NULL
+             ORDER BY FIELD(priority, "critical", "high", "medium", "low"), created_at ASC
+             LIMIT ' . $limit
+        );
+        $riskRank = ['low' => 1, 'medium' => 2, 'high' => 3, 'critical' => 4];
+        foreach ($candidates as $t) {
+            $tDept = strtoupper(trim((string)$t['department_code']));
+            if (!empty($ctx['is_department_scoped']) && !in_array($tDept, array_map('strtoupper', $ctx['scoped_departments'] ?? []), true)) {
+                continue;
+            }
+            if ($deptFilter !== '' && $tDept !== $deptFilter) {
+                continue;
+            }
+            $ai = $db->fetchOne('SELECT * FROM hacos_ai_employees WHERE id = :id LIMIT 1', ['id' => $t['assignee_ai_employee_id']]);
+            if (!$ai || ($ai['status'] ?? '') !== 'active') {
+                $haltedTasks[] = ['id' => $t['id'], 'task_code' => $t['task_code'], 'reason' => 'ASSIGNEE_SUSPENDED'];
+                continue;
+            }
+            $aiDept = strtoupper(trim((string)($ai['department_code'] ?? '')));
+            if ($aiDept !== '' && $tDept !== '' && $aiDept !== $tDept) {
+                $haltedTasks[] = ['id' => $t['id'], 'task_code' => $t['task_code'], 'reason' => 'AI_DEPARTMENT_FORBIDDEN'];
+                continue;
+            }
+            $tRisk = $riskRank[strtolower((string)($t['priority'] ?? 'medium'))] ?? 2;
+            $aiMaxRisk = $riskRank[strtolower((string)($ai['approval_required_risk_level'] ?? 'high'))] ?? 3;
+            if (!empty($t['requires_approval']) || ($tRisk > $aiMaxRisk)) {
+                $haltedTasks[] = ['id' => $t['id'], 'task_code' => $t['task_code'], 'reason' => 'HUMAN_APPROVAL_REQUIRED'];
+                continue;
+            }
+            $budgetCheck = HacosBudgetUsageService::checkBudgetAvailability($db, (string)$ai['id'], $tDept, '', (string)($ai['primary_model_id'] ?? ''), 0.0025);
+            if (empty($budgetCheck['allowed'])) {
+                $haltedTasks[] = ['id' => $t['id'], 'task_code' => $t['task_code'], 'reason' => (string)($budgetCheck['code'] ?? 'BUDGET_HARD_STOP_REACHED')];
+                continue;
+            }
+            $readyTasks[] = ['id' => $t['id'], 'task_code' => $t['task_code'], 'department_code' => $tDept, 'ai_employee_id' => $ai['id']];
+        }
+
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_TASK_ORCHESTRATION_CYCLE',
+            'project_task',
+            null,
+            ['unblocked_count' => count($unblocked), 'ready_count' => count($readyTasks), 'halted_count' => count($haltedTasks)],
+            'success',
+            $request
+        );
+
+        return [
+            'task_orchestration_enabled' => true,
+            'unblocked_tasks' => $unblocked,
+            'ready_for_dispatch' => $readyTasks,
+            'halted_by_guardrails' => $haltedTasks,
+        ];
     }
 
     private static function listDependencies(Database $db, array $ctx): array

@@ -443,11 +443,36 @@ export interface HacosDepartmentDetailResponse {
   ai_employees_phase_notice: string;
 }
 
+export interface HacosPrerequisiteCheck {
+  key: string;
+  label: string;
+  met: boolean;
+}
+
+export interface HacosFeaturePrerequisiteState {
+  ready: boolean;
+  unlock_ready?: boolean;
+  active_schedules_count?: number;
+  checks: HacosPrerequisiteCheck[];
+  missing: string[];
+}
+
+export interface HacosSafetyPrerequisitesMap {
+  task_orchestration?: HacosFeaturePrerequisiteState;
+  cron_worker?: HacosFeaturePrerequisiteState;
+  customer_api_access_enabled?: HacosFeaturePrerequisiteState;
+  live_wallet_billing_enabled?: HacosFeaturePrerequisiteState;
+  runware_standalone_api_blocked?: HacosFeaturePrerequisiteState;
+}
+
 export interface HacosSettingsResponse {
   success: boolean;
   feature_flags: HacosFeatureFlags;
   immutable_locks: string[];
   future_phase_keys: string[];
+  controlled_safety_keys?: string[];
+  prerequisites?: HacosSafetyPrerequisitesMap;
+  commercial_authorizations?: HacosCommercialAuthorizationGate;
   ceo_recovery_mode: boolean;
   can_mutate_flags: boolean;
 }
@@ -1823,6 +1848,7 @@ export interface HacosCustomerApiUsageLog {
 export interface HacosCommercialOverviewResponse {
   success: boolean;
   authorizations: HacosCommercialAuthorizationGate;
+  prerequisites?: HacosSafetyPrerequisitesMap;
   providers: HacosAiProvider[];
   models: HacosAiModel[];
   cost_snapshots: HacosProviderCostSnapshot[];

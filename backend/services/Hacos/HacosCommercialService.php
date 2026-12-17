@@ -200,6 +200,7 @@ class HacosCommercialService
 
         return [
             'authorizations' => $authGate,
+            'prerequisites' => self::evaluateCommercialPrerequisites($db, $authGate),
             'providers' => $providers,
             'models' => $models,
             'cost_snapshots' => $costSnapshots,
@@ -218,6 +219,83 @@ class HacosCommercialService
                 'customer_users' => $customerUsers,
                 'workflow_steps' => self::ASSIGNMENT_WORKFLOW_STEPS,
                 'workflow_stages' => self::TEN_STEP_WORKFLOW_STAGES,
+            ],
+        ];
+    }
+
+    /**
+     * Evaluate live DB & governance prerequisites for customer API access, live wallet billing, and Runware unlock.
+     *
+     * @param array<string, mixed>|null $candidateGate
+     * @param array<string, mixed>|null $candidateFlags
+     * @return array<string, mixed>
+     */
+    public static function evaluateCommercialPrerequisites(Database $db, ?array $candidateGate = null, ?array $candidateFlags = null): array
+    {
+        $flags = $candidateFlags ?? HacosFeatureFlagService::getFlags($db);
+        $gate = $candidateGate ?? self::getAuthorizationGate($db);
+        $masterOn = !empty($flags['hacos_master_enabled']);
+        $commSubOn = !empty($flags['subsections']['commercial_admin']);
+
+        $exposedEndpointsCount = 0;
+        $activeServicesCount = 0;
+        $pricedPlansOrServicesCount = 0;
+        try {
+            $r = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_public_api_endpoints WHERE is_enabled = 1 AND is_runware_derived = 0');
+            $exposedEndpointsCount = (int)($r['cnt'] ?? 0);
+        } catch (Throwable) {
+        }
+        try {
+            $r = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_commercial_services WHERE availability_status = "available"');
+            $activeServicesCount = (int)($r['cnt'] ?? 0);
+            $r2 = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_commercial_services WHERE availability_status = "available" AND customer_price_ngn > 0');
+            $pricedPlansOrServicesCount += (int)($r2['cnt'] ?? 0);
+        } catch (Throwable) {
+        }
+        try {
+            $r = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_billing_plans WHERE is_active = 1');
+            $pricedPlansOrServicesCount += (int)($r['cnt'] ?? 0);
+        } catch (Throwable) {
+        }
+
+        $apiChecks = [
+            ['key' => 'master_enabled', 'label' => 'HACOS Master Kill Switch is ON', 'met' => $masterOn],
+            ['key' => 'commercial_admin_subsection', 'label' => 'Commercial Admin subsection is active', 'met' => $commSubOn],
+            ['key' => 'exposed_endpoints_ready', 'label' => "Public API endpoints or commercial services configured ({$exposedEndpointsCount} endpoints, {$activeServicesCount} services)", 'met' => ($exposedEndpointsCount >= 1 || $activeServicesCount >= 1)],
+        ];
+        $apiMissing = array_values(array_map(fn($c) => $c['label'], array_filter($apiChecks, fn($c) => !$c['met'])));
+
+        $custApiReady = !empty($gate['customer_api_access_enabled']);
+        $billingChecks = [
+            ['key' => 'master_enabled', 'label' => 'HACOS Master Kill Switch is ON', 'met' => $masterOn],
+            ['key' => 'customer_api_access_enabled', 'label' => 'Customer API Access gate is enabled', 'met' => $custApiReady],
+            ['key' => 'billing_tariffs_configured', 'label' => "Active billing plans or non-zero NGN tariffs exist ({$pricedPlansOrServicesCount} ready)", 'met' => $pricedPlansOrServicesCount >= 1],
+        ];
+        $billingMissing = array_values(array_map(fn($c) => $c['label'], array_filter($billingChecks, fn($c) => !$c['met'])));
+
+        $permRef = trim((string)($gate['written_permission_reference'] ?? ''));
+        $rwChecks = [
+            ['key' => 'written_permission_verified', 'label' => 'Runware written consent verified by owner', 'met' => !empty($gate['runware_written_permission_verified'])],
+            ['key' => 'permission_reference_valid', 'label' => 'Written permission contract/reference ID (>= 8 chars)', 'met' => strlen($permRef) >= 8],
+        ];
+        $rwMissing = array_values(array_map(fn($c) => $c['label'], array_filter($rwChecks, fn($c) => !$c['met'])));
+
+        return [
+            'customer_api_access_enabled' => [
+                'ready' => count($apiMissing) === 0,
+                'checks' => $apiChecks,
+                'missing' => $apiMissing,
+            ],
+            'live_wallet_billing_enabled' => [
+                'ready' => count($billingMissing) === 0,
+                'checks' => $billingChecks,
+                'missing' => $billingMissing,
+            ],
+            'runware_standalone_api_blocked' => [
+                'unlock_ready' => count($rwMissing) === 0,
+                'ready' => count($rwMissing) === 0,
+                'checks' => $rwChecks,
+                'missing' => $rwMissing,
             ],
         ];
     }
@@ -295,8 +373,57 @@ class HacosCommercialService
             }
         }
 
+        $candidateGate = [
+            'customer_api_access_enabled' => $customerApiEnabled,
+            'live_wallet_billing_enabled' => $liveWalletBilling,
+            'runware_standalone_api_blocked' => $runwareBlocked,
+            'runware_written_permission_verified' => $runwarePermissionVerified,
+            'written_permission_reference' => $permissionRef,
+        ];
+        $prereqs = self::evaluateCommercialPrerequisites($db, $candidateGate);
+
+        if ($customerApiEnabled && empty($previous['customer_api_access_enabled']) && empty($prereqs['customer_api_access_enabled']['ready'])) {
+            $missing = $prereqs['customer_api_access_enabled']['missing'] ?? [];
+            HacosFoundationService::appendAuditEvent(
+                $db,
+                $ctx['user'],
+                'HACOS_COMMERCIAL_PREREQ_BLOCKED',
+                'commercial_authorization',
+                'customer_api_access_enabled',
+                ['missing' => $missing],
+                'blocked',
+                $request
+            );
+            Response::error(
+                'Cannot enable Customer API Access because required prerequisites are not met: ' . implode('; ', $missing),
+                422,
+                ['field' => 'customer_api_access_enabled', 'missing_prerequisites' => $missing],
+                'PREREQUISITE_NOT_SATISFIED'
+            );
+        }
+
         if ($liveWalletBilling && !$customerApiEnabled) {
-            Response::error('Enable Customer API Access before enabling live wallet billing.', 422);
+            Response::error('Enable Customer API Access before enabling live wallet billing.', 422, ['field' => 'live_wallet_billing_enabled'], 'PREREQUISITE_NOT_SATISFIED');
+        }
+
+        if ($liveWalletBilling && empty($previous['live_wallet_billing_enabled']) && empty($prereqs['live_wallet_billing_enabled']['ready'])) {
+            $missing = $prereqs['live_wallet_billing_enabled']['missing'] ?? [];
+            HacosFoundationService::appendAuditEvent(
+                $db,
+                $ctx['user'],
+                'HACOS_COMMERCIAL_PREREQ_BLOCKED',
+                'commercial_authorization',
+                'live_wallet_billing_enabled',
+                ['missing' => $missing],
+                'blocked',
+                $request
+            );
+            Response::error(
+                'Cannot enable Live Wallet Billing because required prerequisites are not met: ' . implode('; ', $missing),
+                422,
+                ['field' => 'live_wallet_billing_enabled', 'missing_prerequisites' => $missing],
+                'PREREQUISITE_NOT_SATISFIED'
+            );
         }
 
         $db->execute(
@@ -333,18 +460,29 @@ class HacosCommercialService
         );
 
         $updated = self::getAuthorizationGate($db);
+        $diff = \HambakTech\Services\AdminAuditService::buildDiff($previous, $updated, [
+            'customer_api_access_enabled',
+            'live_wallet_billing_enabled',
+            'runware_standalone_api_blocked',
+            'runware_written_permission_verified',
+        ]);
         HacosFoundationService::appendAuditEvent(
             $db,
             $ctx['user'],
             'HACOS_COMMERCIAL_AUTH_UPDATED',
             'commercial_authorization',
             'commercial_api_gate',
-            [
-                'customer_api_access_enabled' => $customerApiEnabled,
-                'live_wallet_billing_enabled' => $liveWalletBilling,
-                'runware_standalone_api_blocked' => $runwareBlocked,
-                'runware_written_permission_verified' => $runwarePermissionVerified,
-            ],
+            $diff,
+            'success',
+            $request
+        );
+        \HambakTech\Services\AdminAuditService::record(
+            $db,
+            $ctx['user'],
+            'HACOS_COMMERCIAL_AUTH_UPDATED',
+            'hacos_commercial_authorizations',
+            'commercial_api_gate',
+            $diff,
             'success',
             $request
         );

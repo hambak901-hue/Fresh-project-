@@ -255,7 +255,18 @@ class HacosPublicApiService
             self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'PUBLIC_ENDPOINT_DISABLED', "Public endpoint '{$endpointKey}' is currently disabled.", $endpointKey);
         }
 
-        if (!empty($endpoint['is_runware_derived']) && !empty($gate['runware_standalone_api_blocked'])) {
+        $isRunwareDerived = !empty($endpoint['is_runware_derived'])
+            || str_contains(strtolower($endpointKey . ' ' . ($endpoint['outbound_service_code'] ?? '') . ' ' . ($endpoint['linked_commercial_service_code'] ?? '') . ' ' . ($endpoint['path_pattern'] ?? '')), 'runware');
+        if (!$isRunwareDerived && !empty($endpoint['linked_commercial_service_code'])) {
+            $linkedProvRow = $db->fetchOne(
+                'SELECT p.vendor_type FROM hacos_commercial_services s LEFT JOIN hacos_ai_providers p ON p.id = s.provider_id WHERE s.service_code = :sc LIMIT 1',
+                ['sc' => (string)$endpoint['linked_commercial_service_code']]
+            );
+            if (strtolower((string)($linkedProvRow['vendor_type'] ?? '')) === 'runware') {
+                $isRunwareDerived = true;
+            }
+        }
+        if ($isRunwareDerived && !empty($gate['runware_standalone_api_blocked'])) {
             self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'RUNWARE_STANDALONE_RESALE_BLOCKED', 'Standalone Runware API resale is strictly prohibited.', $endpointKey);
         }
 
@@ -566,6 +577,7 @@ class HacosPublicApiService
             ];
         }
 
+        $debitRef = null;
         if ($billingMode === 'live_wallet') {
             $unitNgn = $svc ? (float)($svc['customer_price_ngn'] ?? 0) : 0.0;
             $reqAmt = isset($body['amount_ngn']) ? (float)$body['amount_ngn'] : 0.0;
@@ -596,13 +608,14 @@ class HacosPublicApiService
                 ];
             }
 
+            $debitRef = 'PUBAPI-' . strtoupper(substr(bin2hex(random_bytes(5)), 0, 10));
             try {
                 $walletService = new WalletService();
                 $tx = $walletService->debit(
                     $userId,
                     $chargeAmountNgn,
                     'public_api_gateway',
-                    'PUBAPI-' . strtoupper(substr(bin2hex(random_bytes(5)), 0, 10)),
+                    $debitRef,
                     "Public API request ({$endpointKey})",
                     'public_api',
                     [
@@ -636,8 +649,8 @@ class HacosPublicApiService
             ];
             $sysCtx = [
                 'user_id' => $userId,
-                'user' => ['id' => $userId, 'role' => 'superadmin', 'full_name' => 'Public API Gateway'],
-                'role' => 'superadmin',
+                'user' => ['id' => $userId, 'role' => 'gateway_service', 'full_name' => 'Public API Gateway'],
+                'role' => 'gateway_service',
                 'is_ceo' => false,
                 'is_primary_superadmin' => false,
                 'is_department_scoped' => false,
@@ -647,14 +660,59 @@ class HacosPublicApiService
             ];
             $outPayload = $body;
             $outPayload['country_code'] = 'NG';
-            $outOutcome = HacosOutboundProviderService::executeOutbound($db, $sysCtx, [
-                'business_service_key' => $outboundKey,
-                'operation' => $opMap[$outboundKey],
-                'country_code' => 'NG',
-                'mode' => $isSandbox ? 'sandbox_test' : 'live',
-                'idempotency_key' => 'pub_' . $requestId,
-                'payload' => $outPayload,
-            ], $request);
+            $outFailedReason = null;
+            $outOutcome = null;
+            try {
+                $outOutcome = HacosOutboundProviderService::executeOutbound($db, $sysCtx, [
+                    'business_service_key' => $outboundKey,
+                    'operation' => $opMap[$outboundKey],
+                    'country_code' => 'NG',
+                    'mode' => $isSandbox ? 'sandbox_test' : 'live',
+                    'idempotency_key' => 'pub_' . $requestId,
+                    'payload' => $outPayload,
+                ], $request);
+                if (empty($outOutcome['ok'])) {
+                    $outFailedReason = (string)($outOutcome['message'] ?? 'Outbound provider execution failed.');
+                }
+            } catch (Throwable $outErr) {
+                $outFailedReason = $outErr->getMessage();
+            }
+
+            if ($outFailedReason !== null) {
+                $refunded = false;
+                if ($billingMode === 'live_wallet' && $chargeAmountNgn > 0 && $walletTxId !== null && $debitRef !== null) {
+                    try {
+                        $walletService = new WalletService();
+                        $walletService->credit(
+                            $userId,
+                            $chargeAmountNgn,
+                            'refund',
+                            'REFUND_' . $debitRef,
+                            "Automatic refund for failed Public API execution ({$endpointKey})",
+                            'public_api_refund',
+                            [
+                                'original_reference' => $debitRef,
+                                'wallet_transaction_id' => $walletTxId,
+                                'request_id' => $requestId,
+                                'failure_reason' => mb_substr($outFailedReason, 0, 200),
+                            ],
+                            $idempotencyKey !== null ? ('refund:' . $idempotencyKey) : ('refund:' . $requestId)
+                        );
+                        $refunded = true;
+                    } catch (Throwable $refundErr) {
+                        Security::logPrivateError('PublicApiRefundFailure', $refundErr);
+                    }
+                }
+                return [
+                    'ok' => false,
+                    'http_status' => 502,
+                    'error_code' => $refunded ? 'OUTBOUND_FULFILLMENT_FAILED_REFUNDED' : 'OUTBOUND_FULFILLMENT_FAILED',
+                    'message' => $refunded
+                        ? 'Provider fulfillment failed; the debited wallet amount has been automatically refunded.'
+                        : 'Provider fulfillment failed: ' . mb_substr($outFailedReason, 0, 200),
+                ];
+            }
+
             $providerMeta = [
                 'provider_used' => $outOutcome['provider_key'] ?? 'sandbox_simulator',
                 'execution_mode' => $outOutcome['execution_mode'] ?? 'simulated_sandbox',

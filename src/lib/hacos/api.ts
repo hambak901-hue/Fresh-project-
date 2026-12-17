@@ -76,6 +76,7 @@ import type {
   HacosProviderCostSnapshot,
   HacosPublicKnowledgeArticle,
   HacosRoutingSimulationResult,
+  HacosSafetyPrerequisitesMap,
   HacosSessionPolicy,
   HacosSessionsResponse,
   HacosSettingsResponse,
@@ -220,7 +221,13 @@ export const hacosApi = {
     hacos_master_enabled?: boolean;
     subsections?: Partial<HacosFeatureFlags['subsections']>;
     future_phases?: Partial<HacosFeatureFlags['future_phases']>;
-  }): Promise<{ success: boolean; feature_flags: HacosFeatureFlags; message?: string }> {
+    confirm_activation?: boolean;
+  }): Promise<{
+    success: boolean;
+    feature_flags: HacosFeatureFlags;
+    prerequisites?: HacosSafetyPrerequisitesMap;
+    message?: string;
+  }> {
     return hacosRequest('/api/v1/hacos/settings/flags', {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -1109,9 +1116,13 @@ export const hacosApi = {
     live_wallet_billing_enabled?: boolean;
     runware_standalone_api_blocked?: boolean;
     runware_written_permission_verified?: boolean;
-    written_permission_reference?: string;
-    terms_review_notes?: string;
-  }): Promise<{ success: boolean; authorizations: HacosCommercialAuthorizationGate }> {
+    written_permission_reference?: string | null;
+    terms_review_notes?: string | null;
+  }): Promise<{
+    success: boolean;
+    authorizations: HacosCommercialAuthorizationGate;
+    prerequisites?: HacosSafetyPrerequisitesMap;
+  }> {
     return hacosRequest('/api/v1/hacos/commercial/authorizations', {
       method: 'PUT',
       body: JSON.stringify(payload),

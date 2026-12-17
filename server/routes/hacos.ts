@@ -75,6 +75,7 @@ import {
   getProjectsOverview,
   listProjects,
   listTasks as listProjectTasks,
+  orchestrateReadyTasks,
   transitionTaskStatus,
 } from '../services/hacosTaskProjectService.js';
 import {
@@ -277,14 +278,14 @@ function getExpressFeatureFlags() {
     hacos_master_enabled: saved.hacos_master_enabled !== undefined ? Boolean(saved.hacos_master_enabled) : true,
     phase: 'Phases C–N — Complete HACOS Executive Operating System & Operations Suite',
     subsections: {
-      overview: true,
-      organization: true,
-      identity: true,
-      ai_employees: true,
-      ai_providers: true,
-      ai_tools: true,
-      approvals: true,
-      budgets_usage: true,
+      overview: savedSub.overview !== undefined ? Boolean(savedSub.overview) : true,
+      organization: savedSub.organization !== undefined ? Boolean(savedSub.organization) : true,
+      identity: savedSub.identity !== undefined ? Boolean(savedSub.identity) : true,
+      ai_employees: savedSub.ai_employees !== undefined ? Boolean(savedSub.ai_employees) : true,
+      ai_providers: savedSub.ai_providers !== undefined ? Boolean(savedSub.ai_providers) : true,
+      ai_tools: savedSub.ai_tools !== undefined ? Boolean(savedSub.ai_tools) : true,
+      approvals: savedSub.approvals !== undefined ? Boolean(savedSub.approvals) : true,
+      budgets_usage: savedSub.budgets_usage !== undefined ? Boolean(savedSub.budgets_usage) : true,
       knowledge: savedSub.knowledge !== undefined ? Boolean(savedSub.knowledge) : true,
       command_centre: savedSub.command_centre !== undefined ? Boolean(savedSub.command_centre) : true,
       tasks_projects: savedSub.tasks_projects !== undefined ? Boolean(savedSub.tasks_projects) : true,
@@ -297,20 +298,20 @@ function getExpressFeatureFlags() {
       performance_resilience: savedSub.performance_resilience !== undefined ? Boolean(savedSub.performance_resilience) : true,
       operations_ops: savedSub.operations_ops !== undefined ? Boolean(savedSub.operations_ops) : true,
       scale_multitenancy: savedSub.scale_multitenancy !== undefined ? Boolean(savedSub.scale_multitenancy) : true,
-      commercial_admin: true,
-      developer_workforce: true,
-      settings: true,
-      audit_preview: true,
+      commercial_admin: savedSub.commercial_admin !== undefined ? Boolean(savedSub.commercial_admin) : true,
+      developer_workforce: savedSub.developer_workforce !== undefined ? Boolean(savedSub.developer_workforce) : true,
+      settings: savedSub.settings !== undefined ? Boolean(savedSub.settings) : true,
+      audit_preview: savedSub.audit_preview !== undefined ? Boolean(savedSub.audit_preview) : true,
     },
     future_phases: {
-      ai_employee_runtime: true,
-      ai_provider_gateway: true,
-      model_registry: true,
-      approval_workflows: true,
+      ai_employee_runtime: savedFuture.ai_employee_runtime !== undefined ? Boolean(savedFuture.ai_employee_runtime) : true,
+      ai_provider_gateway: savedFuture.ai_provider_gateway !== undefined ? Boolean(savedFuture.ai_provider_gateway) : true,
+      model_registry: savedFuture.model_registry !== undefined ? Boolean(savedFuture.model_registry) : true,
+      approval_workflows: savedFuture.approval_workflows !== undefined ? Boolean(savedFuture.approval_workflows) : true,
       knowledge_rag: savedFuture.knowledge_rag !== undefined ? Boolean(savedFuture.knowledge_rag) : true,
       ceo_command_centre: savedFuture.ceo_command_centre !== undefined ? Boolean(savedFuture.ceo_command_centre) : true,
-      task_orchestration: false,
-      cron_worker: false,
+      task_orchestration: savedFuture.task_orchestration !== undefined ? Boolean(savedFuture.task_orchestration) : false,
+      cron_worker: savedFuture.cron_worker !== undefined ? Boolean(savedFuture.cron_worker) : false,
     },
     governance_locks: {
       ceo_override_protection: true,
@@ -320,6 +321,121 @@ function getExpressFeatureFlags() {
       ai_direct_wallet_write_forbidden: true,
       strict_server_rbac_enforcement: true,
     },
+    updated_at: saved.updated_at || null,
+    updated_by: saved.updated_by || null,
+  };
+}
+
+function appendExpressGovernanceAudit(
+  actorUser: any,
+  action: string,
+  resourceType: string,
+  resourceId: string,
+  details: Record<string, unknown>,
+  status = 'success'
+) {
+  const store: any = db.data;
+  if (!Array.isArray(store.hacos_audit_events)) store.hacos_audit_events = [];
+  const prevHash = String(store.hacos_audit_events[0]?.event_hash || 'GENESIS');
+  const seqNo = store.hacos_audit_events.length + 1;
+  const createdAt = new Date().toISOString();
+  const actorId = String(actorUser?.id || 'system');
+  const eventHash = crypto
+    .createHash('sha256')
+    .update(`${seqNo}|${prevHash}|${actorId}|${action}|${resourceType}|${resourceId}|${createdAt}`)
+    .digest('hex');
+  store.hacos_audit_events.unshift({
+    id: 'haud_' + crypto.randomBytes(6).toString('hex'),
+    seq_no: seqNo,
+    prev_event_hash: prevHash,
+    event_hash: eventHash,
+    actor_type: 'human',
+    human_user_id: actorUser?.id || null,
+    human_email: actorUser?.email || null,
+    action,
+    resource_type: resourceType,
+    resource_id: resourceId,
+    before_after_diff: details,
+    result_status: status,
+    created_at_utc: createdAt,
+  });
+}
+
+function evaluateExpressSafetyPrerequisites(candidateFlags?: any, candidateGate?: any) {
+  const store: any = db.data;
+  const flags = candidateFlags || getExpressFeatureFlags();
+  const gate = candidateGate || getExpressCommercialGate();
+  const masterOn = Boolean(flags.hacos_master_enabled);
+  const sub = flags.subsections || {};
+  const fp = flags.future_phases || {};
+
+  const activeDeptsCount =
+    DEFAULT_DEPARTMENTS.filter((d) => d.status === 'active').length +
+    (Array.isArray(store.hacos_departments) ? store.hacos_departments.filter((d: any) => d.status === 'active').length : 0);
+  const activeAiCount = (store.hacos_ai_employees || []).filter((e: any) => String(e.status || '').toLowerCase() === 'active').length;
+  const activeSchedulesCount = (store.hacos_automation_schedules || []).filter((sc: any) => sc.status === 'active').length;
+  const cronSecret = String(process.env.CRON_SECRET || process.env.HACOS_CRON_SECRET || store.cron_secret || '').trim();
+  const cronTokenConfigured = cronSecret.length >= 16;
+
+  const orchChecks = [
+    { key: 'master_enabled', label: 'HACOS Master Kill Switch is ON', met: masterOn },
+    { key: 'tasks_projects_subsection', label: 'Tasks & Projects subsection is active', met: Boolean(sub.tasks_projects) },
+    { key: 'ai_employee_runtime', label: 'AI Employee Runtime flag is active', met: Boolean(fp.ai_employee_runtime) },
+    { key: 'approval_workflows', label: 'Human Approval Workflows flag is active', met: Boolean(fp.approval_workflows) },
+    { key: 'active_departments', label: `At least 1 active HACOS department (${activeDeptsCount} active)`, met: activeDeptsCount >= 1 },
+    { key: 'active_ai_employees', label: `At least 1 active AI employee profile (${activeAiCount} active)`, met: activeAiCount >= 1 },
+  ];
+  const orchMissing = orchChecks.filter((c) => !c.met).map((c) => c.label);
+
+  const cronChecks = [
+    { key: 'master_enabled', label: 'HACOS Master Kill Switch is ON', met: masterOn },
+    { key: 'reports_automation_subsection', label: 'Reports & Automation subsection is active', met: Boolean(sub.reports_automation) },
+    { key: 'cron_secret_configured', label: 'Cryptographic cron secret token configured (min 16 chars)', met: cronTokenConfigured },
+  ];
+  const cronMissing = cronChecks.filter((c) => !c.met).map((c) => c.label);
+
+  const endpoints = (getPublicGatewayAdminOverview() as any)?.data?.endpoints || [];
+  const exposedEndpointsCount = endpoints.filter((e: any) => e.is_enabled && !e.is_runware_derived).length;
+  const activeServices = (store.hacos_commercial_services || []).filter((s: any) => s.availability_status === 'available');
+  const pricedCount =
+    activeServices.filter((s: any) => Number(s.customer_price_ngn || 0) > 0).length +
+    (store.hacos_billing_plans || []).filter((p: any) => p.is_active !== false).length;
+
+  const apiChecks = [
+    { key: 'master_enabled', label: 'HACOS Master Kill Switch is ON', met: masterOn },
+    { key: 'commercial_admin_subsection', label: 'Commercial Admin subsection is active', met: Boolean(sub.commercial_admin) },
+    {
+      key: 'exposed_endpoints_ready',
+      label: `Public API endpoints or commercial services configured (${exposedEndpointsCount} endpoints, ${activeServices.length} services)`,
+      met: exposedEndpointsCount >= 1 || activeServices.length >= 1,
+    },
+  ];
+  const apiMissing = apiChecks.filter((c) => !c.met).map((c) => c.label);
+
+  const billingChecks = [
+    { key: 'master_enabled', label: 'HACOS Master Kill Switch is ON', met: masterOn },
+    { key: 'customer_api_access_enabled', label: 'Customer API Access gate is enabled', met: Boolean(gate.customer_api_access_enabled) },
+    {
+      key: 'billing_tariffs_configured',
+      label: `Active billing plans or non-zero NGN tariffs exist (${pricedCount} ready)`,
+      met: pricedCount >= 1,
+    },
+  ];
+  const billingMissing = billingChecks.filter((c) => !c.met).map((c) => c.label);
+
+  const permRef = String(gate.written_permission_reference || '').trim();
+  const rwChecks = [
+    { key: 'written_permission_verified', label: 'Runware written consent verified by owner', met: Boolean(gate.runware_written_permission_verified) },
+    { key: 'permission_reference_valid', label: 'Written permission contract/reference ID (>= 8 chars)', met: permRef.length >= 8 },
+  ];
+  const rwMissing = rwChecks.filter((c) => !c.met).map((c) => c.label);
+
+  return {
+    task_orchestration: { ready: orchMissing.length === 0, checks: orchChecks, missing: orchMissing },
+    cron_worker: { ready: cronMissing.length === 0, active_schedules_count: activeSchedulesCount, checks: cronChecks, missing: cronMissing },
+    customer_api_access_enabled: { ready: apiMissing.length === 0, checks: apiChecks, missing: apiMissing },
+    live_wallet_billing_enabled: { ready: billingMissing.length === 0, checks: billingChecks, missing: billingMissing },
+    runware_standalone_api_blocked: { unlock_ready: rwMissing.length === 0, ready: rwMissing.length === 0, checks: rwChecks, missing: rwMissing },
   };
 }
 
@@ -793,11 +909,15 @@ hacosRouter.get('/settings', (req, res) => {
   const auth = requireHacosConsole(req, res);
   if (!auth) return;
   const isCeo = String(auth.user.role || '').toLowerCase() === 'superadmin';
+  const flags = getExpressFeatureFlags();
   return res.json({
     success: true,
-    feature_flags: getExpressFeatureFlags(),
+    feature_flags: flags,
     immutable_locks: ['ceo_override_protection', 'chief_of_staff_ceo_bypass_blocked', 'ai_actor_login_forbidden', 'strict_server_rbac_enforcement'],
     future_phase_keys: ['ai_employee_runtime', 'ai_provider_gateway', 'model_registry', 'approval_workflows', 'knowledge_rag', 'ceo_command_centre', 'task_orchestration', 'cron_worker'],
+    controlled_safety_keys: ['task_orchestration', 'cron_worker'],
+    prerequisites: evaluateExpressSafetyPrerequisites(flags),
+    commercial_authorizations: getExpressCommercialGate(),
     ceo_recovery_mode: false,
     can_mutate_flags: isCeo,
   });
@@ -814,51 +934,89 @@ hacosRouter.put('/settings/flags', (req, res) => {
     });
   }
   const body = req.body || {};
-  const flags = getExpressFeatureFlags();
+  const previous = getExpressFeatureFlags();
+  const flags = JSON.parse(JSON.stringify(previous));
+
   if ('hacos_master_enabled' in body) {
     flags.hacos_master_enabled = Boolean(body.hacos_master_enabled);
   }
-  if (body.future_phases && typeof body.future_phases === 'object') {
-    for (const lockedKey of ['task_orchestration', 'cron_worker']) {
-      if (lockedKey in body.future_phases && Boolean(body.future_phases[lockedKey])) {
-        return res.status(422).json({
-          success: false,
-          code: 'FUTURE_PHASE_UNAVAILABLE',
-          field: `future_phases.${lockedKey}`,
-          error: `Feature flag 'future_phases.${lockedKey}' belongs to locked unattended runtime and cannot be enabled without explicit future phase promotion.`,
-        });
-      }
-    }
-    if ('knowledge_rag' in body.future_phases) {
-      flags.future_phases.knowledge_rag = Boolean(body.future_phases.knowledge_rag);
-    }
-    if ('ceo_command_centre' in body.future_phases) {
-      flags.future_phases.ceo_command_centre = Boolean(body.future_phases.ceo_command_centre);
-    }
-  }
   if (body.subsections && typeof body.subsections === 'object') {
-    for (const subKey of [
-      'knowledge',
-      'command_centre',
-      'tasks_projects',
-      'department_workflows',
-      'business_integrations',
-      'customer_service',
-      'finance_recon',
-      'reports_automation',
-      'security_compliance',
-      'performance_resilience',
-      'operations_ops',
-      'scale_multitenancy',
-    ] as const) {
+    for (const subKey of Object.keys(flags.subsections)) {
       if (subKey in body.subsections) {
         (flags.subsections as any)[subKey] = Boolean(body.subsections[subKey]);
       }
     }
   }
+  if (body.future_phases && typeof body.future_phases === 'object') {
+    for (const fKey of Object.keys(flags.future_phases)) {
+      if (fKey in body.future_phases) {
+        (flags.future_phases as any)[fKey] = Boolean(body.future_phases[fKey]);
+      }
+    }
+  }
+
+  const confirmActivation = Boolean(body.confirm_activation || body.confirm_production_safety);
+  const prereqs = evaluateExpressSafetyPrerequisites(flags);
+  for (const sKey of ['task_orchestration', 'cron_worker'] as const) {
+    const wantsEnabled =
+      body.future_phases &&
+      typeof body.future_phases === 'object' &&
+      sKey in body.future_phases &&
+      Boolean(body.future_phases[sKey]);
+    if (wantsEnabled && !(previous.future_phases as any)[sKey]) {
+      if (!confirmActivation) {
+        appendExpressGovernanceAudit(
+          auth.user,
+          'HACOS_FUTURE_PHASE_ENABLE_REJECTED',
+          'feature_flag',
+          `future_phases.${sKey}`,
+          { key: sKey, reason: 'CONFIRMATION_REQUIRED' },
+          'blocked'
+        );
+        db.saveDatabase();
+        return res.status(422).json({
+          success: false,
+          code: 'FUTURE_PHASE_UNAVAILABLE',
+          field: `future_phases.${sKey}`,
+          prerequisites: (prereqs as any)[sKey],
+          error: `Enabling safety-controlled capability '${sKey}' requires explicit Super Admin confirmation (confirm_activation: true) after reviewing prerequisites.`,
+        });
+      }
+      if (!(prereqs as any)[sKey]?.ready) {
+        const missing = (prereqs as any)[sKey]?.missing || [];
+        appendExpressGovernanceAudit(
+          auth.user,
+          'HACOS_PREREQUISITE_NOT_SATISFIED',
+          'feature_flag',
+          `future_phases.${sKey}`,
+          { key: sKey, missing },
+          'blocked'
+        );
+        db.saveDatabase();
+        return res.status(422).json({
+          success: false,
+          code: 'PREREQUISITE_NOT_SATISFIED',
+          field: `future_phases.${sKey}`,
+          missing_prerequisites: missing,
+          error: `Cannot enable '${sKey}' because required prerequisites are not satisfied: ${missing.join('; ')}`,
+        });
+      }
+    }
+  }
+
+  flags.updated_at = new Date().toISOString();
+  flags.updated_by = auth.user.email || auth.user.id;
   (db.data as any).hacos_feature_flags = flags;
+  appendExpressGovernanceAudit(auth.user, 'HACOS_FEATURE_FLAGS_UPDATED', 'feature_flag', 'hacos_feature_flags', {
+    before: { hacos_master_enabled: previous.hacos_master_enabled, future_phases: previous.future_phases },
+    after: { hacos_master_enabled: flags.hacos_master_enabled, future_phases: flags.future_phases },
+  });
   db.saveDatabase();
-  return res.json({ success: true, feature_flags: flags });
+  return res.json({
+    success: true,
+    feature_flags: flags,
+    prerequisites: evaluateExpressSafetyPrerequisites(flags),
+  });
 });
 
 hacosRouter.get('/audit', (req, res) => {
@@ -2743,9 +2901,11 @@ hacosRouter.get('/commercial/overview', (req, res) => {
   const usage_logs = store.hacos_customer_api_usage_logs || [];
   const users = (store.users || []).filter((u: any) => u.status === 'active');
 
+  const gate = getExpressCommercialGate();
   return res.json({
     success: true,
-    authorizations: getExpressCommercialGate(),
+    authorizations: gate,
+    prerequisites: evaluateExpressSafetyPrerequisites(undefined, gate),
     providers,
     models,
     cost_snapshots,
@@ -2781,18 +2941,55 @@ hacosRouter.put('/commercial/authorizations', (req, res) => {
     return res.status(403).json({ success: false, code: 'CEO_AUTHORITY_REQUIRED', error: 'Restricted action: Only Primary Super Admin CEO can mutate commercialization authorization gates.' });
   }
   const gate = getExpressCommercialGate();
+  const previous = { ...gate };
   const body = req.body || {};
   const nextRunwareBlocked = body.runware_standalone_api_blocked !== undefined ? Boolean(body.runware_standalone_api_blocked) : gate.runware_standalone_api_blocked;
   const nextPermVerified = body.runware_written_permission_verified !== undefined ? Boolean(body.runware_written_permission_verified) : gate.runware_written_permission_verified;
   const nextRef = String(body.written_permission_reference ?? gate.written_permission_reference ?? '').trim();
   if (!nextRunwareBlocked && (!nextPermVerified || nextRef.length < 8)) {
+    appendExpressGovernanceAudit(auth.user, 'HACOS_RUNWARE_RESALE_UNLOCK_BLOCKED', 'commercial_authorization', 'commercial_api_gate', { has_ref: nextRef.length >= 8 }, 'blocked');
+    db.saveDatabase();
     return res.status(422).json({ success: false, code: 'RUNWARE_RESALE_LOCK_ENFORCED', error: 'Standalone Runware API resale remains strictly locked until written Runware owner consent is verified with a valid reference ID (min 8 characters).' });
   }
   const nextCustApi = body.customer_api_access_enabled !== undefined ? Boolean(body.customer_api_access_enabled) : gate.customer_api_access_enabled;
   const nextLiveBill = body.live_wallet_billing_enabled !== undefined ? Boolean(body.live_wallet_billing_enabled) : gate.live_wallet_billing_enabled;
-  if (nextLiveBill && !nextCustApi) {
-    return res.status(422).json({ success: false, error: 'Enable Customer API Access before enabling live wallet billing.' });
+
+  const candidateGate = {
+    ...gate,
+    customer_api_access_enabled: nextCustApi,
+    live_wallet_billing_enabled: nextLiveBill,
+    runware_standalone_api_blocked: nextRunwareBlocked,
+    runware_written_permission_verified: nextPermVerified,
+    written_permission_reference: nextRef || null,
+  };
+  const prereqs = evaluateExpressSafetyPrerequisites(undefined, candidateGate);
+
+  if (nextCustApi && !previous.customer_api_access_enabled && !prereqs.customer_api_access_enabled.ready) {
+    appendExpressGovernanceAudit(auth.user, 'HACOS_COMMERCIAL_PREREQ_BLOCKED', 'commercial_authorization', 'customer_api_access_enabled', { missing: prereqs.customer_api_access_enabled.missing }, 'blocked');
+    db.saveDatabase();
+    return res.status(422).json({
+      success: false,
+      code: 'PREREQUISITE_NOT_SATISFIED',
+      field: 'customer_api_access_enabled',
+      missing_prerequisites: prereqs.customer_api_access_enabled.missing,
+      error: `Cannot enable Customer API Access because required prerequisites are not met: ${prereqs.customer_api_access_enabled.missing.join('; ')}`,
+    });
   }
+  if (nextLiveBill && !nextCustApi) {
+    return res.status(422).json({ success: false, code: 'PREREQUISITE_NOT_SATISFIED', field: 'live_wallet_billing_enabled', error: 'Enable Customer API Access before enabling live wallet billing.' });
+  }
+  if (nextLiveBill && !previous.live_wallet_billing_enabled && !prereqs.live_wallet_billing_enabled.ready) {
+    appendExpressGovernanceAudit(auth.user, 'HACOS_COMMERCIAL_PREREQ_BLOCKED', 'commercial_authorization', 'live_wallet_billing_enabled', { missing: prereqs.live_wallet_billing_enabled.missing }, 'blocked');
+    db.saveDatabase();
+    return res.status(422).json({
+      success: false,
+      code: 'PREREQUISITE_NOT_SATISFIED',
+      field: 'live_wallet_billing_enabled',
+      missing_prerequisites: prereqs.live_wallet_billing_enabled.missing,
+      error: `Cannot enable Live Wallet Billing because required prerequisites are not met: ${prereqs.live_wallet_billing_enabled.missing.join('; ')}`,
+    });
+  }
+
   Object.assign(gate, {
     customer_api_access_enabled: nextCustApi,
     live_wallet_billing_enabled: nextLiveBill,
@@ -2805,8 +3002,20 @@ hacosRouter.put('/commercial/authorizations', (req, res) => {
     approved_at: new Date().toISOString(),
   });
   (db.data as any).hacos_commercial_authorizations = gate;
+  appendExpressGovernanceAudit(auth.user, 'HACOS_COMMERCIAL_AUTH_UPDATED', 'commercial_authorization', 'commercial_api_gate', {
+    before: {
+      customer_api_access_enabled: previous.customer_api_access_enabled,
+      live_wallet_billing_enabled: previous.live_wallet_billing_enabled,
+      runware_standalone_api_blocked: previous.runware_standalone_api_blocked,
+    },
+    after: {
+      customer_api_access_enabled: gate.customer_api_access_enabled,
+      live_wallet_billing_enabled: gate.live_wallet_billing_enabled,
+      runware_standalone_api_blocked: gate.runware_standalone_api_blocked,
+    },
+  });
   db.saveDatabase();
-  return res.json({ success: true, authorizations: gate });
+  return res.json({ success: true, authorizations: gate, prerequisites: evaluateExpressSafetyPrerequisites(undefined, gate) });
 });
 
 async function runExpressCatalogueDiscovery(prov: any, body: any, persistCatalogue: boolean) {
@@ -3748,6 +3957,12 @@ hacosRouter.post('/project-tasks', (req, res) => {
   const auth = requireHacosSubsectionPermission(req, res, 'tasks_projects', 'hacos.projects.manage');
   if (!auth) return;
   return sendServiceResult(res, createProjectTask(auth.ctx, req.body || {}), 201);
+});
+
+hacosRouter.post('/project-tasks/orchestrate', (req, res) => {
+  const auth = requireHacosSubsectionPermission(req, res, 'tasks_projects', 'hacos.projects.manage');
+  if (!auth) return;
+  return sendServiceResult(res, orchestrateReadyTasks(auth.ctx, req.body || {}));
 });
 
 hacosRouter.post('/project-tasks/:id/assign', (req, res) => {

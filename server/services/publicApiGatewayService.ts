@@ -971,7 +971,20 @@ export function dispatchPublicApiRequest(params: {
   if (!endpoint.is_enabled) {
     return reject(403, 'PUBLIC_ENDPOINT_DISABLED', `Public endpoint '${endpointKey}' is currently disabled.`, endpointKey);
   }
-  if (endpoint.is_runware_derived && gate.runware_standalone_api_blocked) {
+  const linkedSvc = endpoint.linked_commercial_service_code
+    ? (s.hacos_commercial_services || []).find((sv: any) => sv.service_code === endpoint.linked_commercial_service_code)
+    : null;
+  const linkedProv = linkedSvc?.provider_id
+    ? (s.hacos_providers || []).find((p: any) => p.id === linkedSvc.provider_id)
+    : null;
+  const isRunwareEndpoint =
+    Boolean(endpoint.is_runware_derived) ||
+    endpointKey.toLowerCase().includes('runware') ||
+    String(endpoint.outbound_service_code || '').toLowerCase().includes('runware') ||
+    endpoint.path_pattern.toLowerCase().includes('runware') ||
+    String(endpoint.linked_commercial_service_code || '').toLowerCase().includes('runware') ||
+    String(linkedProv?.vendor_type || '').toLowerCase() === 'runware';
+  if (isRunwareEndpoint && gate.runware_standalone_api_blocked) {
     return reject(
       403,
       'RUNWARE_STANDALONE_RESALE_BLOCKED',
@@ -1288,6 +1301,33 @@ export function dispatchPublicApiRequest(params: {
           execution_mode: String(outRes.data.execution_mode || 'simulated_sandbox'),
           failover_used: Boolean(outRes.data.failover_used),
         };
+      } else {
+        if (billingMode === 'live_wallet' && chargedAmountNgn > 0 && user) {
+          const refBefore = Number(user.wallet_balance || 0);
+          user.wallet_balance = Number((refBefore + chargedAmountNgn).toFixed(2));
+          const refundTxId = 'tx_pub_ref_' + crypto.randomBytes(6).toString('hex');
+          s.transactions.unshift({
+            id: refundTxId,
+            user_id: user.id,
+            type: 'credit',
+            category: 'public_api_refund',
+            amount: chargedAmountNgn,
+            balance_before: refBefore,
+            balance_after: user.wallet_balance,
+            reference: `REFUND-PUBAPI-${crypto.randomBytes(5).toString('hex').toUpperCase()}`,
+            idempotency_key: idempotencyKey ? `refund:${idempotencyKey}` : null,
+            description: `Automatic refund for failed Public API outbound execution (${endpointKey})`,
+            status: 'completed',
+            created_at: new Date().toISOString(),
+          });
+        }
+        return reject(
+          502,
+          'OUTBOUND_PROVIDER_FAILED',
+          String(outRes.error || 'Outbound provider execution failed; wallet charge refunded.'),
+          endpointKey,
+          'failed'
+        );
       }
     }
 

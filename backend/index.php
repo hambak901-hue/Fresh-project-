@@ -1177,6 +1177,7 @@ $router->get('/api/v1/hacos/projects', [HacosTaskProjectController::class, 'list
 $router->post('/api/v1/hacos/projects', [HacosTaskProjectController::class, 'createProject']);
 $router->get('/api/v1/hacos/project-tasks', [HacosTaskProjectController::class, 'listTasks']);
 $router->post('/api/v1/hacos/project-tasks', [HacosTaskProjectController::class, 'createTask']);
+$router->post('/api/v1/hacos/project-tasks/orchestrate', [HacosTaskProjectController::class, 'orchestrate']);
 $router->post('/api/v1/hacos/project-tasks/:id/assign', [HacosTaskProjectController::class, 'assignTask']);
 $router->post('/api/v1/hacos/project-tasks/:id/dependencies', [HacosTaskProjectController::class, 'addDependency']);
 $router->patch('/api/v1/hacos/project-tasks/:id/status', [HacosTaskProjectController::class, 'transitionTask']);

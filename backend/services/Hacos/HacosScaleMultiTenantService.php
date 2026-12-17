@@ -280,7 +280,7 @@ class HacosScaleMultiTenantService
             'runware_written_permission_verified' => false,
         ];
         try {
-            $authRow = $db->fetchOne('SELECT * FROM hacos_commercial_authorizations WHERE policy_key = "global_commercial_gate" LIMIT 1');
+            $authRow = $db->fetchOne('SELECT * FROM hacos_commercial_authorizations WHERE policy_key = "commercial_api_gate" LIMIT 1');
             if ($authRow) {
                 $commercialLocks = [
                     'customer_api_access_enabled' => !empty($authRow['customer_api_access_enabled']),

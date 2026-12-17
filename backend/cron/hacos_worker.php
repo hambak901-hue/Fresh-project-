@@ -34,23 +34,84 @@ use HambakTech\Services\Hacos\HacosReportingAutomationService;
 $isCli = (php_sapi_name() === 'cli');
 
 if (!$isCli) {
-    $providedToken = (string)($_SERVER['HTTP_X_CRON_TOKEN'] ?? '');
+    $providedToken = trim((string)($_SERVER['HTTP_X_CRON_TOKEN'] ?? ''));
+    $providedSig = strtolower(trim((string)($_SERVER['HTTP_X_CRON_SIGNATURE'] ?? '')));
+    $providedTs = trim((string)($_SERVER['HTTP_X_CRON_TIMESTAMP'] ?? ''));
+    $providedNonce = trim((string)($_SERVER['HTTP_X_CRON_NONCE'] ?? ''));
+
+    $rejectCronHttp = static function (int $code, string $errCode, string $message): never {
+        http_response_code($code);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        echo json_encode([
+            'success' => false,
+            'code' => $errCode,
+            'message' => $message,
+        ], JSON_UNESCAPED_SLASHES);
+        exit(1);
+    };
+
     try {
         $serviceCheck = new AccountingService(Database::getInstance());
         $cfg = $serviceCheck->getConfig();
-        $expectedToken = (string)($cfg['cron_secret_token'] ?? '');
-        if ($expectedToken === '' || $providedToken === '' || !hash_equals($expectedToken, $providedToken)) {
-            http_response_code(403);
-            header('Content-Type: application/json; charset=utf-8');
-            header('Cache-Control: no-store');
-            echo json_encode(['success' => false, 'message' => 'Forbidden. Valid cron token or CLI execution required.']);
-            exit(1);
+        $expectedToken = trim((string)($cfg['cron_secret_token'] ?? ''));
+        if ($expectedToken === '') {
+            $expectedToken = trim((string)(getenv('CRON_SECRET') ?: getenv('HACOS_CRON_SECRET') ?: ''));
         }
+        if ($expectedToken === '' || strlen($expectedToken) < 16) {
+            $rejectCronHttp(403, 'CRON_SECRET_NOT_CONFIGURED', 'Cron secret token is not configured.');
+        }
+
+        // Enforce fresh timestamp (±300s) and single-use nonce (>=16 chars) to prevent replay attacks
+        if ($providedTs === '' || !ctype_digit($providedTs)) {
+            $rejectCronHttp(403, 'CRON_TIMESTAMP_INVALID', 'Valid X-Cron-Timestamp header is required.');
+        }
+        $tsInt = (int)$providedTs;
+        $nowTs = time();
+        if (abs($nowTs - $tsInt) > 300) {
+            $rejectCronHttp(403, 'CRON_TIMESTAMP_EXPIRED', 'X-Cron-Timestamp is outside the 300-second replay window.');
+        }
+        if ($providedNonce === '' || strlen($providedNonce) < 16 || strlen($providedNonce) > 128 || !preg_match('/^[A-Za-z0-9_.-]+$/', $providedNonce)) {
+            $rejectCronHttp(403, 'CRON_NONCE_INVALID', 'Valid unique X-Cron-Nonce header (min 16 alphanumeric characters) is required.');
+        }
+
+        // Verify cryptographic auth: either HMAC signature over "$ts.$nonce.hacos_worker" or exact X-Cron-Token
+        $expectedSig = hash_hmac('sha256', "{$tsInt}.{$providedNonce}.hacos_worker", $expectedToken);
+        $sigValid = $providedSig !== '' && hash_equals($expectedSig, $providedSig);
+        $tokenValid = $providedToken !== '' && hash_equals($expectedToken, $providedToken);
+        if (!$sigValid && !$tokenValid) {
+            $rejectCronHttp(403, 'CRON_AUTH_FAILED', 'Forbidden. Valid X-Cron-Signature / X-Cron-Token and replay headers required.');
+        }
+
+        // Atomic file-locked replay protection store (600s TTL)
+        $noncePath = rtrim(sys_get_temp_dir(), '/\\') . '/hambaktech_hacos_worker_nonces.json';
+        $nonceHandle = @fopen($noncePath, 'c+');
+        if ($nonceHandle === false || !@flock($nonceHandle, LOCK_EX)) {
+            if ($nonceHandle !== false) {
+                @fclose($nonceHandle);
+            }
+            $rejectCronHttp(500, 'CRON_NONCE_STORE_ERROR', 'Unable to acquire nonce replay lock.');
+        }
+        $rawNonces = stream_get_contents($nonceHandle);
+        $nonceMap = is_string($rawNonces) && trim($rawNonces) !== '' ? (json_decode($rawNonces, true) ?: []) : [];
+        foreach ($nonceMap as $nk => $expTs) {
+            if ((int)$expTs < $nowTs) {
+                unset($nonceMap[$nk]);
+            }
+        }
+        if (isset($nonceMap[$providedNonce])) {
+            @flock($nonceHandle, LOCK_UN);
+            @fclose($nonceHandle);
+            $rejectCronHttp(403, 'CRON_REPLAY_DETECTED', 'Replay attack rejected: X-Cron-Nonce was already used.');
+        }
+        $nonceMap[$providedNonce] = $nowTs + 600;
+        ftruncate($nonceHandle, 0);
+        rewind($nonceHandle);
+        fwrite($nonceHandle, json_encode($nonceMap, JSON_UNESCAPED_SLASHES) ?: '{}');
+        @flock($nonceHandle, LOCK_UN);
+        @fclose($nonceHandle);
     } catch (Throwable $e) {
-        http_response_code(500);
-        header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['success' => false, 'message' => 'Cron bootstrap error.']);
-        exit(1);
+        $rejectCronHttp(500, 'CRON_BOOTSTRAP_ERROR', 'Cron bootstrap error.');
     }
 }
 
@@ -67,6 +128,9 @@ if ($isCli) {
 } else {
     if (isset($_GET['limit'])) {
         $limit = max(1, min(100, (int)$_GET['limit']));
+    }
+    if (isset($_GET['dry_run']) && in_array(strtolower((string)$_GET['dry_run']), ['1', 'true', 'yes'], true)) {
+        $forceDryRun = true;
     }
 }
 
@@ -120,7 +184,7 @@ try {
         $emit([
             'success' => true,
             'status' => $forceDryRun ? 'dry_run' : 'locked',
-            'lock_active' => !$cronEnabled,
+            'lock_active' => !$masterEnabled || !$cronEnabled,
             'hacos_master_enabled' => $masterEnabled,
             'cron_worker' => $cronEnabled,
             'task_orchestration' => $orchestrationEnabled,
@@ -134,32 +198,12 @@ try {
         exit(0);
     }
 
-    // Resolve system operator context for authorized schedule execution
-    $sysUser = $db->fetchOne(
-        'SELECT id, full_name, email, role, status FROM users WHERE role = "superadmin" AND status = "active" ORDER BY created_at ASC LIMIT 1'
-    );
-    if (!$sysUser) {
-        $emit([
-            'success' => false,
-            'status' => 'no_active_superadmin',
-            'processed' => 0,
-        ], 500);
-        @flock($lockHandle, LOCK_UN);
-        @fclose($lockHandle);
-        exit(1);
-    }
-
-    $workerUser = [
-        'id' => (string)$sysUser['id'],
-        'full_name' => 'HACOS Background Worker',
-        'email' => (string)$sysUser['email'],
-        'role' => 'staff',
-        'status' => 'active',
-    ];
+    // Synthetic non-login least-privilege service identity (never borrows any Super Admin human identity)
     $ctx = [
-        'user_id' => (string)$sysUser['id'],
-        'user' => $workerUser,
-        'platform_role' => 'staff',
+        'user_id' => null,
+        'user' => null,
+        'service_actor_id' => 'svc_hacos_automation_worker',
+        'platform_role' => 'automation_worker',
         'hacos_role' => 'automation_worker',
         'is_ceo' => false,
         'is_primary_superadmin' => false,
@@ -170,8 +214,8 @@ try {
         'scoped_departments' => [],
         'country_scope' => 'NG',
         'permissions' => ['hacos.automation.execute', 'hacos.reports.build'],
-        'denied_permissions' => ['hacos.ceo.governance', 'hacos.role.ceo', 'hacos.tasks.verify', 'hacos.approvals.decide'],
-        'actor_class' => 'human',
+        'denied_permissions' => ['*', 'hacos.ceo.governance', 'hacos.role.ceo', 'hacos.tasks.verify', 'hacos.approvals.decide', 'wallet', 'withdrawals', 'accounting_adjust'],
+        'actor_class' => 'system',
         'is_ai_actor' => false,
     ];
     $req = new Request('POST', '/api/cron/hacos_worker', [], [], []);
@@ -188,6 +232,11 @@ try {
     $tasksUnlocked = 0;
 
     foreach ($dueSchedules as $sched) {
+        // Re-check live kill switches between iterations for immediate stop when disabled mid-run
+        $liveFlags = HacosFeatureFlagService::getFlags($db);
+        if (empty($liveFlags['hacos_master_enabled']) || empty($liveFlags['future_phases']['cron_worker'])) {
+            break;
+        }
         $maxAttempts = 3;
         $attempt = 0;
         $lastErr = null;
@@ -247,7 +296,8 @@ try {
         }
     }
 
-    if ($orchestrationEnabled) {
+    $liveFlagsAfter = HacosFeatureFlagService::getFlags($db);
+    if (!empty($liveFlagsAfter['hacos_master_enabled']) && !empty($liveFlagsAfter['future_phases']['cron_worker']) && !empty($liveFlagsAfter['future_phases']['task_orchestration'])) {
         $blockedTasks = $db->fetchAll(
             'SELECT t.id, t.task_code, t.department_code, t.assignee_user_id, t.created_by_user_id
              FROM hacos_project_tasks t
@@ -271,11 +321,11 @@ try {
                 $tasksUnlocked++;
                 HacosFoundationService::appendAuditEvent(
                     $db,
-                    $sysUser,
+                    null,
                     'HACOS_WORKER_TASK_UNBLOCKED',
                     'project_task',
                     (string)$bt['id'],
-                    ['task_code' => $bt['task_code']],
+                    ['task_code' => $bt['task_code'], 'service_actor' => 'svc_hacos_automation_worker'],
                     'success',
                     $req,
                     (string)$bt['department_code']
@@ -288,6 +338,7 @@ try {
         'success' => true,
         'status' => 'completed',
         'lock_active' => false,
+        'worker_identity' => 'svc_hacos_automation_worker',
         'schedules_checked' => count($dueSchedules),
         'schedules_executed' => $schedulesExecuted,
         'schedules_dead_lettered' => $schedulesDeadLettered,

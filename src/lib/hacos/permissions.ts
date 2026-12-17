@@ -517,14 +517,14 @@ export function formatFuturePhaseLabel(key: string): { label: string; phase: str
       summary: 'Grounded Chief of Staff intelligence, executive briefs, missing report checks, tasks, escalations, and decision workflows are active in Phase I.',
     },
     task_orchestration: {
-      label: 'Autonomous Multi-Agent Orchestration',
-      phase: 'Phase I/J Locked',
-      summary: 'Unattended multi-agent directive loops remain safety-locked pending explicit future authorization.',
+      label: 'Automated AI Task Orchestration',
+      phase: 'Phase I/J Safety Controlled',
+      summary: 'Super Admin controlled AI task DAG unblocking and supervised automated dispatch; bound by AI permissions, budgets, department scopes, and human approvals.',
     },
     cron_worker: {
-      label: 'Scheduled Cron Workers',
-      phase: 'Phase I/J Locked',
-      summary: 'Unattended background cPanel cron execution remains safety-locked pending explicit future authorization.',
+      label: 'Background Cron Worker',
+      phase: 'Phase I/J Safety Controlled',
+      summary: 'Super Admin controlled scheduled automation worker running as least-privilege system identity with live kill-switch and replay protection.',
     },
   };
   return (

@@ -247,10 +247,16 @@ class HacosController
         $flags = HacosFeatureFlagService::assertSubsectionEnabled($this->db, $ctx, 'settings', $request, true);
         HacosPermissionService::requirePermission($ctx, 'hacos.settings.view', $this->db, $request);
 
+        $prereqs = HacosFeatureFlagService::evaluatePrerequisites($this->db, $flags);
+        $commercialGate = \HambakTech\Services\Hacos\HacosCommercialService::getAuthorizationGate($this->db);
+
         Response::success([
             'feature_flags' => $flags,
+            'prerequisites' => $prereqs,
+            'commercial_authorizations' => $commercialGate,
             'immutable_locks' => HacosFeatureFlagService::IMMUTABLE_LOCK_KEYS,
             'future_phase_keys' => HacosFeatureFlagService::FUTURE_PHASE_KEYS,
+            'controlled_safety_keys' => HacosFeatureFlagService::CONTROLLED_SAFETY_KEYS,
             'ceo_recovery_mode' => empty($flags['hacos_master_enabled']) && !empty($ctx['is_ceo']),
             'can_mutate_flags' => !empty($ctx['is_ceo']),
         ], 'HACOS settings and governance flags loaded');
@@ -267,7 +273,11 @@ class HacosController
         $ctx = HacosPermissionService::resolveActorContext($this->db, $user, $request);
 
         $updated = HacosFeatureFlagService::updateFlags($this->db, $ctx, $request->getBody(), $request);
-        Response::success(['feature_flags' => $updated], 'HACOS governance feature flags updated');
+        $prereqs = HacosFeatureFlagService::evaluatePrerequisites($this->db, $updated);
+        Response::success([
+            'feature_flags' => $updated,
+            'prerequisites' => $prereqs,
+        ], 'HACOS governance feature flags updated');
     }
 
     /**
