@@ -1155,6 +1155,7 @@ $router->get('/api/v1/hacos/knowledge/learning', [HacosKnowledgeController::clas
 $router->post('/api/v1/hacos/knowledge/learning', [HacosKnowledgeController::class, 'captureLearning']);
 $router->post('/api/v1/hacos/knowledge/learning/distill', [HacosKnowledgeController::class, 'distillLearning']);
 $router->post('/api/v1/hacos/knowledge/learning/:id/review', [HacosKnowledgeController::class, 'reviewLearning']);
+$router->post('/api/v1/hacos/knowledge/learning/:id/withdraw', [HacosKnowledgeController::class, 'withdrawLearning']);
 $router->post('/api/v1/hacos/knowledge/learning/:id/feedback', [HacosKnowledgeController::class, 'learningFeedback']);
 $router->get('/api/v1/hacos/knowledge/customer-portal', [HacosKnowledgeController::class, 'publicPortal']);
 $router->get('/api/v1/knowledge/public', [HacosKnowledgeController::class, 'publicPortal']);

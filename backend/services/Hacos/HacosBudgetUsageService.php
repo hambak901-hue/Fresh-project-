@@ -1039,7 +1039,12 @@ class HacosBudgetUsageService
         try {
             $inTok = max(0, (int)($entry['input_tokens'] ?? 0));
             $outTok = max(0, (int)($entry['output_tokens'] ?? 0));
+            $cachedTok = max(0, (int)($entry['cached_tokens'] ?? 0));
             $totalTok = max($inTok + $outTok, (int)($entry['total_tokens'] ?? 0));
+            $fallbackUsed = !empty($entry['fallback_used']) ? 1 : 0;
+            $triggeredBy = isset($entry['triggered_by_user_id']) && trim((string)$entry['triggered_by_user_id']) !== ''
+                ? substr(trim((string)$entry['triggered_by_user_id']), 0, 64)
+                : null;
             $est = round(max(0.0, (float)($entry['estimated_cost_usd'] ?? 0.0)), 6);
             $act = array_key_exists('actual_cost_usd', $entry) && $entry['actual_cost_usd'] !== null
                 ? round(max(0.0, (float)$entry['actual_cost_usd']), 6)
@@ -1075,20 +1080,21 @@ class HacosBudgetUsageService
 
             $db->execute(
                 'INSERT INTO hacos_ai_usage_logs
-                 (id, request_id, run_id, ai_employee_id, department_code, country_code, provider_id, model_id,
-                  cost_snapshot_id, pricing_version, capability, input_tokens, output_tokens, total_tokens, media_units,
+                 (id, request_id, run_id, ai_employee_id, triggered_by_user_id, department_code, country_code, provider_id, model_id,
+                  cost_snapshot_id, pricing_version, capability, input_tokens, output_tokens, cached_tokens, total_tokens, media_units,
                   usage_units, usage_unit_type, estimated_cost_usd, actual_cost_usd, cost_basis, pricing_basis, pricing_source,
-                  currency_code, latency_ms, http_status, status, error_code)
+                  fallback_used, currency_code, latency_ms, http_status, status, error_code)
                  VALUES
-                 (:id, :rid, :run, :eid, :dc, :cc, :pid, :mid,
-                  :csid, :pver, :cap, :itok, :otok, :ttok, :munits,
+                 (:id, :rid, :run, :eid, :tuid, :dc, :cc, :pid, :mid,
+                  :csid, :pver, :cap, :itok, :otok, :ctok, :ttok, :munits,
                   :uunits, :uutype, :est, :act, :basis, :pbasis, :psrc,
-                  "USD", :lat, :http, :st, :ec)',
+                  :fbu, "USD", :lat, :http, :st, :ec)',
                 [
                     'id' => Security::generateUuid(),
                     'rid' => substr((string)($entry['request_id'] ?? Security::generateUuid()), 0, 120),
                     'run' => $entry['run_id'] ?? null,
                     'eid' => $entry['ai_employee_id'] ?? null,
+                    'tuid' => $triggeredBy,
                     'dc' => strtoupper(substr((string)($entry['department_code'] ?? 'EXEC'), 0, 24)),
                     'cc' => strtoupper(substr((string)($entry['country_code'] ?? 'NG'), 0, 2)),
                     'pid' => $entry['provider_id'] ?? null,
@@ -1098,6 +1104,7 @@ class HacosBudgetUsageService
                     'cap' => strtolower(substr((string)($entry['capability'] ?? 'text'), 0, 32)),
                     'itok' => $inTok,
                     'otok' => $outTok,
+                    'ctok' => $cachedTok,
                     'ttok' => $totalTok,
                     'munits' => $mediaUnits,
                     'uunits' => $usageUnits,
@@ -1107,6 +1114,7 @@ class HacosBudgetUsageService
                     'basis' => $basis,
                     'pbasis' => $pricingBasis,
                     'psrc' => $pricingSource,
+                    'fbu' => $fallbackUsed,
                     'lat' => max(0, (int)($entry['latency_ms'] ?? 0)),
                     'http' => isset($entry['http_status']) ? (int)$entry['http_status'] : null,
                     'st' => $status,
@@ -1425,10 +1433,12 @@ class HacosBudgetUsageService
         $cnt = $db->fetchOne("SELECT COUNT(*) AS cnt FROM hacos_ai_usage_logs l WHERE {$whereSql}", $params);
         $rows = $db->fetchAll(
             "SELECT l.*, ae.employee_code, ae.display_name AS ai_employee_name,
+                    tu.full_name AS triggered_by_name,
                     p.provider_code, p.display_name AS provider_name,
                     m.provider_model_id, m.display_name AS model_name
              FROM hacos_ai_usage_logs l
              LEFT JOIN hacos_ai_employees ae ON ae.id = l.ai_employee_id
+             LEFT JOIN users tu ON tu.id = l.triggered_by_user_id
              LEFT JOIN hacos_ai_providers p ON p.id = l.provider_id
              LEFT JOIN hacos_ai_models m ON m.id = l.model_id
              WHERE {$whereSql}
@@ -1439,7 +1449,9 @@ class HacosBudgetUsageService
         foreach ($rows as &$r) {
             $r['input_tokens'] = (int)$r['input_tokens'];
             $r['output_tokens'] = (int)$r['output_tokens'];
+            $r['cached_tokens'] = (int)($r['cached_tokens'] ?? 0);
             $r['total_tokens'] = (int)$r['total_tokens'];
+            $r['fallback_used'] = !empty($r['fallback_used']);
             $r['media_units'] = (int)($r['media_units'] ?? 0);
             $r['usage_units'] = isset($r['usage_units']) ? (float)$r['usage_units'] : (float)($r['media_units'] > 0 ? $r['media_units'] : $r['total_tokens']);
             $r['usage_unit_type'] = $r['usage_unit_type'] ?? ($r['media_units'] > 0 ? 'media_units' : 'tokens');

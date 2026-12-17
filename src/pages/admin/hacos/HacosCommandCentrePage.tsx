@@ -824,6 +824,9 @@ export function HacosCommandCentrePage({
                                 {msg.response_language && msg.response_language !== 'en' && (
                                   <HacosStatusBadge label={`Lang: ${msg.response_language.toUpperCase()}`} tone="indigo" />
                                 )}
+                                {msg.sender_role !== 'executive' && msg.model_invocation_status === 'unavailable_disclosed' && (
+                                  <HacosStatusBadge label="Live AI Disclosed Unavailable" tone="amber" />
+                                )}
                                 {showTechnicalDetails && canReadAudit && (
                                   <>
                                     <HacosStatusBadge label={msg.routing_mode} tone={msg.routing_mode === 'policy_refusal' ? 'red' : 'indigo'} />

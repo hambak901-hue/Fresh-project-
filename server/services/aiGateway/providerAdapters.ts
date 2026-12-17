@@ -332,6 +332,7 @@ export class GeminiAiAdapter implements AiProviderAdapter {
       ok: true, vendor_type: this.vendorType, category, status: 'completed', task_uuid: null,
       output_text: text, tool_calls: toolCalls, media: [], embeddings: decoded.embedding ?? undefined,
       input_tokens: Number(usage.promptTokenCount || 0), output_tokens: Number(usage.candidatesTokenCount || 0),
+      cached_tokens: Math.max(0, Number(usage.cachedContentTokenCount || 0)),
       media_units: 0, actual_cost_usd: null, cost_basis: 'estimated', latency_ms: http.latency_ms,
       http_status: http.http_status, finish_reason: finishReason,
     };

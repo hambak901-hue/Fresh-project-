@@ -401,6 +401,7 @@ export class RunwareAiAdapter implements AiProviderAdapter {
       media,
       input_tokens: Math.max(0, Number(usage.inputTokens ?? usage.prompt_tokens ?? 0)),
       output_tokens: Math.max(0, Number(usage.outputTokens ?? usage.completion_tokens ?? 0)),
+      cached_tokens: Math.max(0, Number(usage.cachedTokens ?? usage.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? 0)),
       media_units: media.length,
       actual_cost_usd: hasCost ? Number(Math.max(0, actualCost).toFixed(6)) : null,
       cost_basis: hasCost ? 'provider_reported' : 'estimated',

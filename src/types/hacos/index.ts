@@ -1045,7 +1045,11 @@ export interface HacosAiUsageLog {
   capability: string;
   input_tokens: number;
   output_tokens: number;
+  cached_tokens?: number;
   total_tokens: number;
+  triggered_by_user_id?: string | null;
+  triggered_by_name?: string | null;
+  fallback_used?: boolean;
   estimated_cost_usd: number;
   actual_cost_usd?: number | null;
   cost_basis: 'estimated' | 'provider_reported' | 'reconciled' | 'unknown';
@@ -2082,12 +2086,13 @@ export interface HacosKnowledgeRetrieveResponse {
 
 export type HacosLearningSourceType =
   | 'ai_task_run'
+  | 'cos_feedback'
   | 'cos_conversation'
   | 'incident_resolution'
   | 'customer_support'
   | 'manual_lesson';
 
-export type HacosLearningStatus = 'pending_approval' | 'approved_published' | 'rejected';
+export type HacosLearningStatus = 'pending_approval' | 'approved_published' | 'rejected' | 'withdrawn';
 
 export interface HacosLearningLesson {
   id: string;
@@ -2114,6 +2119,13 @@ export interface HacosLearningLesson {
   reviewed_by_name?: string | null;
   review_note?: string | null;
   reviewed_at?: string | null;
+  conflict_warning?: string | null;
+  similar_lessons?: Array<{
+    id: string;
+    lesson_code: string;
+    title: string;
+    status: string;
+  }>;
   created_at: string;
   updated_at: string;
 }
@@ -2123,6 +2135,7 @@ export interface HacosLearningStats {
   pending_approval_count: number;
   approved_published_count: number;
   rejected_count: number;
+  withdrawn_count?: number;
   helpful_total: number;
 }
 

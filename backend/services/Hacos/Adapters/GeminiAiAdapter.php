@@ -207,6 +207,7 @@ class GeminiAiAdapter extends BaseHttpAiAdapter
             'embeddings' => $decoded['embedding'] ?? null,
             'input_tokens' => (int)($usage['promptTokenCount'] ?? 0),
             'output_tokens' => (int)($usage['candidatesTokenCount'] ?? 0),
+            'cached_tokens' => max(0, (int)($usage['cachedContentTokenCount'] ?? 0)),
             'media_units' => 0, 'actual_cost_usd' => null, 'cost_basis' => 'estimated',
             'latency_ms' => $http['latency_ms'], 'http_status' => $http['http_status'],
             'finish_reason' => $finishReason,

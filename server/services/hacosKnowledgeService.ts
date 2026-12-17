@@ -405,6 +405,7 @@ export function getKnowledgeOverview(ctx: ExpressKnowledgeCtx, departments: any[
       pending_approval_count: s.hacos_learning_lessons.filter((l: any) => l.status === 'pending_approval').length,
       approved_published_count: s.hacos_learning_lessons.filter((l: any) => l.status === 'approved_published').length,
       rejected_count: s.hacos_learning_lessons.filter((l: any) => l.status === 'rejected').length,
+      withdrawn_count: s.hacos_learning_lessons.filter((l: any) => l.status === 'withdrawn').length,
       helpful_total: s.hacos_learning_lessons.reduce((sum: number, l: any) => sum + Number(l.helpful_count || 0), 0),
     },
     learning_lessons: visibleLessons,
@@ -1098,9 +1099,9 @@ export function listLearningLessons(
     .filter((l) => (!status || l.status === status))
     .filter((l) => (!dept || String(l.department_code || '').toUpperCase() === dept))
     .sort((a, b) => {
-      const order: Record<string, number> = { pending_approval: 0, approved_published: 1, rejected: 2 };
-      const oa = order[a.status] ?? 3;
-      const ob = order[b.status] ?? 3;
+      const order: Record<string, number> = { pending_approval: 0, approved_published: 1, rejected: 2, withdrawn: 3 };
+      const oa = order[a.status] ?? 4;
+      const ob = order[b.status] ?? 4;
       if (oa !== ob) return oa - ob;
       return String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at));
     })
@@ -1125,7 +1126,7 @@ export function captureLearningLesson(ctx: ExpressKnowledgeCtx, payload: Record<
     return { status: 422, error: 'Lesson title and lesson_text are required.' };
   }
 
-  const validSources = ['ai_task_run', 'cos_feedback', 'incident_resolution', 'manual_lesson'];
+  const validSources = ['ai_task_run', 'cos_feedback', 'cos_conversation', 'incident_resolution', 'customer_support', 'manual_lesson'];
   const sourceType = validSources.includes(String(payload.source_type || '')) ? String(payload.source_type) : 'manual_lesson';
   const sourceRefId = String(payload.source_ref_id || '').trim().slice(0, 80) || null;
   const deptCode = String(payload.department_code || 'EXEC').trim().toUpperCase() || 'EXEC';
@@ -1147,6 +1148,29 @@ export function captureLearningLesson(ctx: ExpressKnowledgeCtx, payload: Record<
   const piiBody = redactLearningPii(bodyRaw);
   const injTitle = scanPromptInjection(piiTitle.text);
   const injBody = scanPromptInjection(piiBody.text);
+  const cleanTitle = injTitle.sanitized_text.slice(0, 200);
+  const cleanBody = injBody.sanitized_text.slice(0, 8000);
+
+  const newTerms = new Set(extractKeywords(`${cleanTitle} ${cleanBody}`, 12));
+  const similarLessons: Array<{ id: string; lesson_code: string; title: string; status: string; reason: string }> = [];
+  for (const ex of (s.hacos_learning_lessons as any[]).filter((l) => ['pending_approval', 'approved_published'].includes(l.status) && String(l.department_code || '').toUpperCase() === deptCode)) {
+    const sameTopic = Boolean(topicKey && ex.topic_key && String(ex.topic_key).toLowerCase() === topicKey);
+    const exTerms = extractKeywords(String(ex.title || ''), 12);
+    const common = exTerms.filter((t) => newTerms.has(t)).length;
+    const overlap = newTerms.size > 0 && exTerms.length > 0 ? common / Math.max(1, Math.min(newTerms.size, exTerms.length)) : 0;
+    if (sameTopic || overlap >= 0.6) {
+      similarLessons.push({
+        id: ex.id,
+        lesson_code: ex.lesson_code,
+        title: ex.title,
+        status: ex.status,
+        reason: sameTopic ? 'matching_topic_key' : 'similar_title_keywords',
+      });
+    }
+  }
+  const conflictWarning = similarLessons.length > 0
+    ? `Potential overlap/conflict with ${similarLessons.length} existing active lesson(s) in ${deptCode} (${similarLessons.slice(0, 3).map((x) => x.lesson_code).join(', ')}). Review or withdraw outdated guidance before publishing.`
+    : null;
 
   const now = new Date().toISOString();
   const lesson = {
@@ -1157,8 +1181,8 @@ export function captureLearningLesson(ctx: ExpressKnowledgeCtx, payload: Record<
     department_code: deptCode,
     country_code: countryCode,
     topic_key: topicKey,
-    title: injTitle.sanitized_text.slice(0, 200),
-    lesson_text: injBody.sanitized_text.slice(0, 8000),
+    title: cleanTitle,
+    lesson_text: cleanBody,
     classification: finalClass,
     audience_scope: audienceScope,
     prompt_injection_flagged: injTitle.flagged || injBody.flagged,
@@ -1174,6 +1198,8 @@ export function captureLearningLesson(ctx: ExpressKnowledgeCtx, payload: Record<
     reviewed_by_name: null,
     review_note: null,
     reviewed_at: null,
+    conflict_warning: conflictWarning,
+    similar_lessons: similarLessons,
     created_at: now,
     updated_at: now,
   };
@@ -1214,13 +1240,15 @@ export function distillLearningCandidates(ctx: ExpressKnowledgeCtx, payload: Rec
     if (existingRefs.has(al.id)) continue;
     const dc = String(al.department_code || 'EXEC').toUpperCase();
     if (deptFilter && dc !== deptFilter) continue;
+    const detailsTxt = String(al.details ?? al.summary ?? 'Resolved operational incident.').trim();
+    const resStamp = al.resolution_note || (al.resolved_at ? `Resolved at ${al.resolved_at} with governance oversight.` : 'Resolved with governance oversight.');
     candidates.push({
       source_type: 'incident_resolution',
       source_ref_id: al.id,
       department_code: dc,
-      country_code: 'NG',
+      country_code: String(al.country_code || 'NG').toUpperCase(),
       title: `Incident Lesson: ${String(al.title || 'Resolved Alert')}`,
-      lesson_text: `Alert [${al.alert_code || al.id}]: ${al.summary || ''}\nResolution Applied: ${al.resolution_note || 'Resolved with governance oversight.'}`,
+      lesson_text: `Alert [${al.alert_code || al.id}]: ${detailsTxt}\nResolution Applied: ${resStamp}`,
     });
   }
 
@@ -1382,6 +1410,36 @@ export function reviewLearningLesson(ctx: ExpressKnowledgeCtx, lessonId: string,
   db.saveDatabase();
 
   return { status: 200, data: { lesson, published_document_id: docId, doc_code: docCode } };
+}
+
+export function withdrawLearningLesson(ctx: ExpressKnowledgeCtx, lessonId: string, payload: Record<string, any> = {}) {
+  const s = ensureKnowledgeCollections();
+  const lesson = (s.hacos_learning_lessons as any[]).find((l) => l.id === lessonId);
+  if (!lesson) return { status: 404, error: 'Learning lesson not found.' };
+  if (ctx.is_department_scoped && !ctx.scoped_departments.map((d) => d.toUpperCase()).includes(String(lesson.department_code || '').toUpperCase())) {
+    return { status: 403, code: 'DEPARTMENT_SCOPE_DENIED', error: 'Department scope denied.' };
+  }
+
+  const now = new Date().toISOString();
+  const reason = String(payload.reason || payload.notes || payload.review_note || 'Withdrawn by governance operator.').trim().slice(0, 500) || 'Withdrawn by governance operator.';
+  lesson.status = 'withdrawn';
+  lesson.reviewed_by_user_id = ctx.user_id;
+  lesson.reviewed_by_name = ctx.full_name;
+  lesson.review_note = reason;
+  lesson.reviewed_at = now;
+  lesson.updated_at = now;
+
+  let archivedDocId: string | null = null;
+  if (lesson.published_document_id) {
+    archivedDocId = String(lesson.published_document_id);
+    const doc = (s.hacos_knowledge_documents as any[]).find((d) => d.id === archivedDocId);
+    if (doc) {
+      doc.lifecycle_status = 'archived';
+      doc.updated_at = now;
+    }
+  }
+  db.saveDatabase();
+  return { status: 200, data: { lesson, archived_document_id: archivedDocId } };
 }
 
 export function recordLearningFeedback(ctx: ExpressKnowledgeCtx, lessonId: string, payload: Record<string, any> = {}) {

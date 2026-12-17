@@ -6,7 +6,7 @@
 CREATE TABLE IF NOT EXISTS `hacos_learning_lessons` (
   `id` VARCHAR(64) NOT NULL,
   `lesson_code` VARCHAR(64) NOT NULL,
-  `source_type` ENUM('ai_task_run','cos_feedback','incident_resolution','manual_lesson') NOT NULL DEFAULT 'manual_lesson',
+  `source_type` ENUM('ai_task_run','cos_feedback','cos_conversation','incident_resolution','customer_support','manual_lesson') NOT NULL DEFAULT 'manual_lesson',
   `source_ref_id` VARCHAR(80) NULL,
   `department_code` VARCHAR(32) NOT NULL DEFAULT 'EXEC',
   `country_code` VARCHAR(8) NOT NULL DEFAULT 'NG',
@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS `hacos_learning_lessons` (
   `audience_scope` ENUM('internal_staff','customer_approved','executive_only') NOT NULL DEFAULT 'internal_staff',
   `prompt_injection_flagged` TINYINT(1) NOT NULL DEFAULT 0,
   `pii_redacted` TINYINT(1) NOT NULL DEFAULT 0,
-  `status` ENUM('pending_approval','approved_published','rejected') NOT NULL DEFAULT 'pending_approval',
+  `status` ENUM('pending_approval','approved_published','rejected','withdrawn') NOT NULL DEFAULT 'pending_approval',
   `published_document_id` VARCHAR(64) NULL,
   `distillation_mode` ENUM('deterministic','live_gateway') NOT NULL DEFAULT 'deterministic',
   `helpful_count` INT UNSIGNED NOT NULL DEFAULT 0,

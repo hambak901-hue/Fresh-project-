@@ -236,6 +236,7 @@ export interface NormalizedAiResponse {
   embeddings?: any;
   input_tokens: number;
   output_tokens: number;
+  cached_tokens?: number;
   media_units: number;
   estimated_cost_usd?: number;
   actual_cost_usd: number | null;

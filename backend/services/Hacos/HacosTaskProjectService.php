@@ -655,8 +655,9 @@ class HacosTaskProjectService
                 ], $request);
                 $citations = $rag['results'] ?? $rag['citations'] ?? [];
                 foreach ($citations as $hit) {
-                    if (!empty($hit['fenced_content'])) {
-                        $fencedSnippets[] = (string)$hit['fenced_content'];
+                    $fc = (string)($hit['fenced_context'] ?? $hit['fenced_content'] ?? '');
+                    if ($fc !== '') {
+                        $fencedSnippets[] = $fc;
                     }
                 }
             }

@@ -50,6 +50,7 @@ import {
   reviewLearningLesson,
   scanKnowledgeFreshnessAndConflicts,
   submitKnowledgeDocument,
+  withdrawLearningLesson,
   type ExpressKnowledgeCtx,
 } from '../services/hacosKnowledgeService.js';
 import {
@@ -3880,6 +3881,14 @@ hacosRouter.post('/knowledge/learning/:id/review', (req, res) => {
   const auth = requireKnowledgePermission(req, res, 'publish');
   if (!auth) return;
   const out = reviewLearningLesson(auth.ctx, req.params.id, req.body || {});
+  if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
+  return res.json({ success: true, ...(out as any).data });
+});
+
+hacosRouter.post('/knowledge/learning/:id/withdraw', (req, res) => {
+  const auth = requireKnowledgePermission(req, res, 'publish');
+  if (!auth) return;
+  const out = withdrawLearningLesson(auth.ctx, req.params.id, req.body || {});
   if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
   return res.json({ success: true, ...(out as any).data });
 });

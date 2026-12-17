@@ -24,7 +24,7 @@ use Throwable;
 
 class HacosFoundationService
 {
-    public const HACOS_SCHEMA_VERSION = '2026_12_phase_ac1_v1';
+    public const HACOS_SCHEMA_VERSION = '2026_12_phase_ac1_v2';
 
     public static function ensureInitialized(Database $db, bool $force = false): void
     {

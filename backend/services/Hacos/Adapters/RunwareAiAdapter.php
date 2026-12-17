@@ -471,6 +471,7 @@ class RunwareAiAdapter extends BaseHttpAiAdapter
             : (is_array($decoded['usage'] ?? null) ? $decoded['usage'] : []);
         $inTokens = (int)($usage['inputTokens'] ?? $usage['prompt_tokens'] ?? 0);
         $outTokens = (int)($usage['outputTokens'] ?? $usage['completion_tokens'] ?? 0);
+        $cachedTokens = (int)($usage['cachedTokens'] ?? $usage['cached_tokens'] ?? ($usage['prompt_tokens_details']['cached_tokens'] ?? 0));
 
         return [
             'ok' => true,
@@ -484,6 +485,7 @@ class RunwareAiAdapter extends BaseHttpAiAdapter
             'media' => $media,
             'input_tokens' => max(0, $inTokens),
             'output_tokens' => max(0, $outTokens),
+            'cached_tokens' => max(0, $cachedTokens),
             'media_units' => count($media),
             'actual_cost_usd' => $hasCost ? round(max(0.0, $actualCost), 6) : null,
             'cost_basis' => $hasCost ? 'provider_reported' : 'estimated',

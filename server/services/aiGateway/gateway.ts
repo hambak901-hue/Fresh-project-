@@ -1244,6 +1244,7 @@ export async function executeGatewayRequest(
         id: `ulg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
         request_id: requestId,
         ai_employee_id: aiEmployee.id,
+        triggered_by_user_id: request.user_id || null,
         department_code: deptCode,
         country_code: request.country_code || 'NG',
         provider_id: chain[0].provider.id,
@@ -1253,7 +1254,9 @@ export async function executeGatewayRequest(
         capability: category,
         input_tokens: 0,
         output_tokens: 0,
+        cached_tokens: 0,
         total_tokens: 0,
+        fallback_used: false,
         media_units: 0,
         estimated_cost_usd: 0,
         actual_cost_usd: null,
@@ -1335,6 +1338,7 @@ export async function executeGatewayRequest(
       id: `ulg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       request_id: requestId,
       ai_employee_id: aiEmpId || null,
+      triggered_by_user_id: request.user_id || null,
       department_code: deptCode,
       country_code: request.country_code || 'NG',
       provider_id: selected.provider.id,
@@ -1344,7 +1348,9 @@ export async function executeGatewayRequest(
       capability: category,
       input_tokens: estIn,
       output_tokens: 0,
+      cached_tokens: 0,
       total_tokens: estIn,
+      fallback_used: false,
       media_units: 0,
       estimated_cost_usd: estCostCheck,
       actual_cost_usd: null,
@@ -1431,6 +1437,7 @@ export async function executeGatewayRequest(
       recordSuccess(provider, model, res.latency_ms);
       const inTok = res.input_tokens > 0 ? res.input_tokens : estIn;
       const outTok = res.output_tokens > 0 ? res.output_tokens : (category === 'embedding' ? 0 : estOut);
+      const cachedTok = Math.max(0, Number(res.cached_tokens || 0));
       const mediaUnits = res.media_units > 0 ? res.media_units : estMedia;
       const estCost = estimateCostUsd(model, inTok, outTok, mediaUnits);
       const actualCost = res.actual_cost_usd;
@@ -1496,6 +1503,7 @@ export async function executeGatewayRequest(
         id: `ulg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
         request_id: requestId,
         user_id: request.user_id || null,
+        triggered_by_user_id: request.user_id || null,
         ai_employee_id: aiEmpId || null,
         employee_code: aiEmployee?.employee_code || null,
         ai_employee_name: aiEmployee?.display_name || null,
@@ -1510,6 +1518,7 @@ export async function executeGatewayRequest(
         capability: category,
         input_tokens: inTok,
         output_tokens: outTok,
+        cached_tokens: cachedTok,
         total_tokens: inTok + outTok,
         media_units: mediaUnits,
         estimated_cost_usd: estCost,
@@ -1519,6 +1528,7 @@ export async function executeGatewayRequest(
         pricing_version: pricingVersion,
         pricing_basis: pricingBasis,
         pricing_source: pricingSource,
+        fallback_used: failoverUsed,
         usage_units: usageUnits,
         usage_unit_type: usageUnitType,
         latency_ms: res.latency_ms,
@@ -1543,6 +1553,7 @@ export async function executeGatewayRequest(
         matched_source: plan.matched_source,
         input_tokens: inTok,
         output_tokens: outTok,
+        cached_tokens: cachedTok,
         media_units: mediaUnits,
         estimated_cost_usd: estCost,
         actual_cost_usd: actualCost,
@@ -1569,6 +1580,7 @@ export async function executeGatewayRequest(
   db.data.hacos_usage_logs.unshift({
     id: `ulg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
     request_id: requestId,
+    triggered_by_user_id: request.user_id || null,
     ai_employee_id: aiEmpId || null,
     employee_code: aiEmployee?.employee_code || null,
     ai_employee_name: aiEmployee?.display_name || null,
@@ -1583,11 +1595,13 @@ export async function executeGatewayRequest(
     capability: category,
     input_tokens: 0,
     output_tokens: 0,
+    cached_tokens: 0,
     total_tokens: 0,
     media_units: 0,
     estimated_cost_usd: 0,
     actual_cost_usd: null,
     cost_basis: 'estimated',
+    fallback_used: failoverUsed,
     latency_ms: 0,
     http_status: 502,
     status: 'failed',
@@ -1607,6 +1621,7 @@ export async function executeGatewayRequest(
     media: [],
     input_tokens: 0,
     output_tokens: 0,
+    cached_tokens: 0,
     media_units: 0,
     estimated_cost_usd: 0,
     actual_cost_usd: null,
@@ -1614,6 +1629,7 @@ export async function executeGatewayRequest(
     latency_ms: 0,
     http_status: 422,
     finish_reason: 'error',
+    failover_used: failoverUsed,
     error_code: lastErrorCode,
     message: lastError,
   };

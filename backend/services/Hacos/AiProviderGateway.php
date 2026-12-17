@@ -474,6 +474,10 @@ class AiProviderGateway
             $request['role_slug'] = (string)$ctx['hacos_role'];
         }
 
+        $triggeredByUserId = isset($ctx['user_id']) && trim((string)$ctx['user_id']) !== ''
+            ? trim((string)$ctx['user_id'])
+            : (isset($request['user_id']) && trim((string)$request['user_id']) !== '' ? trim((string)$request['user_id']) : null);
+
         $plan = self::buildRoutingPlan($db, $aiEmployee, $request);
         $chain = $plan['resolved_rows'];
         if (empty($chain)) {
@@ -481,6 +485,7 @@ class AiProviderGateway
                 'request_id' => $requestId,
                 'run_id' => $runId,
                 'ai_employee_id' => $aiEmployeeId ?: null,
+                'triggered_by_user_id' => $triggeredByUserId,
                 'department_code' => $deptCode,
                 'country_code' => $countryCode,
                 'capability' => $category,
@@ -504,6 +509,7 @@ class AiProviderGateway
                     'request_id' => $requestId,
                     'run_id' => $runId,
                     'ai_employee_id' => $aiEmployeeId ?: null,
+                    'triggered_by_user_id' => $triggeredByUserId,
                     'department_code' => $deptCode,
                     'country_code' => $countryCode,
                     'provider_id' => $chain[0]['provider_id'],
@@ -589,6 +595,7 @@ class AiProviderGateway
                 'request_id' => $requestId,
                 'run_id' => $runId,
                 'ai_employee_id' => $aiEmployeeId ?: null,
+                'triggered_by_user_id' => $triggeredByUserId,
                 'department_code' => $deptCode,
                 'country_code' => $countryCode,
                 'provider_id' => $selected['provider_id'],
@@ -679,6 +686,7 @@ class AiProviderGateway
             if ($result && !empty($result['ok'])) {
                 $resIn = (int)($result['input_tokens'] ?? 0);
                 $resOut = (int)($result['output_tokens'] ?? 0);
+                $cachedTokens = max(0, (int)($result['cached_tokens'] ?? 0));
                 $inTokens = $resIn > 0 ? $resIn : $estimatedInTokens;
                 $outTokens = $resOut > 0 ? $resOut : ($category === 'embedding' ? 0 : $estimatedOutTokens);
                 $resMedia = (int)($result['media_units'] ?? 0);
@@ -740,6 +748,7 @@ class AiProviderGateway
                     'request_id' => $requestId,
                     'run_id' => $runId,
                     'ai_employee_id' => $aiEmployeeId ?: null,
+                    'triggered_by_user_id' => $triggeredByUserId,
                     'department_code' => $deptCode,
                     'country_code' => $countryCode,
                     'provider_id' => $providerId,
@@ -749,6 +758,7 @@ class AiProviderGateway
                     'capability' => $category,
                     'input_tokens' => $inTokens,
                     'output_tokens' => $outTokens,
+                    'cached_tokens' => $cachedTokens,
                     'media_units' => $mediaUnits,
                     'usage_units' => $usageUnits,
                     'usage_unit_type' => $usageUnitType,
@@ -757,6 +767,7 @@ class AiProviderGateway
                     'cost_basis' => $costBasis,
                     'pricing_basis' => $pricingBasis,
                     'pricing_source' => $pricingSource,
+                    'fallback_used' => $failoverUsed,
                     'latency_ms' => $latencyMs,
                     'http_status' => (int)($result['http_status'] ?? 200),
                     'status' => 'success',
@@ -786,6 +797,7 @@ class AiProviderGateway
                     'finish_reason' => (string)($result['finish_reason'] ?? 'stop'),
                     'input_tokens' => $inTokens,
                     'output_tokens' => $outTokens,
+                    'cached_tokens' => $cachedTokens,
                     'tokens_used' => $inTokens + $outTokens,
                     'media_units' => $mediaUnits,
                     'usage_units' => $usageUnits,
@@ -823,6 +835,7 @@ class AiProviderGateway
             'request_id' => $requestId,
             'run_id' => $runId,
             'ai_employee_id' => $aiEmployeeId ?: null,
+            'triggered_by_user_id' => $triggeredByUserId,
             'department_code' => $deptCode,
             'country_code' => $countryCode,
             'provider_id' => $selected['provider_id'],
@@ -830,6 +843,8 @@ class AiProviderGateway
             'capability' => $category,
             'input_tokens' => $estimatedInTokens,
             'output_tokens' => 0,
+            'cached_tokens' => 0,
+            'fallback_used' => $failoverUsed,
             'estimated_cost_usd' => 0.0,
             'status' => 'failed',
             'error_code' => $lastErrorCode,
@@ -840,6 +855,7 @@ class AiProviderGateway
             'request_id' => $requestId,
             'error_code' => $lastErrorCode,
             'message' => $lastError,
+            'failover_used' => $failoverUsed,
             'estimated_cost_usd' => 0.0,
             'actual_cost_usd' => null,
         ];

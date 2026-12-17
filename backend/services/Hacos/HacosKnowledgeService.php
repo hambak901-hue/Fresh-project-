@@ -32,8 +32,8 @@ class HacosKnowledgeService
     public const CLASSIFICATIONS = ['public', 'internal', 'confidential', 'restricted'];
     public const AUDIENCE_SCOPES = ['internal_staff', 'customer_approved', 'executive_only'];
     public const LIFECYCLE_STATUSES = ['draft', 'pending_approval', 'published', 'stale', 'archived', 'rejected'];
-    public const LEARNING_SOURCE_TYPES = ['ai_task_run', 'cos_feedback', 'incident_resolution', 'manual_lesson'];
-    public const LEARNING_STATUSES = ['pending_approval', 'approved_published', 'rejected'];
+    public const LEARNING_SOURCE_TYPES = ['ai_task_run', 'cos_feedback', 'cos_conversation', 'incident_resolution', 'customer_support', 'manual_lesson'];
+    public const LEARNING_STATUSES = ['pending_approval', 'approved_published', 'rejected', 'withdrawn'];
 
     private const PROMPT_INJECTION_PATTERNS = [
         'ignore_previous_instructions' => '/ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+(?:instructions|prompts|rules)/i',
@@ -104,6 +104,7 @@ class HacosKnowledgeService
             'pending_approval_count' => 0,
             'approved_published_count' => 0,
             'rejected_count' => 0,
+            'withdrawn_count' => 0,
             'helpful_total' => 0,
         ];
         try {
@@ -114,6 +115,7 @@ class HacosKnowledgeService
                     SUM(CASE WHEN status = "pending_approval" THEN 1 ELSE 0 END) AS pending_approval_count,
                     SUM(CASE WHEN status = "approved_published" THEN 1 ELSE 0 END) AS approved_published_count,
                     SUM(CASE WHEN status = "rejected" THEN 1 ELSE 0 END) AS rejected_count,
+                    SUM(CASE WHEN status = "withdrawn" THEN 1 ELSE 0 END) AS withdrawn_count,
                     SUM(helpful_count) AS helpful_total
                  FROM hacos_learning_lessons'
             );
@@ -123,6 +125,7 @@ class HacosKnowledgeService
                     'pending_approval_count' => (int)($lsRow['pending_approval_count'] ?? 0),
                     'approved_published_count' => (int)($lsRow['approved_published_count'] ?? 0),
                     'rejected_count' => (int)($lsRow['rejected_count'] ?? 0),
+                    'withdrawn_count' => (int)($lsRow['withdrawn_count'] ?? 0),
                     'helpful_total' => (int)($lsRow['helpful_total'] ?? 0),
                 ];
             }
@@ -1073,7 +1076,7 @@ class HacosKnowledgeService
              LEFT JOIN users cu ON cu.id = l.created_by_user_id
              LEFT JOIN users ru ON ru.id = l.reviewed_by_user_id
              WHERE ' . implode(' AND ', $where) . '
-             ORDER BY FIELD(l.status, "pending_approval", "approved_published", "rejected"), l.updated_at DESC, l.created_at DESC
+             ORDER BY FIELD(l.status, "pending_approval", "approved_published", "rejected", "withdrawn"), l.updated_at DESC, l.created_at DESC
              LIMIT ' . $limit,
             $params
         );
@@ -1128,6 +1131,50 @@ class HacosKnowledgeService
         $cleanBody = mb_substr($injScan['sanitized_text'], 0, 8000);
         $flagged = $injScan['flagged'] || $titleScan['flagged'];
 
+        // Detect duplicate or potentially conflicting active lessons in the same department
+        $similarLessons = [];
+        try {
+            $existingActive = $db->fetchAll(
+                'SELECT id, lesson_code, topic_key, title, status
+                 FROM hacos_learning_lessons
+                 WHERE status IN ("pending_approval", "approved_published")
+                   AND department_code = :dc
+                 ORDER BY updated_at DESC
+                 LIMIT 40',
+                ['dc' => $deptCode]
+            );
+            $newTerms = self::extractKeywords($cleanTitle . ' ' . $cleanBody, 12);
+            foreach ($existingActive as $ex) {
+                $sameTopic = $topicKey !== null && $topicKey !== '' && strtolower((string)($ex['topic_key'] ?? '')) === $topicKey;
+                $overlap = 0.0;
+                if (!empty($newTerms)) {
+                    $exTerms = self::extractKeywords((string)$ex['title'], 12);
+                    if (!empty($exTerms)) {
+                        $common = count(array_intersect($newTerms, $exTerms));
+                        $overlap = $common / max(1, min(count($newTerms), count($exTerms)));
+                    }
+                }
+                if ($sameTopic || $overlap >= 0.6) {
+                    $similarLessons[] = [
+                        'id' => (string)$ex['id'],
+                        'lesson_code' => (string)$ex['lesson_code'],
+                        'title' => (string)$ex['title'],
+                        'status' => (string)$ex['status'],
+                        'reason' => $sameTopic ? 'matching_topic_key' : 'similar_title_keywords',
+                    ];
+                }
+            }
+        } catch (Throwable) {
+        }
+        $conflictWarning = !empty($similarLessons)
+            ? sprintf(
+                'Potential overlap/conflict with %d existing active lesson(s) in %s (%s). Review or withdraw outdated guidance before publishing.',
+                count($similarLessons),
+                $deptCode,
+                implode(', ', array_map(fn($s) => $s['lesson_code'], array_slice($similarLessons, 0, 3)))
+            )
+            : null;
+
         $id = 'hll_' . substr(bin2hex(random_bytes(8)), 0, 16);
         $code = 'LRN-' . gmdate('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 4));
 
@@ -1153,7 +1200,14 @@ class HacosKnowledgeService
             'HACOS_LEARNING_LESSON_CAPTURED',
             'learning_lesson',
             $id,
-            ['lesson_code' => $code, 'source_type' => $sourceType, 'department_code' => $deptCode, 'pii_redacted' => $piiRes['redacted'], 'injection_flagged' => $flagged],
+            [
+                'lesson_code' => $code,
+                'source_type' => $sourceType,
+                'department_code' => $deptCode,
+                'pii_redacted' => $piiRes['redacted'],
+                'injection_flagged' => $flagged,
+                'similar_count' => count($similarLessons),
+            ],
             'success',
             $request
         );
@@ -1166,7 +1220,12 @@ class HacosKnowledgeService
              WHERE l.id = :id LIMIT 1',
             ['id' => $id]
         );
-        return $row ? self::hydrateLearningRow($row) : [];
+        $hydrated = $row ? self::hydrateLearningRow($row) : [];
+        if (!empty($hydrated)) {
+            $hydrated['conflict_warning'] = $conflictWarning;
+            $hydrated['similar_lessons'] = $similarLessons;
+        }
+        return $hydrated;
     }
 
     public static function distillLearningCandidates(Database $db, array $ctx, array $payload, Request $request): array
@@ -1216,7 +1275,7 @@ class HacosKnowledgeService
         // 2. Resolved Executive Alerts / Incident Resolutions not yet captured
         try {
             $alertRows = $db->fetchAll(
-                'SELECT id, alert_code, department_code, title, summary, resolution_note
+                'SELECT id, alert_code, department_code, country_code, title, details, resolved_at
                  FROM hacos_executive_alerts
                  WHERE status = "resolved"
                  ORDER BY resolved_at DESC LIMIT 8'
@@ -1230,13 +1289,15 @@ class HacosKnowledgeService
                 if ($deptFilter !== '' && $dept !== $deptFilter) {
                     continue;
                 }
+                $detailsTxt = trim((string)($al['details'] ?? 'Resolved operational incident.'));
+                $resolvedStamp = !empty($al['resolved_at']) ? ('Resolved at ' . (string)$al['resolved_at'] . ' with governance oversight.') : 'Resolved with governance oversight.';
                 $candidates[] = [
                     'source_type' => 'incident_resolution',
                     'source_ref_id' => (string)$al['id'],
                     'department_code' => $dept,
-                    'country_code' => 'NG',
+                    'country_code' => strtoupper(trim((string)($al['country_code'] ?? 'NG'))) ?: 'NG',
                     'raw_title' => 'Incident Lesson: ' . (string)$al['title'],
-                    'raw_body' => "Alert [{$al['alert_code']}]: {$al['summary']}\nResolution Applied: " . ((string)($al['resolution_note'] ?? 'Resolved with governance oversight.')),
+                    'raw_body' => "Alert [{$al['alert_code']}]: {$detailsTxt}\nResolution Applied: {$resolvedStamp}",
                 ];
             }
         } catch (Throwable) {
@@ -1445,6 +1506,74 @@ class HacosKnowledgeService
             'lesson' => $updated ? self::hydrateLearningRow($updated) : null,
             'published_document_id' => $docId,
             'doc_code' => $docCode,
+        ];
+    }
+
+    public static function withdrawLearningLesson(Database $db, array $ctx, string $lessonId, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        if (
+            !HacosPermissionService::hasPermissionInContext($ctx, 'hacos.knowledge.publish')
+            && !HacosPermissionService::hasPermissionInContext($ctx, 'hacos.knowledge.write')
+        ) {
+            HacosPermissionService::requirePermission($ctx, 'hacos.knowledge.publish', $db, $request);
+        }
+
+        $lesson = $db->fetchOne('SELECT * FROM hacos_learning_lessons WHERE id = :id LIMIT 1', ['id' => $lessonId]);
+        if (!$lesson) {
+            Response::notFound('Learning lesson not found.');
+        }
+        if (!empty($ctx['is_department_scoped'])) {
+            HacosPermissionService::assertDepartmentScope($ctx, (string)$lesson['department_code'], $db, $request);
+        }
+
+        $reason = mb_substr(trim((string)($payload['reason'] ?? $payload['notes'] ?? $payload['review_note'] ?? 'Withdrawn by governance operator.')), 0, 500) ?: 'Withdrawn by governance operator.';
+
+        $db->execute(
+            'UPDATE hacos_learning_lessons
+             SET status = "withdrawn", reviewed_by_user_id = :rby, review_note = :rn, reviewed_at = NOW()
+             WHERE id = :id',
+            ['rby' => $ctx['user_id'], 'rn' => $reason, 'id' => $lessonId]
+        );
+
+        $archivedDocId = null;
+        if (!empty($lesson['published_document_id'])) {
+            $archivedDocId = (string)$lesson['published_document_id'];
+            $db->execute(
+                'UPDATE hacos_knowledge_documents
+                 SET lifecycle_status = "archived", updated_by_user_id = :uby, updated_at = NOW()
+                 WHERE id = :did',
+                ['uby' => $ctx['user_id'], 'did' => $archivedDocId]
+            );
+        }
+
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_LEARNING_LESSON_WITHDRAWN',
+            'learning_lesson',
+            $lessonId,
+            [
+                'lesson_code' => $lesson['lesson_code'],
+                'previous_status' => $lesson['status'],
+                'archived_document_id' => $archivedDocId,
+                'reason' => $reason,
+            ],
+            'success',
+            $request
+        );
+
+        $updated = $db->fetchOne(
+            'SELECT l.*, cu.full_name AS created_by_name, ru.full_name AS reviewed_by_name
+             FROM hacos_learning_lessons l
+             LEFT JOIN users cu ON cu.id = l.created_by_user_id
+             LEFT JOIN users ru ON ru.id = l.reviewed_by_user_id
+             WHERE l.id = :id LIMIT 1',
+            ['id' => $lessonId]
+        );
+        return [
+            'lesson' => $updated ? self::hydrateLearningRow($updated) : null,
+            'archived_document_id' => $archivedDocId,
         ];
     }
 

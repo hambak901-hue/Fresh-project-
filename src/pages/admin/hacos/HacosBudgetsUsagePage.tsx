@@ -563,13 +563,26 @@ export function HacosBudgetsUsagePage({ actor, refreshSignal }: HacosBudgetsUsag
                       <tr key={lg.id}>
                         <td className="py-2.5 pr-4">
                           <p className="font-semibold text-slate-900 dark:text-white">{lg.ai_employee_name || lg.employee_code || 'Gateway'}</p>
-                          <p className="text-[10px] font-mono text-indigo-700 dark:text-indigo-400">{lg.department_code}</p>
+                          <p className="text-[10px] font-mono text-indigo-700 dark:text-indigo-400">
+                            {lg.department_code}
+                            {lg.triggered_by_name ? ` • ${lg.triggered_by_name}` : ''}
+                          </p>
+                          {lg.request_id && (
+                            <p className="text-[10px] font-mono text-slate-400" title={lg.request_id}>
+                              req:{lg.request_id.slice(0, 12)}
+                            </p>
+                          )}
                         </td>
                         <td className="py-2.5 pr-4 font-mono text-[11px]">
                           {lg.provider_code || '—'} / {lg.model_name || '—'}
                         </td>
                         <td className="py-2.5 pr-4 font-mono text-[11px] tabular-nums">
                           <div>{lg.total_tokens.toLocaleString()} ({lg.input_tokens}/{lg.output_tokens})</div>
+                          {(lg.cached_tokens ?? 0) > 0 && (
+                            <div className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                              {Number(lg.cached_tokens).toLocaleString()} cached
+                            </div>
+                          )}
                           {(lg.usage_units !== undefined && lg.usage_units !== null) && (
                             <div className="text-[10px] text-slate-500">
                               {Number(lg.usage_units).toLocaleString()} {lg.usage_unit_type || 'units'}
@@ -590,7 +603,7 @@ export function HacosBudgetsUsagePage({ actor, refreshSignal }: HacosBudgetsUsag
                           Act: {lg.actual_cost_usd !== null && lg.actual_cost_usd !== undefined ? `$${lg.actual_cost_usd.toFixed(6)}` : 'Pending'}
                         </td>
                         <td className="py-2.5 pr-4">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <HacosStatusBadge
                               label={lg.cost_basis}
                               tone={
@@ -604,6 +617,9 @@ export function HacosBudgetsUsagePage({ actor, refreshSignal }: HacosBudgetsUsag
                               }
                             />
                             <HacosStatusBadge label={lg.status} tone={lg.status === 'success' ? 'emerald' : 'red'} />
+                            {Boolean(lg.fallback_used) && (
+                              <HacosStatusBadge label="Failover" tone="amber" />
+                            )}
                           </div>
                         </td>
                         {canManageBudgets && (

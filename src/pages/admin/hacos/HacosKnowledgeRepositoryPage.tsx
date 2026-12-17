@@ -504,7 +504,9 @@ export function HacosKnowledgeRepositoryPage({
       }));
       setNotice({
         type: 'success',
-        text: `Captured lesson ${res.lesson.lesson_code} for dual-control governance review.`,
+        text: res.lesson.conflict_warning
+          ? `Captured ${res.lesson.lesson_code} for review. Warning: ${res.lesson.conflict_warning}`
+          : `Captured lesson ${res.lesson.lesson_code} for dual-control governance review.`,
       });
       await loadOverview();
     } catch (err: any) {
@@ -574,6 +576,27 @@ export function HacosKnowledgeRepositoryPage({
     }
   };
 
+  const handleWithdrawLesson = async (lesson: HacosLearningLesson) => {
+    setBusyKey(`lwdr:${lesson.id}`);
+    setNotice(null);
+    try {
+      const res = await hacosApi.withdrawLearningLesson(lesson.id, {
+        reason: (reviewNotes[lesson.id] || '').trim() || undefined,
+      });
+      setNotice({
+        type: 'success',
+        text: res.archived_document_id
+          ? `Withdrew lesson ${lesson.lesson_code} and archived its published Knowledge Base document.`
+          : `Withdrew lesson ${lesson.lesson_code}.`,
+      });
+      await loadOverview();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err?.message || 'Unable to withdraw lesson.' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   if (!canView) {
     return (
       <HacosAccessDeniedView
@@ -597,6 +620,7 @@ export function HacosKnowledgeRepositoryPage({
     pending_approval_count: lessons.filter(l => l.status === 'pending_approval').length,
     approved_published_count: lessons.filter(l => l.status === 'approved_published').length,
     rejected_count: lessons.filter(l => l.status === 'rejected').length,
+    withdrawn_count: lessons.filter(l => l.status === 'withdrawn').length,
     helpful_total: lessons.reduce((acc, l) => acc + Number(l.helpful_count || 0), 0),
   };
 
@@ -1621,6 +1645,7 @@ export function HacosKnowledgeRepositoryPage({
                       <option value="pending_approval">Pending Approval</option>
                       <option value="approved_published">Approved &amp; Published</option>
                       <option value="rejected">Rejected</option>
+                      <option value="withdrawn">Withdrawn</option>
                     </select>
                     <select
                       value={lessonFilterDept}
@@ -1649,6 +1674,8 @@ export function HacosKnowledgeRepositoryPage({
                             ? 'emerald'
                             : lesson.status === 'pending_approval'
                             ? 'amber'
+                            : lesson.status === 'withdrawn'
+                            ? 'slate'
                             : 'red';
                         const isBlockedBySelf =
                           !actor.is_ceo &&
@@ -1669,6 +1696,8 @@ export function HacosKnowledgeRepositoryPage({
                                         ? 'Approved & Active'
                                         : lesson.status === 'pending_approval'
                                         ? 'Pending Approval'
+                                        : lesson.status === 'withdrawn'
+                                        ? 'Withdrawn'
                                         : 'Rejected'
                                     }
                                     tone={tone}
@@ -1712,6 +1741,13 @@ export function HacosKnowledgeRepositoryPage({
                             <p className="text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
                               {lesson.lesson_text}
                             </p>
+
+                            {lesson.conflict_warning && (
+                              <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                <span>{lesson.conflict_warning}</span>
+                              </div>
+                            )}
 
                             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-500">
                               <span>
@@ -1794,6 +1830,29 @@ export function HacosKnowledgeRepositoryPage({
                                     </div>
                                   </div>
                                 )}
+                              </div>
+                            )}
+
+                            {(lesson.status === 'approved_published' || lesson.status === 'pending_approval') && canPublish && (
+                              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <input
+                                  type="text"
+                                  value={reviewNotes[lesson.id] || ''}
+                                  onChange={e =>
+                                    setReviewNotes(prev => ({ ...prev, [lesson.id]: e.target.value }))
+                                  }
+                                  placeholder="Optional withdrawal reason..."
+                                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `lwdr:${lesson.id}`}
+                                  onClick={() => handleWithdrawLesson(lesson)}
+                                  className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50"
+                                >
+                                  <Archive className="w-3.5 h-3.5" />
+                                  <span>{lesson.status === 'approved_published' ? 'Withdraw & Archive KB Doc' : 'Withdraw Lesson'}</span>
+                                </button>
                               </div>
                             )}
                           </div>

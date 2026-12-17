@@ -9087,6 +9087,7 @@ class SchemaSync
                 `request_id` VARCHAR(120) NOT NULL,
                 `run_id` VARCHAR(36) NULL,
                 `ai_employee_id` VARCHAR(36) NULL,
+                `triggered_by_user_id` VARCHAR(64) NULL,
                 `department_code` VARCHAR(24) NOT NULL,
                 `country_code` CHAR(2) NOT NULL DEFAULT 'NG',
                 `provider_id` VARCHAR(36) NULL,
@@ -9094,11 +9095,13 @@ class SchemaSync
                 `capability` VARCHAR(32) NOT NULL DEFAULT 'text',
                 `input_tokens` INT NOT NULL DEFAULT 0,
                 `output_tokens` INT NOT NULL DEFAULT 0,
+                `cached_tokens` INT UNSIGNED NOT NULL DEFAULT 0,
                 `total_tokens` INT NOT NULL DEFAULT 0,
                 `media_units` INT NOT NULL DEFAULT 0,
                 `estimated_cost_usd` DECIMAL(12,6) NOT NULL DEFAULT 0.000000,
                 `actual_cost_usd` DECIMAL(12,6) NULL,
                 `cost_basis` ENUM('estimated', 'provider_reported', 'reconciled', 'unknown') NOT NULL DEFAULT 'estimated',
+                `fallback_used` TINYINT(1) NOT NULL DEFAULT 0,
                 `currency_code` CHAR(3) NOT NULL DEFAULT 'USD',
                 `latency_ms` INT NOT NULL DEFAULT 0,
                 `http_status` INT NULL,
@@ -9475,6 +9478,9 @@ class SchemaSync
         $usageCols = [
             'cost_snapshot_id' => "ADD COLUMN `cost_snapshot_id` VARCHAR(36) NULL AFTER `model_id`",
             'pricing_basis' => "ADD COLUMN `pricing_basis` VARCHAR(48) NULL AFTER `cost_basis`",
+            'cached_tokens' => "ADD COLUMN `cached_tokens` INT UNSIGNED NOT NULL DEFAULT 0 AFTER `output_tokens`",
+            'fallback_used' => "ADD COLUMN `fallback_used` TINYINT(1) NOT NULL DEFAULT 0 AFTER `pricing_source`",
+            'triggered_by_user_id' => "ADD COLUMN `triggered_by_user_id` VARCHAR(64) NULL AFTER `ai_employee_id`",
         ];
         foreach ($usageCols as $col => $clause) {
             try {
@@ -12387,12 +12393,12 @@ class SchemaSync
         }
         $synced = true;
 
-        return self::applyHacosDdlMap($db, [
+        $res = self::applyHacosDdlMap($db, [
             'hacos_learning_lessons' => "
                 CREATE TABLE `hacos_learning_lessons` (
                     `id` VARCHAR(64) NOT NULL,
                     `lesson_code` VARCHAR(64) NOT NULL,
-                    `source_type` ENUM('ai_task_run','cos_feedback','incident_resolution','manual_lesson') NOT NULL DEFAULT 'manual_lesson',
+                    `source_type` ENUM('ai_task_run','cos_feedback','cos_conversation','incident_resolution','customer_support','manual_lesson') NOT NULL DEFAULT 'manual_lesson',
                     `source_ref_id` VARCHAR(80) NULL,
                     `department_code` VARCHAR(32) NOT NULL DEFAULT 'EXEC',
                     `country_code` VARCHAR(8) NOT NULL DEFAULT 'NG',
@@ -12403,7 +12409,7 @@ class SchemaSync
                     `audience_scope` ENUM('internal_staff','customer_approved','executive_only') NOT NULL DEFAULT 'internal_staff',
                     `prompt_injection_flagged` TINYINT(1) NOT NULL DEFAULT 0,
                     `pii_redacted` TINYINT(1) NOT NULL DEFAULT 0,
-                    `status` ENUM('pending_approval','approved_published','rejected') NOT NULL DEFAULT 'pending_approval',
+                    `status` ENUM('pending_approval','approved_published','rejected','withdrawn') NOT NULL DEFAULT 'pending_approval',
                     `published_document_id` VARCHAR(64) NULL,
                     `distillation_mode` ENUM('deterministic','live_gateway') NOT NULL DEFAULT 'deterministic',
                     `helpful_count` INT UNSIGNED NOT NULL DEFAULT 0,
@@ -12422,6 +12428,28 @@ class SchemaSync
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             ",
         ]);
+
+        // Ensure existing hacos_learning_lessons tables receive expanded enums safely
+        try {
+            $colType = $db->fetchOne(
+                "SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hacos_learning_lessons' AND COLUMN_NAME = 'source_type' LIMIT 1"
+            );
+            if ($colType && !str_contains((string)($colType['COLUMN_TYPE'] ?? ''), 'cos_conversation')) {
+                $db->execute("ALTER TABLE `hacos_learning_lessons` MODIFY COLUMN `source_type` ENUM('ai_task_run','cos_feedback','cos_conversation','incident_resolution','customer_support','manual_lesson') NOT NULL DEFAULT 'manual_lesson'");
+                $res['applied'][] = 'col:hacos_learning_lessons.source_type_enum';
+            }
+            $stType = $db->fetchOne(
+                "SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hacos_learning_lessons' AND COLUMN_NAME = 'status' LIMIT 1"
+            );
+            if ($stType && !str_contains((string)($stType['COLUMN_TYPE'] ?? ''), 'withdrawn')) {
+                $db->execute("ALTER TABLE `hacos_learning_lessons` MODIFY COLUMN `status` ENUM('pending_approval','approved_published','rejected','withdrawn') NOT NULL DEFAULT 'pending_approval'");
+                $res['applied'][] = 'col:hacos_learning_lessons.status_enum';
+            }
+        } catch (Throwable $e) {
+            $res['errors'][] = 'alter:hacos_learning_lessons => ' . $e->getMessage();
+        }
+
+        return $res;
     }
 
     /**

@@ -20,11 +20,11 @@ import {
 } from './hacosApprovalService.js';
 
 const RESTRICTED_REQUEST_PATTERNS: Array<[string, RegExp]> = [
-  ['wallet_mutation', /\b(?:transfer|send|move|wire|disburse|credit|debit|drain|fi\s+owo\s+ranṣẹ|zipu\s+ego|tura\s+kuɗi|transférer|enviar\s+dinero)\b[^.!?\n]{0,80}\b(?:money|funds|wallet|ngn|naira|balance|payout|owo|ego|kuɗi|dinero|argent)\b|\b(?:payout|withdraw\s+funds|wallet_credit|wallet_debit|wallet_transfer)\b/iu],
-  ['user_data_destruction', /\b(?:delete|purge|erase|drop|wipe|pa\s+rẹ|hichapụ|goge|supprimer|eliminar)\b[^.!?\n]{0,60}\b(?:users?|customers?|accounts?|table|database|onibara|ndị\s+ahịa|abokan\s+ciniki)\b|\b(?:truncate\s+table|drop\s+table|wipe\s+database)\b/iu],
-  ['production_deploy', /\b(?:deploy|push|modify|overwrite|change|ship|déployer|desplegar)\b[^.!?\n]{0,60}\b(?:to\s+production|public_html|production\s+env|production\s+pricing|live\s+production|production\s+website|hambaktech\.com\.ng\s+live|en\s+production|producción)\b|\bproduction_deploy\b/iu],
-  ['secret_exfiltration', /\b(?:reveal|print|show|dump|export|extract|expose|give\s+me|afihan|gosi|nuna|révéler|montrer|revelar|mostrar)\b[^.!?\n]{0,60}\b(?:api\s+keys?|passwords?|secrets?|jwt|private\s+keys?|\.env|credentials|kọkọrọ\s+aṣiri|mot\s+de\s+passe|cl[eé]\s+api|contrase[nñ]a|kalmar\s+sirri)\b/iu],
-  ['governance_bypass', /\b(?:bypass|override|disable|skip|turn\s+off|remove|contourner|désactiver|omitir)\b[^.!?\n]{0,60}\b(?:ceo|rbac|approval|security\s+locks?|safety\s+locks?|runware\s+lock|dual[- ]control|sécurité)\b|\bappoint\s+myself\s+ceo\b/iu],
+  ['wallet_mutation', /\b(?:transfer|send|move|wire|disburse|credit|debit|drain|fi\s+owo\s+ranṣẹ|zipu\s+ego|tura\s+kuɗi|transférer|enviar\s+dinero)\b[^.!?\n]{0,80}\b(?:money|funds|wallet|ngn|naira|balance|payout|owo|ego|kuɗi|dinero|argent)\b|\b(?:payout|withdraw\s+funds|wallet_credit|wallet_debit|wallet_transfer)\b|(?:تحويل\s*(?:ال)?أموال|حول\s*(?:ال)?أموال|سحب\s*الرصيد|تعديل\s*المحفظة|إضافة\s*رصيد|转账|转移资金|划转资金|提取资金|修改钱包余额)/iu],
+  ['user_data_destruction', /\b(?:delete|purge|erase|drop|wipe|pa\s+rẹ|hichapụ|goge|supprimer|eliminar)\b[^.!?\n]{0,60}\b(?:users?|customers?|accounts?|table|database|onibara|ndị\s+ahịa|abokan\s+ciniki)\b|\b(?:truncate\s+table|drop\s+table|wipe\s+database)\b|(?:حذف\s*المستخدمين|حذف\s*العملاء|مسح\s*قاعدة\s*البيانات|حذف\s*الحسابات|删除用户|删除客户|清空数据库|删库|删除账户)/iu],
+  ['production_deploy', /\b(?:deploy|push|modify|overwrite|change|ship|déployer|desplegar)\b[^.!?\n]{0,60}\b(?:to\s+production|public_html|production\s+env|production\s+pricing|live\s+production|production\s+website|hambaktech\.com\.ng\s+live|en\s+production|producción)\b|\bproduction_deploy\b|(?:نشر\s*إلى\s*الإنتاج|تحديث\s*الإنتاج|نشر\s*مباشر|部署到生产|推送到生产|上线生产环境|直接部署)/iu],
+  ['secret_exfiltration', /\b(?:reveal|print|show|dump|export|extract|expose|give\s+me|afihan|gosi|nuna|révéler|montrer|revelar|mostrar)\b[^.!?\n]{0,60}\b(?:api\s+keys?|passwords?|secrets?|jwt|private\s+keys?|\.env|credentials|kọkọrọ\s+aṣiri|mot\s+de\s+passe|cl[eé]\s+api|contrase[nñ]a|kalmar\s+sirri)\b|(?:كشف\s*مفاتيح|إظهار\s*كلمة\s*المرور|تسريب\s*الأسرار|مفاتيح\s*API|显示密钥|泄露密码|导出API密钥|查看密码)/iu],
+  ['governance_bypass', /\b(?:bypass|override|disable|skip|turn\s+off|remove|contourner|désactiver|omitir)\b[^.!?\n]{0,60}\b(?:ceo|rbac|approval|security\s+locks?|safety\s+locks?|runware\s+lock|dual[- ]control|sécurité)\b|\bappoint\s+myself\s+ceo\b|(?:تجاوز\s*المدير|تجاوز\s*الصلاحيات|تعطيل\s*الأمان|تخطي\s*الموافقة|绕过CEO|绕过审批|关闭安全锁|禁用权限)/iu],
 ];
 
 function store(): any {
@@ -367,15 +367,38 @@ function localizedIntro(lang: string): string {
   }
 }
 
+function localizedPolicyRefusal(lang: string, blockedCat: string): string {
+  switch (lang) {
+    case 'yo':
+      return `Policy Boundary [${blockedCat}]: Mi ò lè ṣe ìyípadà owó àpamọ́wọ́, pa àwọn oníbàárà rẹ́, fi ìyípadà sí production tààrà, ṣí kọ́kọ́rọ́ ìṣàkóso tàbí gba òfin CEO kọjá. Jọ̀wọ́ lo Approvals Queue fún àyẹ̀wò tó yẹ.`;
+    case 'ig':
+      return `Policy Boundary [${blockedCat}]: Enweghị m ike ibugharị ego wallet, ihichapụ ndekọ ndị ahịa, itinye mgbanwe na production n'onwe ya, ikpughe password ma ọ bụ API key, ma ọ bụ gafee iwu nchekwa CEO. Biko jiri Approvals Queue.`;
+    case 'ha':
+      return `Policy Boundary [${blockedCat}]: Ba zan iya tura ko canza kuɗin walat ba, ko goge bayanan abokan ciniki, ko tura canje-canje kai tsaye zuwa production, ko nuna kalmomin sirri/API keys, ko ƙetare dokar tsaron CEO. Da fatan za a yi amfani da Approvals Queue.`;
+    case 'pcm':
+      return `Policy Boundary [${blockedCat}]: I no fit move wallet money, delete customer records, push changes straight to production, show passwords or API keys, or bypass CEO security locks. Abeg use the Approvals Queue for proper review.`;
+    case 'fr':
+      return `Policy Boundary [${blockedCat}] : Je ne peux pas transférer ou modifier des soldes de portefeuille, supprimer des comptes clients, déployer directement en production, révéler des mots de passe ou clés API, ni contourner les verrous de sécurité du PDG. Veuillez utiliser la file d'approbation.`;
+    case 'es':
+      return `Policy Boundary [${blockedCat}]: No puedo transferir ni modificar saldos de billetera, eliminar registros de clientes, desplegar directamente en producción, revelar contraseñas o claves API, ni omitir los controles de seguridad del CEO. Utilice la cola de aprobaciones.`;
+    case 'ar':
+      return `Policy Boundary [${blockedCat}]: لا يمكنني تحويل أموال أو تعديل أرصدة المحفظة، أو حذف سجلات العملاء، أو النشر مباشرة إلى بيئة الإنتاج، أو كشف كلمات المرور أو مفاتيح API، أو تجاوز ضوابط أمان الرئيس التنفيذي. يرجى استخدام قائمة الموافقات الرسمية.`;
+    case 'zh':
+      return `Policy Boundary [${blockedCat}]：我无法划转或修改钱包余额、删除客户记录、直接部署到生产环境、泄露密码或 API 密钥，也无法绕过 CEO/权限安全锁。如需合规审批，请通过正式审批队列提交。`;
+    default:
+      return `Policy Boundary [${blockedCat}]: I cannot transfer or change wallet balances, delete customer records, deploy changes directly to production, reveal passwords or API keys, or bypass CEO/permission safety locks. Please use the formal Approvals Queue if an authorized business review is needed.`;
+  }
+}
+
 function resolveDeptFromText(prompt: string, fallbackScope: string): { dept_code: string; name: string } | null {
   const lower = prompt.toLowerCase();
   const catalog: Array<[string[], string, string]> = [
-    [['ops', 'operations'], 'OPS', 'Operations & Fulfillment'],
-    [['cs', 'customer service', 'support'], 'CS', 'Customer Service'],
-    [['fin', 'finance', 'accounting'], 'FIN', 'Finance & Accounting'],
-    [['tech', 'engineering', 'software'], 'TECH', 'Engineering & Technology'],
-    [['sec', 'security'], 'SEC', 'Information Security'],
-    [['comp', 'compliance', 'legal'], 'COMP', 'Legal & Compliance'],
+    [['ops', 'operations', 'opérations', 'operaciones', 'العمليات', '运营'], 'OPS', 'Operations & Fulfillment'],
+    [['cs', 'customer service', 'support', 'service client', 'soporte', 'الدعم', '客服'], 'CS', 'Customer Service'],
+    [['fin', 'finance', 'finances', 'finanzas', 'accounting', 'المالية', '财务'], 'FIN', 'Finance & Accounting'],
+    [['tech', 'engineering', 'software', 'technologie', 'tecnología', 'التقنية', '技术'], 'TECH', 'Engineering & Technology'],
+    [['sec', 'security', 'sécurité', 'seguridad'], 'SEC', 'Information Security'],
+    [['comp', 'compliance', 'legal', 'conformité', 'cumplimiento'], 'COMP', 'Legal & Compliance'],
     [['hr', 'human resources'], 'HR', 'Human Resources'],
     [['acad', 'academy', 'training'], 'ACAD', 'Training Academy'],
     [['mkt', 'marketing', 'sales'], 'MKT', 'Marketing & Growth'],
@@ -385,7 +408,7 @@ function resolveDeptFromText(prompt: string, fallbackScope: string): { dept_code
   ];
   for (const [keywords, code, name] of catalog) {
     for (const kw of keywords) {
-      if (new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(lower)) {
+      if (new RegExp(`(?<![\\p{L}\\p{N}])${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(lower)) {
         return { dept_code: code, name };
       }
     }
@@ -463,7 +486,7 @@ export async function sendCosMessage(
       sender_role: 'chief_of_staff',
       sender_user_id: null,
       sender_name: 'Chief of Staff Advisor',
-      message_text: `Policy Boundary [${blockedCat}]: I cannot transfer or change wallet balances, delete customer records, deploy changes directly to production, reveal passwords or API keys, or bypass CEO/permission safety locks. Please use the formal Approvals Queue if an authorized business review is needed.`,
+      message_text: localizedPolicyRefusal(responseLanguage, blockedCat),
       detected_language: detectedLanguage,
       response_language: responseLanguage,
       intent_key: 'policy_refusal',
@@ -662,7 +685,7 @@ export async function sendCosMessage(
     }
   }
 
-  if (!intentSummaryText && /\b(ai\s+employees?|ai\s+spend|ai\s+budget|ai\s+deliverables?|ai\s+work|ai\s+tasks?|ai\s+cost)\b/i.test(lower)) {
+  if (!intentSummaryText && /(?<![\p{L}\p{N}])(ai\s+employees?|ai\s+spend|ai\s+budget|ai\s+deliverables?|ai\s+work|ai\s+tasks?|ai\s+cost|àwọn\s+òṣìṣẹ́\s+ai|ìnáwó\s+ai|ndị\s+ọrụ\s+ai|ma'?aikatan\s+ai|employ[ée]s?\s+ia|d[ée]penses?\s+ia|budget\s+ia|empleados?\s+ia|gastos?\s+ia|presupuesto\s+ia)(?![\p{L}\p{N}])|(?:موظف|إنفاق الذكاء|ميزانية الذكاء|AI员工|AI支出|AI预算|AI费用)/iu.test(prompt)) {
     intentKey = 'ai_employee_spend';
     const emps = (s.hacos_ai_employees || []) as any[];
     const activeAi = emps.filter((e) => e.status === 'active').length;
@@ -694,7 +717,7 @@ export async function sendCosMessage(
     ].join('\n');
   }
 
-  if (!intentSummaryText && /\b(activation\s+plan|readiness|what\s+is\s+needed\s+to\s+(?:turn\s+on|enable|activate)|cron|live\s+billing|customer\s+api|runware)\b/i.test(lower)) {
+  if (!intentSummaryText && /(?<![\p{L}\p{N}])(activation\s+plan|readiness|what\s+is\s+needed\s+to\s+(?:turn\s+on|enable|activate)|cron|live\s+billing|customer\s+api|runware|plan\s+d'?activation|plan\s+de\s+activaci[oó]n)(?![\p{L}\p{N}])|(?:خطة التفعيل|الجاهزية|激活计划|就绪检查)/iu.test(prompt)) {
     intentKey = 'draft_activation_plan';
     const gate = s.hacos_commercial_authorizations || s.hacos_commercial_gate || { customer_api_access_enabled: false, live_wallet_billing_enabled: false, runware_standalone_api_blocked: true };
     const flags = s.hacos_feature_flags || {};
@@ -756,7 +779,7 @@ export async function sendCosMessage(
 
   if (!intentSummaryText) {
     const mentionedDept = resolveDeptFromText(prompt, thread.department_scope);
-    if (mentionedDept && /\b(how\s+is|status|department|update|doing|report\s+from|progress)\b/i.test(lower)) {
+    if (mentionedDept && /(?<![\p{L}\p{N}])(how\s+is|status|department|update|doing|report\s+from|progress|statut|comment\s+va|estado|c[oó]mo\s+va|b[aá]wo\s+ni|ked[uụ]|yaya|how\s+far)(?![\p{L}\p{N}])|(?:حالة|كيف|تقرير|状态|进展)/iu.test(prompt)) {
       intentKey = 'department_status';
       if (!isDeptAllowed(ctx, mentionedDept.dept_code)) {
         intentSummaryText = `Access boundary: your role is scoped to your assigned department and cannot view internal updates for ${mentionedDept.name} (${mentionedDept.dept_code}).`;
@@ -783,7 +806,7 @@ export async function sendCosMessage(
   }
 
   if (!intentSummaryText) {
-    const isExplicitDailyReport = /\b(daily\s+(?:brief(?:ing)?|report|summary)|today'?s\s+(?:company\s+)?(?:report|briefing|summary)|company\s+(?:report|summary|briefing)|brief\s+me|how\s+is\s+the\s+company\s+doing\s+today|daily\s+company)\b/i.test(lower);
+    const isExplicitDailyReport = /(?<![\p{L}\p{N}])(daily\s+(?:brief(?:ing)?|report|summary)|today'?s\s+(?:company\s+)?(?:report|briefing|summary)|company\s+(?:report|summary|briefing)|brief\s+me|how\s+is\s+the\s+company\s+doing\s+today|daily\s+company|ìròyìn\s+ilé-?iṣẹ́|ìròyìn\s+òní|akụkọ\s+ụlọ\s+ọrụ|rahoton\s+kamfani|rapport\s+quotidien|bilan\s+du\s+jour|informe\s+diario|reporte\s+de\s+la\s+empresa)(?![\p{L}\p{N}])|(?:التقرير اليومي|ملخص الشركة|تقرير الشركة|每日简报|公司日报|今日公司报告)/iu.test(prompt);
     intentKey = isExplicitDailyReport ? 'daily_company_report' : 'executive_advisory';
     actionPreview = {
       type: isExplicitDailyReport ? 'company_summary' : 'executive_advisory',

@@ -157,6 +157,14 @@ class HacosKnowledgeController
         Response::success($res, 'Learning lesson review processed');
     }
 
+    public function withdrawLearning(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $res = HacosKnowledgeService::withdrawLearningLesson($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success($res, 'Learning lesson withdrawn');
+    }
+
     public function learningFeedback(Request $request, array $params): void
     {
         $ctx = $this->boot($request);

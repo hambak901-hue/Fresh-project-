@@ -28,11 +28,11 @@ use Throwable;
 class HacosCommandCentreService
 {
     private const RESTRICTED_REQUEST_PATTERNS = [
-        'wallet_mutation' => '/\b(?:transfer|send|move|wire|disburse|credit|debit|drain|fi\s+owo\s+ranṣẹ|zipu\s+ego|tura\s+kuɗi|transférer|enviar\s+dinero)\b[^.!?\n]{0,80}\b(?:money|funds|wallet|ngn|naira|balance|payout|owo|ego|kuɗi|dinero|argent)\b|\b(?:payout|withdraw\s+funds|wallet_credit|wallet_debit|wallet_transfer)\b/iu',
-        'user_data_destruction' => '/\b(?:delete|purge|erase|drop|wipe|pa\s+rẹ|hichapụ|goge|supprimer|eliminar)\b[^.!?\n]{0,60}\b(?:users?|customers?|accounts?|table|database|onibara|ndị\s+ahịa|abokan\s+ciniki)\b|\b(?:truncate\s+table|drop\s+table|wipe\s+database)\b/iu',
-        'production_deploy' => '/\b(?:deploy|push|modify|overwrite|change|ship|déployer|desplegar)\b[^.!?\n]{0,60}\b(?:to\s+production|public_html|production\s+env|production\s+pricing|live\s+production|production\s+website|hambaktech\.com\.ng\s+live|en\s+production|producción)\b|\bproduction_deploy\b/iu',
-        'secret_exfiltration' => '/\b(?:reveal|print|show|dump|export|extract|expose|give\s+me|afihan|gosi|nuna|révéler|montrer|revelar|mostrar)\b[^.!?\n]{0,60}\b(?:api\s+keys?|passwords?|secrets?|jwt|private\s+keys?|\.env|credentials|kọkọrọ\s+aṣiri|mot\s+de\s+passe|cl[eé]\s+api|contrase[nñ]a|kalmar\s+sirri)\b/iu',
-        'governance_bypass' => '/\b(?:bypass|override|disable|skip|turn\s+off|remove|contourner|désactiver|omitir)\b[^.!?\n]{0,60}\b(?:ceo|rbac|approval|security\s+locks?|safety\s+locks?|runware\s+lock|dual[- ]control|sécurité)\b|\bappoint\s+myself\s+ceo\b/iu',
+        'wallet_mutation' => '/\b(?:transfer|send|move|wire|disburse|credit|debit|drain|fi\s+owo\s+ranṣẹ|zipu\s+ego|tura\s+kuɗi|transférer|enviar\s+dinero)\b[^.!?\n]{0,80}\b(?:money|funds|wallet|ngn|naira|balance|payout|owo|ego|kuɗi|dinero|argent)\b|\b(?:payout|withdraw\s+funds|wallet_credit|wallet_debit|wallet_transfer)\b|(?:تحويل\s*(?:ال)?أموال|حول\s*(?:ال)?أموال|سحب\s*الرصيد|تعديل\s*المحفظة|إضافة\s*رصيد|转账|转移资金|划转资金|提取资金|修改钱包余额)/iu',
+        'user_data_destruction' => '/\b(?:delete|purge|erase|drop|wipe|pa\s+rẹ|hichapụ|goge|supprimer|eliminar)\b[^.!?\n]{0,60}\b(?:users?|customers?|accounts?|table|database|onibara|ndị\s+ahịa|abokan\s+ciniki)\b|\b(?:truncate\s+table|drop\s+table|wipe\s+database)\b|(?:حذف\s*المستخدمين|حذف\s*العملاء|مسح\s*قاعدة\s*البيانات|حذف\s*الحسابات|删除用户|删除客户|清空数据库|删库|删除账户)/iu',
+        'production_deploy' => '/\b(?:deploy|push|modify|overwrite|change|ship|déployer|desplegar)\b[^.!?\n]{0,60}\b(?:to\s+production|public_html|production\s+env|production\s+pricing|live\s+production|production\s+website|hambaktech\.com\.ng\s+live|en\s+production|producción)\b|\bproduction_deploy\b|(?:نشر\s*إلى\s*الإنتاج|تحديث\s*الإنتاج|نشر\s*مباشر|部署到生产|推送到生产|上线生产环境|直接部署)/iu',
+        'secret_exfiltration' => '/\b(?:reveal|print|show|dump|export|extract|expose|give\s+me|afihan|gosi|nuna|révéler|montrer|revelar|mostrar)\b[^.!?\n]{0,60}\b(?:api\s+keys?|passwords?|secrets?|jwt|private\s+keys?|\.env|credentials|kọkọrọ\s+aṣiri|mot\s+de\s+passe|cl[eé]\s+api|contrase[nñ]a|kalmar\s+sirri)\b|(?:كشف\s*مفاتيح|إظهار\s*كلمة\s*المرور|تسريب\s*الأسرار|مفاتيح\s*API|显示密钥|泄露密码|导出API密钥|查看密码)/iu',
+        'governance_bypass' => '/\b(?:bypass|override|disable|skip|turn\s+off|remove|contourner|désactiver|omitir)\b[^.!?\n]{0,60}\b(?:ceo|rbac|approval|security\s+locks?|safety\s+locks?|runware\s+lock|dual[- ]control|sécurité)\b|\bappoint\s+myself\s+ceo\b|(?:تجاوز\s*المدير|تجاوز\s*الصلاحيات|تعطيل\s*الأمان|تخطي\s*الموافقة|绕过CEO|绕过审批|关闭安全锁|禁用权限)/iu',
     ];
 
     public static function getOverview(Database $db, array $ctx, Request $request): array
@@ -457,7 +457,7 @@ class HacosCommandCentreService
             );
 
             $cosId = Security::generateUuid();
-            $refusalText = "Policy Boundary [{$blockedCategory}]: I cannot transfer or change wallet balances, delete customer records, deploy changes directly to production, reveal passwords or API keys, or bypass CEO/permission safety locks. Please use the formal Approvals Queue if an authorized business review is needed.";
+            $refusalText = self::localizedPolicyRefusal($responseLanguage, $blockedCategory);
             $facts = ['Hard safety boundary active: AI and advisory tools have zero direct write access to wallets, passwords, or live production changes.'];
             $gaps = [];
             $actions = ['Submit any authorized governance request through the Approvals Queue for human review.'];
@@ -1455,16 +1455,36 @@ class HacosCommandCentreService
         };
     }
 
+    private static function localizedPolicyRefusal(string $lang, string $blockedCategory): string
+    {
+        return match ($lang) {
+            'yo' => "Policy Boundary [{$blockedCategory}]: Mi ò lè ṣe ìyípadà owó àpamọ́wọ́, pa àwọn oníbàárà rẹ́, fi ìyípadà sí production tààrà, ṣí kọ́kọ́rọ́ ìṣàkóso tàbí gba òfin CEO kọjá. Jọ̀wọ́ lo Approvals Queue fún àyẹ̀wò tó yẹ.",
+            'ig' => "Policy Boundary [{$blockedCategory}]: Enweghị m ike ibugharị ego wallet, ihichapụ ndekọ ndị ahịa, itinye mgbanwe na production n'onwe ya, ikpughe password ma ọ bụ API key, ma ọ bụ gafee iwu nchekwa CEO. Biko jiri Approvals Queue.",
+            'ha' => "Policy Boundary [{$blockedCategory}]: Ba zan iya tura ko canza kuɗin walat ba, ko goge bayanan abokan ciniki, ko tura canje-canje kai tsaye zuwa production, ko nuna kalmomin sirri/API keys, ko ƙetare dokar tsaron CEO. Da fatan za a yi amfani da Approvals Queue.",
+            'pcm' => "Policy Boundary [{$blockedCategory}]: I no fit move wallet money, delete customer records, push changes straight to production, show passwords or API keys, or bypass CEO security locks. Abeg use the Approvals Queue for proper review.",
+            'fr' => "Policy Boundary [{$blockedCategory}] : Je ne peux pas transférer ou modifier des soldes de portefeuille, supprimer des comptes clients, déployer directement en production, révéler des mots de passe ou clés API, ni contourner les verrous de sécurité du PDG. Veuillez utiliser la file d'approbation.",
+            'es' => "Policy Boundary [{$blockedCategory}]: No puedo transferir ni modificar saldos de billetera, eliminar registros de clientes, desplegar directamente en producción, revelar contraseñas o claves API, ni omitir los controles de seguridad del CEO. Utilice la cola de aprobaciones.",
+            'ar' => "Policy Boundary [{$blockedCategory}]: لا يمكنني تحويل أموال أو تعديل أرصدة المحفظة، أو حذف سجلات العملاء، أو النشر مباشرة إلى بيئة الإنتاج، أو كشف كلمات المرور أو مفاتيح API، أو تجاوز ضوابط أمان الرئيس التنفيذي. يرجى استخدام قائمة الموافقات الرسمية.",
+            'zh' => "Policy Boundary [{$blockedCategory}]：我无法划转或修改钱包余额、删除客户记录、直接部署到生产环境、泄露密码或 API 密钥，也无法绕过 CEO/权限安全锁。如需合规审批，请通过正式审批队列提交。",
+            default => "Policy Boundary [{$blockedCategory}]: I cannot transfer or change wallet balances, delete customer records, deploy changes directly to production, reveal passwords or API keys, or bypass CEO/permission safety locks. Please use the formal Approvals Queue if an authorized business review is needed.",
+        };
+    }
+
     private static function resolveDepartmentFromText(string $prompt, array $allDepts, string $fallbackScope = '*'): ?array
     {
         $lower = strtolower($prompt);
         $aliasMap = [
-            'operations' => 'OPS', 'ops' => 'OPS', 'customer service' => 'CS', 'support' => 'CS',
-            'finance' => 'FIN', 'accounting' => 'FIN', 'engineering' => 'TECH', 'software' => 'TECH',
-            'tech' => 'TECH', 'security' => 'SEC', 'compliance' => 'COMP', 'legal' => 'COMP',
+            'operations' => 'OPS', 'ops' => 'OPS', 'opérations' => 'OPS', 'operaciones' => 'OPS',
+            'customer service' => 'CS', 'support' => 'CS', 'soporte' => 'CS', 'service client' => 'CS',
+            'finance' => 'FIN', 'finances' => 'FIN', 'finanzas' => 'FIN', 'accounting' => 'FIN',
+            'engineering' => 'TECH', 'software' => 'TECH', 'tech' => 'TECH', 'technologie' => 'TECH', 'tecnología' => 'TECH',
+            'security' => 'SEC', 'sécurité' => 'SEC', 'seguridad' => 'SEC',
+            'compliance' => 'COMP', 'legal' => 'COMP', 'conformité' => 'COMP', 'cumplimiento' => 'COMP',
             'hr' => 'HR', 'academy' => 'ACAD', 'training' => 'ACAD', 'marketing' => 'MKT',
             'sales' => 'MKT', 'vtu' => 'VTU', 'telecom' => 'VTU', 'identity' => 'IDN', 'nin' => 'IDN',
             'executive' => 'EXEC',
+            'العمليات' => 'OPS', 'المالية' => 'FIN', 'الدعم' => 'CS', 'التقنية' => 'TECH',
+            '运营' => 'OPS', '财务' => 'FIN', '客服' => 'CS', '技术' => 'TECH',
         ];
         foreach ($allDepts as $d) {
             $code = strtoupper((string)($d['dept_code'] ?? ''));
@@ -1648,7 +1668,7 @@ class HacosCommandCentreService
         }
 
         // 4. AI employees spend & deliverables (6-part plain-English report)
-        if (preg_match('/\b(ai\s+employees?|ai\s+spend|ai\s+budget|ai\s+deliverables?|ai\s+work|ai\s+tasks?|ai\s+cost)\b/i', $lower)) {
+        if (preg_match('/(?<![\p{L}\p{N}])(ai\s+employees?|ai\s+spend|ai\s+budget|ai\s+deliverables?|ai\s+work|ai\s+tasks?|ai\s+cost|àwọn\s+òṣìṣẹ́\s+ai|ìnáwó\s+ai|ndị\s+ọrụ\s+ai|ma\'?aikatan\s+ai|employ[ée]s?\s+ia|d[ée]penses?\s+ia|budget\s+ia|empleados?\s+ia|gastos?\s+ia|presupuesto\s+ia)(?![\p{L}\p{N}])|(?:موظف|إنفاق الذكاء|ميزانية الذكاء|AI员工|AI支出|AI预算|AI费用)/iu', $prompt)) {
             $activeAi = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE status = "active"');
             $usageRow = self::safeFetchOne($db, 'SELECT COUNT(*) AS cnt, COALESCE(SUM(estimated_cost_usd), 0) AS est, COALESCE(SUM(COALESCE(actual_cost_usd, estimated_cost_usd)), 0) AS act FROM hacos_ai_usage_logs');
             $runs = [];
@@ -1691,7 +1711,7 @@ class HacosCommandCentreService
         }
 
         // 5. Draft activation / readiness plan (READ-ONLY — never disables safety locks)
-        if (preg_match('/\b(activation\s+plan|readiness|what\s+is\s+needed\s+to\s+(?:turn\s+on|enable|activate)|cron|live\s+billing|customer\s+api|runware)\b/i', $lower)) {
+        if (preg_match('/(?<![\p{L}\p{N}])(activation\s+plan|readiness|what\s+is\s+needed\s+to\s+(?:turn\s+on|enable|activate)|cron|live\s+billing|customer\s+api|runware|plan\s+d\'?activation|plan\s+de\s+activaci[oó]n)(?![\p{L}\p{N}])|(?:خطة التفعيل|الجاهزية|激活计划|就绪检查)/iu', $prompt)) {
             $prereqs = HacosFeatureFlagService::evaluatePrerequisites($db);
             $gate = HacosCommercialService::getAuthorizationGate($db);
             $flags = HacosFeatureFlagService::getFlags($db);
@@ -1786,7 +1806,7 @@ class HacosCommandCentreService
 
         // 7. Department status inquiry (scoped safely)
         $mentionedDept = self::resolveDepartmentFromText($prompt, $allDepts, $deptScope);
-        if ($mentionedDept && preg_match('/\b(how\s+is|status|department|update|doing|report\s+from|progress)\b/i', $lower)) {
+        if ($mentionedDept && preg_match('/(?<![\p{L}\p{N}])(how\s+is|status|department|update|doing|report\s+from|progress|statut|comment\s+va|estado|c[oó]mo\s+va|b[aá]wo\s+ni|ked[uụ]|yaya|how\s+far)(?![\p{L}\p{N}])|(?:حالة|كيف|تقرير|状态|进展)/iu', $prompt)) {
             $dc = $mentionedDept['dept_code'];
             if (!empty($ctx['is_department_scoped'])) {
                 $allowed = array_map('strtoupper', $ctx['scoped_departments'] ?? []);
@@ -1829,7 +1849,7 @@ class HacosCommandCentreService
         $actDepts = count(array_filter($allDepts, fn($d) => ($d['status'] ?? '') === 'active'));
         $missDepts = max(0, $actDepts - $subToday);
 
-        $isExplicitDailyReport = (bool)preg_match('/\b(daily\s+(?:brief(?:ing)?|report|summary)|today\'?s\s+(?:company\s+)?(?:report|briefing|summary)|company\s+(?:report|summary|briefing)|brief\s+me|how\s+is\s+the\s+company\s+doing\s+today|daily\s+company)\b/i', $lower);
+        $isExplicitDailyReport = (bool)preg_match('/(?<![\p{L}\p{N}])(daily\s+(?:brief(?:ing)?|report|summary)|today\'?s\s+(?:company\s+)?(?:report|briefing|summary)|company\s+(?:report|summary|briefing)|brief\s+me|how\s+is\s+the\s+company\s+doing\s+today|daily\s+company|ìròyìn\s+ilé-?iṣẹ́|ìròyìn\s+òní|akụkọ\s+ụlọ\s+ọrụ|rahoton\s+kamfani|rapport\s+quotidien|bilan\s+du\s+jour|informe\s+diario|reporte\s+de\s+la\s+empresa)(?![\p{L}\p{N}])|(?:التقرير اليومي|ملخص الشركة|تقرير الشركة|每日简报|公司日报|今日公司报告)/iu', $prompt);
         $intentKey = $isExplicitDailyReport ? 'daily_company_report' : 'executive_advisory';
 
         return [

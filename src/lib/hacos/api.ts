@@ -1650,6 +1650,23 @@ export const hacosApi = {
     });
   },
 
+  withdrawLearningLesson(
+    lessonId: string,
+    payload?: {
+      reason?: string;
+      notes?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    lesson: HacosLearningLesson;
+    archived_document_id?: string | null;
+  }> {
+    return hacosRequest(`/api/v1/hacos/knowledge/learning/${encodeURIComponent(lessonId)}/withdraw`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  },
+
   recordLearningFeedback(
     lessonId: string,
     verdict: 'helpful' | 'needs_revision'
