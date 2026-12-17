@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   Archive,
   BookOpen,
+  Brain,
   CheckCircle2,
   Eye,
   FileText,
@@ -22,6 +23,9 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  ThumbsDown,
+  ThumbsUp,
+  Wand2,
   X,
 } from 'lucide-react';
 import { hacosApi } from '../../../lib/hacos/api';
@@ -35,6 +39,8 @@ import type {
   HacosKnowledgeOverviewResponse,
   HacosKnowledgeRetrieveResponse,
   HacosKnowledgeVersion,
+  HacosLearningLesson,
+  HacosLearningStats,
 } from '../../../types/hacos';
 import { HacosDataPanel } from '../../../components/hacos/HacosDataPanel';
 import { HacosStatusBadge, type HacosBadgeTone } from '../../../components/hacos/HacosStatusBadge';
@@ -51,7 +57,7 @@ interface HacosKnowledgeRepositoryPageProps {
   refreshSignal: number;
 }
 
-type KnowledgeTab = 'repository' | 'ingest' | 'governance' | 'sandbox';
+type KnowledgeTab = 'repository' | 'ingest' | 'governance' | 'learning' | 'sandbox';
 
 function statusTone(status: string): HacosBadgeTone {
   switch (status) {
@@ -159,6 +165,23 @@ export function HacosKnowledgeRepositoryPage({
   const [ragResult, setRagResult] = useState<HacosKnowledgeRetrieveResponse | null>(null);
   const [expandedFenceId, setExpandedFenceId] = useState<string | null>(null);
 
+  // Continuous learning queue & capture
+  const [lessons, setLessons] = useState<HacosLearningLesson[]>([]);
+  const [lessonFilterStatus, setLessonFilterStatus] = useState('');
+  const [lessonFilterDept, setLessonFilterDept] = useState('');
+  const [distillDept, setDistillDept] = useState('');
+  const [learningForm, setLearningForm] = useState({
+    title: '',
+    lesson_text: '',
+    source_type: 'manual_lesson',
+    department_code: 'EXEC',
+    topic_key: '',
+    classification: 'internal',
+    audience_scope: 'internal_staff',
+  });
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [ackLessonSanitized, setAckLessonSanitized] = useState<Record<string, boolean>>({});
+
   const loadOverview = useCallback(async () => {
     if (!canView) {
       setLoading(false);
@@ -169,15 +192,24 @@ export function HacosKnowledgeRepositoryPage({
     try {
       const overview = await hacosApi.getKnowledgeOverview();
       setData(overview);
+      setLessons(overview.learning_lessons || []);
       if (canRead) {
-        const listRes = await hacosApi.getKnowledgeDocuments({
-          q: filterQ.trim() || undefined,
-          status: filterStatus || undefined,
-          department: filterDept || undefined,
-          classification: filterClass || undefined,
-          limit: 80,
-        });
+        const [listRes, learnRes] = await Promise.all([
+          hacosApi.getKnowledgeDocuments({
+            q: filterQ.trim() || undefined,
+            status: filterStatus || undefined,
+            department: filterDept || undefined,
+            classification: filterClass || undefined,
+            limit: 80,
+          }),
+          hacosApi.getLearningLessons({
+            status: lessonFilterStatus || undefined,
+            department: lessonFilterDept || undefined,
+            limit: 80,
+          }),
+        ]);
         setDocs(listRes.documents || []);
+        setLessons(learnRes.lessons || overview.learning_lessons || []);
       } else {
         setDocs(overview.documents || []);
       }
@@ -186,7 +218,7 @@ export function HacosKnowledgeRepositoryPage({
     } finally {
       setLoading(false);
     }
-  }, [canView, canRead, filterQ, filterStatus, filterDept, filterClass]);
+  }, [canView, canRead, filterQ, filterStatus, filterDept, filterClass, lessonFilterStatus, lessonFilterDept]);
 
   useEffect(() => {
     loadOverview();
@@ -449,6 +481,99 @@ export function HacosKnowledgeRepositoryPage({
     }
   };
 
+  const handleCaptureLesson = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!learningForm.title.trim() || !learningForm.lesson_text.trim()) return;
+    setBusyKey('capture_lesson');
+    setNotice(null);
+    try {
+      const res = await hacosApi.captureLearningLesson({
+        title: learningForm.title.trim(),
+        lesson_text: learningForm.lesson_text.trim(),
+        source_type: learningForm.source_type,
+        department_code: learningForm.department_code,
+        topic_key: learningForm.topic_key.trim() || undefined,
+        classification: learningForm.classification,
+        audience_scope: learningForm.audience_scope,
+      });
+      setLearningForm(prev => ({
+        ...prev,
+        title: '',
+        lesson_text: '',
+        topic_key: '',
+      }));
+      setNotice({
+        type: 'success',
+        text: `Captured lesson ${res.lesson.lesson_code} for dual-control governance review.`,
+      });
+      await loadOverview();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err?.message || 'Unable to capture company lesson.' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDistillCandidates = async () => {
+    setBusyKey('distill_lessons');
+    setNotice(null);
+    try {
+      const res = await hacosApi.distillLearningCandidates({
+        department_code: distillDept || undefined,
+        limit: 4,
+      });
+      setNotice({
+        type: 'success',
+        text:
+          res.distilled_count > 0
+            ? `Distilled ${res.distilled_count} new lesson candidate(s) from ${res.candidate_pool_checked} operational records.`
+            : `Checked ${res.candidate_pool_checked} operational records — no new uncaptured lessons found.`,
+      });
+      await loadOverview();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err?.message || 'Failed to distill operational learning candidates.' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleReviewLesson = async (lesson: HacosLearningLesson, decision: 'approve' | 'reject') => {
+    setBusyKey(`lrev:${lesson.id}`);
+    setNotice(null);
+    try {
+      const res = await hacosApi.reviewLearningLesson(lesson.id, {
+        decision,
+        notes: (reviewNotes[lesson.id] || '').trim() || undefined,
+        acknowledge_sanitized: lesson.prompt_injection_flagged ? Boolean(ackLessonSanitized[lesson.id]) : undefined,
+      });
+      setNotice({
+        type: 'success',
+        text:
+          decision === 'approve'
+            ? `Approved ${lesson.lesson_code} and published to Knowledge Base (${res.doc_code || 'indexed'}).`
+            : `Rejected lesson ${lesson.lesson_code}.`,
+      });
+      await loadOverview();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err?.message || `Failed to ${decision} lesson.` });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleLessonFeedback = async (lessonId: string, verdict: 'helpful' | 'needs_revision') => {
+    setBusyKey(`lfb:${lessonId}`);
+    setNotice(null);
+    try {
+      await hacosApi.recordLearningFeedback(lessonId, verdict);
+      await loadOverview();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err?.message || 'Unable to record lesson feedback.' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   if (!canView) {
     return (
       <HacosAccessDeniedView
@@ -467,6 +592,13 @@ export function HacosKnowledgeRepositoryPage({
   }
 
   const stats = data.stats;
+  const learningStats: HacosLearningStats = data.learning_stats || {
+    total_lessons: lessons.length,
+    pending_approval_count: lessons.filter(l => l.status === 'pending_approval').length,
+    approved_published_count: lessons.filter(l => l.status === 'approved_published').length,
+    rejected_count: lessons.filter(l => l.status === 'rejected').length,
+    helpful_total: lessons.reduce((acc, l) => acc + Number(l.helpful_count || 0), 0),
+  };
 
   return (
     <div className="space-y-5">
@@ -502,6 +634,11 @@ export function HacosKnowledgeRepositoryPage({
               id: 'governance' as const,
               label: `Governance & Conflicts (${stats.pending_approval_count + stats.open_conflicts})`,
               icon: ShieldCheck,
+            },
+            {
+              id: 'learning' as const,
+              label: `Continuous Learning (${learningStats.total_lessons})`,
+              icon: Brain,
             },
             { id: 'sandbox' as const, label: 'Hybrid RAG Sandbox', icon: Sparkles },
           ].map(tab => {
@@ -1287,7 +1424,391 @@ export function HacosKnowledgeRepositoryPage({
         </div>
       )}
 
-      {/* TAB 4: HYBRID RETRIEVAL SANDBOX */}
+      {/* TAB 4: CONTINUOUS COMPANY LEARNING */}
+      {activeTab === 'learning' && (
+        <div className="space-y-5">
+          {/* Summary metrics bar */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+            <div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Total Lessons Captured</p>
+              <p className="text-lg font-bold tabular-nums text-slate-900 dark:text-white mt-0.5">
+                {learningStats.total_lessons}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Awaiting Approval</p>
+              <p className="text-lg font-bold tabular-nums text-amber-600 dark:text-amber-400 mt-0.5">
+                {learningStats.pending_approval_count}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Approved &amp; Active in AI Prompts</p>
+              <p className="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">
+                {learningStats.approved_published_count}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Helpful Operator Feedback</p>
+              <p className="text-lg font-bold tabular-nums text-indigo-600 dark:text-indigo-400 mt-0.5">
+                {learningStats.helpful_total}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {canWrite && (
+              <div className="space-y-5">
+                <HacosDataPanel
+                  title="Distill from AI Runs & Incidents"
+                  description="Extracts reusable operational lessons from completed AI deliverables and resolved executive alerts into the governance review queue."
+                >
+                  <div className="space-y-3 text-xs">
+                    <div>
+                      <label className="block font-semibold mb-1">Filter Source Department</label>
+                      <select
+                        value={distillDept}
+                        onChange={e => setDistillDept(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+                      >
+                        <option value="">All Departments</option>
+                        {data.departments.map(d => (
+                          <option key={d.dept_code} value={d.dept_code}>
+                            {d.dept_code} — {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busyKey === 'distill_lessons'}
+                      onClick={handleDistillCandidates}
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 hover:opacity-90 disabled:opacity-50"
+                    >
+                      {busyKey === 'distill_lessons' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Wand2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>Distill Operational Candidates</span>
+                    </button>
+                  </div>
+                </HacosDataPanel>
+
+                <HacosDataPanel
+                  title="Capture New Company Lesson"
+                  description="Record an explicit SOP rule or workflow insight. Emails, phone numbers, and secrets are automatically redacted before storage."
+                >
+                  <form onSubmit={handleCaptureLesson} className="space-y-3 text-xs">
+                    <div>
+                      <label className="block font-semibold mb-1">Lesson Title</label>
+                      <input
+                        type="text"
+                        required
+                        value={learningForm.title}
+                        onChange={e => setLearningForm(prev => ({ ...prev, title: e.target.value }))}
+                        placeholder="e.g., Always verify provider status before refunding stuck NIN jobs"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block font-semibold mb-1">Department</label>
+                        <select
+                          value={learningForm.department_code}
+                          onChange={e => setLearningForm(prev => ({ ...prev, department_code: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+                        >
+                          {data.departments.map(d => (
+                            <option key={d.dept_code} value={d.dept_code}>
+                              {d.dept_code}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">Source</label>
+                        <select
+                          value={learningForm.source_type}
+                          onChange={e => setLearningForm(prev => ({ ...prev, source_type: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+                        >
+                          <option value="manual_lesson">Manual SOP Lesson</option>
+                          <option value="cos_conversation">Chief of Staff Insight</option>
+                          <option value="incident_resolution">Incident Resolution</option>
+                          <option value="customer_support">Customer Support Pattern</option>
+                          <option value="ai_task_run">AI Employee Deliverable</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block font-semibold mb-1">Classification</label>
+                        <select
+                          value={learningForm.classification}
+                          onChange={e => setLearningForm(prev => ({ ...prev, classification: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+                        >
+                          <option value="internal">Internal</option>
+                          <option value="public">Public</option>
+                          <option value="confidential">Confidential</option>
+                          <option value="restricted">Restricted</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">Audience</label>
+                        <select
+                          value={learningForm.audience_scope}
+                          onChange={e => setLearningForm(prev => ({ ...prev, audience_scope: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+                        >
+                          <option value="internal_staff">Internal Staff</option>
+                          <option value="executive_only">Executive Only</option>
+                          <option value="customer_approved">Customer Approved</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Topic Key (optional)</label>
+                      <input
+                        type="text"
+                        value={learningForm.topic_key}
+                        onChange={e => setLearningForm(prev => ({ ...prev, topic_key: e.target.value }))}
+                        placeholder="e.g., nin_refund_protocol"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Verified Operational Rule</label>
+                      <textarea
+                        rows={4}
+                        required
+                        value={learningForm.lesson_text}
+                        onChange={e => setLearningForm(prev => ({ ...prev, lesson_text: e.target.value }))}
+                        placeholder="Describe the verified procedure or operational lesson for HACOS Chief of Staff & AI Employees..."
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={busyKey === 'capture_lesson'}
+                      className="w-full px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50"
+                    >
+                      {busyKey === 'capture_lesson' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Brain className="w-3.5 h-3.5" />
+                      )}
+                      <span>Capture for Approval</span>
+                    </button>
+                  </form>
+                </HacosDataPanel>
+              </div>
+            )}
+
+            <div className={canWrite ? 'lg:col-span-2' : 'lg:col-span-3'}>
+              <HacosDataPanel
+                title={`Continuous Learning Governance Queue (${lessons.length})`}
+                description="Approved lessons automatically publish to the Knowledge Base and feed into Chief of Staff and AI Employee prompts."
+              >
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <select
+                      value={lessonFilterStatus}
+                      onChange={e => setLessonFilterStatus(e.target.value)}
+                      className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+                    >
+                      <option value="">All Governance Statuses</option>
+                      <option value="pending_approval">Pending Approval</option>
+                      <option value="approved_published">Approved &amp; Published</option>
+                      <option value="rejected">Rejected</option>
+                    </select>
+                    <select
+                      value={lessonFilterDept}
+                      onChange={e => setLessonFilterDept(e.target.value)}
+                      className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+                    >
+                      <option value="">All Departments</option>
+                      {data.departments.map(d => (
+                        <option key={d.dept_code} value={d.dept_code}>
+                          {d.dept_code} — {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {lessons.length === 0 ? (
+                    <HacosEmptyState
+                      title="No Company Learning Lessons Found"
+                      description="Capture a manual SOP rule or run operational distillation from AI runs and resolved incidents."
+                    />
+                  ) : (
+                    <div className="space-y-3 text-xs">
+                      {lessons.map(lesson => {
+                        const tone: HacosBadgeTone =
+                          lesson.status === 'approved_published'
+                            ? 'emerald'
+                            : lesson.status === 'pending_approval'
+                            ? 'amber'
+                            : 'red';
+                        const isBlockedBySelf =
+                          !actor.is_ceo &&
+                          Boolean(lesson.created_by_user_id) &&
+                          lesson.created_by_user_id === actor.user_id;
+                        return (
+                          <div
+                            key={lesson.id}
+                            className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 space-y-2.5"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-bold text-slate-900 dark:text-white">{lesson.title}</span>
+                                  <HacosStatusBadge
+                                    label={
+                                      lesson.status === 'approved_published'
+                                        ? 'Approved & Active'
+                                        : lesson.status === 'pending_approval'
+                                        ? 'Pending Approval'
+                                        : 'Rejected'
+                                    }
+                                    tone={tone}
+                                  />
+                                  {lesson.prompt_injection_flagged && (
+                                    <HacosStatusBadge label="Sanitized Injection" tone="red" />
+                                  )}
+                                  {lesson.pii_redacted && (
+                                    <HacosStatusBadge label="PII Redacted" tone="amber" />
+                                  )}
+                                </div>
+                                <p className="text-[11px] font-mono text-slate-500">
+                                  {lesson.lesson_code} · {lesson.department_code} · {lesson.source_type} ·{' '}
+                                  {lesson.classification} · {lesson.distillation_mode}
+                                  {lesson.topic_key ? ` · topic:${lesson.topic_key}` : ''}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `lfb:${lesson.id}`}
+                                  onClick={() => handleLessonFeedback(lesson.id, 'helpful')}
+                                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 font-semibold inline-flex items-center gap-1 tabular-nums whitespace-nowrap shrink-0"
+                                >
+                                  <ThumbsUp className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                                  <span>{lesson.helpful_count}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `lfb:${lesson.id}`}
+                                  onClick={() => handleLessonFeedback(lesson.id, 'needs_revision')}
+                                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-amber-50 dark:hover:bg-amber-950/30 font-semibold inline-flex items-center gap-1 tabular-nums whitespace-nowrap shrink-0"
+                                >
+                                  <ThumbsDown className="w-3 h-3 text-amber-600 dark:text-amber-400" />
+                                  <span>{lesson.needs_revision_count}</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            <p className="text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+                              {lesson.lesson_text}
+                            </p>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-500">
+                              <span>
+                                Captured by {lesson.created_by_name || 'Operator'} ·{' '}
+                                {String(lesson.created_at).slice(0, 16).replace('T', ' ')}
+                                {lesson.reviewed_by_name ? ` · Reviewed by ${lesson.reviewed_by_name}` : ''}
+                              </span>
+                              {lesson.published_document_id && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveTab('repository');
+                                    openDocumentDetail(lesson.published_document_id as string);
+                                  }}
+                                  className="text-indigo-600 dark:text-indigo-400 hover:underline font-sans font-semibold inline-flex items-center gap-1"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  <span>Inspect Published KB Doc</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {lesson.review_note && (
+                              <p className="text-[11px] text-slate-600 dark:text-slate-400 italic">
+                                Review note: {lesson.review_note}
+                              </p>
+                            )}
+
+                            {lesson.status === 'pending_approval' && canPublish && (
+                              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                                {lesson.prompt_injection_flagged && (
+                                  <label className="flex items-center gap-2 text-[11px] font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(ackLessonSanitized[lesson.id])}
+                                      onChange={e =>
+                                        setAckLessonSanitized(prev => ({ ...prev, [lesson.id]: e.target.checked }))
+                                      }
+                                      className="accent-amber-600 rounded"
+                                    />
+                                    <span>Confirm sanitized lesson text is safe to publish into RAG &amp; AI prompts.</span>
+                                  </label>
+                                )}
+                                {isBlockedBySelf ? (
+                                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                                    Dual-control hold: requires CEO or peer publisher review.
+                                  </p>
+                                ) : (
+                                  <div className="flex flex-col sm:flex-row gap-2">
+                                    <input
+                                      type="text"
+                                      value={reviewNotes[lesson.id] || ''}
+                                      onChange={e =>
+                                        setReviewNotes(prev => ({ ...prev, [lesson.id]: e.target.value }))
+                                      }
+                                      placeholder="Optional reviewer note..."
+                                      className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                                    />
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          busyKey === `lrev:${lesson.id}` ||
+                                          (lesson.prompt_injection_flagged && !ackLessonSanitized[lesson.id])
+                                        }
+                                        onClick={() => handleReviewLesson(lesson, 'approve')}
+                                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50"
+                                      >
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        <span>Approve &amp; Publish to KB</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busyKey === `lrev:${lesson.id}`}
+                                        onClick={() => handleReviewLesson(lesson, 'reject')}
+                                        className="px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300 font-semibold whitespace-nowrap shrink-0"
+                                      >
+                                        Reject
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </HacosDataPanel>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: HYBRID RETRIEVAL SANDBOX */}
       {activeTab === 'sandbox' && (
         <div className="space-y-5">
           <HacosDataPanel

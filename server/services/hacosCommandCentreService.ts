@@ -696,8 +696,10 @@ export async function sendCosMessage(
 
   if (!intentSummaryText && /\b(activation\s+plan|readiness|what\s+is\s+needed\s+to\s+(?:turn\s+on|enable|activate)|cron|live\s+billing|customer\s+api|runware)\b/i.test(lower)) {
     intentKey = 'draft_activation_plan';
-    const gate = s.hacos_commercial_gate || { customer_api_access_enabled: false, live_wallet_billing_enabled: false, runware_standalone_api_blocked: true };
+    const gate = s.hacos_commercial_authorizations || s.hacos_commercial_gate || { customer_api_access_enabled: false, live_wallet_billing_enabled: false, runware_standalone_api_blocked: true };
     const flags = s.hacos_feature_flags || {};
+    const orchOn = Boolean(flags.future_phases?.task_orchestration);
+    const cronOn = Boolean(flags.future_phases?.cron_worker);
     actionPreview = {
       type: 'activation_plan',
       safety_locks: {
@@ -706,17 +708,19 @@ export async function sendCosMessage(
         runware_standalone_api_blocked: gate.runware_standalone_api_blocked !== undefined ? Boolean(gate.runware_standalone_api_blocked) : true,
       },
       prerequisites: {
-        orchestration_ready: Boolean(flags.hacos_master_enabled),
-        cron_ready: false,
+        orchestration_ready: Boolean(flags.hacos_master_enabled && orchOn),
+        cron_ready: cronOn,
       },
     };
     toolTrace.push({ tool: 'activation_plan_readonly', scope: thread.department_scope, status: 'ok', summary: 'Evaluated prerequisites without changing any safety lock' });
     intentSummaryText = [
-      'Readiness & Activation Checklist (All Safety Controls Remain Locked Until CEO Enables Them):',
-      '• Automated Task Orchestration: Safety lock stays OFF until CEO enables orchestration with active AI employee limits in place.',
-      '• Scheduled Background Cron Worker: Requires a scheduled cPanel cron job plus a secret cron token.',
-      '• Customer API Access & Live Wallet Billing: Safety locked until paid customer tariffs and prepaid pricing rules are reviewed and approved.',
-      '• Runware Standalone Access: Safety locked until written permission from Runware is confirmed.',
+      orchOn && cronOn
+        ? 'Readiness & Governance Control Status (Runtime Controls Unlocked; Commercial & Runware Safeguards Enforced):'
+        : 'Readiness & Activation Checklist (Runtime Controls Governed by CEO Feature Flags):',
+      `• Automated Task Orchestration: ${orchOn ? 'Active.' : 'Paused until CEO enables orchestration with active AI employee limits in place.'}`,
+      `• Scheduled Background Cron Worker: ${cronOn ? 'Active.' : 'Requires a scheduled cPanel cron job plus a secret cron token.'}`,
+      `• Customer API Access & Live Wallet Billing: ${gate.customer_api_access_enabled ? 'Customer API enabled' : 'Safety locked until paid customer tariffs and prepaid pricing rules are reviewed and approved'}.`,
+      `• Runware Standalone Access: ${gate.runware_standalone_api_blocked !== false ? 'Safety locked until written permission from Runware is confirmed.' : 'Explicitly unlocked by written CEO permission.'}`,
     ].join('\n');
   }
 
@@ -858,7 +862,12 @@ export async function sendCosMessage(
         });
       } else {
         const errCode = String(gwRes.error_code || 'UNAVAILABLE');
-        missingGaps.push(`Live AI text service returned ${errCode}; showing verified business records directly.`);
+        const errDetail = String(gwRes.message || '').slice(0, 160);
+        missingGaps.push(
+          errCode === 'AI_INSUFFICIENT_CREDITS'
+            ? `Live AI text inference requires additional provider credit balance (${errDetail}); showing verified business records directly.`
+            : `Live AI text service returned ${errCode}; showing verified business records directly.`
+        );
         invocationStatus = 'unavailable_disclosed';
         toolTrace.push({
           tool: 'ai_provider_gateway',

@@ -543,10 +543,10 @@ class HacosCommercialService
             ];
             if ($search !== '') {
                 $reqPayload['search'] = $search;
-            } else {
+            } elseif ($categoryFilter === '') {
                 $reqPayload['search'] = 'flux';
             }
-            if ($categoryFilter !== '' && in_array($categoryFilter, ['checkpoint', 'lora', 'controlnet', 'vae', 'embeddings'], true)) {
+            if ($categoryFilter !== '' && in_array($categoryFilter, ['checkpoint', 'video', 'lora', 'controlnet', 'vae', 'lycoris', 'embeddings', 'audio', 'text'], true)) {
                 $reqPayload['category'] = $categoryFilter;
             }
             $reqBody = json_encode([$reqPayload], JSON_UNESCAPED_SLASHES);
@@ -661,15 +661,20 @@ class HacosCommercialService
                     $targetMdlId = (string)$existing['id'];
                 } else {
                     $targetMdlId = 'mdl_' . substr(bin2hex(random_bytes(8)), 0, 16);
+                    $isTextCat = $cat === 'text';
+                    $capsArr = $isTextCat
+                        ? ['chat', 'reasoning']
+                        : [$cat === 'video' ? 'video_generation' : ($cat === 'audio_tts' ? 'audio_tts' : 'image_generation')];
                     $db->execute(
                         'INSERT INTO hacos_ai_models
                          (id, provider_id, provider_model_id, display_name, description, category, capabilities_json,
-                          input_modalities_json, output_modalities_json, model_schema_json, supported_parameters_json,
+                          input_modalities_json, output_modalities_json, context_window_tokens, max_input_tokens, max_output_tokens,
+                          supports_tool_calling, model_schema_json, supported_parameters_json,
                           pricing_unit, cost_currency, pricing_basis, pricing_source, pricing_verified,
                           availability_status, health_status, last_synced_at, provider_sync_source, discovery_metadata_json, status, created_by_user_id)
                          VALUES
-                         (:id, :pid, :pmid, :dn, :desc, :cat, :caps, :imod, :omod, :ms, :sp,
-                          "per_request", "USD", "provider_reported_include_cost", "runware_model_search_unpriced", 0,
+                         (:id, :pid, :pmid, :dn, :desc, :cat, :caps, :imod, :omod, :ctxw, :maxin, :maxout, :stools, :ms, :sp,
+                          :punit, "USD", :pbasis, "runware_model_search_unpriced", 0,
                           "available", "unknown", NOW(), :src, :dm, "active", :cby)',
                         [
                             'id' => $targetMdlId,
@@ -678,11 +683,17 @@ class HacosCommercialService
                             'dn' => $name,
                             'desc' => mb_substr((string)($item['comment'] ?? ('Synced from Runware modelSearch (' . ($item['architecture'] ?? 'air') . ')')), 0, 500),
                             'cat' => $cat,
-                            'caps' => json_encode([$cat === 'video' ? 'video_generation' : 'image_generation']),
+                            'caps' => json_encode($capsArr),
                             'imod' => json_encode(['text']),
-                            'omod' => json_encode([$cat]),
+                            'omod' => json_encode([$isTextCat ? 'text' : $cat]),
+                            'ctxw' => $isTextCat ? 128000 : 4096,
+                            'maxin' => $isTextCat ? 64000 : 2048,
+                            'maxout' => $isTextCat ? 8192 : 1024,
+                            'stools' => $isTextCat ? 1 : 0,
                             'ms' => json_encode($schema),
                             'sp' => json_encode($params),
+                            'punit' => $isTextCat ? 'per_1m_tokens' : 'per_request',
+                            'pbasis' => $isTextCat ? 'per_1m_tokens' : 'provider_reported_include_cost',
                             'src' => $syncSource,
                             'dm' => json_encode($discoveryMeta),
                             'cby' => $ctx['user_id'],

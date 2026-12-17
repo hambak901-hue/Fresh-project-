@@ -511,7 +511,10 @@ export function HacosReportsAutomationPage({
           <span>·</span>
           <span>COUNTRY: {data.live_snapshot?.country_code || 'NG'}</span>
           <span>·</span>
-          <span>UNATTENDED CRON WORKER: LOCKED OFF (GOVERNED DISPATCH ONLY)</span>
+          <span>
+            UNATTENDED CRON WORKER:{' '}
+            {data.cron_worker_enabled ? 'ACTIVE (SCHEDULED)' : 'GOVERNED DISPATCH ONLY (CRON PAUSED)'}
+          </span>
         </div>
         {actor.is_read_only && (
           <span className="font-mono text-amber-600 dark:text-amber-400">READ-ONLY MODE: EXPORTS & MUTATIONS SCOPED</span>

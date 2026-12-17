@@ -155,13 +155,12 @@ export function HacosScaleMultiTenantPage({
   }
 
   const locks = data.safety_locks;
-  const allSafetyLocksClosed =
-    !locks.task_orchestration &&
-    !locks.cron_worker &&
+  const commercialLocksClosed =
     !locks.customer_api_access_enabled &&
     !locks.live_wallet_billing_enabled &&
     Boolean(locks.runware_standalone_api_blocked) &&
     !locks.runware_written_permission_verified;
+  const runtimeEnabledCount = (locks.task_orchestration ? 1 : 0) + (locks.cron_worker ? 1 : 0);
 
   const summaryCards: HacosSummaryCardItem[] = [
     {
@@ -192,9 +191,11 @@ export function HacosScaleMultiTenantPage({
       id: 'scale-mobile',
       label: 'Mobile v1 / Contracts',
       value: `${data.summary.mobile_devices_count} / ${data.summary.integration_contracts_count}`,
-      helper: allSafetyLocksClosed ? 'All 6 HACOS safety locks remain closed.' : 'Safety lock anomaly detected.',
+      helper: commercialLocksClosed
+        ? `Commercial locks enforced · ${runtimeEnabledCount}/2 automation controls active.`
+        : 'Commercial authorization lock open — review Commercial API Gate.',
       icon: Smartphone,
-      tone: allSafetyLocksClosed ? 'emerald' : 'amber',
+      tone: commercialLocksClosed ? 'emerald' : 'amber',
     },
   ];
 
@@ -375,8 +376,14 @@ export function HacosScaleMultiTenantPage({
             <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
             <span>Enterprise Hierarchy & Strict Tenant Scope</span>
             <HacosStatusBadge
-              label={allSafetyLocksClosed ? '6 Safety Locks Closed' : 'Lock Check Warning'}
-              tone={allSafetyLocksClosed ? 'emerald' : 'red'}
+              label={
+                commercialLocksClosed
+                  ? runtimeEnabledCount > 0
+                    ? `Commercial Locks Closed · ${runtimeEnabledCount}/2 Runtime Active`
+                    : 'Commercial Locks Closed'
+                  : 'Commercial Lock Open'
+              }
+              tone={commercialLocksClosed ? 'emerald' : 'amber'}
             />
           </div>
           <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400">

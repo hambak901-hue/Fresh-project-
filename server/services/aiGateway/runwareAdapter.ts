@@ -302,12 +302,17 @@ export class RunwareAiAdapter implements AiProviderAdapter {
 
     if (Array.isArray(decoded?.errors) && decoded.errors.length > 0) {
       const e = decoded.errors[0];
-      const retryable = typeof e.retryable === 'boolean' ? e.retryable : isTransientStatus(http.http_status);
+      const rawCode = String(e.code || 'RUNWARE_ERROR').toUpperCase();
+      const rawMsg = String(e.message || 'Runware request failed.');
+      const isCreditErr = rawCode === 'INSUFFICIENTCREDITS' || /insufficient credits/i.test(rawMsg);
+      const retryable = isCreditErr ? false : (typeof e.retryable === 'boolean' ? e.retryable : isTransientStatus(http.http_status));
       const retryAfter = extractRetryAfterSec(http.headers, typeof e.retryAfter === 'number' ? e.retryAfter : undefined);
       const code = http.http_status === 429
         ? 'AI_RATE_LIMITED'
-        : (http.http_status === 401 || http.http_status === 403 ? 'AI_AUTH_ERROR' : String(e.code || 'RUNWARE_ERROR').toUpperCase());
-      return this.fail(category, code, String(e.message || 'Runware request failed.'), http.http_status, http.latency_ms, retryable, retryAfter, taskUuid);
+        : (http.http_status === 401 || http.http_status === 403
+            ? 'AI_AUTH_ERROR'
+            : (isCreditErr ? 'AI_INSUFFICIENT_CREDITS' : rawCode));
+      return this.fail(category, code, rawMsg, http.http_status, http.latency_ms, retryable, retryAfter, taskUuid);
     }
 
     if (http.http_status < 200 || http.http_status >= 300) {

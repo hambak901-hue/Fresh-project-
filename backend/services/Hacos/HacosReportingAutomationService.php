@@ -259,6 +259,7 @@ class HacosReportingAutomationService
 
         $deptSample = !empty($ctx['is_department_scoped']) ? strtoupper((string)($ctx['scoped_departments'][0] ?? 'EXEC')) : null;
         $snapshot = self::collectSourceMetrics($db, $deptSample, (string)($ctx['country_scope'] ?? 'NG'));
+        $flags = HacosFeatureFlagService::getFlags($db);
 
         return [
             'summary' => [
@@ -269,6 +270,7 @@ class HacosReportingAutomationService
                 'runs' => count($runs),
                 'open_dead_letters' => count(array_filter($deadLetters, static fn ($d) => ($d['status'] ?? '') === 'open')),
             ],
+            'cron_worker_enabled' => !empty($flags['future_phases']['cron_worker']),
             'definitions' => $definitions,
             'reports' => $reports,
             'schedules' => $schedules,

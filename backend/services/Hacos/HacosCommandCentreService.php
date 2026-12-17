@@ -697,8 +697,10 @@ class HacosCommandCentreService
                     ];
                 } else {
                     $errCode = (string)($gwRes['error_code'] ?? 'UNAVAILABLE');
-                    $errDetail = mb_substr((string)($gwRes['message'] ?? ''), 0, 120);
-                    $missingGaps[] = "Live AI text service returned {$errCode}; showing verified business records directly.";
+                    $errDetail = mb_substr((string)($gwRes['message'] ?? ''), 0, 160);
+                    $missingGaps[] = $errCode === 'AI_INSUFFICIENT_CREDITS'
+                        ? "Live AI text inference requires additional provider credit balance ({$errDetail}); showing verified business records directly."
+                        : "Live AI text service returned {$errCode}; showing verified business records directly.";
                     $invocationStatus = 'unavailable_disclosed';
                     $toolTrace[] = ['tool' => 'ai_provider_gateway', 'scope' => $deptScope, 'status' => 'fallback', 'error_code' => $errCode, 'summary' => "Gateway returned {$errCode}" . ($errDetail ? ": {$errDetail}" : '') . '; verified summary applied.'];
                 }
@@ -1711,8 +1713,11 @@ class HacosCommandCentreService
                     ? 'Ready in settings (currently turned OFF by safety lock).'
                     : 'Needs prerequisites before turning on: ' . ($cronMissing ? implode(', ', $cronMissing) : 'Requires active cPanel cron job, automation schedule, and CRON_SECRET.'));
 
+            $runtimeUnlocked = !empty($flags['future_phases']['task_orchestration']) && !empty($flags['future_phases']['cron_worker']);
             $planLines = [
-                'Readiness & Activation Checklist (All Safety Controls Remain Locked Until CEO Enables Them):',
+                $runtimeUnlocked
+                    ? 'Readiness & Governance Control Status (Runtime Controls Unlocked; Commercial & Runware Safeguards Enforced):'
+                    : 'Readiness & Activation Checklist (Runtime Controls Governed by CEO Feature Flags):',
                 "• Automated Task Orchestration: {$orchText}",
                 "• Scheduled Background Cron Worker: {$cronText}",
                 '• Customer API Access & Live Wallet Billing: ' . (!empty($gate['customer_api_access_enabled']) ? 'Customer API enabled' : 'Locked by default until customer service tariffs and prepaid pricing rules are reviewed and approved') . '.',

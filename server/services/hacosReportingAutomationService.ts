@@ -454,6 +454,7 @@ export function getReportingOverview(ctx: ExpressKnowledgeCtx) {
       runs: runs.length,
       open_dead_letters: deadLetters.filter((d: any) => d.status === 'open').length,
     },
+    cron_worker_enabled: Boolean(s.hacos_feature_flags?.future_phases?.cron_worker),
     definitions,
     reports,
     schedules,

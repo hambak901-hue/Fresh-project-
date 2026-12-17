@@ -368,14 +368,21 @@ class RunwareAiAdapter extends BaseHttpAiAdapter
             $err = $decoded['errors'][0];
             $code = strtoupper((string)($err['code'] ?? 'RUNWARE_ERROR'));
             $msg = (string)($err['message'] ?? 'Runware request failed.');
-            $retryable = array_key_exists('retryable', $err)
-                ? (bool)$err['retryable']
-                : $this->isTransientHttpStatus($http['http_status'], 0);
+            $isCreditErr = $code === 'INSUFFICIENTCREDITS' || stripos($msg, 'insufficient credits') !== false;
+            $retryable = $isCreditErr
+                ? false
+                : (array_key_exists('retryable', $err)
+                    ? (bool)$err['retryable']
+                    : $this->isTransientHttpStatus($http['http_status'], 0));
             $retryAfter = $this->extractRetryAfterSeconds(
                 $http['headers'],
                 isset($err['retryAfter']) ? (int)$err['retryAfter'] : null
             );
-            $mappedCode = $http['http_status'] === 429 ? 'AI_RATE_LIMITED' : ($http['http_status'] === 401 || $http['http_status'] === 403 ? 'AI_AUTH_ERROR' : $code);
+            $mappedCode = $http['http_status'] === 429
+                ? 'AI_RATE_LIMITED'
+                : ($http['http_status'] === 401 || $http['http_status'] === 403
+                    ? 'AI_AUTH_ERROR'
+                    : ($isCreditErr ? 'AI_INSUFFICIENT_CREDITS' : $code));
             return $this->normalizeFailure('runware', $category, $mappedCode, $msg, $http['http_status'], $http['latency_ms'], $retryable, $retryAfter, $taskUuid);
         }
 

@@ -66,6 +66,7 @@ import type {
   HacosKnowledgeRetrieveResponse,
   HacosKnowledgeVersion,
   HacosKnowledgeChunk,
+  HacosLearningLesson,
   HacosOrganizationResponse,
   HacosOrgChartResponse,
   HacosOverviewResponse,
@@ -1582,6 +1583,80 @@ export const hacosApi = {
     return hacosRequest(`/api/v1/hacos/knowledge/conflicts/${encodeURIComponent(conflictId)}/resolve`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  getLearningLessons(filters?: {
+    status?: string;
+    department?: string;
+    limit?: number;
+  }): Promise<{ success: boolean; lessons: HacosLearningLesson[]; count: number }> {
+    const p = new URLSearchParams();
+    if (filters?.status) p.set('status', filters.status);
+    if (filters?.department) p.set('department', filters.department);
+    if (filters?.limit) p.set('limit', String(filters.limit));
+    const qs = p.toString();
+    return hacosRequest(`/api/v1/hacos/knowledge/learning${qs ? `?${qs}` : ''}`);
+  },
+
+  captureLearningLesson(payload: {
+    title: string;
+    lesson_text: string;
+    source_type?: string;
+    source_ref_id?: string;
+    department_code?: string;
+    country_code?: string;
+    topic_key?: string;
+    classification?: string;
+    audience_scope?: string;
+  }): Promise<{ success: boolean; lesson: HacosLearningLesson }> {
+    return hacosRequest('/api/v1/hacos/knowledge/learning', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  distillLearningCandidates(payload?: {
+    department_code?: string;
+    limit?: number;
+  }): Promise<{
+    success: boolean;
+    distilled_count: number;
+    created_lessons: HacosLearningLesson[];
+    candidate_pool_checked: number;
+  }> {
+    return hacosRequest('/api/v1/hacos/knowledge/learning/distill', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  },
+
+  reviewLearningLesson(
+    lessonId: string,
+    payload: {
+      decision: 'approve' | 'reject';
+      notes?: string;
+      acknowledge_sanitized?: boolean;
+    }
+  ): Promise<{
+    success: boolean;
+    lesson: HacosLearningLesson | null;
+    published_document_id?: string | null;
+    doc_code?: string;
+  }> {
+    return hacosRequest(`/api/v1/hacos/knowledge/learning/${encodeURIComponent(lessonId)}/review`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  recordLearningFeedback(
+    lessonId: string,
+    verdict: 'helpful' | 'needs_revision'
+  ): Promise<{ success: boolean; lesson: HacosLearningLesson }> {
+    return hacosRequest(`/api/v1/hacos/knowledge/learning/${encodeURIComponent(lessonId)}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify({ verdict }),
     });
   },
 

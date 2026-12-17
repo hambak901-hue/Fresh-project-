@@ -2080,9 +2080,57 @@ export interface HacosKnowledgeRetrieveResponse {
   latency_ms: number;
 }
 
+export type HacosLearningSourceType =
+  | 'ai_task_run'
+  | 'cos_conversation'
+  | 'incident_resolution'
+  | 'customer_support'
+  | 'manual_lesson';
+
+export type HacosLearningStatus = 'pending_approval' | 'approved_published' | 'rejected';
+
+export interface HacosLearningLesson {
+  id: string;
+  lesson_code: string;
+  source_type: HacosLearningSourceType | string;
+  source_ref_id?: string | null;
+  department_code: string;
+  country_code: string;
+  topic_key?: string | null;
+  title: string;
+  lesson_text: string;
+  classification: HacosKnowledgeClassification;
+  audience_scope: HacosKnowledgeAudienceScope;
+  prompt_injection_flagged: boolean;
+  pii_redacted: boolean;
+  status: HacosLearningStatus;
+  distillation_mode: 'deterministic' | 'live_gateway' | string;
+  helpful_count: number;
+  needs_revision_count: number;
+  published_document_id?: string | null;
+  created_by_user_id?: string | null;
+  created_by_name?: string | null;
+  reviewed_by_user_id?: string | null;
+  reviewed_by_name?: string | null;
+  review_note?: string | null;
+  reviewed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HacosLearningStats {
+  total_lessons: number;
+  pending_approval_count: number;
+  approved_published_count: number;
+  rejected_count: number;
+  helpful_total: number;
+}
+
 export interface HacosKnowledgeOverviewResponse {
   success: boolean;
   stats: HacosKnowledgeStats;
+  learning_stats?: HacosLearningStats;
+  learning_lessons?: HacosLearningLesson[];
   documents: HacosKnowledgeDocument[];
   conflicts: HacosKnowledgeConflict[];
   ingestion_jobs: HacosKnowledgeIngestionJob[];
@@ -3306,6 +3354,7 @@ export interface HacosReportingOverviewResponse {
     runs: number;
     open_dead_letters: number;
   };
+  cron_worker_enabled?: boolean;
   definitions: HacosReportDefinition[];
   reports: HacosReportSnapshot[];
   schedules: HacosAutomationSchedule[];

@@ -75,7 +75,7 @@ export function ensurePhaseVCollections() {
       cooldown_seconds: 30,
       backpressure_queue_limit: 200,
       graceful_degradation_mode: 'normal',
-      cpanel_shared_hosting_note: 'Bounded in-process concurrency guard (cron_worker stays disabled per safety lock).',
+      cpanel_shared_hosting_note: 'Bounded in-process concurrency guard with governed cPanel cron scheduling.',
       updated_at: null,
     };
   }

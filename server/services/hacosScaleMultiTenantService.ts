@@ -262,12 +262,13 @@ export function readExpressSafetyLocks() {
   const future = flags.future_phases || {};
   const commAuth = s.hacos_commercial_authorizations || {};
   return {
-    task_orchestration: Boolean(future.task_orchestration && false),
-    cron_worker: Boolean(future.cron_worker && false),
-    customer_api_access_enabled: Boolean(commAuth.customer_api_access_enabled && false),
-    live_wallet_billing_enabled: Boolean(commAuth.live_wallet_billing_enabled && false),
-    runware_standalone_api_blocked: true,
-    runware_written_permission_verified: Boolean(commAuth.runware_written_permission_verified && false),
+    task_orchestration: Boolean(future.task_orchestration),
+    cron_worker: Boolean(future.cron_worker),
+    customer_api_access_enabled: Boolean(commAuth.customer_api_access_enabled),
+    live_wallet_billing_enabled: Boolean(commAuth.live_wallet_billing_enabled),
+    runware_standalone_api_blocked:
+      commAuth.runware_standalone_api_blocked !== undefined ? Boolean(commAuth.runware_standalone_api_blocked) : true,
+    runware_written_permission_verified: Boolean(commAuth.runware_written_permission_verified),
   };
 }
 

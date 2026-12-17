@@ -1861,6 +1861,7 @@ class SchemaSync
             'syncHacosPhaseYScaleMultitenantSchema',
             'syncHacosPhaseAAWorkforceSchema',
             'syncHacosPhaseABNlCommsSchema',
+            'syncHacosPhaseACLearningSchema',
         ] as $syncMethod) {
             try {
                 $res = self::$syncMethod($db, true);
