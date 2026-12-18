@@ -370,6 +370,91 @@ export async function fetchVerificationPdfBlobUrl(record: any): Promise<{
   throw new Error('No official PDF document is available for this verification record yet.');
 }
 
+export async function printOfficialPdf(
+  record: any,
+  existingBlobUrl?: string | null
+): Promise<void> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    throw new Error('Printing is only supported in a browser window.');
+  }
+
+  let targetBlobUrl = existingBlobUrl && existingBlobUrl.startsWith('blob:') ? existingBlobUrl : null;
+  let ownsBlobUrl = false;
+
+  if (!targetBlobUrl) {
+    const res = await fetchVerificationPdfBlobUrl(record);
+    targetBlobUrl = res.blobUrl;
+    ownsBlobUrl = res.blobUrl.startsWith('blob:');
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '1px';
+    iframe.style.height = '1px';
+    iframe.style.opacity = '0';
+    iframe.style.border = '0';
+    iframe.style.pointerEvents = 'none';
+
+    let settled = false;
+    const cleanup = () => {
+      try {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      } catch {
+        // ignore
+      }
+      if (ownsBlobUrl && targetBlobUrl) {
+        try {
+          URL.revokeObjectURL(targetBlobUrl);
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const triggerPrint = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        const win = iframe.contentWindow;
+        if (!win) {
+          throw new Error('Unable to access PDF print frame.');
+        }
+        win.focus();
+        win.print();
+        window.setTimeout(cleanup, 60000);
+        resolve();
+      } catch (err) {
+        cleanup();
+        reject(err instanceof Error ? err : new Error('Failed to open PDF print dialog.'));
+      }
+    };
+
+    iframe.onload = () => {
+      window.setTimeout(triggerPrint, 250);
+    };
+    iframe.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Failed to load the official PDF document for printing.'));
+    };
+
+    iframe.src = targetBlobUrl as string;
+    document.body.appendChild(iframe);
+
+    // Fallback in case browser does not fire onload reliably for blob PDFs
+    window.setTimeout(() => {
+      if (!settled) {
+        triggerPrint();
+      }
+    }, 1800);
+  });
+}
+
 export async function downloadVerificationReportPdf(
   record: any,
   companyName: string = 'HAMBAK TECH & SERVICES',

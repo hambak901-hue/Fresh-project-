@@ -25,6 +25,7 @@ import {
   downloadVerificationReportPdf,
   extractVerificationReport,
   fetchVerificationPdfBlobUrl,
+  printOfficialPdf,
 } from '../../lib/pdfReport';
 
 interface IdentitySlipModalProps {
@@ -110,7 +111,16 @@ export const IdentitySlipModal: React.FC<IdentitySlipModalProps> = ({
 
   const companyName = branding?.company_name || 'HAMBAK TECH & SERVICES';
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
+    if (report.hasOriginalPdf && viewMode === 'pdf') {
+      setPdfError(null);
+      try {
+        await printOfficialPdf(record, pdfBlobUrl);
+      } catch (err: any) {
+        setPdfError(err?.message || 'Unable to print the official PDF slip.');
+      }
+      return;
+    }
     window.print();
   };
 
@@ -209,7 +219,7 @@ export const IdentitySlipModal: React.FC<IdentitySlipModalProps> = ({
             )}
             <button
               type="button"
-              onClick={handlePrint}
+              onClick={() => void handlePrint()}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-semibold transition"
             >
               <Printer className="w-3.5 h-3.5" />

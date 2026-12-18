@@ -304,15 +304,14 @@ class VerificationController
                 ['rf' => '["firstname", "lastname", "dob", "gender", "slip_type"]']
             );
 
-            // Ensure bvn_retrieval includes first_name, last_name, phone, and slip_type required by provider
+            // BVN Retrieval by Phone is async JSON retrieval (first_name, last_name, phone) with no official provider slip PDF
             $db->execute(
                 'UPDATE service_catalogue
-                 SET slip_type_supported = 1,
+                 SET slip_type_supported = 0,
                      required_fields = :rf
                  WHERE service_key = "bvn_retrieval"
-                   AND routing_updated_at IS NULL
                    AND COALESCE(fulfilment_mode, "") <> "internal_manual"',
-                ['rf' => '["first_name", "last_name", "phone", "slip_type"]']
+                ['rf' => '["first_name", "last_name", "phone"]']
             );
         } catch (Throwable $e) {
             error_log('[Slip Schema/Seed Notice]: ' . $e->getMessage());
@@ -414,7 +413,9 @@ class VerificationController
 
         $isBvn = ($categoryKey === 'bvn_verification');
         if ($isBvn) {
-            if ($isExplicit && in_array($svcProvClean, $allowed, true) && !empty($usable[$svcProvClean])) {
+            if ($requirePdfProvider && !empty($usable['2sureverify'])) {
+                $primary = '2sureverify';
+            } elseif ($isExplicit && in_array($svcProvClean, $allowed, true) && !empty($usable[$svcProvClean])) {
                 $primary = $svcProvClean;
             } else {
                 $primary = strtolower(trim((string)($settings['bvn_primary_provider'] ?? '')));
@@ -427,7 +428,7 @@ class VerificationController
             $autoFallbackRaw = $settings['bvn_auto_fallback'] ?? ($integ['auto_failover_enabled'] ?? '1');
             $autoFallback = filter_var($autoFallbackRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             $autoFallback = $autoFallback === null ? true : $autoFallback;
-            $fallback = strtolower(trim((string)($settings['bvn_fallback_provider'] ?? ($primary === '2sureverify' ? 'veripine' : '2sureverify'))));
+            $fallback = strtolower(trim((string)($settings['bvn_fallback_provider'] ?? ($primary === '2sureverify' ? 'thegreendome' : '2sureverify'))));
             if ($fallback === 'none') {
                 $fallbackCandidates = [];
             } elseif ($primary === '2sureverify' && $isInstantBvnSku) {
@@ -439,16 +440,15 @@ class VerificationController
                 $fallbackCandidates = [$fallback];
             }
         } else {
-            if ($isExplicit && in_array($svcProvClean, $allowed, true) && !empty($usable[$svcProvClean])) {
+            if ($requirePdfProvider && !empty($usable['2sureverify'])) {
+                // Instant NIN/Phone/Demographic/VNIN verification slips require a PDF-capable primary provider.
+                $primary = '2sureverify';
+            } elseif ($isExplicit && in_array($svcProvClean, $allowed, true) && !empty($usable[$svcProvClean])) {
                 $primary = $svcProvClean;
             } else {
                 $primary = $this->resolveActiveProviderId($serviceProvider);
-                // NIN slip services that issue official provider PDFs must prefer PDF-capable 2SureVerify over biodata-only Veripine
-                // unless explicitly routed to TheGreenDome (which renders normalized identity biodata onto the local HAMBAK slip).
-                if ($requirePdfProvider && $primary !== 'thegreendome' && !empty($usable['2sureverify'])) {
-                    if ($svcProvClean === '2sureverify' || $primary === 'veripine') {
-                        $primary = '2sureverify';
-                    }
+                if ($requirePdfProvider && !empty($usable['2sureverify'])) {
+                    $primary = '2sureverify';
                 }
             }
             $autoFallbackRaw = $settings['identity_auto_fallback'] ?? ($integ['auto_failover_enabled'] ?? '1');
@@ -1460,7 +1460,8 @@ class VerificationController
                 }
                 $resolvedSlipName = (string)$tpl['name'];
                 if ($serviceKey === 'bvn_retrieval') {
-                    // Phone-to-BVN retrieval carries a higher upstream registry fee; never charge below service selling_price
+                    // Phone-to-BVN retrieval returns BVN + biodata (no provider BVN slip PDF) and carries its own registry fee
+                    $resolvedSlipName = 'BVN Retrieval Report';
                     $slipPrice = ($tpl['price'] !== null && (float)$tpl['price'] > 0) ? (float)$tpl['price'] : 0.0;
                     $cost = max((float)$service['selling_price'], $slipPrice);
                 } elseif (!empty($service['slip_type_supported']) && $tpl['price'] !== null && (float)$tpl['price'] > 0) {
@@ -1610,7 +1611,7 @@ class VerificationController
                 $providerChain = ['2sureverify'];
                 $usedProvider = '2sureverify';
             } else {
-                $requirePdfProvider = $isNinVerification && ($resolvedSlipCode !== '');
+                $requirePdfProvider = ($isNinVerification || ($isBvnVerification && $serviceKey !== 'bvn_retrieval')) && ($resolvedSlipCode !== '');
                 $explicitServiceRoute = !empty($route['routing_updated_at']);
                 $routing = $this->resolveProviderChain($categoryKey, $route['provider_id'] ?? ($service['provider_id'] ?? null), $requirePdfProvider, $explicitServiceRoute, $serviceKey);
                 $providerChain = $routing['chain'];

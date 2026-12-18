@@ -47,7 +47,12 @@ import {
   IdentityNavSelection,
   WalletOverviewSummary,
 } from './nin/types';
-import { downloadVerificationReportPdf, extractVerificationReport } from '../../lib/pdfReport';
+import {
+  downloadVerificationReportPdf,
+  extractVerificationReport,
+  fetchVerificationPdfBlobUrl,
+  printOfficialPdf,
+} from '../../lib/pdfReport';
 import {
   ShieldCheck,
   Search,
@@ -242,6 +247,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   const [slipModalOpen, setSlipModalOpen] = useState<boolean>(false);
   const [pinModalOpen, setPinModalOpen] = useState<boolean>(false);
   const [downloadingPdf, setDownloadingPdf] = useState<boolean>(false);
+  const [inlinePdfBlobUrl, setInlinePdfBlobUrl] = useState<string | null>(null);
+  const [loadingInlinePdf, setLoadingInlinePdf] = useState<boolean>(false);
+  const [inlinePdfError, setInlinePdfError] = useState<string | null>(null);
   const [photoLoadError, setPhotoLoadError] = useState<boolean>(false);
   const [matchedRecordIdx, setMatchedRecordIdx] = useState<number>(0);
 
@@ -654,13 +662,13 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       return getEffectiveServiceCharge(currentService);
     }
     const servicePrice = Number((currentService as any).price ?? (currentService as any).selling_price ?? 0);
+    if (bvnSearchMode === 'bvn_retrieval') {
+      return servicePrice > 0 ? servicePrice : 1200;
+    }
     const slipPrice =
       slip?.price !== null && slip?.price !== undefined && Number(slip.price) > 0
         ? Number(slip.price)
         : 0;
-    if (bvnSearchMode === 'bvn_retrieval') {
-      return Math.max(servicePrice || 1500, slipPrice);
-    }
     if ((currentService as any).slip_type_supported === false && servicePrice > 0) {
       return servicePrice;
     }
@@ -887,7 +895,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         return;
       }
     } else if (activeCategory === 'bvn_verify') {
-      if (!selectedBvnSlip) {
+      if (bvnSearchMode === 'bvn_number' && !selectedBvnSlip) {
         setError('No active BVN slip format is currently available. Please contact support.');
         return;
       }
@@ -1086,13 +1094,13 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       activeCategory === 'nin_verify'
         ? (ninSearchType === 'vnin_verification' ? 'ninVnin' : selectedNinSlip?.slip_code)
         : activeCategory === 'bvn_verify'
-        ? selectedBvnSlip?.slip_code
+        ? (bvnSearchMode === 'bvn_retrieval' ? undefined : selectedBvnSlip?.slip_code)
         : formData.slip_type;
     const resolvedSlipName =
       activeCategory === 'nin_verify'
         ? (ninSearchType === 'vnin_verification' ? 'VNIN Slip' : selectedNinSlip?.name)
         : activeCategory === 'bvn_verify'
-        ? selectedBvnSlip?.name
+        ? (bvnSearchMode === 'bvn_retrieval' ? 'BVN Retrieval Report' : selectedBvnSlip?.name)
         : currentService.name;
 
     const opSig = buildOperationSignature([
@@ -1164,8 +1172,8 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
               phone_number: bvnSearchMode === 'bvn_retrieval' ? cleanSearchVal : undefined,
               first_name: bvnSearchMode === 'bvn_retrieval' ? bvnFirstName.trim().toUpperCase() : undefined,
               last_name: bvnSearchMode === 'bvn_retrieval' ? bvnLastName.trim().toUpperCase() : undefined,
-              slip_type: selectedBvnSlip?.slip_code || 'bvnBasic',
-              slip_template_id: selectedBvnSlip?.id,
+              slip_type: bvnSearchMode === 'bvn_retrieval' ? undefined : (selectedBvnSlip?.slip_code || 'bvnBasic'),
+              slip_template_id: bvnSearchMode === 'bvn_retrieval' ? undefined : selectedBvnSlip?.id,
               idempotency_key: activeIkey,
             }
           : {
@@ -1495,6 +1503,98 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         }
       : verifiedRecord;
   const report = activeDisplayRecord ? extractVerificationReport(activeDisplayRecord) : null;
+
+  useEffect(() => {
+    if (!activeDisplayRecord || !report?.hasOriginalPdf) {
+      setInlinePdfBlobUrl(prev => {
+        if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+        return null;
+      });
+      setLoadingInlinePdf(false);
+      setInlinePdfError(null);
+      return;
+    }
+
+    let cancelled = false;
+    let createdBlobUrl: string | null = null;
+    setLoadingInlinePdf(true);
+    setInlinePdfError(null);
+
+    fetchVerificationPdfBlobUrl(activeDisplayRecord)
+      .then(res => {
+        if (cancelled) {
+          if (res.blobUrl.startsWith('blob:')) URL.revokeObjectURL(res.blobUrl);
+          return;
+        }
+        createdBlobUrl = res.blobUrl;
+        setInlinePdfBlobUrl(prev => {
+          if (prev && prev.startsWith('blob:') && prev !== res.blobUrl) {
+            URL.revokeObjectURL(prev);
+          }
+          return res.blobUrl;
+        });
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setInlinePdfError(err?.message || 'Unable to load the official verification slip preview.');
+        setInlinePdfBlobUrl(prev => {
+          if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+          return null;
+        });
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingInlinePdf(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (createdBlobUrl && createdBlobUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(createdBlobUrl);
+      }
+    };
+  }, [
+    activeDisplayRecord?.id,
+    activeDisplayRecord?.reference,
+    report?.hasOriginalPdf,
+    report?.previewUrl,
+    report?.pdfUrl,
+    report?.pdfBase64,
+  ]);
+
+  const handleRetryInlinePdf = async () => {
+    if (!activeDisplayRecord || !report?.hasOriginalPdf) return;
+    setLoadingInlinePdf(true);
+    setInlinePdfError(null);
+    try {
+      const res = await fetchVerificationPdfBlobUrl(activeDisplayRecord);
+      setInlinePdfBlobUrl(prev => {
+        if (prev && prev.startsWith('blob:') && prev !== res.blobUrl) {
+          URL.revokeObjectURL(prev);
+        }
+        return res.blobUrl;
+      });
+    } catch (err: any) {
+      setInlinePdfError(err?.message || 'Unable to load the official verification slip preview.');
+    } finally {
+      setLoadingInlinePdf(false);
+    }
+  };
+
+  const handlePrintResult = async () => {
+    if (!activeDisplayRecord || !report) return;
+    if (!report.hasOriginalPdf) {
+      window.print();
+      return;
+    }
+    setError(null);
+    try {
+      await printOfficialPdf(activeDisplayRecord, inlinePdfBlobUrl);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to open print preview for the official verification slip.');
+    }
+  };
   const reportFields = report
     ? [
         { label: 'First Name', value: report.firstName },
@@ -2402,21 +2502,37 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     </div>
                   )}
 
-                  {/* Step 1: Visual BVN Slip Grid */}
-                  <SlipFormatPicker
-                    slips={activeBvnSlips}
-                    selectedSlip={selectedBvnSlip}
-                    loading={loadingServices}
-                    emptyMessage="No active BVN slip formats are currently available. Please contact support."
-                    getPrice={slip => computeBvnSlipPrice(slip)}
-                    onSelect={id => {
-                      setSelectedBvnSlipId(id);
-                      setError(null);
-                      resetIdempotency();
-                    }}
-                    onPreviewSpecimen={slip => setPreviewModalTemplate(slip)}
-                    stepLabel="Step 1: Choose BVN Slip Format"
-                  />
+                  {/* Step 1: Visual BVN Slip Grid (BVN Number mode) OR BVN Retrieval Info (Phone retrieval mode) */}
+                  {bvnSearchMode === 'bvn_number' ? (
+                    <SlipFormatPicker
+                      slips={activeBvnSlips}
+                      selectedSlip={selectedBvnSlip}
+                      loading={loadingServices}
+                      emptyMessage="No active BVN slip formats are currently available. Please contact support."
+                      getPrice={slip => computeBvnSlipPrice(slip)}
+                      onSelect={id => {
+                        setSelectedBvnSlipId(id);
+                        setError(null);
+                        resetIdempotency();
+                      }}
+                      onPreviewSpecimen={slip => setPreviewModalTemplate(slip)}
+                      stepLabel="Step 1: Choose BVN Slip Format"
+                    />
+                  ) : (
+                    <div className="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                          Step 1: BVN Retrieval Service
+                        </span>
+                        <span className="font-mono text-xs font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
+                          ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                        Retrieves the citizen&apos;s 11-digit BVN and verified registry biodata via linked phone number. Once completed, you can view and download your HAMBAK BVN Summary Report PDF.
+                      </p>
+                    </div>
+                  )}
 
                   {bvnSearchMode === 'bvn_retrieval' && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2556,7 +2672,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                   {/* Verify & Debit Wallet Button */}
                   <button
                     type="submit"
-                    disabled={submitting || activeBvnSlips.length === 0}
+                    disabled={submitting || (bvnSearchMode === 'bvn_number' && activeBvnSlips.length === 0)}
                     className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-bold transition-all shadow-lg shadow-blue-700/20 flex items-center justify-center gap-2 whitespace-nowrap"
                   >
                     {submitting ? (
@@ -3094,11 +3210,11 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     )}
                     <button
                       type="button"
-                      onClick={() => window.print()}
+                      onClick={() => void handlePrintResult()}
                       className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap"
                     >
                       <Printer className="w-3.5 h-3.5" />
-                      <span>Print</span>
+                      <span>{report.hasOriginalPdf ? 'Print Slip' : 'Print'}</span>
                     </button>
                     <button
                       type="button"
@@ -3141,10 +3257,102 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                   </div>
                 )}
 
-                {!report.hasOriginalPdf && !report.isBvnReport && (
-                  <div className="no-print rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
-                    The official provider PDF slip was not returned for this query. Verified identity fields remain visible below; no manual substitute slip will be generated.
+                {report.hasOriginalPdf ? (
+                  <div className="no-print rounded-2xl border border-blue-200 dark:border-blue-500/30 bg-slate-50 dark:bg-slate-950 overflow-hidden shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                            Official Verification Slip &bull; {report.slipTypeName}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                            Ref: {report.reference} &bull; {report.status}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSlipRecord(activeDisplayRecord);
+                            setSlipModalOpen(true);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Fullscreen</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDirectDownloadPdf(activeDisplayRecord)}
+                          disabled={downloadingPdf}
+                          className="px-2.5 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-[11px] font-bold inline-flex items-center gap-1 transition"
+                        >
+                          {downloadingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                          <span>Download</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handlePrintResult()}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 transition"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>Print</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="h-[520px] sm:h-[620px] w-full bg-slate-100 dark:bg-slate-950 flex items-center justify-center">
+                      {loadingInlinePdf ? (
+                        <div className="flex flex-col items-center gap-2.5 text-slate-600 dark:text-slate-300 text-xs">
+                          <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                          <span>Loading official verification slip PDF...</span>
+                        </div>
+                      ) : inlinePdfBlobUrl ? (
+                        <iframe
+                          src={inlinePdfBlobUrl}
+                          title={`Official Verification Slip ${report.reference}`}
+                          className="w-full h-full border-0 bg-white"
+                        />
+                      ) : (
+                        <div className="p-6 text-center space-y-3 max-w-md">
+                          <AlertCircle className="w-7 h-7 text-amber-500 mx-auto" />
+                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {inlinePdfError || 'The official slip preview could not be rendered inline. You can retry previewing or download the PDF directly.'}
+                          </p>
+                          <div className="flex items-center justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleRetryInlinePdf()}
+                              className="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-xs font-semibold inline-flex items-center gap-1"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              <span>Retry Preview</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDirectDownloadPdf(activeDisplayRecord)}
+                              className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Download PDF</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
+                ) : (
+                  !report.isBvnReport ? (
+                    <div className="no-print rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
+                      The official provider PDF slip was not returned for this query. Verified identity fields remain visible below; no manual substitute slip will be generated.
+                    </div>
+                  ) : (
+                    <div className="no-print rounded-2xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/60 px-4 py-3 text-xs text-blue-800 dark:text-blue-200">
+                      Verified BVN biodata was returned without a provider-issued PDF slip. Use <strong>Download Summary PDF</strong> or <strong>Print</strong> above to save your formatted HAMBAK BVN Summary Report.
+                    </div>
+                  )
                 )}
 
                 {/* Readable Identity Report Card */}

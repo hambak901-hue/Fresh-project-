@@ -127,7 +127,10 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             return ['nin' => $targetNin, 'tier' => $v2Tier];
         }
         if (str_contains($ep, 'phone_v2.php')) {
-            $v2PhoneTier = in_array($tier, ['lookup', 'premium', 'standard', 'regular', 'vnin'], true)
+            $allowedPhoneV2Tiers = ($slipType !== '')
+                ? ['premium', 'standard', 'regular', 'vnin']
+                : ['lookup', 'premium', 'standard', 'regular', 'vnin'];
+            $v2PhoneTier = in_array($tier, $allowedPhoneV2Tiers, true)
                 ? $tier
                 : ($phoneSlipToV2Tier[$safeNinSlip] ?? 'standard');
             return ['phone' => $phone, 'tier' => $v2PhoneTier];
