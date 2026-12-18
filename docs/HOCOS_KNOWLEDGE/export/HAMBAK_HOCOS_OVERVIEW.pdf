@@ -1,0 +1,121 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Length 2374 >>
+stream
+BT
+/F1 9 Tf
+48 748 Td
+/F2 11 Tf
+(HAMBAK HOCOS System Intelligence Overview) Tj
+0 -15 Td
+/F1 9 Tf
+() Tj
+0 -14 Td
+(Generated: 2026-12-18T22:50:34Z | Environment: production+workspace) Tj
+0 -14 Td
+(Production DB: qfqzpeqx_hambak \(MySQL 8.0.42\)) Tj
+0 -14 Td
+() Tj
+0 -14 Td
+/F2 11 Tf
+(Ecosystem Summary) Tj
+0 -15 Td
+/F1 9 Tf
+(- Workspace files: 851) Tj
+0 -14 Td
+(- Backend API routes: 1,067 \(incl. 261 HOCOS endpoints\)) Tj
+0 -14 Td
+(- Controllers: 44 | Core Services: 57 | HOCOS Services: 32) Tj
+0 -14 Td
+(- Adapters: 27 | SQL migrations: 130 | Env refs: 81) Tj
+0 -14 Td
+(- Live DB objects: 355 \(2 views, 98 FKs, 0 triggers, 0 procedures\)) Tj
+0 -14 Td
+(- Hosting: LiteSpeed / PHP 8.3.38 / 550.2 GB free) Tj
+0 -14 Td
+() Tj
+0 -14 Td
+/F2 11 Tf
+(Critical Security Findings) Tj
+0 -15 Td
+/F1 9 Tf
+(- /home/qfqzpeqx/.env and .env.production have permissions 0666 \(recommend 0600\).) Tj
+0 -14 Td
+(- /home/qfqzpeqx/hambakai_app/.env has permissions 0644 \(recommend 0600\).) Tj
+0 -14 Td
+(- /home/qfqzpeqx/.cache.zip consumes 2.52 GB in home directory.) Tj
+0 -14 Td
+(- Live hacos_knowledge_documents table currently has 0 uploaded documents.) Tj
+0 -14 Td
+(- PHP mail\(\) is disabled on host; SMTP \(mail.hambaktech.com.ng:465\) is mandatory.) Tj
+0 -14 Td
+() Tj
+0 -14 Td
+/F2 11 Tf
+(Active Providers \(Live DB\)) Tj
+0 -15 Td
+/F1 9 Tf
+(- 2sureverify: https://2sureverify.com \(active\)) Tj
+0 -14 Td
+(- flutterwave: https://api.flutterwave.com/v4 \(inactive\)) Tj
+0 -14 Td
+(- hambak_manual: internal://hambak-manual \(active\)) Tj
+0 -14 Td
+(- paystack: https://api.paystack.co \(active\)) Tj
+0 -14 Td
+(- thegreendome: https://thegreendome.com.ng/api \(active\)) Tj
+0 -14 Td
+(- ulamadata: https://www.ulamadata.ng \(active\)) Tj
+0 -14 Td
+(- veripine: https://veripine.com/api \(active\)) Tj
+0 -14 Td
+(- vtpass: https://api-service.vtpass.com/api \(active\)) Tj
+0 -14 Td
+() Tj
+0 -14 Td
+/F2 11 Tf
+(How AI Staff Use This Package) Tj
+0 -15 Td
+/F1 9 Tf
+(- Upload docs/HOCOS_KNOWLEDGE/ files or export/HAMBAK_HOCOS_MASTER_BUNDLE.md into HOCOS.) Tj
+0 -14 Td
+(- Use scripts/query_hocos_knowledge.py for targeted low-token retrieval.) Tj
+0 -14 Td
+(- Refresh after every deploy with scripts/refresh_hocos_knowledge.sh.) Tj
+0 -14 Td
+(- Zero customer PII, passwords, keys, or tokens are contained in this package.) Tj
+0 -14 Td
+0 -8 Td /F1 8 Tf (HAMBAK HOCOS Knowledge Overview  |  Page 1 of 1) Tj
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000191 00000 n 
+0000000266 00000 n 
+0000002692 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+2828
+%%EOF

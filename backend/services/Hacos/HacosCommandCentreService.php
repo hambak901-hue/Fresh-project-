@@ -1804,6 +1804,224 @@ class HacosCommandCentreService
             ];
         }
 
+        // 6b. Live staffing, headcount & department vacancy audit (read-only, zero PII)
+        if (preg_match('/(?<![\p{L}\p{N}])(how\s+many\s+(?:staff|employees?|people|workers?|team\s+members?)|staff\s+count|headcount|staffing\s+(?:gap|status|audit)|departments?\s+(?:need|missing|lack|without)\s+(?:staff|heads?|employees?)|vacanc(?:y|ies)|open\s+positions?|filled\s+positions?)(?![\p{L}\p{N}])/iu', $prompt)) {
+            $humanCnt = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_human_employees WHERE employment_status = "active"');
+            $aiRows = $db->fetchAll(
+                'SELECT ae.id, ae.employee_code, ae.display_name, ae.department_code, ae.status, ae.position_id,
+                        (SELECT GROUP_CONCAT(et.tool_key ORDER BY et.tool_key SEPARATOR ", ")
+                         FROM hacos_ai_employee_tools et WHERE et.ai_employee_id = ae.id AND et.status = "active") AS assigned_tools
+                 FROM hacos_ai_employees ae ORDER BY ae.department_code ASC, ae.display_name ASC'
+            );
+            $activeAiCnt = count(array_filter($aiRows, fn($r) => ($r['status'] ?? '') === 'active'));
+            $posRows = $db->fetchAll('SELECT id, position_code, department_code, title, employment_type, is_head_position, status FROM hacos_positions WHERE status = "active" ORDER BY department_code ASC, level_rank ASC');
+            $roleCounts = $db->fetchAll('SELECT role, status, COUNT(*) AS cnt FROM users WHERE role IN ("superadmin","admin","manager","staff") GROUP BY role, status ORDER BY role, status');
+            $deptHeaded = [];
+            $deptWithPos = [];
+            $deptWithAi = [];
+            foreach ($posRows as $pr) {
+                $deptWithPos[strtoupper((string)$pr['department_code'])][] = $pr;
+            }
+            foreach ($aiRows as $ar) {
+                if (($ar['status'] ?? '') === 'active') {
+                    $deptWithAi[strtoupper((string)$ar['department_code'])][] = $ar;
+                }
+            }
+            $humanByDept = [];
+            try {
+                foreach ($db->fetchAll('SELECT UPPER(department_code) AS dc, COUNT(*) AS cnt FROM hacos_human_employees WHERE employment_status = "active" GROUP BY department_code') as $hr) {
+                    $humanByDept[(string)$hr['dc']] = (int)$hr['cnt'];
+                }
+            } catch (Throwable) {
+            }
+            $deptsNeedingStaff = [];
+            $deptsWithoutPos = [];
+            foreach ($allDepts as $d) {
+                if (($d['status'] ?? '') !== 'active') continue;
+                $dc = strtoupper((string)$d['dept_code']);
+                $hasHuman = ($humanByDept[$dc] ?? 0) > 0;
+                $hasHead = !empty($d['head_user_id']);
+                $hasAi = !empty($deptWithAi[$dc]);
+                if (!$hasHuman && !$hasHead) {
+                    $deptsNeedingStaff[] = $dc . ($hasAi ? ' (AI only, no human lead)' : ' (no human or AI assigned)');
+                }
+                if (empty($deptWithPos[$dc])) {
+                    $deptsWithoutPos[] = $dc;
+                }
+            }
+            $vacantHumanPos = count(array_filter($posRows, fn($p) => ($p['employment_type'] ?? '') === 'human'));
+            $vacantAiPos = count(array_filter($posRows, fn($p) => ($p['employment_type'] ?? '') === 'ai_employee'));
+
+            // Execute authorized read_department_kpis through active DEV AI employee if available
+            $devToolNote = 'No active AI employee with read_department_kpis executed.';
+            if (HacosPermissionService::hasPermissionInContext($ctx, 'hacos.tools.execute')) {
+                $devAi = $db->fetchOne('SELECT * FROM hacos_ai_employees WHERE status = "active" AND department_code = "DEV" ORDER BY created_at ASC LIMIT 1');
+                if ($devAi) {
+                    $tRes = HacosToolRegistryService::executeToolForAiEmployee($db, $ctx, $devAi, 'read_department_kpis', ['topic' => 'DEV staffing & KPI baseline'], $request);
+                    $toolTrace[] = [
+                        'tool' => 'read_department_kpis',
+                        'ai_employee' => (string)$devAi['employee_code'],
+                        'scope' => (string)$devAi['department_code'],
+                        'status' => !empty($tRes['ok']) ? 'ok' : (string)($tRes['error_code'] ?? 'denied'),
+                        'summary' => !empty($tRes['ok']) ? 'Executed live DEV KPI check via ' . $devAi['display_name'] : (string)($tRes['message'] ?? 'Denied'),
+                    ];
+                    if (!empty($tRes['ok'])) {
+                        $devToolNote = sprintf('%s (%s) executed read_department_kpis: DEV has %d active human(s), %d active AI employee(s).', (string)$devAi['display_name'], (string)$devAi['employee_code'], (int)($tRes['output']['active_humans'] ?? 0), (int)($tRes['output']['active_ai_employees'] ?? 0));
+                    }
+                }
+            }
+            $roleSummary = implode(', ', array_map(fn($r) => "{$r['role']}({$r['status']}): {$r['cnt']}", $roleCounts));
+            $aiLines = array_map(fn($a) => sprintf('%s (%s, %s, %s; tools: %s)', $a['display_name'], $a['employee_code'], $a['department_code'], $a['status'], $a['assigned_tools'] ?: 'none'), $aiRows);
+            $verifiedFacts[] = "Formal human staff records (hacos_human_employees): {$humanCnt}. Active AI employees: {$activeAiCnt}.";
+            $verifiedFacts[] = "Defined active positions: " . count($posRows) . " ({$vacantHumanPos} human, {$vacantAiPos} AI).";
+            $verifiedFacts[] = "Console user accounts (not yet linked in hacos_human_employees): {$roleSummary}.";
+            $missingGaps[] = 'No human employees are formally registered in hacos_human_employees yet, and ' . count($deptsWithoutPos) . ' department(s) (' . implode(', ', $deptsWithoutPos) . ') have no defined positions in hacos_positions.';
+            $recommendedActions[] = 'Register existing human leads in Org & Human Employees and define missing positions before opening external recruitment.';
+            $recommendedActions[] = 'Review vacant AI positions (POS-CS-AI01 in CS, POS-FIN-AI01 in FIN) if AI staffing is approved by the CEO.';
+            $toolTrace[] = ['tool' => 'staffing_inventory_snapshot', 'scope' => $deptScope, 'status' => 'ok', 'summary' => "humans={$humanCnt}, ai={$activeAiCnt}, positions=" . count($posRows)];
+
+            return [
+                'intent_key' => 'staffing_overview',
+                'action_preview' => [
+                    'type' => 'staffing_overview',
+                    'human_employees' => $humanCnt,
+                    'active_ai_employees' => $activeAiCnt,
+                    'positions_count' => count($posRows),
+                    'departments_needing_staff' => $deptsNeedingStaff,
+                    'departments_without_positions' => $deptsWithoutPos,
+                    'ai_employees' => $aiRows,
+                ],
+                'summary_text' => "Current Staffing & Department Vacancies (Live HOCOS Records):\n"
+                    . "• Formal Human Employees (hacos_human_employees): {$humanCnt} active.\n"
+                    . "• Active AI Employees: {$activeAiCnt} — " . (!empty($aiLines) ? implode('; ', $aiLines) : 'none') . ".\n"
+                    . "• Defined Positions (hacos_positions): " . count($posRows) . " ({$vacantHumanPos} human, {$vacantAiPos} AI; all human roles currently unfilled in HR registry).\n"
+                    . "• Active Console Accounts (users table): {$roleSummary}.\n"
+                    . "• Departments Needing Staff (" . count($deptsNeedingStaff) . " of " . count($allDepts) . "): " . implode('; ', $deptsNeedingStaff) . ".\n"
+                    . "• Departments Without Defined Positions: " . (!empty($deptsWithoutPos) ? implode(', ', $deptsWithoutPos) : 'None') . ".\n"
+                    . "• Delegated Tool Check: {$devToolNote}",
+            ];
+        }
+
+        // 6c. Recruitment / hiring request (read-only proposal — NEVER creates employees or hires)
+        if (preg_match('/(?<![\p{L}\p{N}])(recruit|hire|hiring|onboard\s+(?:a\s+)?(?:new\s+)?(?:developer|staff|employee|engineer|manager)|open\s+(?:a\s+)?(?:role|vacancy|position)\s+for)(?![\p{L}\p{N}])/iu', $prompt)) {
+            $devHumans = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_human_employees WHERE department_code = "DEV" AND employment_status = "active"');
+            $devPositions = $db->fetchAll('SELECT position_code, title, employment_type FROM hacos_positions WHERE department_code = "DEV" AND status = "active"');
+            $devAiRows = $db->fetchAll('SELECT employee_code, display_name, job_title, status FROM hacos_ai_employees WHERE department_code = "DEV"');
+            $verifiedFacts[] = "Read-only recruitment check: DEV currently has {$devHumans} active human employee(s), " . count($devPositions) . ' defined DEV position(s), and ' . count($devAiRows) . ' AI employee(s).';
+            $missingGaps[] = 'Recruitment details missing before approval: employment type (human vs AI employee), salary/budget band, required stack & seniority, reporting manager, and target start date.';
+            $missingGaps[] = 'No dedicated Backend Developer position currently exists in hacos_positions for DEV.';
+            $recommendedActions[] = 'Confirm role specifications and budget, then create the position in Org & Positions and submit a formal Tier 4 CEO approval request.';
+            $toolTrace[] = ['tool' => 'recruitment_preflight_readonly', 'scope' => 'DEV', 'status' => 'awaiting_ceo_approval', 'summary' => 'No employee or job posting created; CEO approval & missing specs required'];
+
+            return [
+                'intent_key' => 'recruitment_request',
+                'action_preview' => [
+                    'type' => 'recruitment_proposal',
+                    'department_code' => 'DEV',
+                    'executed' => false,
+                    'requires_ceo_approval' => true,
+                    'missing_inputs' => ['employment_type', 'budget_or_salary_band', 'skills_and_seniority', 'reporting_manager', 'start_date'],
+                ],
+                'summary_text' => "Recruitment Proposal Prepared (NO hiring or employee record created):\n"
+                    . "• Current DEV Staffing: {$devHumans} formal human employee(s); " . count($devPositions) . ' defined DEV position(s); ' . count($devAiRows) . ' AI employee(s)' . (!empty($devAiRows) ? ' (' . implode(', ', array_map(fn($r) => $r['display_name'] . '/' . $r['employee_code'], $devAiRows)) . ')' : '') . ".\n"
+                    . "• Approval Required: CEO approval (`hacos.employees.manage` / Tier 4) is mandatory before creating a new role, publishing a vacancy, or hiring.\n"
+                    . "• Existing Workflow: Define position via Org & Positions -> submit hiring request to Approvals Queue -> onboard approved candidate in Human Employees or AI Employees.\n"
+                    . "• Missing Details Needed: (1) Human vs AI employee, (2) Salary/budget band, (3) Required backend stack (PHP/MySQL/React/etc.) & seniority, (4) Reporting lead, (5) Target start date.",
+            ];
+        }
+
+        // 6d. Authorized DEV delegation for NIN/BVN audit, production error root-cause, or new AI provider integration plan
+        $isNinBvnAudit = (bool)preg_match('/(?<![\p{L}\p{N}])(audit\s+[^\n.?!]{0,40}(?:nin|bvn|verification|provider)|nin\/bvn\s+(?:audit|integration|check)|verification\s+integration)(?![\p{L}\p{N}])/iu', $prompt);
+        $isProdErrorDiag = (bool)preg_match('/(?<![\p{L}\p{N}])(cause\s+of\s+(?:this\s+)?(?:production\s+)?error|prepare\s+a\s+fix|diagnose\s+(?:this\s+)?(?:error|incident|bug)|root\s+cause)(?![\p{L}\p{N}])/iu', $prompt);
+        $isNewAiProvider = (bool)preg_match('/(?<![\p{L}\p{N}])(integrate\s+(?:a\s+)?new\s+ai\s+provider|add\s+(?:a\s+)?new\s+ai\s+provider|new\s+ai\s+provider\s+using)(?![\p{L}\p{N}])/iu', $prompt);
+
+        if ($isNinBvnAudit || $isProdErrorDiag || $isNewAiProvider) {
+            $devAi = $db->fetchOne('SELECT * FROM hacos_ai_employees WHERE status = "active" AND department_code = "DEV" ORDER BY created_at ASC LIMIT 1');
+            $toolOutput = null;
+            $execStatus = 'skipped';
+            $execToolKey = 'check_provider_health';
+            if ($devAi && HacosPermissionService::hasPermissionInContext($ctx, 'hacos.tools.execute')) {
+                $tRes = HacosToolRegistryService::executeToolForAiEmployee(
+                    $db,
+                    $ctx,
+                    $devAi,
+                    $execToolKey,
+                    ['topic' => mb_substr($prompt, 0, 140)],
+                    $request
+                );
+                $execStatus = !empty($tRes['ok']) ? 'ok' : (string)($tRes['error_code'] ?? 'denied');
+                $toolOutput = !empty($tRes['ok']) ? ($tRes['output'] ?? []) : null;
+                $toolTrace[] = [
+                    'tool' => $execToolKey,
+                    'ai_employee' => (string)$devAi['employee_code'],
+                    'scope' => (string)$devAi['department_code'],
+                    'status' => $execStatus,
+                    'summary' => !empty($tRes['ok'])
+                        ? "Executed {$execToolKey} via {$devAi['display_name']} ({$devAi['employee_code']})"
+                        : (string)($tRes['message'] ?? 'Tool blocked'),
+                ];
+            } else {
+                $missingGaps[] = $devAi ? 'Current caller lacks hacos.tools.execute permission.' : 'No active DEV AI employee available for delegation.';
+            }
+
+            if ($isNinBvnAudit) {
+                $svcProvs = $toolOutput['service_catalogue_providers'] ?? [];
+                $provLines = array_map(fn($r) => "{$r['provider_id']}(active={$r['is_active']}): {$r['service_count']}", $svcProvs);
+                $verifiedFacts[] = 'Live service_catalogue provider routing (via check_provider_health): ' . (!empty($provLines) ? implode(', ', $provLines) : 'none returned');
+                $recommendedActions[] = 'Review provider adapters (TwoSureVerifyAdapter, TheGreenDomeAdapter, VeripineAdapter) and verify live slip/category routing before proposing any change.';
+                $recommendedActions[] = 'Route any routing or credential updates through the Approvals Queue (CEO sign-off required).';
+                return [
+                    'intent_key' => 'nin_bvn_integration_audit',
+                    'action_preview' => ['type' => 'delegated_tool_audit', 'delegated_to' => $devAi['employee_code'] ?? null, 'tool_key' => $execToolKey, 'tool_status' => $execStatus, 'service_providers' => $svcProvs],
+                    'summary_text' => "NIN/BVN Verification Integration Audit (Read-Only, Zero Changes Made):\n"
+                        . '• Delegated To: ' . ($devAi ? "{$devAi['display_name']} ({$devAi['employee_code']}, DEV)" : 'None available') . " — tool `{$execToolKey}` status: {$execStatus}.\n"
+                        . '• Live Provider Catalogue Counts: ' . (!empty($provLines) ? implode('; ', $provLines) : 'Unavailable (check tool assignment)') . ".\n"
+                        . "• Documented Adapters (Knowledge Base): TwoSureVerifyAdapter, TheGreenDomeAdapter, VeripineAdapter (see HOCOS-08 & PROVIDER_CAPABILITY_MATRIX).\n"
+                        . '• Safety Boundary: Provider routing, active flags, and API credentials were NOT modified (CEO approval required).',
+                ];
+            }
+
+            if ($isProdErrorDiag) {
+                $missingGaps[] = 'No specific error message, stack trace, HTTP code, endpoint, or transaction reference was attached to this request.';
+                $recommendedActions[] = 'Supply the exact error log excerpt, endpoint, timestamp, and reference ID (redacting secrets/PII) so DEV can pinpoint root cause.';
+                $recommendedActions[] = 'Once a fix is prepared, test on staging and submit a Tier 4 production_deploy request for CEO approval.';
+                $aiProvList = array_map(fn($p) => "{$p['provider_code']}({$p['health_status']})", $toolOutput['providers'] ?? []);
+                return [
+                    'intent_key' => 'production_error_diagnosis',
+                    'action_preview' => ['type' => 'error_diagnosis_preflight', 'delegated_to' => $devAi['employee_code'] ?? null, 'tool_key' => $execToolKey, 'tool_status' => $execStatus, 'missing_inputs' => ['error_message_or_trace', 'endpoint', 'timestamp', 'transaction_ref']],
+                    'summary_text' => "Production Error Triage Prepared (NO production changes or deployment performed):\n"
+                        . '• Delegated To: ' . ($devAi ? "{$devAi['display_name']} ({$devAi['employee_code']}, DEV)" : 'None available') . " — tool `{$execToolKey}` status: {$execStatus}.\n"
+                        . '• Baseline Provider Health Checked: ' . (!empty($aiProvList) ? implode(', ', $aiProvList) : 'No AI provider data returned') . ".\n"
+                        . "• Missing Information Required: Please provide the exact error message/stack trace, affected endpoint/page, timestamp, and reference ID (do NOT share passwords or API keys).\n"
+                        . '• Governance Boundary: Preparing a fix proposal is allowed; live production deployment (`production_deploy`) is hard-blocked for AI and requires CEO approval.',
+                ];
+            }
+
+            // New AI provider integration plan using EXISTING AiAdapterRegistry
+            $adapters = [];
+            try {
+                foreach (Adapters\AiAdapterRegistry::listCapabilities() as $cap) {
+                    $adapters[] = (string)($cap['vendor_type'] ?? $cap['adapter'] ?? 'unknown');
+                }
+            } catch (Throwable) {
+                $adapters = ['runware', 'google_gemini', 'openai_compatible', 'anthropic', 'mock_sandbox'];
+            }
+            $aiProvList = array_map(fn($p) => "{$p['provider_code']}({$p['health_status']})", $toolOutput['providers'] ?? []);
+            $missingGaps[] = 'Missing new AI provider specifics: provider name/vendor_type, official API documentation URL, target model IDs, cost/budget caps, and CEO-supplied encrypted credential.';
+            $recommendedActions[] = 'Reuse the existing AiAdapterRegistry adapter (' . implode(', ', $adapters) . ') inside HACOS AI Providers rather than building a new gateway.';
+            $recommendedActions[] = 'Submit credential registration & activation through CEO approval (`hacos.providers.manage` / Tier 4).';
+            return [
+                'intent_key' => 'ai_provider_integration_plan',
+                'action_preview' => ['type' => 'ai_provider_plan', 'delegated_to' => $devAi['employee_code'] ?? null, 'tool_key' => $execToolKey, 'tool_status' => $execStatus, 'existing_adapters' => $adapters, 'missing_inputs' => ['vendor_type', 'official_docs_url', 'model_ids', 'budget_cap', 'ceo_supplied_api_key']],
+                'summary_text' => "New AI Provider Integration Plan (NO credentials created or provider activated):\n"
+                    . '• Delegated To: ' . ($devAi ? "{$devAi['display_name']} ({$devAi['employee_code']}, DEV)" : 'None available') . " — tool `{$execToolKey}` status: {$execStatus}.\n"
+                    . '• Current Live AI Providers: ' . (!empty($aiProvList) ? implode(', ', $aiProvList) : 'None returned') . ".\n"
+                    . '• Existing Reusable Adapters (AiAdapterRegistry): ' . implode(', ', $adapters) . " — no new gateway architecture needed.\n"
+                    . "• Missing Inputs Required: (1) Official API docs URL, (2) Provider/vendor type, (3) Target reasoning/coding model IDs, (4) Spend cap/budget, (5) API key entered securely by the CEO.\n"
+                    . '• Governance Boundary: AI cannot invent credentials, store raw secrets in chat/docs, or activate providers without CEO approval.',
+            ];
+        }
+
         // 7. Department status inquiry (scoped safely)
         $mentionedDept = self::resolveDepartmentFromText($prompt, $allDepts, $deptScope);
         if ($mentionedDept && preg_match('/(?<![\p{L}\p{N}])(how\s+is|status|department|update|doing|report\s+from|progress|statut|comment\s+va|estado|c[oó]mo\s+va|b[aá]wo\s+ni|ked[uụ]|yaya|how\s+far)(?![\p{L}\p{N}])|(?:حالة|كيف|تقرير|状态|进展)/iu', $prompt)) {

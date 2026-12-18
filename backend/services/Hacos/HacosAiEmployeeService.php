@@ -681,7 +681,8 @@ class HacosAiEmployeeService
         }
 
         $jobTitle = trim((string)($ai['job_title'] ?? 'Department AI Specialist')) ?: 'Department AI Specialist';
-        $respList = array_values(array_filter(array_map('strval', (array)($ai['responsibilities'] ?? []))));
+        $rawResp = $ai['responsibilities'] ?? (isset($ai['responsibilities_json']) ? (json_decode((string)$ai['responsibilities_json'], true) ?: []) : []);
+        $respList = array_values(array_filter(array_map('strval', (array)$rawResp)));
         $personaSummary = !empty($respList) ? implode('; ', $respList) : $jobTitle;
         $preferredLang = strtolower(trim((string)($payload['preferred_language'] ?? 'auto'))) ?: 'auto';
         $langInstruction = $preferredLang !== 'auto' && $preferredLang !== 'en'
@@ -726,16 +727,30 @@ class HacosAiEmployeeService
                 ]
             );
         } else {
+            $errCode = (string)($gwRes['error_code'] ?? 'RUN_FAILED');
+            $errMsg = mb_substr((string)($gwRes['message'] ?? 'Provider execution failed'), 0, 250);
+            $partialParts = [];
+            if ($toolSummary !== null && $toolSummary !== '') {
+                $partialParts[] = "Authorized Tool Executed ({$toolKey}): " . mb_substr($toolSummary, 0, 1200);
+            }
+            if (!empty($ragCitations)) {
+                $partialParts[] = 'Knowledge Citations: ' . implode('; ', array_slice($ragCitations, 0, 4));
+            }
+            $partialParts[] = "LLM Synthesis Unavailable [{$errCode}]: {$errMsg}";
+            $partialOut = implode("\n", $partialParts);
             $db->execute(
                 'UPDATE hacos_ai_task_runs
-                 SET status = "failed", steps_taken = :steps, tool_calls_count = :tc,
+                 SET provider_id = :pid, model_id = :mid, output_summary = :out,
+                     status = "failed", steps_taken = :steps, tool_calls_count = :tc,
                      estimated_cost_usd = :est, duration_ms = :dur,
                      error_code = :ec, error_message = :emsg, finished_at = NOW()
                  WHERE id = :id',
                 [
+                    'pid' => $gwRes['provider_id'] ?? ($ai['provider_id'] ?? null),
+                    'mid' => $gwRes['model_id'] ?? ($ai['primary_model_id'] ?? null),
+                    'out' => $partialOut,
                     'steps' => $steps, 'tc' => $toolCalls, 'est' => (float)($gwRes['estimated_cost_usd'] ?? 0),
-                    'dur' => $dur, 'ec' => $gwRes['error_code'] ?? 'RUN_FAILED',
-                    'emsg' => mb_substr((string)($gwRes['message'] ?? 'Provider execution failed'), 0, 250),
+                    'dur' => $dur, 'ec' => $errCode, 'emsg' => $errMsg,
                     'id' => $runId,
                 ]
             );

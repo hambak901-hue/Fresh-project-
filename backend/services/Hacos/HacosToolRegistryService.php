@@ -426,8 +426,13 @@ class HacosToolRegistryService
                 ];
 
             case 'check_provider_health':
-                $providers = $db->fetchAll('SELECT provider_code, display_name, health_status, status, last_health_check_at FROM hacos_ai_providers ORDER BY provider_code ASC');
-                return ['providers' => $providers];
+                $providers = $db->fetchAll('SELECT provider_code, display_name, health_status, status, last_health_check_at, last_health_message FROM hacos_ai_providers ORDER BY provider_code ASC');
+                $serviceProviders = [];
+                try {
+                    $serviceProviders = $db->fetchAll('SELECT provider_id, is_active, COUNT(*) AS service_count FROM service_catalogue GROUP BY provider_id, is_active ORDER BY provider_id ASC, is_active DESC');
+                } catch (Throwable) {
+                }
+                return ['providers' => $providers, 'service_catalogue_providers' => $serviceProviders];
 
             case 'reconciliation_variance_scan':
                 $usageSummary = $db->fetchOne(

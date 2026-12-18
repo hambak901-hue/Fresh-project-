@@ -870,7 +870,7 @@ class HacosKnowledgeService
                 $lowerText = strtolower((string)$row['content_text'] . ' ' . (string)$row['title']);
                 $hits = 0;
                 foreach ($queryTerms as $qt) {
-                    if (str_contains($lowerText, $qt)) {
+                    if (str_contains($lowerText, (string)$qt)) {
                         $hits++;
                     }
                 }
@@ -1892,7 +1892,7 @@ class HacosKnowledgeService
             $freq[$t] = ($freq[$t] ?? 0) + 1;
         }
         arsort($freq);
-        return array_slice(array_keys($freq), 0, $max);
+        return array_map('strval', array_slice(array_keys($freq), 0, $max));
     }
 
     private static function computeFeatureVector(string $text): array
