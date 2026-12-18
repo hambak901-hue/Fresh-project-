@@ -26,6 +26,7 @@ export function TransactionPinModal({
   const [pin, setPin] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorTitle, setErrorTitle] = useState<string>('Incorrect Transaction PIN');
 
   const [isLockedError, setIsLockedError] = useState(false);
 
@@ -65,13 +66,27 @@ export function TransactionPinModal({
         setPin('');
         onSuccess(pinToVerify);
       } else {
-        setError('Incorrect PIN. Please try again.');
+        setErrorTitle('Incorrect Transaction PIN');
+        setError(`The ${pinLength}-digit Transaction PIN you entered is incorrect. Please check and try again.`);
         setPin('');
       }
     } catch (err: any) {
       const locked = err?.payload?.code === 'PIN_LOCKED' || err?.statusCode === 423;
+      const isInvalidPin =
+        err?.payload?.code === 'INVALID_PIN' ||
+        err?.payload?.errors?.invalid_pin === true ||
+        err?.payload?.invalid_pin === true ||
+        /incorrect.*pin|invalid.*pin/i.test(String(err?.message || ''));
       setIsLockedError(locked);
-      setError(err.message || `PIN verification failed. Please check your ${pinLength}-digit PIN.`);
+      setErrorTitle(
+        locked
+          ? 'Transaction PIN Locked'
+          : isInvalidPin
+          ? 'Incorrect Transaction PIN'
+          : 'Unable to Verify PIN'
+      );
+      const fallback = `The ${pinLength}-digit Transaction PIN you entered is incorrect. Please try again or reset it using "Forgot PIN".`;
+      setError(err?.message || fallback);
       setPin('');
     } finally {
       setLoading(false);
@@ -232,10 +247,18 @@ export function TransactionPinModal({
             </div>
 
             {error && (
-              <div className="mb-4 p-3 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 space-y-2 text-xs text-red-700 dark:text-red-400">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <p className="flex-1">{error}</p>
+              <div
+                role="alert"
+                className="mb-4 p-3 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 space-y-1.5 text-xs text-red-700 dark:text-red-400"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="flex-1 space-y-0.5">
+                    <p className="font-semibold text-red-800 dark:text-red-300">
+                      {errorTitle}
+                    </p>
+                    <p className="leading-relaxed">{error}</p>
+                  </div>
                 </div>
                 {isLockedError && (
                   <button
@@ -244,7 +267,7 @@ export function TransactionPinModal({
                       setResetMode('reset');
                       setError(null);
                     }}
-                    className="font-bold underline text-blue-700 dark:text-blue-400"
+                    className="font-bold underline text-blue-700 dark:text-blue-400 pl-6"
                   >
                     Reset PIN via Email OTP
                   </button>

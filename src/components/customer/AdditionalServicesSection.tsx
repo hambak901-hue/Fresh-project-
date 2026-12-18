@@ -161,6 +161,87 @@ const SECTION_TITLES: Record<string, { title: string; subtitle: string }> = {
   },
 };
 
+const DEFAULT_2SV_CATEGORY_META: Record<
+  string,
+  {
+    key: string;
+    label: string;
+    help_text: string;
+    options: Array<{ value: string; label: string }>;
+  }
+> = {
+  ipe_clearance: {
+    key: 'sub_type',
+    label: 'Clearance Category',
+    help_text: 'Choose the category that matches your NIMC IPE issue.',
+    options: [
+      { value: 'normal', label: 'Normal IPE Clearance' },
+      { value: 'nc_or_hit', label: 'No Record / Biometric Hit (NC or Hit)' },
+      { value: 'block', label: 'Blocked / Suspended IPE' },
+      { value: 'modification', label: 'Modification IPE' },
+    ],
+  },
+  nin_validation: {
+    key: 'sub_type',
+    label: 'Validation Type',
+    help_text: 'Select the specific NIMC validation channel required.',
+    options: [
+      { value: 'fast', label: 'Fast Validation' },
+      { value: 'no_record', label: 'No Record Found' },
+      { value: 'sim', label: 'SIM Validation' },
+      { value: 'v.nin_validation', label: 'VNIN Validation' },
+      { value: 'update_records', label: 'Update Records' },
+      { value: 'bank_validation', label: 'Bank Validation' },
+      { value: 'modification', label: 'Modification Validation' },
+      { value: 'photo_error', label: 'Photograph Error' },
+    ],
+  },
+  nin_personalization_2: {
+    key: 'type',
+    label: 'Personalisation Slip Type',
+    help_text: 'Choose the output slip format returned once personalisation succeeds.',
+    options: [
+      { value: 'info', label: 'Information Slip' },
+      { value: 'standard', label: 'Standard Slip' },
+      { value: 'premium', label: 'Premium Slip' },
+    ],
+  },
+  personalization_2: {
+    key: 'type',
+    label: 'Personalisation Slip Type',
+    help_text: 'Choose the output slip format returned once personalisation succeeds.',
+    options: [
+      { value: 'info', label: 'Information Slip' },
+      { value: 'standard', label: 'Standard Slip' },
+      { value: 'premium', label: 'Premium Slip' },
+    ],
+  },
+  modification_clearance: {
+    key: 'modification_type',
+    label: 'Modification Category',
+    help_text: 'Select the modification type that was completed.',
+    options: [
+      { value: 'name', label: 'Name Correction' },
+      { value: 'dob', label: 'Date of Birth Correction' },
+      { value: 'phone', label: 'Phone Number Correction' },
+      { value: 'address', label: 'Residential Address' },
+      { value: 'gender', label: 'Gender Correction' },
+      { value: 'over_age', label: 'Over-Age DOB Adjustment' },
+      { value: 'dob_name', label: 'DOB & Name Combination' },
+      { value: 'name_phone', label: 'Name & Phone Combination' },
+    ],
+  },
+  nin_delinking: {
+    key: 'sub_type',
+    label: 'Service Mode',
+    help_text: 'Choose between retrieving the linked email or delinking and replacing it.',
+    options: [
+      { value: 'email_retrieval', label: 'Email Retrieval Only' },
+      { value: 'delinking', label: 'Delink & Link New Email' },
+    ],
+  },
+};
+
 export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps> = ({
   initialServiceKey,
   lockedServiceKey,
@@ -329,6 +410,17 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
       undefined
     : undefined;
 
+  const effectiveProviderIdLower = String(
+    (isAdminOps ? selectedProviderId : selectedService?.provider_id) || ''
+  ).toLowerCase();
+
+  const is2svOnlySubtypeKey = Boolean(
+    selectedService && ['ipe_clearance', 'nin_validation'].includes(selectedService.service_key)
+  );
+  const isSlipTierService = Boolean(
+    selectedService && ['nin_personalization_2', 'personalization_2'].includes(selectedService.service_key)
+  );
+
   const supportsSubtypes = useMemo(() => {
     if (!selectedService) return false;
     if (isAdminOps && selectedProviderOption) {
@@ -339,25 +431,48 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         return selectedProviderOption.subtypes.length > 0;
       }
       return (
-        selectedService.service_key === 'ipe_clearance' &&
-        String(selectedProviderOption.provider_id || '').toLowerCase() !== 'thegreendome'
+        String(selectedProviderOption.provider_id || '').toLowerCase() === '2sureverify' &&
+        Boolean(DEFAULT_2SV_CATEGORY_META[selectedService.service_key])
       );
     }
     if (selectedService.supports_subtypes !== undefined) {
       return Boolean(selectedService.supports_subtypes);
     }
     return (
-      selectedService.service_key === 'ipe_clearance' &&
-      String(selectedService.provider_id || '').toLowerCase() !== 'thegreendome'
+      String(selectedService.provider_id || '').toLowerCase() === '2sureverify' &&
+      Boolean(DEFAULT_2SV_CATEGORY_META[selectedService.service_key])
     );
   }, [selectedService, isAdminOps, selectedProviderOption]);
 
-  const activeSubtypeOptions = useMemo(() => {
-    if (!supportsSubtypes || !selectedService) return [];
+  const supportsSlipType = useMemo(() => {
+    if (!isSlipTierService) return false;
+    return effectiveProviderIdLower !== 'thegreendome';
+  }, [isSlipTierService, effectiveProviderIdLower]);
+
+  const activeSubtypeOptions = useMemo<
+    Array<{
+      key: string;
+      label?: string;
+      description?: string;
+      total_charge?: number | null;
+      price?: number | null;
+      provider_cost?: number | null;
+    }>
+  >(() => {
+    if (!selectedService) return [];
     const list = isAdminOps
       ? selectedProviderOption?.subtypes
       : selectedService.subtype_options;
-    return Array.isArray(list) ? list : [];
+    if (supportsSubtypes && Array.isArray(list) && list.length > 0) {
+      return list;
+    }
+    if (supportsSubtypes && DEFAULT_2SV_CATEGORY_META[selectedService.service_key]) {
+      return DEFAULT_2SV_CATEGORY_META[selectedService.service_key].options.map(o => ({
+        key: o.value,
+        label: o.label,
+      }));
+    }
+    return [];
   }, [supportsSubtypes, selectedService, isAdminOps, selectedProviderOption]);
 
   const getEffectiveAdditionalCharge = (srv: AdditionalServiceCatalogItem | null | undefined): number => {
@@ -464,21 +579,24 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     return refreshUser();
   };
 
-  // Initialize default select values when service changes
+  // Reset form fields when the selected service changes
   useEffect(() => {
     if (!selectedService) return;
-    setFormValues(prev => {
+    setFormValues(() => {
       const next: Record<string, any> = {};
       for (const f of selectedService.form_schema || []) {
-        if (f.key === 'sub_type' && !supportsSubtypes) continue;
+        if (f.key === 'sub_type' && is2svOnlySubtypeKey && !supportsSubtypes) continue;
+        if (f.key === 'type' && isSlipTierService && !supportsSlipType) continue;
         if (f.type === 'select' && f.options && f.options.length > 0) {
-          next[f.key] = prev[f.key] && f.options.some(o => o.value === prev[f.key])
-            ? prev[f.key]
-            : f.options[0].value;
+          next[f.key] = f.options[0].value;
         }
       }
-      if (supportsSubtypes && activeSubtypeOptions.length > 0 && !next.sub_type) {
-        next.sub_type = activeSubtypeOptions[0].key;
+      const catMeta = DEFAULT_2SV_CATEGORY_META[selectedService.service_key];
+      if (catMeta && ((is2svOnlySubtypeKey && supportsSubtypes) || (isSlipTierService && supportsSlipType))) {
+        const defaultVal = activeSubtypeOptions[0]?.key || catMeta.options[0]?.value;
+        if (defaultVal && !next[catMeta.key]) {
+          next[catMeta.key] = defaultVal;
+        }
       }
       return next;
     });
@@ -488,15 +606,51 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     setError(null);
     setSuccessMsg(null);
     addSvcIdemp.retireKey();
-  }, [selectedService?.service_key, supportsSubtypes]);
+  }, [selectedService?.service_key]);
+
+  // Preserve typed values and sync provider-specific category fields when switching provider
+  useEffect(() => {
+    if (!selectedService) return;
+    const catMeta = DEFAULT_2SV_CATEGORY_META[selectedService.service_key];
+    setFormValues(prev => {
+      const next: Record<string, any> = { ...prev };
+      if (selectedService.service_key === 'ipe_clearance') {
+        const carried = String(prev.ticket_id ?? prev.tracking_id ?? '');
+        if (carried && !next[trackingFieldKey]) {
+          next[trackingFieldKey] = carried;
+        }
+      }
+      if (catMeta) {
+        if ((is2svOnlySubtypeKey && supportsSubtypes) || (isSlipTierService && supportsSlipType)) {
+          const validKeys =
+            activeSubtypeOptions.length > 0
+              ? activeSubtypeOptions.map(o => o.key)
+              : catMeta.options.map(o => o.value);
+          if (!next[catMeta.key] || !validKeys.includes(String(next[catMeta.key]))) {
+            next[catMeta.key] = validKeys[0] || '';
+          }
+        } else if (is2svOnlySubtypeKey && !supportsSubtypes) {
+          delete next.sub_type;
+        } else if (isSlipTierService && !supportsSlipType) {
+          delete next.type;
+        }
+      }
+      return next;
+    });
+    addSvcIdemp.retireKey();
+  }, [selectedProviderId, supportsSubtypes, supportsSlipType, trackingFieldKey]);
 
   const visibleFields = useMemo(() => {
     if (!selectedService) return [];
+    const sk = selectedService.service_key;
+    const catMeta = DEFAULT_2SV_CATEGORY_META[sk];
     let schema = (selectedService.form_schema || []).filter(f => {
-      if (f.key === 'sub_type' && !supportsSubtypes) return false;
+      if (f.key === 'sub_type' && is2svOnlySubtypeKey && !supportsSubtypes) return false;
+      if (f.key === 'type' && isSlipTierService && !supportsSlipType) return false;
       return isFieldConditionMet(f, formValues);
     });
-    if (selectedService.service_key === 'ipe_clearance') {
+
+    if (sk === 'ipe_clearance') {
       schema = schema.map(f => {
         if (f.key === 'ticket_id' || f.key === 'tracking_id') {
           return trackingFieldKey === 'tracking_id'
@@ -513,23 +667,67 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                 placeholder: 'Enter 15-character NIMC Tracking / Ticket ID',
               };
         }
-        if (f.key === 'sub_type' && activeSubtypeOptions.length > 0) {
-          return {
-            ...f,
-            options: activeSubtypeOptions.map(st => ({
-              value: st.key,
-              label:
-                st.total_charge ?? st.price ?? st.provider_cost
-                  ? `${st.label || st.key} (₦${Number(st.total_charge ?? st.price ?? st.provider_cost).toLocaleString('en-NG')})`
-                  : st.label || st.key,
-            })),
-          };
-        }
         return f;
       });
     }
+
+    if (catMeta) {
+      const shouldShowCat =
+        (is2svOnlySubtypeKey && supportsSubtypes) ||
+        (isSlipTierService && supportsSlipType) ||
+        (!is2svOnlySubtypeKey && !isSlipTierService);
+
+      if (shouldShowCat) {
+        const optionSource =
+          activeSubtypeOptions.length > 0
+            ? activeSubtypeOptions.map(st => {
+                const subPrice = (st as any).total_charge ?? (st as any).price ?? (st as any).provider_cost;
+                return {
+                  value: st.key,
+                  label:
+                    subPrice !== null && subPrice !== undefined && Number(subPrice) > 0 && is2svOnlySubtypeKey
+                      ? `${st.label || st.key} (₦${Number(subPrice).toLocaleString('en-NG')})`
+                      : st.label || st.key,
+                };
+              })
+            : catMeta.options;
+
+        const existingIdx = schema.findIndex(f => f.key === catMeta.key);
+        if (existingIdx >= 0) {
+          schema = schema.map((f, idx) =>
+            idx === existingIdx
+              ? {
+                  ...f,
+                  options: f.options && f.options.length > 0 && activeSubtypeOptions.length === 0 ? f.options : optionSource,
+                }
+              : f
+          );
+        } else {
+          const synthesized: ModificationFormField = {
+            key: catMeta.key,
+            provider_param: catMeta.key,
+            label: catMeta.label,
+            type: 'select',
+            required: true,
+            help_text: catMeta.help_text,
+            options: optionSource,
+          };
+          schema = [...schema, synthesized];
+        }
+      }
+    }
+
     return schema;
-  }, [selectedService, formValues, supportsSubtypes, trackingFieldKey, activeSubtypeOptions]);
+  }, [
+    selectedService,
+    formValues,
+    supportsSubtypes,
+    supportsSlipType,
+    is2svOnlySubtypeKey,
+    isSlipTierService,
+    trackingFieldKey,
+    activeSubtypeOptions,
+  ]);
 
   const groupedFieldSections = useMemo(() => {
     const hasSections = visibleFields.some(f => Boolean(f.section));
@@ -691,7 +889,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
           ...(selectedService.service_key === 'ipe_clearance' && supportsSubtypes
             ? { sub_type: cleanFields.sub_type || 'normal' }
             : {}),
-          ...(['nin_personalization_2', 'personalization_2'].includes(selectedService.service_key)
+          ...(['nin_personalization_2', 'personalization_2'].includes(selectedService.service_key) && supportsSlipType
             ? { type: cleanFields.type || 'info' }
             : {}),
           ...(isAdminOps && selectedProviderId ? { provider_id: selectedProviderId } : {}),

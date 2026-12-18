@@ -72,6 +72,8 @@ class FulfilmentRouterService
             'ipe_clearance',
             'validation',
             'nin_validation',
+            'personalization',
+            'nin_personalization',
             'personalization_2',
             'nin_personalization_2',
         ];

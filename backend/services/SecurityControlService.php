@@ -1007,7 +1007,15 @@ class SecurityControlService
                 Response::error("Too many incorrect Transaction PIN attempts. Transactions locked for {$pinLockMinutes} minutes.", 429);
             }
             $rem = $fail['remaining_attempts'];
-            Response::error("Invalid 4-digit Transaction PIN. {$rem} attempt(s) remaining before temporary lockout.", 401);
+            Response::error(
+                "The 4-digit Transaction PIN you entered is incorrect. {$rem} attempt(s) remaining before temporary lockout. If you forgot your PIN, please reset it in Security Settings.",
+                422,
+                [
+                    'invalid_pin' => true,
+                    'attempts_remaining' => $rem,
+                ],
+                'INVALID_PIN'
+            );
         }
 
         self::clearAttempts($db, 'pin', (string)$user['id']);

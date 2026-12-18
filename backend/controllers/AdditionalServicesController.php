@@ -188,9 +188,10 @@ class AdditionalServicesController
     }
 
     /**
-     * Authoritative 2SureVerify validation & IPE subtype definitions (not applicable to TheGreenDome or Manual).
+     * Authoritative 2SureVerify category/subtype definitions from https://2sureverify.com/api_docs.php
+     * (ipe_clearance, nin_validation, nin_personalization_2, modification_clearance, nin_delinking).
      */
-    private static function getTwoSureVerifySubtypes(string $serviceKey): array
+    public static function getTwoSureVerifySubtypes(string $serviceKey): array
     {
         $sk = strtolower(trim($serviceKey));
         if (in_array($sk, ['nin_validation', 'validation'], true)) {
@@ -205,15 +206,84 @@ class AdditionalServicesController
                 ['key' => 'photo_error', 'label' => 'Photograph Error', 'description' => 'Resolve missing, corrupted, or blurred NIMC photograph.'],
             ];
         }
-        if ($sk === 'ipe_clearance') {
+        if (in_array($sk, ['ipe_clearance', 'ipe'], true)) {
             return [
-                ['key' => 'normal', 'label' => 'Normal IPE', 'description' => 'Standard NIMC In-Processing Error (IPE) clearance.'],
-                ['key' => 'nc_or_hit', 'label' => 'NC / Hit Resolution', 'description' => 'Clear No-Center or Biometric Hit IPE flags.'],
-                ['key' => 'block', 'label' => 'Blocked Tracking ID', 'description' => 'Clear blocked or suspended NIMC enrolment tracking ID.'],
+                ['key' => 'normal', 'label' => 'Normal IPE Clearance', 'description' => 'Standard NIMC In-Processing Error (IPE) clearance.'],
+                ['key' => 'nc_or_hit', 'label' => 'No Record / Biometric Hit (NC or Hit)', 'description' => 'Clear No-Center or Biometric Hit IPE flags.'],
+                ['key' => 'block', 'label' => 'Blocked / Suspended IPE', 'description' => 'Clear blocked or suspended NIMC enrolment tracking ID.'],
                 ['key' => 'modification', 'label' => 'Modification IPE', 'description' => 'Clear IPE stuck after a NIN modification submission.'],
             ];
         }
+        if (in_array($sk, ['nin_personalization_2', 'personalization_2'], true)) {
+            return [
+                ['key' => 'info', 'label' => 'Information Slip', 'description' => 'Standard NIMC information slip layout (default).'],
+                ['key' => 'standard', 'label' => 'Standard Slip', 'description' => 'Standard printable NIMC slip format.'],
+                ['key' => 'premium', 'label' => 'Premium Slip', 'description' => 'Premium improved NIN card slip format.'],
+            ];
+        }
+        if ($sk === 'modification_clearance') {
+            return [
+                ['key' => 'name', 'label' => 'Name Correction', 'description' => 'Clear completed name modification.'],
+                ['key' => 'dob', 'label' => 'Date of Birth Correction', 'description' => 'Clear completed date of birth modification.'],
+                ['key' => 'phone', 'label' => 'Phone Number Correction', 'description' => 'Clear completed phone number modification.'],
+                ['key' => 'address', 'label' => 'Residential Address', 'description' => 'Clear completed residential address modification.'],
+                ['key' => 'gender', 'label' => 'Gender Correction', 'description' => 'Clear completed gender modification.'],
+                ['key' => 'over_age', 'label' => 'Over-Age DOB Adjustment', 'description' => 'Clear completed over-age DOB modification.'],
+                ['key' => 'dob_name', 'label' => 'DOB & Name Combination', 'description' => 'Clear combined DOB & name modification.'],
+                ['key' => 'name_phone', 'label' => 'Name & Phone Combination', 'description' => 'Clear combined name & phone modification.'],
+            ];
+        }
+        if (in_array($sk, ['nin_delinking', 'delinking'], true)) {
+            return [
+                ['key' => 'email_retrieval', 'label' => 'Email Retrieval Only', 'description' => 'Retrieve the email address linked to your NIN.'],
+                ['key' => 'delinking', 'label' => 'Delink & Link New Email', 'description' => 'Unlink existing email and link a new email address.'],
+            ];
+        }
         return [];
+    }
+
+    private static function getCategoryFieldMeta(string $serviceKey): ?array
+    {
+        $sk = strtolower(trim($serviceKey));
+        return match (true) {
+            in_array($sk, ['ipe_clearance', 'ipe'], true) => [
+                'key' => 'sub_type',
+                'label' => 'Clearance Category',
+                'required' => true,
+                'help_text' => 'Choose the category that matches your NIMC IPE issue.',
+                'provider_only_2sv' => true,
+            ],
+            in_array($sk, ['nin_validation', 'validation'], true) => [
+                'key' => 'sub_type',
+                'label' => 'Validation Type',
+                'required' => true,
+                'help_text' => 'Select the specific NIMC validation channel required.',
+                'provider_only_2sv' => true,
+            ],
+            in_array($sk, ['nin_personalization_2', 'personalization_2'], true) => [
+                'key' => 'type',
+                'label' => 'Personalisation Slip Type',
+                'required' => true,
+                'help_text' => 'Choose the output slip format returned once personalisation succeeds.',
+                'provider_only_2sv' => false,
+                'strip_for_thegreendome' => true,
+            ],
+            $sk === 'modification_clearance' => [
+                'key' => 'modification_type',
+                'label' => 'Modification Category',
+                'required' => true,
+                'help_text' => 'Select the modification type that was completed.',
+                'provider_only_2sv' => false,
+            ],
+            in_array($sk, ['nin_delinking', 'delinking'], true) => [
+                'key' => 'sub_type',
+                'label' => 'Service Mode',
+                'required' => true,
+                'help_text' => 'Choose between retrieving the linked email or delinking and replacing it.',
+                'provider_only_2sv' => false,
+            ],
+            default => null,
+        };
     }
 
     private function applyProviderSchemaMetadata(
@@ -229,8 +299,20 @@ class AdditionalServicesController
         $sk = strtolower(trim($serviceKey));
         $pid = strtolower(trim($effectiveProviderId));
         $mode = strtolower(trim($fulfilmentMode));
-        $isSubtypeService = in_array($sk, ['nin_validation', 'validation', 'ipe_clearance'], true);
-        $supportsSubtypes = ($mode !== 'internal_manual' && $pid === '2sureverify' && $isSubtypeService);
+        $catMeta = self::getCategoryFieldMeta($sk);
+        $is2svSubtypeService = in_array($sk, [
+            'nin_validation',
+            'validation',
+            'ipe_clearance',
+            'ipe',
+            'nin_personalization_2',
+            'personalization_2',
+            'modification_clearance',
+            'nin_delinking',
+            'delinking',
+        ], true);
+        $isProviderSpecificSubtype = in_array($sk, ['nin_validation', 'validation', 'ipe_clearance', 'ipe'], true);
+        $supportsSubtypes = ($mode !== 'internal_manual' && $pid === '2sureverify' && $is2svSubtypeService);
 
         $subtypeOptions = [];
         if ($supportsSubtypes) {
@@ -248,15 +330,49 @@ class AdditionalServicesController
             }
         }
 
-        if ($isSubtypeService && !$supportsSubtypes) {
-            $formSchema = array_values(array_filter(
-                $formSchema,
-                static fn ($f) => is_array($f) && strtolower(trim((string)($f['key'] ?? ''))) !== 'sub_type'
-            ));
-            $requiredFields = array_values(array_filter(
-                $requiredFields,
-                static fn ($rk) => strtolower(trim((string)$rk)) !== 'sub_type'
-            ));
+        $fieldKey = $catMeta['key'] ?? null;
+        if ($catMeta !== null && $fieldKey !== null) {
+            $shouldStrip = ($isProviderSpecificSubtype && !$supportsSubtypes)
+                || (!empty($catMeta['strip_for_thegreendome']) && $pid === 'thegreendome');
+
+            if ($shouldStrip) {
+                $formSchema = array_values(array_filter(
+                    $formSchema,
+                    static fn ($f) => is_array($f) && strtolower(trim((string)($f['key'] ?? ''))) !== $fieldKey
+                ));
+                $requiredFields = array_values(array_filter(
+                    $requiredFields,
+                    static fn ($rk) => strtolower(trim((string)$rk)) !== $fieldKey
+                ));
+            } elseif ($supportsSubtypes && !empty($subtypeOptions)) {
+                $selectOptions = array_map(
+                    static fn ($o) => ['label' => (string)$o['label'], 'value' => (string)$o['key']],
+                    $subtypeOptions
+                );
+                $foundIdx = null;
+                foreach ($formSchema as $idx => $f) {
+                    if (is_array($f) && strtolower(trim((string)($f['key'] ?? ''))) === $fieldKey) {
+                        $foundIdx = $idx;
+                        break;
+                    }
+                }
+                if ($foundIdx !== null) {
+                    $formSchema[$foundIdx]['options'] = $selectOptions;
+                } else {
+                    $formSchema[] = [
+                        'key' => $fieldKey,
+                        'provider_param' => $fieldKey,
+                        'label' => $catMeta['label'],
+                        'type' => 'select',
+                        'required' => (bool)$catMeta['required'],
+                        'help_text' => $catMeta['help_text'],
+                        'options' => $selectOptions,
+                    ];
+                }
+                if (!empty($catMeta['required']) && !in_array($fieldKey, $requiredFields, true)) {
+                    $requiredFields[] = $fieldKey;
+                }
+            }
         }
 
         return [
@@ -1103,7 +1219,19 @@ class AdditionalServicesController
             (\HambakTech\Services\AdminOpsContext::isActive() ? \HambakTech\Services\AdminOpsContext::getRequestedProviderId() : null)
             ?? ($serviceRow['provider_id'] ?? '2sureverify')
         )));
-        $effectiveSubmitMode = strtolower(trim((string)($serviceRow['fulfilment_mode'] ?? '')));
+        $effectiveSubmitMode = ($effectiveSubmitProvider === 'hambak_manual')
+            ? 'internal_manual'
+            : (strtolower(trim((string)($serviceRow['fulfilment_mode'] ?? 'provider_async'))) === 'internal_manual'
+                ? 'provider_async'
+                : strtolower(trim((string)($serviceRow['fulfilment_mode'] ?? 'provider_async'))));
+        if ($serviceKey === 'ipe_clearance') {
+            if (empty($rawFields['ticket_id']) && !empty($rawFields['tracking_id'])) {
+                $rawFields['ticket_id'] = $rawFields['tracking_id'];
+            }
+            if (empty($rawFields['tracking_id']) && !empty($rawFields['ticket_id'])) {
+                $rawFields['tracking_id'] = $rawFields['ticket_id'];
+            }
+        }
         $submitSchemaAdapted = $this->applyProviderSchemaMetadata(
             $serviceKey,
             $effectiveSubmitProvider,

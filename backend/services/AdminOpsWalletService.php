@@ -547,13 +547,12 @@ class AdminOpsWalletService
                     $opt['markup_amount'] = $markup['markup_amount'];
                     $opt['total_charge'] = $markup['total_charge'];
                 }
-                if (in_array($cleanKey, ['nin_validation', 'validation', 'ipe_clearance'], true)) {
-                    $isValKey = in_array($cleanKey, ['nin_validation', 'validation'], true);
+                if (in_array($cleanKey, ['nin_validation', 'validation', 'ipe_clearance', 'ipe', 'nin_personalization_2', 'personalization_2', 'modification_clearance', 'nin_delinking', 'delinking'], true)) {
                     $optSupportsSub = ($pid === '2sureverify');
                     $opt['supports_subtypes'] = $optSupportsSub;
                     if ($optSupportsSub) {
-                        $subDefs = $isValKey
-                            ? [
+                        $subDefs = match (true) {
+                            in_array($cleanKey, ['nin_validation', 'validation'], true) => [
                                 ['key' => 'fast', 'label' => 'Fast Validation', 'description' => 'Priority NIMC record validation (1–2 hours).'],
                                 ['key' => 'no_record', 'label' => 'No Record Found', 'description' => 'Resolve NIN records returning "No Record Found" on NIMC portal.'],
                                 ['key' => 'sim', 'label' => 'SIM Validation', 'description' => 'Validate NIN for telecommunications SIM registration linkage.'],
@@ -562,13 +561,33 @@ class AdminOpsWalletService
                                 ['key' => 'bank_validation', 'label' => 'Bank Validation', 'description' => 'Validate NIN for commercial bank / CBN / BVN tier linkage.'],
                                 ['key' => 'modification', 'label' => 'Modification Validation', 'description' => 'Post-modification validation sync across NIMC nodes.'],
                                 ['key' => 'photo_error', 'label' => 'Photograph Error', 'description' => 'Resolve missing, corrupted, or blurred NIMC photograph.'],
-                            ]
-                            : [
-                                ['key' => 'normal', 'label' => 'Normal IPE', 'description' => 'Standard NIMC In-Processing Error (IPE) clearance.'],
-                                ['key' => 'nc_or_hit', 'label' => 'NC / Hit Resolution', 'description' => 'Clear No-Center or Biometric Hit IPE flags.'],
-                                ['key' => 'block', 'label' => 'Blocked Tracking ID', 'description' => 'Clear blocked or suspended NIMC enrolment tracking ID.'],
+                            ],
+                            in_array($cleanKey, ['ipe_clearance', 'ipe'], true) => [
+                                ['key' => 'normal', 'label' => 'Normal IPE Clearance', 'description' => 'Standard NIMC In-Processing Error (IPE) clearance.'],
+                                ['key' => 'nc_or_hit', 'label' => 'No Record / Biometric Hit (NC or Hit)', 'description' => 'Clear No-Center or Biometric Hit IPE flags.'],
+                                ['key' => 'block', 'label' => 'Blocked / Suspended IPE', 'description' => 'Clear blocked or suspended NIMC enrolment tracking ID.'],
                                 ['key' => 'modification', 'label' => 'Modification IPE', 'description' => 'Clear IPE stuck after a NIN modification submission.'],
-                            ];
+                            ],
+                            in_array($cleanKey, ['nin_personalization_2', 'personalization_2'], true) => [
+                                ['key' => 'info', 'label' => 'Information Slip', 'description' => 'Standard NIMC information slip layout (default).'],
+                                ['key' => 'standard', 'label' => 'Standard Slip', 'description' => 'Standard printable NIMC slip format.'],
+                                ['key' => 'premium', 'label' => 'Premium Slip', 'description' => 'Premium improved NIN card slip format.'],
+                            ],
+                            $cleanKey === 'modification_clearance' => [
+                                ['key' => 'name', 'label' => 'Name Correction', 'description' => 'Clear completed name modification.'],
+                                ['key' => 'dob', 'label' => 'Date of Birth Correction', 'description' => 'Clear completed date of birth modification.'],
+                                ['key' => 'phone', 'label' => 'Phone Number Correction', 'description' => 'Clear completed phone number modification.'],
+                                ['key' => 'address', 'label' => 'Residential Address', 'description' => 'Clear completed residential address modification.'],
+                                ['key' => 'gender', 'label' => 'Gender Correction', 'description' => 'Clear completed gender modification.'],
+                                ['key' => 'over_age', 'label' => 'Over-Age DOB Adjustment', 'description' => 'Clear completed over-age DOB modification.'],
+                                ['key' => 'dob_name', 'label' => 'DOB & Name Combination', 'description' => 'Clear combined DOB & name modification.'],
+                                ['key' => 'name_phone', 'label' => 'Name & Phone Combination', 'description' => 'Clear combined name & phone modification.'],
+                            ],
+                            default => [
+                                ['key' => 'email_retrieval', 'label' => 'Email Retrieval Only', 'description' => 'Retrieve the email address linked to your NIN.'],
+                                ['key' => 'delinking', 'label' => 'Delink & Link New Email', 'description' => 'Unlink existing email and link a new email address.'],
+                            ],
+                        };
                         $opt['subtypes'] = array_map(static function (array $st) use ($baseCost, $markup, $isSuperAdmin): array {
                             $rowSub = [
                                 'key' => $st['key'],
@@ -615,6 +634,10 @@ class AdminOpsWalletService
                 $opt['markup_rate'] = $markup['markup_rate'];
                 $opt['markup_amount'] = $markup['markup_amount'];
                 $opt['total_charge'] = $markup['total_charge'];
+            }
+            if (in_array($cleanKey, ['nin_validation', 'validation', 'ipe_clearance', 'ipe', 'nin_personalization_2', 'personalization_2', 'modification_clearance', 'nin_delinking', 'delinking'], true)) {
+                $opt['supports_subtypes'] = false;
+                $opt['subtypes'] = [];
             }
             $options[] = $opt;
         }

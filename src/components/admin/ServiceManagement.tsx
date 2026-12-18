@@ -922,6 +922,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     'demo_v1',
     'ipe_clearance',
     'nin_validation', 'validation',
+    'nin_personalization', 'personalization',
     'nin_personalization_2', 'personalization_2',
   ]);
 
@@ -940,6 +941,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     ipe_clearance: { endpoint: '/ipe/', wholesale_cost: 295 },
     nin_validation: { endpoint: '/validation/', wholesale_cost: 350 },
     validation: { endpoint: '/validation/', wholesale_cost: 350 },
+    nin_personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
+    personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
     nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
     personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
   };

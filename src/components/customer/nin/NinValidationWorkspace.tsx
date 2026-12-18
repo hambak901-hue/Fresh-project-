@@ -264,13 +264,13 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
       if (Array.isArray(selectedProviderOption.subtypes)) {
         return selectedProviderOption.subtypes.length > 0;
       }
-      return String(selectedProviderOption.provider_id || '').toLowerCase() !== 'thegreendome';
+      return String(selectedProviderOption.provider_id || '').toLowerCase() === '2sureverify';
     }
     if (service.supports_subtypes !== undefined) {
       return Boolean(service.supports_subtypes);
     }
     if (service.provider_id) {
-      return String(service.provider_id).toLowerCase() !== 'thegreendome';
+      return String(service.provider_id).toLowerCase() === '2sureverify';
     }
     return (service.form_schema || []).some(f => f.key === 'sub_type');
   }, [isAdminOps, selectedProviderOption, service.supports_subtypes, service.provider_id, service.form_schema]);

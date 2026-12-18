@@ -429,8 +429,8 @@ class PinSecurityService
             ]);
 
             Response::error(
-                "Incorrect Transaction PIN. {$remaining} attempt(s) remaining before temporary lockout.",
-                401,
+                "The Transaction PIN you entered is incorrect. {$remaining} attempt(s) remaining before temporary lockout. If you forgot your PIN, please use \"Forgot PIN\" to reset it via email OTP.",
+                422,
                 [
                     'invalid_pin' => true,
                     'attempts_remaining' => $remaining,
@@ -495,7 +495,12 @@ class PinSecurityService
             }
             $currValid = Security::verifyPin($curr, $storedHash) || $this->verifyAgainstLegacyProfile($row, $curr);
             if (!$currValid) {
-                Response::error('Current Transaction PIN is incorrect.', 401, ['invalid_pin' => true], 'INVALID_PIN');
+                Response::error(
+                    'Your current Transaction PIN is incorrect. Please check and try again, or use "Forgot PIN" to reset it via email OTP.',
+                    422,
+                    ['invalid_pin' => true],
+                    'INVALID_PIN'
+                );
             }
             if (Security::verifyPin($newPin, $storedHash) || $this->verifyAgainstLegacyProfile($row, $newPin)) {
                 Response::error('New Transaction PIN must be different from your current PIN.', 422);
@@ -642,7 +647,12 @@ class PinSecurityService
                 'UPDATE pin_reset_requests SET attempts = :att, is_used = :used WHERE id = :id',
                 ['att' => $att, 'used' => $usedFlag, 'id' => $req['id']]
             );
-            Response::error('Invalid OTP code provided.', 401);
+            Response::error(
+                'The verification code (OTP) you entered is invalid. Please check your email and try again.',
+                400,
+                ['invalid_otp' => true],
+                'INVALID_OTP'
+            );
         }
 
         if ($formatErr = $this->validatePinFormat($newPin, $policy)) {

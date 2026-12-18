@@ -341,6 +341,8 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
     ipe_clearance: { endpoint: '/ipe/', wholesale_cost: 295 },
     nin_validation: { endpoint: '/validation/', wholesale_cost: 350 },
     validation: { endpoint: '/validation/', wholesale_cost: 350 },
+    nin_personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
+    personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
     nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
     personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
   };

@@ -135,6 +135,30 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 ],
                 'files' => [],
             ],
+            'personalization' => [
+                'endpoint' => '/personalization/',
+                'status_endpoint' => '/personalization/personalization_check.php',
+                'method' => 'POST',
+                'json_only' => true,
+                'is_refundable' => false,
+                'wholesale_cost' => 140.00,
+                'fields' => [
+                    'tracking_id' => 'tracking_id',
+                ],
+                'files' => [],
+            ],
+            'nin_personalization' => [
+                'endpoint' => '/personalization/',
+                'status_endpoint' => '/personalization/personalization_check.php',
+                'method' => 'POST',
+                'json_only' => true,
+                'is_refundable' => false,
+                'wholesale_cost' => 140.00,
+                'fields' => [
+                    'tracking_id' => 'tracking_id',
+                ],
+                'files' => [],
+            ],
             'personalization_2' => [
                 'endpoint' => '/personalization/',
                 'status_endpoint' => '/personalization/personalization_check.php',
@@ -184,6 +208,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             'ipe_clearance' => ['endpoint' => '/ipe/', 'wholesale_cost' => 295.00, 'name' => 'IPE Clearance'],
             'validation' => ['endpoint' => '/validation/', 'wholesale_cost' => 350.00, 'name' => 'NIN Validation'],
             'nin_validation' => ['endpoint' => '/validation/', 'wholesale_cost' => 350.00, 'name' => 'NIN Validation'],
+            'personalization' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization'],
+            'nin_personalization' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization'],
             'personalization_2' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization 2'],
             'nin_personalization_2' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization 2'],
         ];

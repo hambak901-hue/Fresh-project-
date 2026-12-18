@@ -24,10 +24,25 @@ const NON_EXPIRY_AUTH_ENDPOINTS = [
   '/api/auth/resend-verification',
   '/api/auth/logout',
   '/api/auth/pin-policy',
+  '/api/auth/pin/request-otp',
   '/api/auth/pin/reset-otp',
+  '/api/auth/set-pin',
   '/api/auth/verify-pin',
   '/api/auth/change-password',
+  '/api/customer/verify-pin',
+  '/api/customer/pin',
+  '/api/customer/password',
 ];
+
+const NON_EXPIRY_ERROR_CODES = new Set([
+  'INVALID_PIN',
+  'PIN_REQUIRED',
+  'PIN_LOCKED',
+  'PIN_SETUP_REQUIRED',
+  'INVALID_OTP',
+  'INVALID_VERIFICATION_CODE',
+  'VERIFICATION_EXPIRED',
+]);
 
 export function shouldHandleSessionExpiry(
   endpoint: string,
@@ -38,6 +53,19 @@ export function shouldHandleSessionExpiry(
   if (status !== 401 || !hadToken) return false;
   const code = String(payload?.code || '').toUpperCase();
   if (code === 'SESSION_EXPIRED') return true;
+  if (NON_EXPIRY_ERROR_CODES.has(code)) return false;
+  if (
+    payload?.invalid_pin === true ||
+    payload?.errors?.invalid_pin === true ||
+    payload?.invalid_otp === true ||
+    payload?.errors?.invalid_otp === true
+  ) {
+    return false;
+  }
+  const msg = String(payload?.message || payload?.error || '');
+  if (/(?:transaction pin|current.*pin|incorrect.*pin|invalid.*(?:pin|otp)|verification code)/i.test(msg)) {
+    return false;
+  }
   const cleanEndpoint = endpoint.split('?')[0].toLowerCase();
   return !NON_EXPIRY_AUTH_ENDPOINTS.some(
     (prefix) => cleanEndpoint === prefix || cleanEndpoint.startsWith(`${prefix}/`)
@@ -138,6 +166,7 @@ function sanitizeClientFacingError(rawMessage: string, endpoint: string, payload
     payload?.code === 'PIN_SETUP_REQUIRED' ||
     payload?.code === 'PIN_LOCKED' ||
     payload?.code === 'INVALID_PIN' ||
+    payload?.code === 'INVALID_OTP' ||
     payload?.code === 'PIN_REQUIRED' ||
     payload?.code === 'VERIFICATION_COOLDOWN' ||
     payload?.code === 'VERIFICATION_EXPIRED' ||
