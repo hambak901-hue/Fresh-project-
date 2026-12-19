@@ -539,6 +539,7 @@ class ManualCostAndAuditService
     public function getProviderPriceAudit(): array
     {
         SchemaSync::syncManualCostSchemaAndDefaults($this->db);
+        SchemaSync::syncWholesalePricingAuditSchema($this->db);
 
         try {
             $rows = $this->db->fetchAll(
@@ -552,11 +553,56 @@ class ManualCostAndAuditService
                     ELSE 6
                  END, service_name ASC'
             );
+
+            $catalogMap = [];
+            try {
+                foreach ($this->db->fetchAll('SELECT service_key, selling_price, provider_id, wholesale_cost FROM service_catalogue') as $sc) {
+                    $catalogMap[strtolower((string)$sc['service_key'])] = $sc;
+                }
+            } catch (Throwable) {
+            }
+
+            $psmMap = [];
+            try {
+                foreach ($this->db->fetchAll('SELECT provider_id, service_key, wholesale_cost, failed_charge, price_verification_status, price_verification_source, last_verified_at FROM provider_service_mappings') as $pm) {
+                    $psmMap[strtolower((string)$pm['provider_id']) . '|' . strtolower((string)$pm['service_key'])] = $pm;
+                }
+            } catch (Throwable) {
+            }
+
+            $lossCount = 0;
             foreach ($rows as &$r) {
-                $r['provider_cost'] = $r['provider_cost'] !== null ? (float)$r['provider_cost'] : null;
+                $pid = strtolower((string)($r['provider_id'] ?? ''));
+                $sk = strtolower((string)($r['service_key'] ?? ''));
+                $pm = $psmMap[$pid . '|' . $sk] ?? null;
+                $sc = $catalogMap[$sk] ?? null;
+
+                $provCost = $r['provider_cost'] !== null ? (float)$r['provider_cost'] : ($pm ? (float)$pm['wholesale_cost'] : null);
+                $sellingPrice = $sc ? (float)$sc['selling_price'] : null;
+                $expectedProfit = ($provCost !== null && $sellingPrice !== null && $sellingPrice > 0)
+                    ? round($sellingPrice - $provCost, 2)
+                    : null;
+                $marginPct = ($expectedProfit !== null && $sellingPrice !== null && $sellingPrice > 0)
+                    ? round(($expectedProfit / $sellingPrice) * 100, 2)
+                    : null;
+                $isLoss = $expectedProfit !== null && $expectedProfit < 0;
+                if ($isLoss) {
+                    $lossCount++;
+                }
+
+                $r['provider_cost'] = $provCost;
+                $r['selling_price'] = $sellingPrice;
+                $r['expected_profit'] = $expectedProfit;
+                $r['margin_percent'] = $marginPct;
+                $r['is_loss_making'] = $isLoss;
+                $r['failed_charge'] = $pm ? (float)($pm['failed_charge'] ?? 0) : 0.0;
                 $r['raw_summary'] = !empty($r['raw_summary_json'])
                     ? (json_decode((string)$r['raw_summary_json'], true) ?: null)
                     : null;
+                $r['price_verification_status'] = $pm['price_verification_status']
+                    ?? ($r['raw_summary']['verification_status'] ?? (($r['availability_status'] ?? '') === 'AVAILABLE' ? 'live_api_verified' : 'unverified'));
+                $r['price_verification_source'] = $pm['price_verification_source'] ?? ($r['provider_endpoint'] ?? null);
+                $r['last_verified_at'] = $pm['last_verified_at'] ?? ($r['last_successful_check_at'] ?? null);
                 unset($r['raw_summary_json']);
             }
             unset($r);
@@ -566,6 +612,7 @@ class ManualCostAndAuditService
                 'available_count' => count(array_filter($rows, static fn ($x) => ($x['availability_status'] ?? '') === 'AVAILABLE')),
                 'not_available_count' => count(array_filter($rows, static fn ($x) => ($x['availability_status'] ?? '') === 'NOT AVAILABLE')),
                 'error_count' => count(array_filter($rows, static fn ($x) => ($x['availability_status'] ?? '') === 'ERROR')),
+                'loss_making_count' => $lossCount,
                 'last_checked_at' => $rows[0]['last_checked_at'] ?? null,
             ];
 
@@ -800,17 +847,24 @@ class ManualCostAndAuditService
         }
 
         // ---------------------------------------------------------------------
-        // 2. Veripine (No wholesale pricing/catalog endpoint exists in adapter)
+        // 2. Veripine (Official published pricing — API exposes no live tariff endpoint)
         // ---------------------------------------------------------------------
         $this->upsertAuditSnapshot(
             'veripine',
             'Veripine Identity API',
             'veripine_wholesale_catalog',
-            'Veripine NIN / BVN Verification Tariffs',
-            '/balance (no tariff endpoint)',
-            null,
-            'NOT AVAILABLE',
-            'Veripine API exposes no wholesale tariff/pricing endpoint (balance and verification endpoints only).'
+            'Veripine Official Published Pricing (No Live Tariff Endpoint)',
+            'https://veripine.com/pricing',
+            145.00,
+            'AVAILABLE',
+            'Verified from official veripine.com published pricing (API exposes no live tariff endpoint).',
+            [
+                'verification_status' => 'official_docs_verified',
+                'bvn_verification_ngn' => 145.00,
+                'nin_verification_ngn' => 145.00,
+                'nin_phone_search_ngn' => 240.00,
+                'nin_demography_ngn' => 250.00,
+            ]
         );
 
         // ---------------------------------------------------------------------

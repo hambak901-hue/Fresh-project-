@@ -1,6 +1,6 @@
 # System Architecture Diagrams
 
-> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## High-Level Ecosystem Architecture
 

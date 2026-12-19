@@ -60,6 +60,7 @@ import { HacosCosChatComposer } from '../../../components/hacos/HacosCosChatComp
 import { HacosCosMessageItem } from '../../../components/hacos/HacosCosMessageItem';
 import { HacosCosProcessingSteps } from '../../../components/hacos/HacosCosProcessingSteps';
 import { SafeExecutiveMarkdown } from '../../../components/hacos/SafeExecutiveMarkdown';
+import { HacosApiOpsTab } from '../../../components/hacos/HacosApiOpsTab';
 
 interface HacosCommandCentrePageProps {
   actor: HacosActorContext;
@@ -68,7 +69,7 @@ interface HacosCommandCentrePageProps {
   onNavigateSection: (sec: HacosSectionKey) => void;
 }
 
-type CommandTab = 'overview' | 'cos_advisor' | 'briefs_reports' | 'tasks' | 'decisions_alerts';
+type CommandTab = 'overview' | 'cos_advisor' | 'briefs_reports' | 'tasks' | 'decisions_alerts' | 'api_ops';
 
 function severityTone(sev: string): 'emerald' | 'amber' | 'red' | 'indigo' | 'slate' {
   if (sev === 'critical') return 'red';
@@ -611,6 +612,7 @@ export function HacosCommandCentrePage({
     { key: 'briefs_reports', label: 'Briefs & Dept Reports', icon: FileText },
     { key: 'tasks', label: 'Tasks & Escalations', icon: ListChecks },
     { key: 'decisions_alerts', label: 'Decisions & Alerts', icon: Bell },
+    { key: 'api_ops', label: 'AI API Operations', icon: Terminal },
   ];
 
   return (
@@ -1688,6 +1690,10 @@ export function HacosCommandCentrePage({
             )}
           </HacosDataPanel>
         </div>
+      )}
+
+      {tab === 'api_ops' && (
+        <HacosApiOpsTab canManage={canManage} refreshSignal={refreshSignal} />
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 # 13 — Deployment, Backup & Recovery
 
-> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Standard Production Deployment Procedure `[LIVE-VERIFIED]`
 1. **Verify target environment:** Production webroot is `/home/qfqzpeqx/public_html/` (`https://hambaktech.com.ng`, DB `qfqzpeqx_hambak`). Never mix with `staging.hambaktech.com.ng`, `test.hambaktech.com.ng`, or `hambakai_app`.

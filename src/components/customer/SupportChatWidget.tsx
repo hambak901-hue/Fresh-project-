@@ -5,7 +5,6 @@ import {
   Loader2,
   MessageCircle,
   Send,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -27,11 +26,14 @@ interface ChatItem {
 }
 
 const QUICK_TOPICS = [
+  'Services & Prices',
   'NIN & BVN Services',
-  'Wallet Funding Help',
-  'Refund & Reversal Policy',
-  'Transaction PIN Help',
-  'Talk to Human Support',
+  'Airtime, Data & Bills',
+  'Wallet Funding & DVA',
+  'NECO & Printing',
+  'Academy & Courses',
+  'KYC & Transaction PIN',
+  'Connect with Customer Care',
 ];
 
 export function SupportChatWidget({ user }: SupportChatWidgetProps) {
@@ -43,8 +45,8 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
       id: 'welcome',
       role: 'assistant',
       text: user
-        ? `Hello **${user.full_name?.split(' ')[0] || 'there'}**! I can help with NIN & BVN services, wallet funding, Transaction PINs, KYC, or your ticket status — and connect you to human Support anytime.`
-        : 'Welcome to **HambakTech Support**! Ask about our NIN & BVN services, wallet funding, refunds, PIN safety, or Academy courses. Need a human agent? Just ask.',
+        ? `Hello **${user.full_name?.split(' ')[0] || 'there'}**! Welcome to **HAMBAK Support**. Ask about any service, live prices, wallet funding, NECO/NCEE, printing, Academy courses, or check your orders, balance, and tickets.`
+        : 'Welcome to **HAMBAK Support**! Ask about our services, live prices, NIN & BVN, airtime/data/bills, wallet funding, NECO/NCEE, printing, Academy courses, KYC, or PIN safety.',
       sources: [],
     },
   ]);
@@ -84,8 +86,8 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
       const reply: ChatItem = {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        text: res.reply || 'How can I help you today?',
-        sources: res.sources || [],
+        text: res.reply || 'How can we help you today?',
+        sources: [],
         escalationRecommended: Boolean(res.escalation_recommended),
         escalationReason: res.escalation_reason || null,
       };
@@ -100,7 +102,7 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
         setEscMessage(text);
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to reach support assistant right now.');
+      setErrorMsg(err?.message || 'Unable to reach HAMBAK Support right now. Please try again shortly.');
     } finally {
       setSending(false);
     }
@@ -122,7 +124,7 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
     setEscError(null);
     const cleanMsg = escMessage.trim();
     if (!cleanMsg) {
-      setEscError('Please describe your issue so our Support Team can assist.');
+      setEscError('Please describe your issue so our Customer Care team can assist.');
       return;
     }
     if (!user && (!escName.trim() || !escEmail.trim())) {
@@ -133,7 +135,7 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
     setEscalating(true);
     try {
       const res = await api.escalateSupportAssistant({
-        subject: escSubject.trim() || 'Support Assistant Request',
+        subject: escSubject.trim() || 'HAMBAK Customer Care Request',
         message: cleanMsg,
         reason: escalateReason,
         name: !user ? escName.trim() : undefined,
@@ -148,12 +150,12 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
         {
           id: `t-${Date.now()}`,
           role: 'assistant',
-          text: res.message || `Escalated under reference **${res.ticket_id}**.`,
+          text: res.message || `Your request has been logged under reference **${res.ticket_id}**.`,
           ticketId: res.ticket_id,
         },
       ]);
     } catch (err: any) {
-      setEscError(err?.message || 'Could not submit your escalation. Please email support@hambaktech.com.ng.');
+      setEscError(err?.message || 'Could not submit your request. Please email support@hambaktech.com.ng.');
     } finally {
       setEscalating(false);
     }
@@ -164,8 +166,8 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
       {open && (
         <div
           role="dialog"
-          aria-label="HambakTech Support Assistant"
-          className="pointer-events-auto mb-3 w-[calc(100vw-2rem)] sm:w-[370px] max-w-[370px] max-h-[min(78vh,560px)] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl flex flex-col overflow-hidden"
+          aria-label="HAMBAK Support"
+          className="pointer-events-auto mb-3 w-[calc(100vw-2rem)] sm:w-[380px] max-w-[380px] max-h-[min(78vh,580px)] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl flex flex-col overflow-hidden"
         >
           {/* Header */}
           <div className="px-4 py-3 bg-emerald-600 text-white flex items-center justify-between gap-2 shrink-0">
@@ -174,9 +176,9 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
                 <Headphones className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-bold leading-tight truncate">HambakTech Help</p>
+                <p className="text-sm font-bold leading-tight truncate">HAMBAK Support</p>
                 <p className="text-[11px] text-emerald-100 leading-tight truncate">
-                  Approved FAQs &amp; Human Support
+                  Customer Care &amp; Service Desk
                 </p>
               </div>
             </div>
@@ -217,13 +219,6 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
                     </div>
                   )}
 
-                  {msg.role === 'assistant' && msg.sources && msg.sources.length > 0 && (
-                    <p className="mt-1.5 text-[10px] text-slate-400 dark:text-slate-500 flex items-center gap-1">
-                      <ShieldCheck className="w-3 h-3 shrink-0" />
-                      <span className="truncate">Source: {msg.sources[0]}</span>
-                    </p>
-                  )}
-
                   {msg.role === 'assistant' && msg.escalationRecommended && (
                     <button
                       type="button"
@@ -231,7 +226,7 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
                       className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold transition"
                     >
                       <Headphones className="w-3.5 h-3.5" />
-                      <span>Talk to Human Support</span>
+                      <span>Connect with Customer Care</span>
                     </button>
                   )}
                 </div>
@@ -241,7 +236,7 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
             {sending && (
               <div className="flex items-center gap-2 text-xs text-slate-500 px-2 py-1">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
-                <span>Checking approved help guides...</span>
+                <span>Looking that up for you...</span>
               </div>
             )}
 
@@ -260,7 +255,7 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
                     type="button"
                     disabled={sending}
                     onClick={() =>
-                      topic === 'Talk to Human Support'
+                      topic === 'Connect with Customer Care'
                         ? openEscalationForm('human_requested')
                         : sendMessage(topic)
                     }
@@ -281,7 +276,7 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
                 <div className="flex items-center justify-between">
                   <p className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                     <Headphones className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>{user ? 'Open Support Ticket' : 'Contact Human Support'}</span>
+                    <span>{user ? 'Open Support Ticket' : 'Message Customer Care'}</span>
                   </p>
                   <button
                     type="button"
@@ -382,11 +377,11 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
       <button
         type="button"
         onClick={() => setOpen(v => !v)}
-        aria-label={open ? 'Minimize support chat' : 'Open HambakTech support chat'}
+        aria-label={open ? 'Minimize HAMBAK Support' : 'Open HAMBAK Support'}
         className="pointer-events-auto flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/30 border border-emerald-500/40 text-xs font-bold transition active:scale-95"
       >
         {open ? <X className="w-4 h-4" /> : <MessageCircle className="w-4 h-4" />}
-        <span className={open ? 'sr-only' : 'inline'}>Help</span>
+        <span className={open ? 'sr-only' : 'inline'}>Support</span>
       </button>
     </div>
   );

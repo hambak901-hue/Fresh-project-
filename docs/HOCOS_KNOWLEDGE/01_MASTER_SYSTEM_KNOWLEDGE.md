@@ -1,6 +1,6 @@
 # 01 — HAMBAK Master System Knowledge
 
-> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Executive Summary
 
@@ -9,12 +9,12 @@
 ### Verified Ecosystem Snapshot
 | Metric | Value | Source |
 |---|---|---|
-| Workspace Source Files (excl. `node_modules`/`dist`) | **864** | `[CODE-VERIFIED]` |
-| Registered Backend API Routes | **1,083** (incl. 275 HOCOS routes) | `[CODE-VERIFIED]` |
-| PHP Backend Controllers | **45** | `[CODE-VERIFIED]` |
-| Core PHP Services / HOCOS Services | **58** / **35** | `[CODE-VERIFIED]` |
+| Workspace Source Files (excl. `node_modules`/`dist`) | **883** | `[CODE-VERIFIED]` |
+| Registered Backend API Routes | **1,099** (incl. 281 HOCOS routes) | `[CODE-VERIFIED]` |
+| PHP Backend Controllers | **46** | `[CODE-VERIFIED]` |
+| Core PHP Services / HOCOS Services | **58** / **39** | `[CODE-VERIFIED]` |
 | Provider & AI Adapters | **27** | `[CODE-VERIFIED]` |
-| SQL Migration Scripts (`upgrade` + `rollback`) | **134** | `[CODE-VERIFIED]` |
+| SQL Migration Scripts (`upgrade` + `rollback`) | **136** | `[CODE-VERIFIED]` |
 | Unique Backend Env Variable References | **81** | `[CODE-VERIFIED]` |
 | Production MySQL Database | **`qfqzpeqx_hambak`** (MySQL `unknown`) | `[LIVE-VERIFIED]` |
 | Production Tables / Views / Foreign Keys | **0 tables, 0 views, 0 FKs** | `[LIVE-VERIFIED]` |
@@ -48,7 +48,7 @@
 ### Companion Reference Files
 - [`README.md`](./README.md) — Usage and refresh guide
 - [`SYSTEM_ARCHITECTURE.md`](./SYSTEM_ARCHITECTURE.md) — Mermaid system architecture & request flow diagrams
-- [`API_ENDPOINT_INDEX.md`](./API_ENDPOINT_INDEX.md) — Complete index of all 1,083 REST endpoints
+- [`API_ENDPOINT_INDEX.md`](./API_ENDPOINT_INDEX.md) — Complete index of all 1,099 REST endpoints
 - [`DATABASE_RELATIONSHIP_DIAGRAM.md`](./DATABASE_RELATIONSHIP_DIAGRAM.md) — Mermaid ER diagrams & all 0 live foreign keys
 - [`PROVIDER_CAPABILITY_MATRIX.md`](./PROVIDER_CAPABILITY_MATRIX.md) — Side-by-side verified provider capability matrix
 - [`ENVIRONMENT_COMPARISON.md`](./ENVIRONMENT_COMPARISON.md) — Production vs staging vs test vs HambakAI vs legacy apps

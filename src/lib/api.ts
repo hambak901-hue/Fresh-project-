@@ -9068,6 +9068,49 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
+  async listDeveloperWebhooks(): Promise<any> {
+    return request('/api/developer-portal/webhooks');
+  },
+  async createDeveloperWebhook(payload: {
+    target_url: string;
+    description?: string;
+    subscribed_events: string[];
+    environment?: 'sandbox' | 'production';
+    app_id?: string;
+  }): Promise<any> {
+    return request('/api/developer-portal/webhooks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async updateDeveloperWebhook(
+    id: string,
+    payload: { target_url?: string; subscribed_events?: string[]; status?: string }
+  ): Promise<any> {
+    return request(`/api/developer-portal/webhooks/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+  async retryDeveloperWebhookDelivery(id: string): Promise<any> {
+    return request(`/api/developer-portal/webhook-deliveries/${encodeURIComponent(id)}/retry`, {
+      method: 'POST',
+    });
+  },
+  async listDeveloperIncidents(): Promise<any> {
+    return request('/api/developer-portal/incidents');
+  },
+  async submitDeveloperIncident(payload: {
+    title: string;
+    description: string;
+    endpoint_key?: string;
+    request_id?: string;
+  }): Promise<any> {
+    return request('/api/developer-portal/incidents', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
   async runDeveloperSandboxExplorer(params: {
     method: string;
     path: string;

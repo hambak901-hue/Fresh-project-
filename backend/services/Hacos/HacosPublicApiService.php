@@ -36,6 +36,7 @@ class HacosPublicApiService
         'account:read',
         'telecom:read',
         'telecom:write',
+        'bills:read',
         'bills:write',
         'education:write',
         'identity:verify',
@@ -241,11 +242,18 @@ class HacosPublicApiService
             self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'IP_NOT_ALLOWLISTED', 'Source IP address is not in the authorized API IP allowlist.');
         }
 
-        // 6. Match exposed endpoint STRICTLY from hacos_public_api_endpoints
+        // 6. Match exposed endpoint STRICTLY from hacos_public_api_endpoints (including /transactions/:reference)
+        $routeParams = [];
         $endpoint = $db->fetchOne(
             'SELECT * FROM hacos_public_api_endpoints WHERE http_method = :hm AND path_pattern = :pp LIMIT 1',
             ['hm' => $method, 'pp' => $path]
         );
+        if (!$endpoint && $method === 'GET' && preg_match('#^/api/v1/public/transactions/([A-Za-z0-9._:-]{3,120})$#', $path, $m)) {
+            $endpoint = $db->fetchOne(
+                'SELECT * FROM hacos_public_api_endpoints WHERE http_method = "GET" AND path_pattern = "/api/v1/public/transactions/:reference" LIMIT 1'
+            );
+            $routeParams['reference'] = $m[1];
+        }
         if (!$endpoint) {
             self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 404, 'ENDPOINT_NOT_EXPOSED', "Endpoint {$method} {$path} is not exposed on the Public API Gateway.");
         }
@@ -384,7 +392,7 @@ class HacosPublicApiService
         }
 
         // 10. Execute approved read / sandbox / live business capability
-        $execOutcome = self::executeApprovedEndpoint($db, $request, $endpoint, $keyRow, $body, $requestId, $billingMode, $isSandbox, $idempotencyKey);
+        $execOutcome = self::executeApprovedEndpoint($db, $request, $endpoint, $keyRow, $body, $requestId, $billingMode, $isSandbox, $idempotencyKey, $routeParams);
         if (!$execOutcome['ok']) {
             self::rejectAndLog(
                 $db,
@@ -454,7 +462,8 @@ class HacosPublicApiService
         string $requestId,
         string $billingMode,
         bool $isSandbox,
-        ?string $idempotencyKey
+        ?string $idempotencyKey,
+        array $routeParams = []
     ): array {
         $endpointKey = (string)$endpoint['endpoint_key'];
         $userId = (string)$keyRow['user_id'];
@@ -522,12 +531,112 @@ class HacosPublicApiService
             ];
         }
 
+        if ($endpointKey === 'public.pricing.list') {
+            $domain = strtolower(trim((string)$request->query('domain', '')));
+            $pricing = HacosDeveloperPricingService::listPublicApprovedPricing($db, $domain);
+            return [
+                'ok' => true,
+                'units_consumed' => 1,
+                'charged_amount_ngn' => 0.0,
+                'wallet_transaction_id' => null,
+                'payload' => [
+                    'success' => true,
+                    'currency' => 'NGN',
+                    'pricing' => $pricing,
+                    'count' => count($pricing),
+                    'note' => 'Only CEO-approved developer API pricing is published here. Retail prices remain separate.',
+                ],
+            ];
+        }
+
+        if ($endpointKey === 'public.transactions.status') {
+            $ref = trim((string)($routeParams['reference'] ?? $request->query('reference', '')));
+            if ($ref === '') {
+                return ['ok' => false, 'http_status' => 422, 'error_code' => 'INVALID_INPUT', 'message' => 'Transaction reference is required.'];
+            }
+            $row = $db->fetchOne(
+                'SELECT request_id, idempotency_key, endpoint_key, environment, billing_mode, sandbox_simulated,
+                        status, http_status, charged_amount_ngn, wallet_transaction_id, error_code, response_snapshot_json, created_at
+                 FROM hacos_public_api_requests
+                 WHERE api_account_id = :aid AND (request_id = :r1 OR idempotency_key = :r2)
+                 LIMIT 1',
+                ['aid' => $accountId, 'r1' => $ref, 'r2' => $ref]
+            );
+            if (!$row) {
+                return ['ok' => false, 'http_status' => 404, 'error_code' => 'TRANSACTION_NOT_FOUND', 'message' => 'Transaction not found for this API account.'];
+            }
+            $snap = json_decode((string)($row['response_snapshot_json'] ?? 'null'), true) ?: [];
+            unset($snap['execution']['provider_used'], $snap['execution']['failover_used'], $snap['provider_used'], $snap['failover_used']);
+            return [
+                'ok' => true,
+                'units_consumed' => 1,
+                'charged_amount_ngn' => 0.0,
+                'wallet_transaction_id' => null,
+                'payload' => [
+                    'success' => true,
+                    'transaction' => [
+                        'reference' => (string)$row['request_id'],
+                        'idempotency_key' => $row['idempotency_key'],
+                        'endpoint_key' => $row['endpoint_key'],
+                        'environment' => $row['environment'],
+                        'billing_mode' => $row['billing_mode'],
+                        'sandbox_simulated' => !empty($row['sandbox_simulated']),
+                        'status' => $snap['status'] ?? $row['status'],
+                        'http_status' => (int)$row['http_status'],
+                        'charged_amount_ngn' => (float)$row['charged_amount_ngn'],
+                        'error_code' => $row['error_code'],
+                        'fulfillment' => $snap['fulfillment'] ?? null,
+                        'verification' => $snap['verification'] ?? null,
+                        'created_at' => $row['created_at'],
+                    ],
+                ],
+            ];
+        }
+
         if ($endpointKey === 'public.telecom.plans') {
             $net = strtoupper(trim((string)$request->query('network', '')));
-            $plans = array_values(array_filter(
-                self::SEEDED_DATA_PLANS,
-                fn($p) => $net === '' || $p['network'] === $net
-            ));
+            $plans = [];
+            $source = 'live_data_plans';
+            try {
+                $cols = self::getTableColumns($db, 'data_plans');
+                if (!empty($cols)) {
+                    $codeCol = in_array('plan_code', $cols, true) ? 'COALESCE(NULLIF(plan_code, ""), id)' : 'id';
+                    $nameCol = in_array('name', $cols, true) ? 'name' : 'id';
+                    $netCol = in_array('network', $cols, true) ? 'UPPER(network)' : '"UNKNOWN"';
+                    $valCol = in_array('validity', $cols, true) ? 'validity' : '""';
+                    $priceCol = in_array('selling_price', $cols, true) ? 'selling_price' : (in_array('price', $cols, true) ? 'price' : '0');
+                    $wsCol = in_array('wholesale_cost', $cols, true) ? 'COALESCE(wholesale_cost, 0)' : (in_array('cost_price', $cols, true) ? 'COALESCE(cost_price, 0)' : '0');
+                    $activeWhere = in_array('is_active', $cols, true) ? 'WHERE is_active = 1' : 'WHERE 1=1';
+                    $rows = $db->fetchAll(
+                        "SELECT {$codeCol} AS plan_code, {$netCol} AS network, {$nameCol} AS name, {$valCol} AS validity,
+                                {$priceCol} AS amount_ngn, {$wsCol} AS ws_internal
+                         FROM data_plans {$activeWhere}
+                         ORDER BY network ASC, amount_ngn ASC LIMIT 250"
+                    );
+                    foreach ($rows as $r) {
+                        $rowNet = strtoupper(trim((string)($r['network'] ?? '')));
+                        if ($net !== '' && $rowNet !== $net) {
+                            continue;
+                        }
+                        $amt = round((float)($r['amount_ngn'] ?? 0), 2);
+                        $ws = round((float)($r['ws_internal'] ?? 0), 2);
+                        // Exclude loss-making / unpriced plans from public developer catalogue without touching retail rows
+                        if ($amt <= 0 || ($ws > 0 && $amt < $ws)) {
+                            continue;
+                        }
+                        $plans[] = [
+                            'network' => $rowNet,
+                            'plan_code' => (string)$r['plan_code'],
+                            'name' => (string)$r['name'],
+                            'validity' => (string)($r['validity'] ?? ''),
+                            'amount_ngn' => $amt,
+                            'currency' => 'NGN',
+                        ];
+                    }
+                }
+            } catch (Throwable) {
+                $source = 'catalogue_unavailable';
+            }
             return [
                 'ok' => true,
                 'units_consumed' => 1,
@@ -536,12 +645,44 @@ class HacosPublicApiService
                 'payload' => [
                     'success' => true,
                     'network' => $net ?: 'ALL',
+                    'source' => $source,
                     'plans' => $plans,
+                    'count' => count($plans),
                 ],
             ];
         }
 
-        if ($endpointKey === 'public.printing.catalog') {
+        if ($endpointKey === 'public.cable.packages') {
+            $prov = strtoupper(trim((string)$request->query('provider', '')));
+            $packages = [];
+            $source = 'live_cable_packages';
+            try {
+                $cols = self::getTableColumns($db, 'cable_packages');
+                if (!empty($cols)) {
+                    $codeCol = in_array('code', $cols, true) ? 'COALESCE(NULLIF(code, ""), id)' : 'id';
+                    $provCol = in_array('provider', $cols, true) ? 'UPPER(provider)' : '"CABLE"';
+                    $priceCol = in_array('price', $cols, true) ? 'price' : '0';
+                    $rows = $db->fetchAll(
+                        "SELECT {$codeCol} AS package_code, {$provCol} AS provider, name, {$priceCol} AS amount_ngn
+                         FROM cable_packages WHERE is_active = 1 ORDER BY provider ASC, amount_ngn ASC LIMIT 200"
+                    );
+                    foreach ($rows as $r) {
+                        $rowProv = strtoupper(trim((string)($r['provider'] ?? '')));
+                        if ($prov !== '' && $rowProv !== $prov) {
+                            continue;
+                        }
+                        $packages[] = [
+                            'provider' => $rowProv,
+                            'package_code' => (string)$r['package_code'],
+                            'name' => (string)$r['name'],
+                            'amount_ngn' => round((float)($r['amount_ngn'] ?? 0), 2),
+                            'currency' => 'NGN',
+                        ];
+                    }
+                }
+            } catch (Throwable) {
+                $source = 'catalogue_unavailable';
+            }
             return [
                 'ok' => true,
                 'units_consumed' => 1,
@@ -549,11 +690,55 @@ class HacosPublicApiService
                 'wallet_transaction_id' => null,
                 'payload' => [
                     'success' => true,
-                    'categories' => [
-                        ['code' => 'A4_DOC_PRINT', 'name' => 'A4 Document Printing', 'turnaround' => 'Same-day / 24h'],
-                        ['code' => 'ID_CARD_PVC', 'name' => 'PVC Identity Card Printing', 'turnaround' => '24h'],
-                        ['code' => 'FLYER_BROCHURE', 'name' => 'Marketing Flyers & Brochures', 'turnaround' => '48h'],
-                    ],
+                    'provider' => $prov ?: 'ALL',
+                    'source' => $source,
+                    'packages' => $packages,
+                    'count' => count($packages),
+                ],
+            ];
+        }
+
+        if ($endpointKey === 'public.printing.catalog') {
+            $categories = [];
+            $source = 'live_printing_categories';
+            try {
+                $cols = self::getTableColumns($db, 'printing_categories');
+                if (!empty($cols)) {
+                    $keyCol = in_array('category_key', $cols, true) ? 'category_key' : 'id';
+                    $descCol = in_array('description', $cols, true) ? 'description' : '""';
+                    $unitCol = in_array('unit_label', $cols, true) ? 'unit_label' : '"unit"';
+                    $rateCol = in_array('base_rate', $cols, true) ? 'base_rate' : '0';
+                    $minCol = in_array('min_quantity', $cols, true) ? 'min_quantity' : '1';
+                    $rows = $db->fetchAll(
+                        "SELECT {$keyCol} AS code, name, {$descCol} AS description, {$unitCol} AS unit_label,
+                                {$rateCol} AS starting_rate_ngn, {$minCol} AS min_quantity
+                         FROM printing_categories WHERE is_active = 1 ORDER BY display_order ASC, name ASC LIMIT 100"
+                    );
+                    foreach ($rows as $r) {
+                        $categories[] = [
+                            'code' => (string)$r['code'],
+                            'name' => (string)$r['name'],
+                            'description' => (string)($r['description'] ?? ''),
+                            'unit_label' => (string)($r['unit_label'] ?? 'unit'),
+                            'starting_rate_ngn' => round((float)($r['starting_rate_ngn'] ?? 0), 2),
+                            'min_quantity' => max(1, (int)($r['min_quantity'] ?? 1)),
+                            'currency' => 'NGN',
+                        ];
+                    }
+                }
+            } catch (Throwable) {
+                $source = 'catalogue_unavailable';
+            }
+            return [
+                'ok' => true,
+                'units_consumed' => 1,
+                'charged_amount_ngn' => 0.0,
+                'wallet_transaction_id' => null,
+                'payload' => [
+                    'success' => true,
+                    'source' => $source,
+                    'categories' => $categories,
+                    'count' => count($categories),
                 ],
             ];
         }
@@ -636,14 +821,18 @@ class HacosPublicApiService
             }
         }
 
-        // Dispatch via Phase P outbound provider service when mapped (or safe deterministic sandbox response)
+        // Dispatch via Phase P outbound provider service (NO fabricated live responses; zero internal provider leaks!)
         $outboundKey = (string)($endpoint['outbound_service_code'] ?? '');
-        $providerMeta = ['provider_used' => 'sandbox_simulator', 'execution_mode' => 'sandbox_dry_run'];
+        $externalExecutionMeta = ['mode' => $isSandbox ? 'sandbox_simulated' : 'live', 'reference' => $requestId];
+        $outOutcome = null;
 
-        if (in_array($outboundKey, ['airtime', 'data', 'nin_verify', 'bvn_verify'], true)) {
+        if (in_array($outboundKey, ['airtime', 'data', 'cable', 'electricity', 'exam_pin', 'nin_verify', 'bvn_verify'], true)) {
             $opMap = [
                 'airtime' => 'airtime_purchase',
                 'data' => 'data_purchase',
+                'cable' => 'cable_subscription',
+                'electricity' => 'electricity_vend',
+                'exam_pin' => 'exam_pin_purchase',
                 'nin_verify' => 'nin_verify',
                 'bvn_verify' => 'bvn_verify',
             ];
@@ -661,7 +850,6 @@ class HacosPublicApiService
             $outPayload = $body;
             $outPayload['country_code'] = 'NG';
             $outFailedReason = null;
-            $outOutcome = null;
             try {
                 $outOutcome = HacosOutboundProviderService::executeOutbound($db, $sysCtx, [
                     'business_service_key' => $outboundKey,
@@ -672,7 +860,7 @@ class HacosPublicApiService
                     'payload' => $outPayload,
                 ], $request);
                 if (empty($outOutcome['ok'])) {
-                    $outFailedReason = (string)($outOutcome['message'] ?? 'Outbound provider execution failed.');
+                    $outFailedReason = (string)($outOutcome['message'] ?? 'Fulfillment request could not be completed.');
                 }
             } catch (Throwable $outErr) {
                 $outFailedReason = $outErr->getMessage();
@@ -703,24 +891,39 @@ class HacosPublicApiService
                         Security::logPrivateError('PublicApiRefundFailure', $refundErr);
                     }
                 }
+                self::tryDispatchWebhook(
+                    $db,
+                    $accountId,
+                    $userId,
+                    $refunded ? 'transaction.refunded' : 'transaction.failed',
+                    [
+                        'reference' => $requestId,
+                        'endpoint_key' => $endpointKey,
+                        'status' => $refunded ? 'refunded' : 'failed',
+                        'charged_amount_ngn' => $chargeAmountNgn,
+                        'refunded' => $refunded,
+                    ],
+                    $requestId,
+                    $isSandbox ? 'sandbox' : 'production'
+                );
                 return [
                     'ok' => false,
                     'http_status' => 502,
-                    'error_code' => $refunded ? 'OUTBOUND_FULFILLMENT_FAILED_REFUNDED' : 'OUTBOUND_FULFILLMENT_FAILED',
+                    'error_code' => $refunded ? 'FULFILLMENT_FAILED_REFUNDED' : 'FULFILLMENT_FAILED',
                     'message' => $refunded
-                        ? 'Provider fulfillment failed; the debited wallet amount has been automatically refunded.'
-                        : 'Provider fulfillment failed: ' . mb_substr($outFailedReason, 0, 200),
+                        ? 'Fulfillment failed; the debited wallet amount has been automatically refunded.'
+                        : 'Service fulfillment could not be completed at this time. Please retry or contact support with your request ID.',
                 ];
             }
 
-            $providerMeta = [
-                'provider_used' => $outOutcome['provider_key'] ?? 'sandbox_simulator',
-                'execution_mode' => $outOutcome['execution_mode'] ?? 'simulated_sandbox',
-                'failover_used' => !empty($outOutcome['failover_used']),
+            // Neutral external execution metadata (NEVER expose internal provider_key or failover flags!)
+            $externalExecutionMeta = [
+                'mode' => $isSandbox ? 'sandbox_simulated' : 'live',
+                'reference' => (string)($outOutcome['request_id'] ?? $requestId),
             ];
         }
 
-        // Build clean, normalized external payload (zero provider credentials, zero wholesale cost, masked PII)
+        // Build clean, normalized external payload (ZERO internal provider names, zero wholesale cost, masked PII)
         $resultPayload = [
             'success' => true,
             'endpoint_key' => $endpointKey,
@@ -729,58 +932,106 @@ class HacosPublicApiService
             'billing_mode' => $billingMode,
             'charged_amount_ngn' => $chargeAmountNgn,
             'wallet_transaction_id' => $walletTxId,
-            'execution' => $providerMeta,
+            'execution' => $externalExecutionMeta,
         ];
 
+        $outData = is_array($outOutcome['data'] ?? null) ? $outOutcome['data'] : [];
         if ($endpointKey === 'public.identity.nin_verify') {
             $nin = preg_replace('/\D/', '', (string)($body['nin'] ?? ''));
-            $resultPayload['verification'] = [
-                'verified' => true,
-                'nin_masked' => substr($nin, 0, 3) . '*******' . substr($nin, -1),
-                'full_name' => $isSandbox ? 'SANDBOX TEST VERIFIED IDENTITY' : 'VERIFIED NIMC IDENTITY',
-                'match_status' => 'exact_match',
-            ];
+            if ($isSandbox) {
+                $resultPayload['verification'] = [
+                    'verified' => false,
+                    'sandbox_simulated' => true,
+                    'nin_masked' => substr($nin, 0, 3) . '*******' . substr($nin, -1),
+                    'match_status' => 'sandbox_simulated',
+                    'note' => 'Sandbox simulation only — no live sovereign registry check performed.',
+                ];
+            } else {
+                $isVerified = !empty($outData['verified']) || (($outData['status'] ?? '') === 'verified');
+                $resultPayload['verification'] = [
+                    'verified' => $isVerified,
+                    'sandbox_simulated' => false,
+                    'nin_masked' => substr($nin, 0, 3) . '*******' . substr($nin, -1),
+                    'full_name' => $outData['full_name'] ?? null,
+                    'match_status' => $isVerified ? ($outData['match_status'] ?? 'verified') : 'unverified',
+                ];
+            }
         } elseif ($endpointKey === 'public.identity.bvn_verify') {
             $bvn = preg_replace('/\D/', '', (string)($body['bvn'] ?? ''));
-            $resultPayload['verification'] = [
-                'verified' => true,
-                'bvn_masked' => substr($bvn, 0, 3) . '*******' . substr($bvn, -1),
-                'full_name' => $isSandbox ? 'SANDBOX TEST BVN HOLDER' : 'VERIFIED BVN IDENTITY',
-                'match_status' => 'exact_match',
-            ];
+            if ($isSandbox) {
+                $resultPayload['verification'] = [
+                    'verified' => false,
+                    'sandbox_simulated' => true,
+                    'bvn_masked' => substr($bvn, 0, 3) . '*******' . substr($bvn, -1),
+                    'match_status' => 'sandbox_simulated',
+                    'note' => 'Sandbox simulation only — no live bank registry check performed.',
+                ];
+            } else {
+                $isVerified = !empty($outData['verified']) || (($outData['status'] ?? '') === 'verified');
+                $resultPayload['verification'] = [
+                    'verified' => $isVerified,
+                    'sandbox_simulated' => false,
+                    'bvn_masked' => substr($bvn, 0, 3) . '*******' . substr($bvn, -1),
+                    'full_name' => $outData['full_name'] ?? null,
+                    'match_status' => $isVerified ? ($outData['match_status'] ?? 'verified') : 'unverified',
+                ];
+            }
         } elseif (in_array($endpointKey, ['public.telecom.airtime', 'public.telecom.data'], true)) {
             $phone = (string)($body['phone'] ?? '');
             $resultPayload['fulfillment'] = [
-                'reference' => 'PUB-TEL-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)),
+                'reference' => (string)($outData['reference'] ?? ('PUB-TEL-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)))),
                 'network' => strtoupper((string)($body['network'] ?? 'MTN')),
                 'phone_masked' => strlen($phone) >= 7 ? substr($phone, 0, 4) . '****' . substr($phone, -3) : $phone,
                 'plan_code' => $body['plan_code'] ?? null,
                 'face_value_ngn' => (float)($body['amount_ngn'] ?? 0),
+                'sandbox_simulated' => $isSandbox,
+            ];
+        } elseif ($endpointKey === 'public.bills.cable') {
+            $sc = (string)($body['smartcard_number'] ?? '');
+            $resultPayload['fulfillment'] = [
+                'reference' => (string)($outData['reference'] ?? ('PUB-CBL-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)))),
+                'provider' => strtoupper((string)($body['provider'] ?? '')),
+                'smartcard_masked' => strlen($sc) >= 6 ? substr($sc, 0, 3) . '****' . substr($sc, -3) : $sc,
+                'package_code' => (string)($body['package_code'] ?? ''),
+                'sandbox_simulated' => $isSandbox,
             ];
         } elseif ($endpointKey === 'public.bills.electricity') {
             $resultPayload['fulfillment'] = [
-                'reference' => 'PUB-ELC-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)),
-                'disco' => strtoupper((string)($body['disco'] ?? 'IKEDC')),
+                'reference' => (string)($outData['reference'] ?? ('PUB-ELC-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)))),
+                'disco' => strtoupper((string)($body['disco'] ?? '')),
                 'meter_type' => strtolower((string)($body['meter_type'] ?? 'prepaid')),
-                'token' => $isSandbox ? '0000-1111-2222-3333-4444' : strtoupper(bin2hex(random_bytes(5))),
+                'token' => $isSandbox ? 'SANDBOX-NO-LIVE-TOKEN' : ($outData['token'] ?? null),
                 'amount_ngn' => (float)($body['amount_ngn'] ?? 0),
+                'sandbox_simulated' => $isSandbox,
             ];
         } elseif ($endpointKey === 'public.education.exam_pin') {
             $qty = max(1, min(10, (int)($body['quantity'] ?? 1)));
-            $pins = [];
-            for ($i = 0; $i < $qty; $i++) {
-                $pins[] = [
-                    'serial' => ($isSandbox ? 'SBX-' : 'PRD-') . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)),
-                    'pin_masked' => '****-' . strtoupper(substr(bin2hex(random_bytes(2)), 0, 4)),
-                ];
-            }
             $resultPayload['fulfillment'] = [
-                'reference' => 'PUB-EDU-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)),
-                'exam_body' => strtoupper((string)($body['exam_body'] ?? 'NECO')),
+                'reference' => (string)($outData['reference'] ?? ('PUB-EDU-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)))),
+                'exam_body' => strtoupper((string)($body['exam_body'] ?? '')),
                 'quantity' => $qty,
-                'pins' => $pins,
+                'pins' => $isSandbox ? [] : (is_array($outData['pins'] ?? null) ? $outData['pins'] : []),
+                'sandbox_simulated' => $isSandbox,
             ];
         }
+
+        // Dispatch signed outbound webhook asynchronously/best-effort
+        self::tryDispatchWebhook(
+            $db,
+            $accountId,
+            $userId,
+            'transaction.completed',
+            [
+                'reference' => $requestId,
+                'endpoint_key' => $endpointKey,
+                'status' => $resultPayload['status'],
+                'environment' => $resultPayload['environment'],
+                'charged_amount_ngn' => $chargeAmountNgn,
+                'sandbox_simulated' => $isSandbox,
+            ],
+            $requestId,
+            $isSandbox ? 'sandbox' : 'production'
+        );
 
         return [
             'ok' => true,
@@ -789,6 +1040,34 @@ class HacosPublicApiService
             'wallet_transaction_id' => $walletTxId,
             'payload' => $resultPayload,
         ];
+    }
+
+    /** @param array<string, mixed> $payload */
+    private static function tryDispatchWebhook(
+        Database $db,
+        string $accountId,
+        string $userId,
+        string $eventType,
+        array $payload,
+        string $requestId,
+        string $environment
+    ): void {
+        try {
+            HacosWebhookService::dispatchEvent($db, $accountId, $userId, $eventType, $payload, $requestId, $environment);
+        } catch (Throwable $e) {
+            Security::logPrivateError('PublicApiWebhookDispatch', $e);
+        }
+    }
+
+    /** @return array<int, string> */
+    private static function getTableColumns(Database $db, string $table): array
+    {
+        try {
+            $rows = $db->fetchAll("SHOW COLUMNS FROM `{$table}`");
+            return array_values(array_map(fn($r) => (string)$r['Field'], $rows));
+        } catch (Throwable) {
+            return [];
+        }
     }
 
     private static function validateEndpointInput(string $endpointKey, array $body): array
@@ -814,6 +1093,11 @@ class HacosPublicApiService
             $nin = preg_replace('/\D/', '', (string)($body['nin'] ?? ''));
             if (strlen($nin) !== 11) {
                 return ['valid' => false, 'error' => 'A valid 11-digit NIN is required.'];
+            }
+        } elseif ($endpointKey === 'public.bills.cable') {
+            $prov = strtoupper(trim((string)($body['provider'] ?? '')));
+            if (!in_array($prov, ['DSTV', 'GOTV', 'STARTIMES'], true) || empty($body['smartcard_number']) || empty($body['package_code'])) {
+                return ['valid' => false, 'error' => 'provider (DSTV|GOTV|STARTIMES), smartcard_number, and package_code are required.'];
             }
         } elseif ($endpointKey === 'public.identity.bvn_verify') {
             $bvn = preg_replace('/\D/', '', (string)($body['bvn'] ?? ''));

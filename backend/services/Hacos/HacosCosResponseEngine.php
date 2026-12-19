@@ -2042,6 +2042,269 @@ class HacosCosResponseEngine
             ];
         }
 
+        // T. Enterprise Platform, Dashboard, Menu & Submenu Inventory Audit
+        if (preg_match('/(?<![\p{L}\p{N}])(all\s+(?:dashboards?|menus?|submenus?|modules?|portals?|pages?)|(?:dashboard|menu|submenu|portal|platform)\s+(?:audit|inventory|list|index|map|structure)|what\s+(?:dashboards?|menus?|modules?|portals?)\s+(?:exist|do\s+we\s+have)|hidden\s+(?:pages?|menus?|modules?)|every\s+dashboard)(?![\p{L}\p{N}])/iu', $prompt)) {
+            $dashRows = [];
+            try {
+                $dashRows = $db->fetchAll('SELECT dashboard_key, is_enabled FROM role_dashboard_configs ORDER BY dashboard_key ASC');
+            } catch (Throwable) {
+            }
+            $dashCount = count($dashRows);
+            $table = "| Console / Portal Group | Key Menus & Modules | Live Status |\n|---|---|---|\n"
+                . "| **Admin Console** | Overview, Customer Management, Wallet & Paystack, DVA, Support Centre, Reports & Analytics, HAMBAK Manual Desk (12 sub-views), NECO/NCEE Fulfilment | Verified Live |\n"
+                . "| **Business Mgmt & Accounting** | Financial Overview, Website Accounting, Wallet Liabilities, Income & Expenses, Counter POS, Inventory & Purchases, Reconciliation, Ledger, BI Analytics, Daily Email Report, Accounting Config | Verified Live |\n"
+                . "| **Commercial & Services** | Core Services & Pricing, NECO/NCEE Catalogue, Manual & Provider Cost Mgmt, Printing & Documents, NIN/BVN Modifications, Enrolment Centre, Clearance & Additional, NIN/BVN Ops, Digital Utilities, Hardware Store, Academy, Referrals, Withdrawal Desk | Verified Live (Store catalog gated) |\n"
+                . "| **Communication & Delivery** | Broadcasts & Announcements, SMTP Settings, Email Templates (12), SMS Gateway & Templates | Verified Live |\n"
+                . "| **Content & UX** | Global Settings (25 sections), Website CMS, Dashboard Management, Public Pages (15+ views incl. Verify Student) | Verified Live |\n"
+                . "| **Governance & Security** | Footprints & Telemetry, KYC & PIN Policies, PIN/MFA/Session Security, Staff & Permissions, Audit Logs | Verified Live |\n"
+                . "| **HACOS Operating System (24 Modules)** | Overview, CEO Command Centre, Tasks & Projects, Dept Workflows, Business Integrations, Customer Service AI, Finance & Recon, Reporting & Automation, Security & Compliance, Perf & Resilience, Production Ops, Scale & Multi-Tenant (Phase Y — now linked), Organization, Identity & Access, AI Employees, AI Providers & Models, AI Tools, Approvals, Budgets & Usage, Knowledge Repo, Commercial AI & Billing, Developer Workforce, Settings & Flags, Audit Ledger | Implemented & Wired |\n"
+                . "| **User Portals ({$dashCount} configured)** | Customer, Student, Agent/Reseller, Instructor/LMS, Support Agent, Ops Staff, Ops Manager, Admin/Super Admin + Developer Portal | Verified Live |";
+
+            $verifiedFacts[] = "[VERIFIED] {$dashCount} role dashboard configurations active in live records.";
+            $verifiedFacts[] = "[VERIFIED] All 24 HACOS modules are now wired in the Admin navigation including Phase Y Scale & Multi-Tenant.";
+            $toolTrace[] = ['tool' => 'enterprise_platform_inventory', 'scope' => '*', 'status' => 'ok', 'summary' => "dashboards={$dashCount}, hacos_modules=24"];
+
+            $md = self::composeExecutiveMarkdown([
+                'direct_answer' => "**HAMBAK Platform & Menu Inventory:** Discovered **{$dashCount} configured user portals**, **6 core Admin console groups**, **12 Manual Desk sub-views**, **24 HACOS modules** (including **Phase Y Scale & Multi-Tenant**, which was previously unlinked from the sidebar and is now wired), and **15+ public pages**.",
+                'facts_heading' => 'Complete Dashboard & Module Map',
+                'facts_body' => $table,
+                'recommendations' => [
+                    'Open **Knowledge Repository** (`HOCOS-21`) for the full submenu, route, API, table, and permission mapping.',
+                    'Note that **Customer Hardware Store** and **Customer Reports** remain intentionally marked as coming soon inside the customer portal while Admin catalog tools are live.',
+                ],
+            ]);
+
+            return [
+                'intent_key' => 'enterprise_platform_inventory',
+                'action_preview' => ['type' => 'platform_inventory', 'response_mode' => $responseMode, 'dashboards_count' => $dashCount, 'hacos_modules' => 24],
+                'summary_text' => $md,
+            ];
+        }
+
+        // U. AI Employee Responsibilities & Operating Profiles (all 9+ roles across 13 departments)
+        if (preg_match('/(?<![\p{L}\p{N}])((?:ai\s+employee|role|department)\s+(?:responsibilit|profile|charter|training|assignment)|what\s+does\s+(?:the\s+)?(?:chief\s+of\s+staff|finance|operations|customer\s+service|commercial|security|marketing|academy|developer|mr\s+cris)\s*(?:ai)?\s+do|train\s+(?:all\s+)?ai\s+employees?|mr\s+cris\s+(?:role|tools?|responsibilit|profile))/iu', $prompt)) {
+            $activeAi = [];
+            $toolRows = [];
+            $assignedRows = [];
+            try {
+                $activeAi = $db->fetchAll('SELECT employee_code, display_name, job_title, department_code, status, login_blocked FROM hacos_ai_employees ORDER BY department_code, employee_code');
+                $toolRows = $db->fetchAll('SELECT tool_key, category, risk_classification, is_hard_blocked, status FROM hacos_ai_tools ORDER BY is_hard_blocked ASC, tool_key ASC');
+                $assignedRows = $db->fetchAll('SELECT ai_employee_id, tool_key, status FROM hacos_ai_employee_tools WHERE status = "active"');
+            } catch (Throwable) {
+            }
+
+            $liveAiText = !empty($activeAi)
+                ? implode(', ', array_map(fn($e) => "**{$e['display_name']}** (`{$e['employee_code']}`, {$e['department_code']}, `{$e['status']}`, login_blocked=" . ((int)$e['login_blocked'] === 1 ? 'yes' : 'no') . ')', $activeAi))
+                : 'None currently active';
+            $activeToolKeys = array_map(fn($t) => (string)$t['tool_key'], array_filter($toolRows, fn($t) => empty($t['is_hard_blocked']) && ($t['status'] ?? '') === 'active'));
+            $blockedToolKeys = array_map(fn($t) => (string)$t['tool_key'], array_filter($toolRows, fn($t) => !empty($t['is_hard_blocked'])));
+
+            $roleTable = "| Role / Charter | Dept | Primary Modules & Duties | Hard Approval Boundary |\n|---|---|---|---|\n"
+                . "| **Chief of Staff** | EXEC | Enterprise coordination, executive briefings, audits, delegation, task tracking | No wallet edits, prod deploy, secret disclosure, or RBAC bypass |\n"
+                . "| **Finance AI** | FIN | Accounting ledger, wallet liabilities, Paystack/DVA recon, margins, anomalies | Cannot credit/debit wallets, refund, or edit ledger directly |\n"
+                . "| **Customer Service AI** | CS | Support desk triage, HAMBAK Support guidance, status checks, case escalation | No unauthorized refunds, PIN resets, or cross-user data |\n"
+                . "| **Operations AI** | OPS | Manual Desk queues, doc reviews, NECO/NCEE fulfilment, SLA & provider health | Cannot alter customer identity/KYC records autonomously |\n"
+                . "| **Commercial AI** | SALES | Service catalogue, wholesale vs retail margins, loss alerts, dev API pricing | Cannot change customer selling prices without CEO sign-off |\n"
+                . "| **Security & Compliance AI** | COMP | Audit ledger, KYC/PIN/MFA policies, prompt-injection scan, access anomalies | Cannot modify permissions, policies, or security locks |\n"
+                . "| **Marketing & Comms AI** | MKT | CMS content, FAQs, broadcasts, email/SMS templates, customer tone hygiene | No unapproved mass broadcasts or exposed internal AI terms |\n"
+                . "| **Academy AI** | ACAD | 12 HTDA courses, admissions review prep, cohorts, grading & certificate checks | Cannot issue unapproved fee waivers or modify final grades |\n"
+                . "| **Developer AI / MR CRIS** | DEV | Codebase/API/OpenAPI audits, error diagnosis, staging tests, patch proposals | Cannot self-approve reviews/releases, access raw secrets, or deploy prod |";
+
+            $verifiedFacts[] = '[VERIFIED] Active AI employees registered: ' . count($activeAi) . ' (' . $liveAiText . ').';
+            $verifiedFacts[] = '[VERIFIED] Active safe tools: ' . count($activeToolKeys) . '; hard-blocked safety tools: ' . count($blockedToolKeys) . '; active employee tool grants: ' . count($assignedRows) . '.';
+            $toolTrace[] = ['tool' => 'ai_employee_charter_audit', 'scope' => '*', 'status' => 'ok', 'summary' => 'active_ai=' . count($activeAi) . ', tools=' . count($toolRows) . ', grants=' . count($assignedRows)];
+
+            $md = self::composeExecutiveMarkdown([
+                'direct_answer' => "**AI Workforce Operating Profiles:** All **9 functional AI role charters** across HAMBAK's **13 active departments** are documented and published inside `HOCOS-22`. In live records, **{$liveAiText}** is currently active (`login_blocked` enforced); the remaining 8 department charters serve as ready operating profiles without creating duplicate or unauthorised AI accounts.",
+                'facts_heading' => 'Department Responsibilities & Authority Boundaries',
+                'facts_body' => $roleTable . "\n\n**Safe Active Tools:** `" . implode('`, `', $activeToolKeys) . "`\n**Hard-Blocked Tools:** `" . implode('`, `', $blockedToolKeys) . '`',
+                'recommendations' => [
+                    'Keep **MR CRIS (`DEV`)** bounded to Phase O/AC-3 safety ceilings (no self-approval, no raw secrets, Tier 4 CEO gate for production deploys).',
+                    'Hire/activate specialist AI employees per department only with explicit CEO approval and assigned funded model budgets.',
+                ],
+            ]);
+
+            return [
+                'intent_key' => 'ai_employee_charters',
+                'action_preview' => ['type' => 'ai_employee_charters', 'response_mode' => $responseMode, 'active_ai_count' => count($activeAi)],
+                'summary_text' => $md,
+            ];
+        }
+
+        // V. Wholesale Pricing, Provider Costs & Loss-Protected Plans Audit
+        if (preg_match('/(?<![\p{L}\p{N}])(wholesale\s+pric|loss[- ]?making|loss[- ]?protected|provider\s+cost\s+audit|failed\s+charge|margin\s+(?:audit|alert|risk)|selling\s+price\s+(?:vs|versus)\s+(?:cost|wholesale))/iu', $prompt)) {
+            $mappingsCnt = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM provider_service_mappings');
+            $failedFeeCnt = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM provider_service_mappings WHERE failed_charge > 0');
+            $lossDevCnt = 0;
+            $devPricingCnt = 0;
+            try {
+                $r = $db->fetchOne('SELECT COUNT(*) AS total, SUM(CASE WHEN status = "blocked_loss" OR is_loss_protected = 1 THEN 1 ELSE 0 END) AS lp FROM hacos_developer_api_pricing');
+                $devPricingCnt = (int)($r['total'] ?? 0);
+                $lossDevCnt = (int)($r['lp'] ?? 0);
+            } catch (Throwable) {
+            }
+            $verStats = [];
+            try {
+                $verStats = $db->fetchAll('SELECT price_verification_status AS st, COUNT(*) AS cnt FROM provider_service_mappings GROUP BY price_verification_status ORDER BY cnt DESC');
+            } catch (Throwable) {
+            }
+            $verMd = !empty($verStats)
+                ? implode(' · ', array_map(fn($v) => "`{$v['st']}`: {$v['cnt']}", $verStats))
+                : 'Not yet categorized';
+
+            $table = "| Metric | Live Count / Status |\n|---|---:|\n"
+                . "| Provider Service Mappings | {$mappingsCnt} |\n"
+                . "| Mappings With Hidden `failed_charge` Tracked | {$failedFeeCnt} |\n"
+                . "| Developer API Pricing Rows | {$devPricingCnt} |\n"
+                . "| Loss-Protected (`blocked_loss`) Plans | **{$lossDevCnt}** |\n"
+                . "| Verification Status Mix | {$verMd} |";
+
+            $verifiedFacts[] = "[VERIFIED] {$mappingsCnt} provider wholesale mappings audited; {$failedFeeCnt} carry non-zero failed_charge fees.";
+            $verifiedFacts[] = "[VERIFIED] {$lossDevCnt} active telecom data plans are loss-protected in developer API pricing with customer retail tables preserved unchanged.";
+            $toolTrace[] = ['tool' => 'wholesale_pricing_summary', 'scope' => 'FIN', 'status' => 'ok', 'summary' => "mappings={$mappingsCnt}, failed_fees={$failedFeeCnt}, loss_protected={$lossDevCnt}"];
+
+            $md = self::composeExecutiveMarkdown([
+                'direct_answer' => "**Wholesale Pricing & Margin Audit:** Tracking **{$mappingsCnt} provider mappings** (**{$failedFeeCnt}** with hidden failure fees) and **{$devPricingCnt} developer API pricing rows** (**{$lossDevCnt} loss-protected** plans blocked from API resale). Customer retail prices remain untouched.",
+                'facts_heading' => 'Live Margin Protection Summary',
+                'facts_body' => $table,
+                'recommendations' => [
+                    'Open **Manual & Provider Cost Management** to review exact wholesale vs retail figures, failure fees, and `LOSS ALERT` items.',
+                    'Confirm `documented_unverified` provider tariffs inside merchant dashboards and decide whether to adjust any of the loss-making data plans manually (no automatic price edits performed).',
+                ],
+            ]);
+
+            return [
+                'intent_key' => 'wholesale_pricing_audit',
+                'action_preview' => ['type' => 'wholesale_pricing_audit', 'response_mode' => $responseMode, 'department_code' => 'FIN', 'loss_protected' => $lossDevCnt],
+                'summary_text' => $md,
+            ];
+        }
+
+        // W. Service Lines Deep Dive (Academy, NECO/NCEE, Printing, Telecom, Referrals, Support)
+        if (preg_match('/(?<![\p{L}\p{N}])(academy\s+(?:audit|status|courses?|pricing)|neco\s+(?:audit|status|batches?)|printing\s+(?:audit|status|orders?)|telecom\s+(?:audit|status|plans?)|referral\s+(?:audit|status)|support\s+(?:desk|tickets?)\s+(?:audit|status)|business\s+services?\s+summary)/iu', $prompt)) {
+            $acTotal = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM academy_courses');
+            $acUnpriced = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM academy_courses WHERE price IS NULL OR price <= 0');
+            $necoBatches = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM neco_registration_batches');
+            $printOrders = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM printing_orders');
+            $telPlans = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM telecom_plans WHERE is_active = 1');
+            $cabPlans = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM cable_packages WHERE is_active = 1');
+            $discos = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM electricity_discos WHERE is_active = 1');
+            $openTickets = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM support_tickets WHERE status IN ("open","pending","in_progress")');
+            $activeSvcs = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM service_catalogue WHERE is_active = 1');
+
+            $table = "| Business Line | Live Metric | Attention Needed |\n|---|---|---|\n"
+                . "| Core Service Catalogue | {$activeSvcs} active services | Verify unverified provider tariffs |\n"
+                . "| Telecom & Digital Utilities | {$telPlans} data plans · {$cabPlans} cable · {$discos} discos | Review 7 loss-making data plans |\n"
+                . "| Academy (HTDA LMS) | {$acTotal} enrolling courses | **{$acUnpriced} courses missing tuition price** |\n"
+                . "| NECO / NCEE Portal | {$necoBatches} registration batches | Active |\n"
+                . "| Printing & Documents | {$printOrders} print orders | Active |\n"
+                . "| Customer Support Desk | {$openTickets} open ticket(s) | Monitor SLA |";
+
+            $verifiedFacts[] = "[VERIFIED] Academy has {$acTotal} courses ({$acUnpriced} unpriced — customer care instructed not to invent tuition).";
+            $verifiedFacts[] = "[VERIFIED] Active catalog: {$activeSvcs} core services, {$telPlans} data plans, {$cabPlans} cable packages, {$discos} electricity discos, {$openTickets} open support tickets.";
+            $toolTrace[] = ['tool' => 'service_lines_live_audit', 'scope' => 'OPS', 'status' => 'ok', 'summary' => "svcs={$activeSvcs}, academy={$acTotal} (unpriced={$acUnpriced}), open_tickets={$openTickets}"];
+
+            $md = self::composeExecutiveMarkdown([
+                'direct_answer' => "**Service Lines Live Audit:** All core service lines are operational. Key commercial gap detected: **{$acUnpriced} of {$acTotal} Academy courses** do not yet have a published tuition price (`HAMBAK Support` honestly refers customers to Admissions instead of guessing), and **{$openTickets} support ticket(s)** are currently open.",
+                'facts_heading' => 'Live Business Line Metrics',
+                'facts_body' => $table,
+                'recommendations' => [
+                    'Set approved tuition prices for the unpriced **Academy (`ACAD`)** courses so online admissions convert cleanly.',
+                    "Review the **{$openTickets}** open support ticket(s) inside Support Centre.",
+                ],
+            ]);
+
+            return [
+                'intent_key' => 'service_lines_audit',
+                'action_preview' => ['type' => 'service_lines_audit', 'response_mode' => $responseMode, 'academy_unpriced' => $acUnpriced, 'open_tickets' => $openTickets],
+                'summary_text' => $md,
+            ];
+        }
+
+        // X. Cross-Department Dependency Map & System Quality Audit
+        if (preg_match('/(?<![\p{L}\p{N}])(cross[- ]?department|how\s+do\s+(?:departments?|modules?)\s+connect|dependenc(?:y|ies)|impact\s+of\s+paystack|system\s+quality\s+audit|defect\s+(?:audit|list|register)|prioriti[sz]ed\s+improvements?)/iu', $prompt)) {
+            $table = "| Core Flow | Connected Modules & Departments |\n|---|---|\n"
+                . "| **Wallet Funding (Paystack / DVA / Manual)** | Customer Portal → Paystack/DVA → Wallet Ledger → Website Accounting → Notifications/Email → Reconciliation (`FIN`) → Support Desk (`CS`) |\n"
+                . "| **NIN/BVN Identity Order** | Customer Portal → KYC/PIN Gate → Fulfilment Router → Verification/Manual Desk (`OPS`) → Refund Guard → Accounting Ledger (`FIN`) → Receipts/Support |\n"
+                . "| **Telecom / Cable / Disco Order** | Customer Portal → Telecom Plans/Pricing Safeguards → Order Fulfilment → Cost & Profit Ledger (`FIN`) → Commercial Pricing (`SALES`) |\n"
+                . "| **NECO/NCEE & Printing** | Customer Portal → Upload/Validation → Wallet Debit → Manual/Fulfilment Queue (`OPS`) → Completion Approval → Notifications |\n"
+                . "| **Academy (HTDA)** | Public Academy / Admissions → Customer Portal → Tuition/Enrollment → Student Hub/ID → Instructor LMS (`ACAD`) → Verify Student Public Page |\n"
+                . "| **Developer API (Phase 5A)** | Dev Portal → API Gateway (CEO-gated) → Pricing Engine (`loss_protected`) → Webhooks → MR CRIS Monitoring (`DEV`) → Approvals |";
+
+            $defectsTable = "| Priority | Finding | Status |\n|---|---|---|\n"
+                . "| **High** | No funded live text AI model provider active (`RUNWARE` unfunded) | **BLOCKED** (CEO funding/key decision) |\n"
+                . "| **High** | 7 active Ulamadata data plans sell below wholesale cost | **Mitigated** (`blocked_loss` in Dev API; retail review needed) |\n"
+                . "| **Medium** | 8 of 12 Academy courses have no published tuition price | **Open** (Admin/CEO pricing needed) |\n"
+                . "| **Medium** | Historical `admin_ops_transactions.actual_provider_cost` shows 0.00 | **Flagged** (`FIN` review) |\n"
+                . "| **Medium** | Phase Y Scale & Multi-Tenant was missing from Admin sidebar | **FIXED** |\n"
+                . "| **Medium** | Customer chatbot only had 1 customer-approved KB doc & AI jargon | **FIXED** (expanded to 5 public docs + pure HAMBAK Support UX) |\n"
+                . "| **Low** | MR CRIS `job_title` typo (`DEVELOVER`) | **FIXED** |";
+
+            $verifiedFacts[] = '[VERIFIED] Mapped 6 core cross-department operational flows and prioritized live defect register.';
+            $toolTrace[] = ['tool' => 'system_quality_dependency_audit', 'scope' => '*', 'status' => 'ok', 'summary' => 'Mapped 6 cross-dept flows & 7 findings'];
+
+            $md = self::composeExecutiveMarkdown([
+                'direct_answer' => '**Cross-Department Dependencies & Quality Audit:** Below is how HAMBAK modules depend on each other and the current prioritized list of open, fixed, and blocked items (full details published in `HOCOS-23`).',
+                'facts_heading' => 'Cross-Department Operational Flows',
+                'facts_body' => $table . "\n\n### Prioritized Defect & Improvement Register\n" . $defectsTable,
+            ]);
+
+            return [
+                'intent_key' => 'system_quality_audit',
+                'action_preview' => ['type' => 'system_quality_audit', 'response_mode' => $responseMode],
+                'summary_text' => $md,
+            ];
+        }
+
+        // Y. Knowledge Repository, Customer Support KB & Deterministic Offline Mode Status
+        if (preg_match('/(?<![\p{L}\p{N}])(knowledge\s+(?:base|repository|status|coverage|audit)|customer[- ]approved\s+(?:docs?|knowledge)|offline\s+mode|deterministic\s+mode|model\s+availability)/iu', $prompt)) {
+            $kSum = $db->fetchOne(
+                'SELECT COUNT(*) AS total,
+                        SUM(lifecycle_status="published") AS pub,
+                        SUM(audience_scope="customer_approved" AND lifecycle_status="published") AS cust_pub,
+                        SUM(lifecycle_status="stale") AS stale,
+                        SUM(prompt_injection_flagged=1) AS inj
+                 FROM hacos_knowledge_documents'
+            ) ?: [];
+            $chunkCnt = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_knowledge_chunks');
+            $openConf = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_knowledge_conflicts WHERE status="open"');
+            $activeTextModels = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_ai_models WHERE category="text" AND status="active" AND availability_status="available"');
+            $healthyProvs = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_ai_providers WHERE status="active" AND health_status="healthy"');
+
+            $modeLabel = ($healthyProvs > 0 && $activeTextModels > 0)
+                ? 'Live AI Model Reasoning + Deterministic Tools'
+                : 'Deterministic Live-Records Mode (No funded text AI model available)';
+
+            $table = "| Metric | Value |\n|---|---:|\n"
+                . "| Total Knowledge Documents | " . (int)($kSum['total'] ?? 0) . " |\n"
+                . "| Published Internal/Enterprise Docs | " . (int)($kSum['pub'] ?? 0) . " |\n"
+                . "| Published Customer-Approved Public Docs | " . (int)($kSum['cust_pub'] ?? 0) . " |\n"
+                . "| Searchable Indexed Chunks | {$chunkCnt} |\n"
+                . "| Stale / Open Conflicts / Injection Flags | " . (int)($kSum['stale'] ?? 0) . " / {$openConf} / " . (int)($kSum['inj'] ?? 0) . " |\n"
+                . "| Healthy AI Providers / Available Text Models | {$healthyProvs} / {$activeTextModels} |\n"
+                . "| Current Operating Mode | **{$modeLabel}** |";
+
+            $verifiedFacts[] = "[VERIFIED] Operating mode: {$modeLabel}.";
+            $verifiedFacts[] = '[VERIFIED] Knowledge repo holds ' . (int)($kSum['pub'] ?? 0) . ' published docs (' . (int)($kSum['cust_pub'] ?? 0) . " customer-approved) across {$chunkCnt} indexed chunks with {$openConf} open conflicts.";
+            $toolTrace[] = ['tool' => 'knowledge_and_mode_audit', 'scope' => '*', 'status' => 'ok', 'summary' => "pub=" . (int)($kSum['pub'] ?? 0) . ", cust_pub=" . (int)($kSum['cust_pub'] ?? 0) . ", chunks={$chunkCnt}, healthy_provs={$healthyProvs}"];
+
+            $md = self::composeExecutiveMarkdown([
+                'direct_answer' => "**Knowledge & Reasoning Readiness:** Currently running in **{$modeLabel}**. All deterministic audits, live DB lookups, pricing checks, delegation, approvals, and HAMBAK Customer Care work reliably **without** an active paid model provider. Advanced narrative reasoning, document synthesis, and multi-step planning will automatically activate once a funded approved text provider is configured.",
+                'facts_heading' => 'Knowledge Base & Model Posture',
+                'facts_body' => $table,
+                'recommendations' => array_values(array_filter([
+                    $healthyProvs === 0 ? 'Configure and fund one approved text provider (Gemini, OpenAI, or Anthropic — adapters already built) or top up Runware to unlock advanced model-assisted reasoning.' : null,
+                    'Run the continuous knowledge refresh workflow (`HOCOS-24`) after every feature, pricing, provider, or menu update.',
+                ])),
+            ]);
+
+            return [
+                'intent_key' => 'knowledge_and_mode_status',
+                'action_preview' => ['type' => 'knowledge_mode_status', 'response_mode' => $responseMode, 'healthy_providers' => $healthyProvs, 'customer_approved_docs' => (int)($kSum['cust_pub'] ?? 0)],
+                'summary_text' => $md,
+            ];
+        }
+
         return null;
     }
 

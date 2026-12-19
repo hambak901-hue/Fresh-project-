@@ -219,6 +219,7 @@ export type AdminTabKey =
   | 'hacos_security_compliance'
   | 'hacos_performance_resilience'
   | 'hacos_operations_ops'
+  | 'hacos_scale_multi_tenant'
   | 'hacos_organization'
   | 'hacos_identity'
   | 'hacos_ai_employees'
@@ -394,6 +395,8 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     performance_resilience: 'hacos_performance_resilience',
     hacos_operations_ops: 'hacos_operations_ops',
     operations_ops: 'hacos_operations_ops',
+    hacos_scale_multi_tenant: 'hacos_scale_multi_tenant',
+    scale_multitenancy: 'hacos_scale_multi_tenant',
     hacos_organization: 'hacos_organization',
     hacos_identity: 'hacos_identity',
     hacos_ai_employees: 'hacos_ai_employees',
@@ -452,6 +455,7 @@ const CONSOLE_TAB_MODULE_MAP: Record<string, string> = {
   hacos_security_compliance: 'hacos',
   hacos_performance_resilience: 'hacos',
   hacos_operations_ops: 'hacos',
+  hacos_scale_multi_tenant: 'hacos',
   hacos_organization: 'hacos',
   hacos_identity: 'hacos',
   hacos_ai_employees: 'hacos',
@@ -521,6 +525,7 @@ const CONSOLE_TAB_REQUIRED_PERMS: Record<string, string[]> = {
   hacos_security_compliance: ['hacos.security.view', 'hacos.security.manage', 'hacos.compliance.manage', 'hacos.privacy.manage', 'hacos.audit.read'],
   hacos_performance_resilience: ['hacos.resilience.view', 'hacos.resilience.manage', 'hacos.audit.read'],
   hacos_operations_ops: ['hacos.ops.view', 'hacos.ops.manage', 'hacos.incidents.manage', 'hacos.changes.manage', 'hacos.audit.read'],
+  hacos_scale_multi_tenant: ['hacos.platform.view', 'hacos.platform.manage', 'hacos.tenants.manage', 'hacos.countries.manage', 'hacos.audit.read'],
   hacos_organization: ['hacos', 'hacos.organization.view'],
   hacos_identity: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'],
   hacos_ai_employees: ['hacos.ai_employees.view', 'hacos.ai_employees.manage', 'hacos.tools.execute', 'hacos.audit.read'],
@@ -1386,6 +1391,7 @@ export function SuperAdminDashboard({
         { id: 'hacos_security_compliance', label: 'Security & Compliance', icon: ShieldAlert, badge: 'Phase U', permissionsAny: ['hacos.security.view', 'hacos.security.manage', 'hacos.compliance.manage', 'hacos.privacy.manage', 'hacos.audit.read'] },
         { id: 'hacos_performance_resilience', label: 'Perf & Resilience', icon: Activity, badge: 'Phase V', permissionsAny: ['hacos.resilience.view', 'hacos.resilience.manage', 'hacos.audit.read'] },
         { id: 'hacos_operations_ops', label: 'Production Operations', icon: ClipboardCheck, badge: 'Phase X', permissionsAny: ['hacos.ops.view', 'hacos.ops.manage', 'hacos.incidents.manage', 'hacos.changes.manage', 'hacos.audit.read'] },
+        { id: 'hacos_scale_multi_tenant', label: 'Scale & Multi-Tenant', icon: Globe, badge: 'Phase Y', permissionsAny: ['hacos.platform.view', 'hacos.platform.manage', 'hacos.tenants.manage', 'hacos.countries.manage', 'hacos.audit.read'] },
         { id: 'hacos_organization', label: 'Organization & Staff', icon: Layers, badge: 'Phase E', permissionsAny: ['hacos', 'hacos.organization.view'] },
         { id: 'hacos_identity', label: 'Identity & Access', icon: KeyRound, permissionsAny: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'] },
         { id: 'hacos_ai_employees', label: 'AI Employees', icon: Bot, badge: 'Phase E', permissionsAny: ['hacos.ai_employees.view', 'hacos.ai_employees.manage', 'hacos.tools.execute', 'hacos.audit.read'] },
@@ -1778,6 +1784,8 @@ export function SuperAdminDashboard({
                       ? 'performance_resilience'
                       : safeActiveTab === 'hacos_operations_ops'
                       ? 'operations_ops'
+                      : safeActiveTab === 'hacos_scale_multi_tenant'
+                      ? 'scale_multitenancy'
                       : safeActiveTab === 'hacos_organization'
                       ? 'organization'
                       : safeActiveTab === 'hacos_identity'

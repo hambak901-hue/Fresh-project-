@@ -8,10 +8,13 @@
 import crypto from 'crypto';
 import { db } from '../db/database.js';
 import { ensurePhaseQCollections, PUBLIC_API_VALID_SCOPES } from './publicApiGatewayService.js';
+import {
+  listIncidentsForDeveloper,
+  listWebhooksForDeveloper,
+  VALID_WEBHOOK_EVENTS,
+} from './hacosPhase5aService.js';
 
 export const DEV_PORTAL_TERMS_VERSION = '2026-12-v1';
-
-const VALID_SANDBOX_SCOPES = [...PUBLIC_API_VALID_SCOPES];
 
 function ensurePhaseRCollections(): any {
   const s = ensurePhaseQCollections();
@@ -81,6 +84,18 @@ function schemaForEndpoint(endpointKey: string): Record<string, any> {
           nin: { type: 'string', pattern: '^[0-9]{11}$', example: '12345678901' },
         },
       };
+    case 'public.bills.cable':
+      return {
+        type: 'object',
+        required: ['provider', 'smartcard_number', 'variation_code'],
+        properties: {
+          provider: { type: 'string', enum: ['dstv', 'gotv', 'startimes', 'showmax'], example: 'dstv' },
+          smartcard_number: { type: 'string', example: '1212121212' },
+          variation_code: { type: 'string', example: 'dstv-padi' },
+          phone: { type: 'string', example: '08030000000' },
+          amount_ngn: { type: 'number', minimum: 100, example: 3600 },
+        },
+      };
     case 'public.identity.bvn_verify':
       return {
         type: 'object',
@@ -120,28 +135,40 @@ export function buildOpenApiSpec() {
       security: pathPattern === '/api/v1/public/health' ? [] : [{ ApiKeyHeader: [] }, { BearerApiKey: [] }],
       responses: {
         '200': { description: 'Successful response with X-Request-Id correlation header.' },
-        '401': { description: 'Missing, invalid, revoked, or expired hbk_* API key.' },
-        '403': { description: 'Gateway disabled by CEO gate, missing scope, IP blocked, or billing disabled.' },
+        '401': { description: 'Missing, invalid, revoked, or expired hbk_* API key.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        '403': { description: 'Gateway disabled by CEO gate, missing scope, IP blocked, or billing disabled.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        '404': { description: 'Resource or endpoint not found.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        '409': { description: 'Idempotency conflict on reused key with different payload.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
         '413': { description: 'Request payload exceeded max_payload_bytes.' },
         '422': { description: 'Validation error or missing Idempotency-Key on POST.' },
         '429': { description: 'Rate limit, quota, or abuse lockout exceeded.' },
       },
     };
+    const params: any[] = [];
+    if (pathPattern.includes('{reference}') || pathPattern.includes(':reference')) {
+      params.push({ name: 'reference', in: 'path', required: true, schema: { type: 'string' }, description: 'Request ID or transaction reference owned by caller.' });
+    }
+    if (ep.endpoint_key === 'public.telecom.plans') {
+      params.push({ name: 'network', in: 'query', required: false, schema: { type: 'string', enum: ['MTN', 'AIRTEL', 'GLO', '9MOBILE'] } });
+    } else if (ep.endpoint_key === 'public.cable.packages') {
+      params.push({ name: 'provider', in: 'query', required: false, schema: { type: 'string', enum: ['dstv', 'gotv', 'startimes', 'showmax'] } });
+    } else if (ep.endpoint_key === 'public.pricing.list') {
+      params.push({ name: 'domain', in: 'query', required: false, schema: { type: 'string' } });
+    }
     if (method === 'post') {
-      op.parameters = [
-        {
-          name: 'Idempotency-Key',
-          in: 'header',
-          required: true,
-          schema: { type: 'string', maxLength: 120 },
-          description: 'Unique idempotency key for safe retries.',
-        },
-      ];
+      params.push({
+        name: 'Idempotency-Key',
+        in: 'header',
+        required: true,
+        schema: { type: 'string', maxLength: 120 },
+        description: 'Unique idempotency key for safe retries.',
+      });
       op.requestBody = {
         required: true,
         content: { 'application/json': { schema: schemaForEndpoint(ep.endpoint_key) } },
       };
     }
+    if (params.length > 0) op.parameters = params;
     paths[pathPattern] ||= {};
     paths[pathPattern][method] = op;
   }
@@ -150,14 +177,21 @@ export function buildOpenApiSpec() {
     openapi: '3.1.0',
     info: {
       title: 'HambakTech Public API Gateway',
-      version: '1.0.0',
+      version: '1.1.0',
       description:
-        'Official consumer API specification driven directly from Phase Q approved endpoints. Live access and billing remain governed by CEO commercialization gates.',
+        'Official consumer API specification driven directly from approved gateway endpoints, including telecom, cable TV, electricity, exam PINs, identity verification, printing catalogue, transaction status lookup, approved developer pricing, and signed webhooks.',
     },
     'x-governance': {
       gateway_enabled: Boolean(gate.customer_api_access_enabled),
       live_billing_enabled: Boolean(gate.live_wallet_billing_enabled),
       runware_standalone_blocked: Boolean(gate.runware_standalone_api_blocked),
+    },
+    'x-webhooks': {
+      signature_header: 'X-Hambak-Signature',
+      signature_format: 't={unix_ts},v1={hmac_sha256(t + "." + raw_body, signing_secret)}',
+      events: [...VALID_WEBHOOK_EVENTS],
+      ssrf_policy: 'HTTPS-only; private/loopback/reserved/metadata IP targets blocked.',
+      retry_policy: 'Bounded exponential backoff (max 5 attempts) then dead_letter.',
     },
     servers: [
       { url: '/', description: 'Current Environment (Sandbox / Production isolated by hbk_test_* vs hbk_live_*)' },
@@ -166,6 +200,30 @@ export function buildOpenApiSpec() {
       securitySchemes: {
         ApiKeyHeader: { type: 'apiKey', in: 'header', name: 'X-Api-Key' },
         BearerApiKey: { type: 'http', scheme: 'bearer', bearerFormat: 'hbk_*' },
+      },
+      schemas: {
+        ErrorResponse: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean', example: false },
+            status: { type: 'string', example: 'error' },
+            code: { type: 'string', example: 'INVALID_INPUT' },
+            message: { type: 'string' },
+            request_id: { type: 'string' },
+            timestamp: { type: 'string', format: 'date-time' },
+          },
+        },
+        WebhookEvent: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', example: 'evt_a1b2c3d4e5f6' },
+            type: { type: 'string', enum: [...VALID_WEBHOOK_EVENTS] },
+            environment: { type: 'string', enum: ['sandbox', 'production'] },
+            request_id: { type: 'string', nullable: true },
+            created_at: { type: 'string', format: 'date-time' },
+            data: { type: 'object' },
+          },
+        },
       },
     },
     paths,
@@ -194,6 +252,9 @@ export function getDeveloperPortalOverview(userId: string) {
   const errorCount = requests.filter((r) => Number(r.http_status || 200) >= 400).length;
   const todaySuccess = requests.filter((r) => r.status === 'success' && String(r.created_at || '').startsWith(today)).length;
 
+  const whData = listWebhooksForDeveloper(userId);
+  const incidents = listIncidentsForDeveloper(userId);
+
   return {
     success: true,
     terms_version: DEV_PORTAL_TERMS_VERSION,
@@ -208,6 +269,10 @@ export function getDeveloperPortalOverview(userId: string) {
     api_keys: keys,
     recent_requests: requests,
     feedback,
+    webhooks: whData.webhooks,
+    webhook_deliveries: whData.deliveries,
+    valid_webhook_events: whData.valid_events,
+    incidents,
     analytics: {
       total_recent_requests: requests.length,
       error_count: errorCount,
@@ -217,8 +282,9 @@ export function getDeveloperPortalOverview(userId: string) {
       monthly_request_limit: Number(account?.monthly_request_limit || 10000),
       active_apps_count: apps.filter((a) => a.status === 'active').length,
       active_keys_count: keys.filter((k) => k.status === 'active').length,
+      active_webhooks_count: whData.webhooks.filter((w) => w.status === 'active').length,
     },
-    valid_scopes: VALID_SANDBOX_SCOPES,
+    valid_scopes: [...PUBLIC_API_VALID_SCOPES],
     openapi_spec: buildOpenApiSpec(),
   };
 }
@@ -302,7 +368,7 @@ export function createSelfServiceDeveloperApp(userId: string, body: Record<strin
     profile.api_account_id = acct.id;
   }
 
-  const validSet = new Set<string>(VALID_SANDBOX_SCOPES);
+  const validSet = new Set<string>([...PUBLIC_API_VALID_SCOPES]);
   const rawScopes: string[] = Array.isArray(body.allowed_scopes)
     ? body.allowed_scopes
     : ['public:read', 'catalog:read', 'account:read', 'telecom:read', 'printing:read'];

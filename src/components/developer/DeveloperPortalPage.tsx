@@ -15,16 +15,19 @@ import {
   Code2,
   Copy,
   KeyRound,
+  LifeBuoy,
   MessageSquarePlus,
   Play,
   Receipt,
   RefreshCw,
   ShieldCheck,
   Trash2,
+  Webhook,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { DeveloperIncidentsTab, DeveloperWebhooksTab } from './DeveloperWebhooksAndIncidents';
 
-type PortalTab = 'onboarding' | 'apps_keys' | 'docs' | 'explorer' | 'analytics_feedback' | 'billing';
+type PortalTab = 'onboarding' | 'apps_keys' | 'docs' | 'explorer' | 'webhooks' | 'incidents' | 'analytics_feedback' | 'billing';
 
 interface PortalData {
   success: boolean;
@@ -417,6 +420,8 @@ export function DeveloperPortalPage() {
           { id: 'apps_keys', label: 'Apps & API Keys', icon: KeyRound },
           { id: 'docs', label: 'OpenAPI 3.1 Docs', icon: BookOpen },
           { id: 'explorer', label: 'Sandbox Explorer', icon: Play },
+          { id: 'webhooks', label: 'Webhooks', icon: Webhook },
+          { id: 'incidents', label: 'Support Incidents', icon: LifeBuoy },
           { id: 'analytics_feedback', label: 'Usage & Feedback', icon: Activity },
           { id: 'billing', label: 'Billing & Invoices', icon: Receipt },
         ].map(t => {
@@ -939,6 +944,9 @@ export function DeveloperPortalPage() {
           </div>
         </div>
       )}
+
+      {activeTab === 'webhooks' && <DeveloperWebhooksTab />}
+      {activeTab === 'incidents' && <DeveloperIncidentsTab />}
     </div>
   );
 }

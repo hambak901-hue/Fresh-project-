@@ -1,14 +1,14 @@
 {
-  "generated_at": "2026-12-19T01:32:07Z",
-  "environment": "workspace+ac3-pending-deploy",
+  "generated_at": "2026-12-19T02:52:46Z",
+  "environment": "workspace-refresh",
   "counts": {
-    "workspace_files": 864,
-    "routes": 1083,
-    "controllers": 45,
+    "workspace_files": 883,
+    "routes": 1099,
+    "controllers": 46,
     "core_services": 58,
-    "hacos_services": 35,
+    "hacos_services": 39,
     "adapters": 27,
-    "migrations_sql": 134,
+    "migrations_sql": 136,
     "env_refs": 81,
     "live_tables": 0,
     "live_fks": 0,
@@ -17,117 +17,117 @@
   "documents": [
     {
       "file": "01_MASTER_SYSTEM_KNOWLEDGE.md",
-      "bytes": 5824,
+      "bytes": 5813,
       "lines": 62
     },
     {
       "file": "02_COMPLETE_PROJECT_DIRECTORY.md",
-      "bytes": 57644,
-      "lines": 987
+      "bytes": 59186,
+      "lines": 1015
     },
     {
       "file": "03_BACKEND_ARCHITECTURE.md",
-      "bytes": 38977,
-      "lines": 197
+      "bytes": 40254,
+      "lines": 202
     },
     {
       "file": "04_FRONTEND_ARCHITECTURE.md",
-      "bytes": 9061,
-      "lines": 65
+      "bytes": 9321,
+      "lines": 66
     },
     {
       "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "bytes": 373,
+      "bytes": 362,
       "lines": 6
     },
     {
       "file": "06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md",
-      "bytes": 2975,
+      "bytes": 2964,
       "lines": 51
     },
     {
       "file": "07_DOMAINS_AND_SUBDOMAINS.md",
-      "bytes": 3262,
+      "bytes": 3251,
       "lines": 27
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
-      "bytes": 17574,
+      "bytes": 17563,
       "lines": 211
     },
     {
       "file": "09_WALLET_PAYMENT_AND_ACCOUNTING.md",
-      "bytes": 2529,
+      "bytes": 2518,
       "lines": 27
     },
     {
       "file": "10_BUSINESS_SERVICES_AND_OPERATIONS.md",
-      "bytes": 3558,
+      "bytes": 3547,
       "lines": 26
     },
     {
       "file": "11_AI_STAFF_RESPONSIBILITIES.md",
-      "bytes": 6168,
+      "bytes": 6157,
       "lines": 79
     },
     {
       "file": "12_CEO_APPROVAL_AND_SECURITY_POLICY.md",
-      "bytes": 4507,
+      "bytes": 4496,
       "lines": 70
     },
     {
       "file": "13_DEPLOYMENT_BACKUP_AND_RECOVERY.md",
-      "bytes": 2200,
+      "bytes": 2189,
       "lines": 28
     },
     {
       "file": "14_TROUBLESHOOTING_AND_ERROR_REFERENCE.md",
-      "bytes": 3344,
+      "bytes": 3333,
       "lines": 39
     },
     {
       "file": "15_SECRET_CONFIGURATION_INVENTORY.md",
-      "bytes": 18370,
+      "bytes": 18374,
       "lines": 109
     },
     {
       "file": "16_FUTURE_DEVELOPMENT_GUIDELINES.md",
-      "bytes": 2388,
+      "bytes": 2377,
       "lines": 26
     },
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
-      "bytes": 1062,
-      "lines": 22
+      "bytes": 1229,
+      "lines": 26
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
-      "bytes": 80265,
-      "lines": 1268
+      "bytes": 81480,
+      "lines": 1288
     },
     {
       "file": "DATABASE_RELATIONSHIP_DIAGRAM.md",
-      "bytes": 1084,
+      "bytes": 1073,
       "lines": 30
     },
     {
       "file": "ENVIRONMENT_COMPARISON.md",
-      "bytes": 1200,
+      "bytes": 1189,
       "lines": 13
     },
     {
       "file": "PROVIDER_CAPABILITY_MATRIX.md",
-      "bytes": 1737,
+      "bytes": 1726,
       "lines": 21
     },
     {
       "file": "README.md",
-      "bytes": 2647,
+      "bytes": 2636,
       "lines": 32
     },
     {
       "file": "SYSTEM_ARCHITECTURE.md",
-      "bytes": 2204,
+      "bytes": 2193,
       "lines": 57
     }
   ],
@@ -255,26 +255,26 @@
     {
       "file": "03_BACKEND_ARCHITECTURE.md",
       "level": 2,
-      "heading": "Controllers (45 files in `backend/controllers/`)",
+      "heading": "Controllers (46 files in `backend/controllers/`)",
       "line": 43
     },
     {
       "file": "03_BACKEND_ARCHITECTURE.md",
       "level": 2,
       "heading": "Core Business Services (58 files in `backend/services/`)",
-      "line": 92
+      "line": 93
     },
     {
       "file": "03_BACKEND_ARCHITECTURE.md",
       "level": 2,
-      "heading": "HOCOS AI Operating System Services (35 files in `backend/services/Hacos/`)",
-      "line": 154
+      "heading": "HOCOS AI Operating System Services (39 files in `backend/services/Hacos/`)",
+      "line": 155
     },
     {
       "file": "03_BACKEND_ARCHITECTURE.md",
       "level": 2,
       "heading": "Error Handling & Logging Conventions",
-      "line": 193
+      "line": 198
     },
     {
       "file": "04_FRONTEND_ARCHITECTURE.md",
@@ -903,26 +903,32 @@
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
       "level": 3,
-      "heading": "`2026-12-19T01:32:07Z` \u2014 `workspace+ac3-pending-deploy`",
+      "heading": "`2026-12-19T02:52:46Z` \u2014 `workspace-refresh`",
       "line": 7
     },
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
       "level": 3,
-      "heading": "`2026-12-19T01:31:40Z` \u2014 `workspace+ac3-pending-deploy`",
+      "heading": "`2026-12-19T01:32:07Z` \u2014 `workspace+ac3-pending-deploy`",
       "line": 11
     },
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
       "level": 3,
-      "heading": "`2026-12-18T22:50:34Z` \u2014 `production+workspace`",
+      "heading": "`2026-12-19T01:31:40Z` \u2014 `workspace+ac3-pending-deploy`",
       "line": 15
     },
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
       "level": 3,
-      "heading": "`2026-12-18T22:50:05Z` \u2014 `production+workspace`",
+      "heading": "`2026-12-18T22:50:34Z` \u2014 `production+workspace`",
       "line": 19
+    },
+    {
+      "file": "17_KNOWLEDGE_CHANGELOG.md",
+      "level": 3,
+      "heading": "`2026-12-18T22:50:05Z` \u2014 `production+workspace`",
+      "line": 23
     },
     {
       "file": "SYSTEM_ARCHITECTURE.md",
@@ -945,7 +951,7 @@
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 1,
-      "heading": "API Endpoint Index (1,083 Routes)",
+      "heading": "API Endpoint Index (1,099 Routes)",
       "line": 1
     },
     {
@@ -1017,206 +1023,212 @@
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
-      "heading": "`HacosBillingCommercialController` (7 routes)",
+      "heading": "`HacosApiOpsController` (12 routes)",
       "line": 514
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
+      "heading": "`HacosBillingCommercialController` (7 routes)",
+      "line": 530
+    },
+    {
+      "file": "API_ENDPOINT_INDEX.md",
+      "level": 2,
       "heading": "`HacosCommandCentreController` (24 routes)",
-      "line": 525
+      "line": 541
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosCommercialController` (16 routes)",
-      "line": 553
+      "line": 569
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosController` (10 routes)",
-      "line": 573
+      "line": 589
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosCredentialAccessController` (8 routes)",
-      "line": 587
+      "line": 603
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosCustomerServiceController` (5 routes)",
-      "line": 599
+      "line": 615
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosDepartmentWorkflowController` (6 routes)",
-      "line": 608
+      "line": 624
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosDevPortalController` (7 routes)",
-      "line": 618
+      "line": 634
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosDeveloperController` (21 routes)",
-      "line": 629
+      "line": 645
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosFinanceController` (5 routes)",
-      "line": 654
+      "line": 670
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosGovernanceController` (18 routes)",
-      "line": 663
+      "line": 679
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosIdentityController` (14 routes)",
-      "line": 685
+      "line": 701
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosIntegrationsController` (13 routes)",
-      "line": 703
+      "line": 719
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosKnowledgeController` (19 routes)",
-      "line": 720
+      "line": 736
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosOperationsController` (9 routes)",
-      "line": 743
+      "line": 759
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosOrgController` (12 routes)",
-      "line": 756
-    },
-    {
-      "file": "API_ENDPOINT_INDEX.md",
-      "level": 2,
-      "heading": "`HacosReportingAutomationController` (12 routes)",
       "line": 772
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
-      "heading": "`HacosResilienceController` (5 routes)",
+      "heading": "`HacosReportingAutomationController` (12 routes)",
       "line": 788
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
+      "heading": "`HacosResilienceController` (5 routes)",
+      "line": 804
+    },
+    {
+      "file": "API_ENDPOINT_INDEX.md",
+      "level": 2,
       "heading": "`HacosScaleMultiTenantController` (13 routes)",
-      "line": 797
+      "line": 813
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosSecurityComplianceController` (10 routes)",
-      "line": 814
+      "line": 830
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosTaskProjectController` (12 routes)",
-      "line": 828
-    },
-    {
-      "file": "API_ENDPOINT_INDEX.md",
-      "level": 2,
-      "heading": "`HambakManualController` (29 routes)",
       "line": 844
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
+      "heading": "`HambakManualController` (29 routes)",
+      "line": 860
+    },
+    {
+      "file": "API_ENDPOINT_INDEX.md",
+      "level": 2,
       "heading": "`ModificationController` (27 routes)",
-      "line": 877
+      "line": 893
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`NecoNceeController` (61 routes)",
-      "line": 908
+      "line": 924
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`NotificationController` (11 routes)",
-      "line": 973
+      "line": 989
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`PrintingController` (33 routes)",
-      "line": 988
+      "line": 1004
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
-      "heading": "`PublicApiGatewayController` (16 routes)",
-      "line": 1025
+      "heading": "`PublicApiGatewayController` (20 routes)",
+      "line": 1041
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`ReferralController` (49 routes)",
-      "line": 1045
+      "line": 1065
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`SettingsController` (5 routes)",
-      "line": 1098
+      "line": 1118
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`SupportController` (14 routes)",
-      "line": 1107
+      "line": 1127
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`SystemController` (12 routes)",
-      "line": 1125
+      "line": 1145
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`TelecomController` (70 routes)",
-      "line": 1141
+      "line": 1161
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`VerificationController` (16 routes)",
-      "line": 1215
+      "line": 1235
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`WalletController` (30 routes)",
-      "line": 1235
+      "line": 1255
     },
     {
       "file": "DATABASE_RELATIONSHIP_DIAGRAM.md",
@@ -1255,7 +1267,7 @@
       "line": 1
     }
   ],
-  "routes_count": 1083,
+  "routes_count": 1099,
   "tables": [],
   "providers": [],
   "env_refs": [

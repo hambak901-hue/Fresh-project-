@@ -25,6 +25,7 @@ import type {
 import { HacosDataPanel } from './HacosDataPanel';
 import { HacosStatusBadge, type HacosBadgeTone } from './HacosStatusBadge';
 import { HacosEmptyState, HacosErrorState, HacosLoadingState } from './HacosStateViews';
+import { HacosDeveloperPricingPanel } from './HacosDeveloperPricingPanel';
 
 interface HacosPublicGatewayTabProps {
   canManage: boolean;
@@ -768,6 +769,12 @@ export function HacosPublicGatewayTab({
           )}
         </HacosDataPanel>
       </div>
+
+      <HacosDeveloperPricingPanel
+        isPrimaryCeo={isPrimaryCeo}
+        refreshSignal={refreshSignal}
+        onNotice={onNotice}
+      />
     </div>
   );
 }

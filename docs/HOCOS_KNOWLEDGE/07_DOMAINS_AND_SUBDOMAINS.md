@@ -1,6 +1,6 @@
 # 07 — Domains, Subdomains & Installation Map
 
-> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 > **Safety Rule:** Every subdomain belongs to the HAMBAK organisational ecosystem, **but never assume two subdomains share a database or that any subdomain is safe to overwrite.** Verify `.env` and document root before every deployment.
 

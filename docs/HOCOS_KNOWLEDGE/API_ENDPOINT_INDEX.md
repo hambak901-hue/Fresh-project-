@@ -1,6 +1,6 @@
-# API Endpoint Index (1,083 Routes)
+# API Endpoint Index (1,099 Routes)
 
-> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 
 ## `AcademyController` (33 routes)
@@ -510,6 +510,22 @@
 | `POST` | `/api/v1/hacos/tools` | `saveTool()` |
 | `PUT` | `/api/v1/hacos/tools/:id` | `saveTool()` |
 | `GET` | `/api/v1/hacos/tool-logs` | `listToolLogs()` |
+
+## `HacosApiOpsController` (12 routes)
+| Method | Path | Action |
+|---|---|---|
+| `GET` | `/api/v1/hacos/api-ops/overview` | `dashboardOverview()` |
+| `POST` | `/api/v1/hacos/api-ops/scan` | `runScan()` |
+| `GET` | `/api/v1/hacos/api-ops/incidents/:id` | `getIncident()` |
+| `POST` | `/api/v1/hacos/api-ops/incidents/:id/repair` | `executeRepair()` |
+| `GET` | `/api/v1/hacos/developer-pricing` | `listDeveloperPricing()` |
+| `PUT` | `/api/v1/hacos/developer-pricing/:id` | `updateDeveloperPricing()` |
+| `GET` | `/api/developer-portal/webhooks` | `listMyWebhooks()` |
+| `POST` | `/api/developer-portal/webhooks` | `createMyWebhook()` |
+| `PUT` | `/api/developer-portal/webhooks/:id` | `updateMyWebhook()` |
+| `POST` | `/api/developer-portal/webhook-deliveries/:id/retry` | `retryMyWebhookDelivery()` |
+| `GET` | `/api/developer-portal/incidents` | `listMyIncidents()` |
+| `POST` | `/api/developer-portal/incidents` | `submitMyIncident()` |
 
 ## `HacosBillingCommercialController` (7 routes)
 | Method | Path | Action |
@@ -1022,15 +1038,19 @@
 | `GET` | `/api/admin/printing/settings` | `adminSettings()` |
 | `PUT` | `/api/admin/printing/settings` | `adminSettings()` |
 
-## `PublicApiGatewayController` (16 routes)
+## `PublicApiGatewayController` (20 routes)
 | Method | Path | Action |
 |---|---|---|
 | `GET` | `/api/v1/public/health` | `publicHealth()` |
 | `GET` | `/api/v1/public/services` | `handlePublicDispatch()` |
+| `GET` | `/api/v1/public/pricing` | `handlePublicDispatch()` |
 | `GET` | `/api/v1/public/account` | `handlePublicDispatch()` |
+| `GET` | `/api/v1/public/transactions/:reference` | `handlePublicDispatch()` |
 | `GET` | `/api/v1/public/telecom/plans` | `handlePublicDispatch()` |
 | `POST` | `/api/v1/public/telecom/airtime` | `handlePublicDispatch()` |
 | `POST` | `/api/v1/public/telecom/data` | `handlePublicDispatch()` |
+| `GET` | `/api/v1/public/cable/packages` | `handlePublicDispatch()` |
+| `POST` | `/api/v1/public/bills/cable` | `handlePublicDispatch()` |
 | `POST` | `/api/v1/public/bills/electricity` | `handlePublicDispatch()` |
 | `POST` | `/api/v1/public/education/exam-pin` | `handlePublicDispatch()` |
 | `POST` | `/api/v1/public/identity/nin-verify` | `handlePublicDispatch()` |

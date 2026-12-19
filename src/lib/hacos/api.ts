@@ -2656,6 +2656,50 @@ export const hacosApi = {
     });
   },
 
+  // ---- PHASE 5A + PHASE 5 ADDITION — AI API OPS & DEVELOPER PRICING ----
+  getApiOpsOverview(): Promise<any> {
+    return hacosRequest('/api/v1/hacos/api-ops/overview');
+  },
+
+  runApiOpsScan(): Promise<any> {
+    return hacosRequest('/api/v1/hacos/api-ops/scan', { method: 'POST' });
+  },
+
+  getApiOpsIncident(id: string): Promise<{ success: boolean; incident: any }> {
+    return hacosRequest(`/api/v1/hacos/api-ops/incidents/${encodeURIComponent(id)}`);
+  },
+
+  executeApiOpsRepair(
+    id: string,
+    payload: { approval_id?: string; resolution_summary?: string } = {}
+  ): Promise<any> {
+    return hacosRequest(`/api/v1/hacos/api-ops/incidents/${encodeURIComponent(id)}/repair`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getDeveloperPricing(domain?: string): Promise<any> {
+    const qs = domain ? `?domain=${encodeURIComponent(domain)}` : '';
+    return hacosRequest(`/api/v1/hacos/developer-pricing${qs}`);
+  },
+
+  updateDeveloperPricing(
+    id: string,
+    payload: {
+      developer_unit_price_ngn?: number;
+      developer_fee_ngn?: number;
+      status?: string;
+      ceo_approved?: boolean;
+      notes?: string;
+    }
+  ): Promise<any> {
+    return hacosRequest(`/api/v1/hacos/developer-pricing/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
   // ---- PHASE S — BILLING, USAGE & COMMERCIAL MANAGEMENT ----
   getCommercialBillingOverview(): Promise<import('../../types/hacos').HacosCommercialBillingOverviewResponse> {
     return hacosRequest('/api/v1/hacos/commercial-billing/overview');

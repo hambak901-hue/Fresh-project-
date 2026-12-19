@@ -20,6 +20,7 @@ import crypto from 'crypto';
 import { db } from '../db/database.js';
 import { executeOutboundPreview } from './hacosOutboundProviderService.js';
 import type { ExpressKnowledgeCtx } from './hacosKnowledgeService.js';
+import { dispatchWebhookEvent, listPublicApprovedPricing } from './hacosPhase5aService.js';
 
 export const PUBLIC_API_VALID_SCOPES = [
   'public:read',
@@ -27,6 +28,7 @@ export const PUBLIC_API_VALID_SCOPES = [
   'account:read',
   'telecom:read',
   'telecom:write',
+  'bills:read',
   'bills:write',
   'education:write',
   'identity:verify',
@@ -234,6 +236,24 @@ function seedPublicTariffs(s: any) {
       customer_price_usd: 0.125,
       customer_price_ngn: 200.0,
       min_charge_usd: 0.05,
+      usage_allowance: 0,
+      currency_code: 'NGN',
+      availability_status: 'paused',
+      current_version: 1,
+      effective_date: '2026-12-01',
+    },
+    {
+      id: 'csrv_pub_cable',
+      service_code: 'PUB-CABLE',
+      service_name: 'Public API Cable TV Bouquet Payment',
+      description: 'Approved DStv/GOtv/StarTimes/Showmax subscription payment tariff.',
+      category: 'cable',
+      plan_tier: 'payg',
+      pricing_unit: 'per_request',
+      internal_provider_cost_usd: 0.01,
+      customer_price_usd: 0.0625,
+      customer_price_ngn: 100.0,
+      min_charge_usd: 0.01,
       usage_allowance: 0,
       currency_code: 'NGN',
       availability_status: 'paused',
@@ -551,6 +571,113 @@ export function ensurePhaseQCollections() {
     ] as PublicApiEndpointRecord[];
   }
 
+  // Phase 5A additive idempotent upsert so existing stores also receive all 15 approved endpoints
+  const extraEndpoints: PublicApiEndpointRecord[] = [
+    {
+      id: 'hpae_pricing',
+      endpoint_key: 'public.pricing.list',
+      http_method: 'GET',
+      path_pattern: '/api/v1/public/pricing',
+      service_category: 'catalog',
+      summary: 'List Approved Developer API Pricing',
+      description: 'Returns CEO-approved public developer API prices without exposing wholesale costs, margins, or loss-protected plans.',
+      required_scope: 'catalog:read',
+      outbound_service_code: null,
+      linked_commercial_service_code: null,
+      requires_wallet_billing: false,
+      is_runware_derived: false,
+      sandbox_supported: true,
+      production_supported: true,
+      is_enabled: true,
+      rate_limit_rpm: 60,
+      max_payload_bytes: 16384,
+      request_schema: { type: 'object', properties: { domain: { type: 'string' } } },
+      response_example: { success: true, pricing: [] },
+      error_codes: ['PUBLIC_API_DISABLED', 'INSUFFICIENT_API_SCOPE'],
+    },
+    {
+      id: 'hpae_tx_status',
+      endpoint_key: 'public.transactions.status',
+      http_method: 'GET',
+      path_pattern: '/api/v1/public/transactions/:reference',
+      service_category: 'account',
+      summary: 'Get Public API Transaction Status',
+      description: 'Returns tenant-isolated transaction status for a request_id or reference owned by the caller API account.',
+      required_scope: 'account:read',
+      outbound_service_code: null,
+      linked_commercial_service_code: null,
+      requires_wallet_billing: false,
+      is_runware_derived: false,
+      sandbox_supported: true,
+      production_supported: true,
+      is_enabled: true,
+      rate_limit_rpm: 60,
+      max_payload_bytes: 8192,
+      request_schema: { type: 'object', properties: {} },
+      response_example: { success: true, transaction: { request_id: 'preq_demo', status: 'success' } },
+      error_codes: ['PUBLIC_API_DISABLED', 'INSUFFICIENT_API_SCOPE', 'NOT_FOUND'],
+    },
+    {
+      id: 'hpae_cable_pkgs',
+      endpoint_key: 'public.cable.packages',
+      http_method: 'GET',
+      path_pattern: '/api/v1/public/cable/packages',
+      service_category: 'cable',
+      summary: 'List Live Cable TV Packages',
+      description: 'Returns active DStv, GOtv, StarTimes, and Showmax bouquet packages from the live catalogue.',
+      required_scope: 'bills:read',
+      outbound_service_code: null,
+      linked_commercial_service_code: null,
+      requires_wallet_billing: false,
+      is_runware_derived: false,
+      sandbox_supported: true,
+      production_supported: true,
+      is_enabled: true,
+      rate_limit_rpm: 60,
+      max_payload_bytes: 16384,
+      request_schema: { type: 'object', properties: { provider: { type: 'string' } } },
+      response_example: { success: true, packages: [] },
+      error_codes: ['PUBLIC_API_DISABLED', 'INSUFFICIENT_API_SCOPE'],
+    },
+    {
+      id: 'hpae_cable_pay',
+      endpoint_key: 'public.bills.cable',
+      http_method: 'POST',
+      path_pattern: '/api/v1/public/bills/cable',
+      service_category: 'cable',
+      summary: 'Pay Cable TV Subscription',
+      description: 'Idempotent DStv/GOtv/StarTimes/Showmax bouquet payment routed through approved outbound adapters.',
+      required_scope: 'bills:write',
+      outbound_service_code: 'cable',
+      linked_commercial_service_code: 'PUB-CABLE',
+      requires_wallet_billing: true,
+      is_runware_derived: false,
+      sandbox_supported: true,
+      production_supported: false,
+      is_enabled: true,
+      rate_limit_rpm: 20,
+      max_payload_bytes: 32768,
+      request_schema: {
+        type: 'object',
+        required: ['provider', 'smartcard_number', 'variation_code'],
+        properties: {
+          provider: { type: 'string', enum: ['dstv', 'gotv', 'startimes', 'showmax'] },
+          smartcard_number: { type: 'string' },
+          variation_code: { type: 'string' },
+          phone: { type: 'string' },
+          amount_ngn: { type: 'number', minimum: 100 },
+        },
+      },
+      response_example: { success: true, status: 'sandbox_simulated', charged_amount_ngn: 0 },
+      error_codes: ['IDEMPOTENCY_KEY_REQUIRED', 'IDEMPOTENCY_CONFLICT', 'LIVE_WALLET_BILLING_DISABLED'],
+    },
+  ];
+  for (const extra of extraEndpoints) {
+    if (!s.hacos_public_api_endpoints.some((e: PublicApiEndpointRecord) => e.endpoint_key === extra.endpoint_key)) {
+      s.hacos_public_api_endpoints.push(extra);
+    }
+  }
+
   return s;
 }
 
@@ -718,6 +845,11 @@ function validateEndpointInput(endpointKey: string, body: Record<string, any>): 
     const nin = String(body.nin || '').replace(/\D/g, '');
     if (nin.length !== 11) {
       return { valid: false, error: 'A valid 11-digit NIN is required.' };
+    }
+  } else if (endpointKey === 'public.bills.cable') {
+    const prov = String(body.provider || '').toLowerCase();
+    if (!['dstv', 'gotv', 'startimes', 'showmax'].includes(prov) || !body.smartcard_number || !body.variation_code) {
+      return { valid: false, error: 'provider (dstv|gotv|startimes|showmax), smartcard_number, and variation_code are required.' };
     }
   } else if (endpointKey === 'public.identity.bvn_verify') {
     const bvn = String(body.bvn || '').replace(/\D/g, '');
@@ -955,10 +1087,20 @@ export function dispatchPublicApiRequest(params: {
     return reject(403, 'IP_NOT_ALLOWLISTED', 'Source IP address is not in the authorized API IP allowlist.');
   }
 
-  // 6. Match exposed endpoint strictly from hacos_public_api_endpoints
-  const endpoint = (s.hacos_public_api_endpoints as PublicApiEndpointRecord[]).find(
+  // 6. Match exposed endpoint strictly from hacos_public_api_endpoints (exact or :reference)
+  let pathParamRef: string | null = null;
+  let endpoint = (s.hacos_public_api_endpoints as PublicApiEndpointRecord[]).find(
     (e) => e.http_method === method && e.path_pattern === normalizedPath
   );
+  if (!endpoint && method === 'GET') {
+    const txMatch = normalizedPath.match(/^\/api\/v1\/public\/transactions\/([a-zA-Z0-9_\-]{4,80})$/);
+    if (txMatch) {
+      pathParamRef = txMatch[1];
+      endpoint = (s.hacos_public_api_endpoints as PublicApiEndpointRecord[]).find(
+        (e) => e.http_method === 'GET' && e.endpoint_key === 'public.transactions.status'
+      );
+    }
+  }
   if (!endpoint) {
     return reject(
       404,
@@ -1201,19 +1343,86 @@ export function dispatchPublicApiRequest(params: {
         scopes: effectiveScopes,
       },
     };
-  } else if (endpointKey === 'public.telecom.plans') {
-    const net = String(params.query.network || '').trim().toUpperCase();
-    const plans = SEEDED_DATA_PLANS.filter((p) => !net || p.network === net);
-    respPayload = { success: true, network: net || 'ALL', plans };
-  } else if (endpointKey === 'public.printing.catalog') {
+  } else if (endpointKey === 'public.pricing.list') {
+    const dom = String(params.query.domain || '').trim().toLowerCase() || undefined;
+    const pricing = listPublicApprovedPricing(dom);
+    respPayload = { success: true, pricing, count: pricing.length };
+  } else if (endpointKey === 'public.transactions.status') {
+    const ref = String(pathParamRef || params.query.reference || '').trim();
+    const hit = (s.hacos_public_api_requests as any[]).find(
+      (r) => r.api_account_id === acct.id && r.request_id === ref
+    );
+    if (!hit) {
+      return reject(404, 'TRANSACTION_NOT_FOUND', 'Transaction reference not found for your API account.', endpointKey, 'failed');
+    }
+    const safeSnap = hit.response_snapshot && typeof hit.response_snapshot === 'object' ? { ...hit.response_snapshot } : null;
+    if (safeSnap?.execution) {
+      delete safeSnap.execution.provider_used;
+      delete safeSnap.execution.failover_used;
+    }
     respPayload = {
       success: true,
-      categories: [
-        { code: 'A4_DOC_PRINT', name: 'A4 Document Printing', turnaround: 'Same-day / 24h' },
-        { code: 'ID_CARD_PVC', name: 'PVC Identity Card Printing', turnaround: '24h' },
-        { code: 'FLYER_BROCHURE', name: 'Marketing Flyers & Brochures', turnaround: '48h' },
-      ],
+      transaction: {
+        request_id: hit.request_id,
+        endpoint_key: hit.endpoint_key,
+        environment: hit.environment,
+        billing_mode: hit.billing_mode,
+        status: hit.status,
+        http_status: hit.http_status,
+        charged_amount_ngn: Number(hit.charged_amount_ngn || 0),
+        created_at: hit.created_at,
+        result: safeSnap,
+      },
     };
+  } else if (endpointKey === 'public.telecom.plans') {
+    const net = String(params.query.network || '').trim().toUpperCase();
+    const livePlans: any[] = Array.isArray(s.data_plans) ? s.data_plans : [];
+    const plans = livePlans.length > 0
+      ? livePlans
+          .filter((p) => {
+            if (p.is_active === false || p.status === 'inactive') return false;
+            const cost = Number(p.cost_price ?? p.provider_cost ?? 0);
+            const price = Number(p.selling_price ?? p.price ?? p.amount ?? 0);
+            if (cost > 0 && price < cost) return false; // Exclude loss-making plans from public API!
+            return !net || String(p.network || '').toUpperCase() === net;
+          })
+          .map((p) => ({
+            network: String(p.network || '').toUpperCase(),
+            plan_code: String(p.plan_code || p.id),
+            name: String(p.plan_name || p.name),
+            amount_ngn: Number(p.selling_price ?? p.price ?? p.amount ?? 0),
+          }))
+      : SEEDED_DATA_PLANS.filter((p) => !net || p.network === net);
+    respPayload = { success: true, network: net || 'ALL', source: livePlans.length > 0 ? 'live_db' : 'catalog', plans };
+  } else if (endpointKey === 'public.cable.packages') {
+    const prov = String(params.query.provider || '').trim().toLowerCase();
+    const livePkgs: any[] = Array.isArray(s.cable_packages) ? s.cable_packages : [];
+    const packages = livePkgs
+      .filter((p) => p.is_active !== false && (!prov || String(p.provider || '').toLowerCase() === prov))
+      .map((p) => ({
+        provider: String(p.provider || '').toLowerCase(),
+        variation_code: String(p.variation_code || p.code || p.id),
+        name: String(p.name || ''),
+        amount_ngn: Number(p.selling_price ?? p.price ?? p.amount ?? 0),
+      }));
+    respPayload = { success: true, provider: prov || 'ALL', packages, count: packages.length };
+  } else if (endpointKey === 'public.printing.catalog') {
+    const liveCats: any[] = Array.isArray(s.printing_categories) ? s.printing_categories : [];
+    const categories = liveCats.length > 0
+      ? liveCats
+          .filter((c) => c.is_active !== false)
+          .map((c) => ({
+            code: String(c.code || c.slug || c.id),
+            name: String(c.name || ''),
+            description: c.description || null,
+            turnaround: c.turnaround || 'Standard',
+          }))
+      : [
+          { code: 'A4_DOC_PRINT', name: 'A4 Document Printing', turnaround: 'Same-day / 24h' },
+          { code: 'ID_CARD_PVC', name: 'PVC Identity Card Printing', turnaround: '24h' },
+          { code: 'FLYER_BROCHURE', name: 'Marketing Flyers & Brochures', turnaround: '48h' },
+        ];
+    respPayload = { success: true, source: liveCats.length > 0 ? 'live_db' : 'catalog', categories };
   } else {
     const validation = validateEndpointInput(endpointKey, body);
     if (!validation.valid) {
@@ -1265,13 +1474,20 @@ export function dispatchPublicApiRequest(params: {
       });
     }
 
-    // Outbound bridge via Phase P for mapped capabilities
-    let providerMeta = { provider_used: 'sandbox_simulator', execution_mode: 'sandbox_dry_run', failover_used: false };
+    // Outbound bridge via Phase P — NEVER expose internal provider_key / failover_used externally!
+    let execMeta: { mode: string; reference: string } = {
+      mode: isSandbox ? 'sandbox_simulated' : 'live',
+      reference: requestId,
+    };
+    let outData: Record<string, any> = {};
     const outKey = endpoint.outbound_service_code;
-    if (outKey && ['airtime', 'data', 'nin_verify', 'bvn_verify'].includes(outKey)) {
+    if (outKey && ['airtime', 'data', 'cable', 'electricity', 'exam_pin', 'nin_verify', 'bvn_verify'].includes(outKey)) {
       const opMap: Record<string, string> = {
         airtime: 'airtime_purchase',
         data: 'data_purchase',
+        cable: 'cable_purchase',
+        electricity: 'electricity_purchase',
+        exam_pin: 'exam_pin_purchase',
         nin_verify: 'nin_verify',
         bvn_verify: 'bvn_verify',
       };
@@ -1296,10 +1512,10 @@ export function dispatchPublicApiRequest(params: {
         payload: { ...body, country_code: 'NG' },
       });
       if (outRes.status === 200 && outRes.data) {
-        providerMeta = {
-          provider_used: String(outRes.data.provider_key || 'sandbox_simulator'),
-          execution_mode: String(outRes.data.execution_mode || 'simulated_sandbox'),
-          failover_used: Boolean(outRes.data.failover_used),
+        outData = outRes.data;
+        execMeta = {
+          mode: isSandbox ? 'sandbox_simulated' : 'live',
+          reference: String((outRes.data as any).execution_id || (outRes.data as any).request_id || requestId),
         };
       } else {
         if (billingMode === 'live_wallet' && chargedAmountNgn > 0 && user) {
@@ -1320,11 +1536,29 @@ export function dispatchPublicApiRequest(params: {
             status: 'completed',
             created_at: new Date().toISOString(),
           });
+          dispatchWebhookEvent({
+            api_account_id: acct.id,
+            user_id: keyRow.user_id,
+            event_type: 'transaction.refunded',
+            payload: { endpoint_key: endpointKey, status: 'refunded', refunded_amount_ngn: chargedAmountNgn, reference: requestId },
+            request_id: requestId,
+            environment: isSandbox ? 'sandbox' : 'production',
+            idempotency_key: `tx_ref:${requestId}`,
+          });
         }
+        dispatchWebhookEvent({
+          api_account_id: acct.id,
+          user_id: keyRow.user_id,
+          event_type: 'transaction.failed',
+          payload: { endpoint_key: endpointKey, status: 'failed', reference: requestId },
+          request_id: requestId,
+          environment: isSandbox ? 'sandbox' : 'production',
+          idempotency_key: `tx_fail:${requestId}`,
+        });
         return reject(
           502,
           'OUTBOUND_PROVIDER_FAILED',
-          String(outRes.error || 'Outbound provider execution failed; wallet charge refunded.'),
+          String(outRes.error || 'Upstream fulfillment failed; any wallet charge has been refunded.'),
           endpointKey,
           'failed'
         );
@@ -1339,25 +1573,43 @@ export function dispatchPublicApiRequest(params: {
       billing_mode: billingMode,
       charged_amount_ngn: chargedAmountNgn,
       wallet_transaction_id: walletTxId,
-      execution: providerMeta,
+      execution: execMeta,
     };
 
     if (endpointKey === 'public.identity.nin_verify') {
       const nin = String(body.nin || '').replace(/\D/g, '');
-      respPayload.verification = {
-        verified: true,
-        nin_masked: `${nin.slice(0, 3)}*******${nin.slice(-1)}`,
-        full_name: isSandbox ? 'SANDBOX TEST VERIFIED IDENTITY' : 'VERIFIED NIMC IDENTITY',
-        match_status: 'exact_match',
-      };
+      respPayload.verification = isSandbox
+        ? {
+            verified: false,
+            sandbox_simulated: true,
+            nin_masked: `${nin.slice(0, 3)}*******${nin.slice(-1)}`,
+            full_name: null,
+            match_status: 'sandbox_simulated',
+          }
+        : {
+            verified: Boolean(outData.verified),
+            sandbox_simulated: false,
+            nin_masked: `${nin.slice(0, 3)}*******${nin.slice(-1)}`,
+            full_name: outData.full_name || null,
+            match_status: outData.match_status || (outData.verified ? 'verified' : 'unverified'),
+          };
     } else if (endpointKey === 'public.identity.bvn_verify') {
       const bvn = String(body.bvn || '').replace(/\D/g, '');
-      respPayload.verification = {
-        verified: true,
-        bvn_masked: `${bvn.slice(0, 3)}*******${bvn.slice(-1)}`,
-        full_name: isSandbox ? 'SANDBOX TEST BVN HOLDER' : 'VERIFIED BVN IDENTITY',
-        match_status: 'exact_match',
-      };
+      respPayload.verification = isSandbox
+        ? {
+            verified: false,
+            sandbox_simulated: true,
+            bvn_masked: `${bvn.slice(0, 3)}*******${bvn.slice(-1)}`,
+            full_name: null,
+            match_status: 'sandbox_simulated',
+          }
+        : {
+            verified: Boolean(outData.verified),
+            sandbox_simulated: false,
+            bvn_masked: `${bvn.slice(0, 3)}*******${bvn.slice(-1)}`,
+            full_name: outData.full_name || null,
+            match_status: outData.match_status || (outData.verified ? 'verified' : 'unverified'),
+          };
     } else if (endpointKey === 'public.telecom.airtime' || endpointKey === 'public.telecom.data') {
       const phone = String(body.phone || '');
       respPayload.fulfillment = {
@@ -1367,12 +1619,21 @@ export function dispatchPublicApiRequest(params: {
         plan_code: body.plan_code || null,
         face_value_ngn: Number(body.amount_ngn || 0),
       };
+    } else if (endpointKey === 'public.bills.cable') {
+      const smart = String(body.smartcard_number || '');
+      respPayload.fulfillment = {
+        reference: `PUB-CBL-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+        provider: String(body.provider || '').toLowerCase(),
+        smartcard_masked: smart.length >= 4 ? `****${smart.slice(-4)}` : smart,
+        variation_code: body.variation_code || null,
+        amount_ngn: Number(body.amount_ngn || 0),
+      };
     } else if (endpointKey === 'public.bills.electricity') {
       respPayload.fulfillment = {
         reference: `PUB-ELC-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
         disco: String(body.disco || 'IKEDC').toUpperCase(),
         meter_type: String(body.meter_type || 'prepaid').toLowerCase(),
-        token: isSandbox ? '0000-1111-2222-3333-4444' : crypto.randomBytes(5).toString('hex').toUpperCase(),
+        token: isSandbox ? 'SANDBOX-0000-0000-0000' : (outData.token || null),
         amount_ngn: Number(body.amount_ngn || 0),
       };
     } else if (endpointKey === 'public.education.exam_pin') {
@@ -1381,12 +1642,29 @@ export function dispatchPublicApiRequest(params: {
         reference: `PUB-EDU-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
         exam_body: String(body.exam_body || 'NECO').toUpperCase(),
         quantity: qty,
-        pins: Array.from({ length: qty }, () => ({
-          serial: `${isSandbox ? 'SBX' : 'PRD'}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
-          pin_masked: `****-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
-        })),
+        pins: isSandbox
+          ? Array.from({ length: qty }, (_, i) => ({
+              serial: `SBX-DEMO-${i + 1}`,
+              pin_masked: '****-DEMO',
+            }))
+          : (Array.isArray(outData.pins) ? outData.pins : []),
       };
     }
+
+    dispatchWebhookEvent({
+      api_account_id: acct.id,
+      user_id: keyRow.user_id,
+      event_type: 'transaction.completed',
+      payload: {
+        endpoint_key: endpointKey,
+        status: respPayload.status,
+        reference: requestId,
+        charged_amount_ngn: chargedAmountNgn,
+      },
+      request_id: requestId,
+      environment: isSandbox ? 'sandbox' : 'production',
+      idempotency_key: `tx_ok:${requestId}`,
+    });
   }
 
   respPayload.request_id = requestId;

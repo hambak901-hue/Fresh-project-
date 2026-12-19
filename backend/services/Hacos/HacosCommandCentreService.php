@@ -1932,6 +1932,37 @@ class HacosCommandCentreService
         $deptScope = (string)($thread['department_scope'] ?? '*');
         $today = gmdate('Y-m-d');
 
+        // 0a. Live API Operations, Errors, Incidents & Discrepancies NL commands (Phase 5 Addition)
+        try {
+            $apiOpsHit = HacosApiOpsService::handleNaturalLanguageCommand($db, $ctx, $prompt);
+            if ($apiOpsHit !== null) {
+                $verifiedFacts[] = 'Exposed public API endpoints: ' . (int)($apiOpsHit['exposed_endpoints_count'] ?? 0) . ' (zero Runware resale endpoints).';
+                $verifiedFacts[] = 'Active unresolved API incidents: ' . (int)($apiOpsHit['unresolved_count'] ?? 0) . '; loss-protected plans preserved: ' . (int)($apiOpsHit['loss_protected_count'] ?? 0) . '.';
+                $toolTrace[] = [
+                    'tool' => 'hacos_api_ops_report',
+                    'scope' => $deptScope,
+                    'status' => 'ok',
+                    'summary' => sprintf(
+                        'Live API Ops report: endpoints=%d, unresolved=%d, loss_protected=%d',
+                        (int)($apiOpsHit['exposed_endpoints_count'] ?? 0),
+                        (int)($apiOpsHit['unresolved_count'] ?? 0),
+                        (int)($apiOpsHit['loss_protected_count'] ?? 0)
+                    ),
+                ];
+                return [
+                    'intent_key' => (string)$apiOpsHit['intent_key'],
+                    'action_preview' => [
+                        'response_mode' => $responseMode,
+                        'unresolved_count' => (int)($apiOpsHit['unresolved_count'] ?? 0),
+                        'exposed_endpoints_count' => (int)($apiOpsHit['exposed_endpoints_count'] ?? 0),
+                        'loss_protected_count' => (int)($apiOpsHit['loss_protected_count'] ?? 0),
+                    ],
+                    'summary_text' => (string)$apiOpsHit['summary_text'],
+                ];
+            }
+        } catch (Throwable) {
+        }
+
         // 0. Run upgraded Executive / Technical response handlers (handles staffing, HR gaps, vacancies,
         //    department heads, Finance/dept status + follow-ups, financial position, overdue tasks,
         //    recruitment proposals, and comprehensive NIN/BVN + all-services technical audits).

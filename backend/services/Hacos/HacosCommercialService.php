@@ -1347,7 +1347,7 @@ class HacosCommercialService
         if ($serviceCode === '' || $serviceName === '') {
             Response::error('service_code and service_name are required.', 422);
         }
-        if (!in_array($category, ['text', 'image', 'video', 'audio_tts', 'audio_stt', 'embedding', 'multimodal'], true)) {
+        if (!in_array($category, ['text', 'image', 'video', 'audio_tts', 'audio_stt', 'embedding', 'multimodal', 'telecom', 'bills', 'cable', 'education', 'identity', 'printing'], true)) {
             Response::error('Invalid service category.', 422);
         }
         if (!in_array($availability, ['available', 'paused', 'disabled'], true)) {

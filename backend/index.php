@@ -62,6 +62,7 @@ use HambakTech\Controllers\HacosSecurityComplianceController;
 use HambakTech\Controllers\HacosResilienceController;
 use HambakTech\Controllers\HacosOperationsController;
 use HambakTech\Controllers\HacosScaleMultiTenantController;
+use HambakTech\Controllers\HacosApiOpsController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -1256,10 +1257,14 @@ $router->post('/api/v1/hacos/integrations/outbound/execute', [HacosIntegrationsC
 $router->get('/api/v1/public/health', [PublicApiGatewayController::class, 'publicHealth']);
 $router->get('/api/v1/public/openapi.json', [HacosDevPortalController::class, 'openApiSpec']);
 $router->get('/api/v1/public/services', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->get('/api/v1/public/pricing', [PublicApiGatewayController::class, 'handlePublicDispatch']);
 $router->get('/api/v1/public/account', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->get('/api/v1/public/transactions/:reference', [PublicApiGatewayController::class, 'handlePublicDispatch']);
 $router->get('/api/v1/public/telecom/plans', [PublicApiGatewayController::class, 'handlePublicDispatch']);
 $router->post('/api/v1/public/telecom/airtime', [PublicApiGatewayController::class, 'handlePublicDispatch']);
 $router->post('/api/v1/public/telecom/data', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->get('/api/v1/public/cable/packages', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->post('/api/v1/public/bills/cable', [PublicApiGatewayController::class, 'handlePublicDispatch']);
 $router->post('/api/v1/public/bills/electricity', [PublicApiGatewayController::class, 'handlePublicDispatch']);
 $router->post('/api/v1/public/education/exam-pin', [PublicApiGatewayController::class, 'handlePublicDispatch']);
 $router->post('/api/v1/public/identity/nin-verify', [PublicApiGatewayController::class, 'handlePublicDispatch']);
@@ -1275,13 +1280,27 @@ $router->put('/api/v1/hacos/public-gateway/apps/:id', [PublicApiGatewayControlle
 $router->put('/api/v1/hacos/public-gateway/endpoints/:key', [PublicApiGatewayController::class, 'updateEndpoint']);
 $router->post('/api/v1/hacos/public-gateway/api-accounts/:id/keys', [PublicApiGatewayController::class, 'issueOrRotateKey']);
 
-// HACOS Phase R — Customer Developer Portal
+// HACOS Phase 5A — AI-Operated API Operations, Incidents & Separate Developer Pricing
+$router->get('/api/v1/hacos/api-ops/overview', [HacosApiOpsController::class, 'dashboardOverview']);
+$router->post('/api/v1/hacos/api-ops/scan', [HacosApiOpsController::class, 'runScan']);
+$router->get('/api/v1/hacos/api-ops/incidents/:id', [HacosApiOpsController::class, 'getIncident']);
+$router->post('/api/v1/hacos/api-ops/incidents/:id/repair', [HacosApiOpsController::class, 'executeRepair']);
+$router->get('/api/v1/hacos/developer-pricing', [HacosApiOpsController::class, 'listDeveloperPricing']);
+$router->put('/api/v1/hacos/developer-pricing/:id', [HacosApiOpsController::class, 'updateDeveloperPricing']);
+
+// HACOS Phase R — Customer Developer Portal (+ Phase 5A Webhooks & Tenant-Isolated Support Incidents)
 $router->get('/api/developer-portal/overview', [HacosDevPortalController::class, 'overview']);
 $router->put('/api/developer-portal/profile', [HacosDevPortalController::class, 'saveProfile']);
 $router->post('/api/developer-portal/apps', [HacosDevPortalController::class, 'createApp']);
 $router->post('/api/developer-portal/keys', [HacosDevPortalController::class, 'issueOrRotateKey']);
 $router->delete('/api/developer-portal/keys/:id', [HacosDevPortalController::class, 'revokeKey']);
 $router->post('/api/developer-portal/feedback', [HacosDevPortalController::class, 'submitFeedback']);
+$router->get('/api/developer-portal/webhooks', [HacosApiOpsController::class, 'listMyWebhooks']);
+$router->post('/api/developer-portal/webhooks', [HacosApiOpsController::class, 'createMyWebhook']);
+$router->put('/api/developer-portal/webhooks/:id', [HacosApiOpsController::class, 'updateMyWebhook']);
+$router->post('/api/developer-portal/webhook-deliveries/:id/retry', [HacosApiOpsController::class, 'retryMyWebhookDelivery']);
+$router->get('/api/developer-portal/incidents', [HacosApiOpsController::class, 'listMyIncidents']);
+$router->post('/api/developer-portal/incidents', [HacosApiOpsController::class, 'submitMyIncident']);
 
 // HACOS Phase S — Billing, Usage & Commercial Management
 $router->get('/api/v1/hacos/commercial-billing/overview', [HacosBillingCommercialController::class, 'adminOverview']);

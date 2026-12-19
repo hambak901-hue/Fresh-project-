@@ -1862,6 +1862,9 @@ class SchemaSync
             'syncHacosPhaseAAWorkforceSchema',
             'syncHacosPhaseABNlCommsSchema',
             'syncHacosPhaseACLearningSchema',
+            'syncHacosPhaseAC2CosChatSchema',
+            'syncHacosPhaseAC3CredentialAccessSchema',
+            'syncHacosPhase5aApiOpsSchema',
         ] as $syncMethod) {
             try {
                 $res = self::$syncMethod($db, true);
@@ -11184,32 +11187,225 @@ class SchemaSync
         }
 
         try {
-            $db->execute("ALTER TABLE `hacos_commercial_services` MODIFY COLUMN `category` ENUM('text', 'image', 'video', 'audio_tts', 'audio_stt', 'embedding', 'multimodal', 'telecom', 'bills', 'education', 'identity', 'printing') NOT NULL DEFAULT 'text'");
+            $db->execute("ALTER TABLE `hacos_commercial_services` MODIFY COLUMN `category` ENUM('text', 'image', 'video', 'audio_tts', 'audio_stt', 'embedding', 'multimodal', 'telecom', 'bills', 'cable', 'education', 'identity', 'printing') NOT NULL DEFAULT 'text'");
         } catch (Throwable) {
         }
 
+        // Idempotent PHP-level seed for commercial tariffs & ALL approved public API endpoints
+        // (replaces fragile SQL file explode(';') parsing that left Production with 0 endpoints).
         try {
-            $cntRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM `hacos_public_api_endpoints`');
-            if ((int)($cntRow['cnt'] ?? 0) === 0) {
-                $sqlPath = __DIR__ . '/../database/migrations/2026_12_hacos_phase_q_public_api_upgrade.sql';
-                if (is_file($sqlPath)) {
-                    $raw = (string)file_get_contents($sqlPath);
-                    $pos = stripos($raw, 'INSERT IGNORE INTO `hacos_commercial_services`');
-                    if ($pos !== false) {
-                        $seedSql = substr($raw, $pos);
-                        foreach (array_filter(array_map('trim', explode(';', $seedSql))) as $stmt) {
-                            if ($stmt !== '' && !str_starts_with($stmt, '--')) {
-                                $db->execute($stmt);
-                            }
-                        }
-                        $res['applied'][] = 'seed:hacos_public_api_endpoints_and_tariffs';
-                    }
-                }
+            $tariffSeeds = [
+                ['csrv_pub_airtime', 'PUB-AIRTIME', 'Public API Telecom Airtime Vend', 'Approved partner airtime top-up tariff via Phase P telecom failover.', 'telecom', 0.005000, 0.015000, 25.00, 0.010000],
+                ['csrv_pub_data', 'PUB-DATA', 'Public API Mobile Data Vend', 'Approved partner data bundle tariff via Phase P telecom failover.', 'telecom', 0.010000, 0.030000, 50.00, 0.010000],
+                ['csrv_pub_cable', 'PUB-CABLE', 'Public API Cable TV Subscription', 'Approved partner DSTV/GOtv/Startimes subscription tariff via live cable fulfilment.', 'cable', 0.015000, 0.045000, 75.00, 0.015000],
+                ['csrv_pub_elec', 'PUB-ELECTRICITY', 'Public API Electricity Bill Payment', 'Approved electricity meter vend tariff via approved utilities adapter.', 'bills', 0.020000, 0.062500, 100.00, 0.020000],
+                ['csrv_pub_exam', 'PUB-EXAM-PIN', 'Public API Education Exam PIN', 'Approved WAEC/NECO/JAMB exam PIN purchase tariff.', 'education', 0.050000, 0.125000, 200.00, 0.050000],
+                ['csrv_pub_nin', 'PUB-NIN-VERIFY', 'Public API Masked NIN Verification', 'Approved NIMC NIN verification tariff with mandatory PII masking.', 'identity', 0.060000, 0.150000, 250.00, 0.060000],
+                ['csrv_pub_bvn', 'PUB-BVN-VERIFY', 'Public API Masked BVN Verification', 'Approved BVN verification tariff with mandatory PII masking.', 'identity', 0.050000, 0.125000, 200.00, 0.050000],
+            ];
+            foreach ($tariffSeeds as $ts) {
+                $db->execute(
+                    'INSERT IGNORE INTO `hacos_commercial_services`
+                     (`id`, `service_code`, `service_name`, `description`, `category`, `plan_tier`, `pricing_unit`,
+                      `internal_provider_cost_usd`, `customer_price_usd`, `customer_price_ngn`, `min_charge_usd`,
+                      `usage_allowance`, `currency_code`, `availability_status`, `current_version`, `effective_date`)
+                     VALUES (?, ?, ?, ?, ?, "payg", "per_request", ?, ?, ?, ?, 0, "NGN", "paused", 1, "2026-12-01")',
+                    [$ts[0], $ts[1], $ts[2], $ts[3], $ts[4], $ts[5], $ts[6], $ts[7], $ts[8]]
+                );
             }
+
+            $endpointSeeds = [
+                ['hpae_health', 'public.health', 'GET', '/api/v1/public/health', 'system', 'Public API Gateway Health & Gate Status', 'Unauthenticated gateway availability check disclosing coarse gate posture without internal infrastructure details.', 'public:read', null, null, 0, 1, 1, 120, 8192, ['type' => 'object', 'properties' => new \stdClass()], ['success' => true, 'status' => 'ok', 'version' => 'v1', 'gateway_access' => 'disabled_by_ceo_gate'], ['RATE_LIMIT_EXCEEDED']],
+                ['hpae_services', 'public.services.list', 'GET', '/api/v1/public/services', 'catalog', 'List Approved Public Services & Tariffs', 'Lists active partner-callable endpoints and published non-wholesale customer tariffs.', 'catalog:read', null, null, 0, 1, 1, 60, 16384, ['type' => 'object', 'properties' => ['category' => ['type' => 'string']]], ['success' => true, 'services' => [['endpoint_key' => 'public.telecom.airtime', 'method' => 'POST', 'path' => '/api/v1/public/telecom/airtime']]], ['PUBLIC_API_DISABLED', 'PUBLIC_API_KEY_REQUIRED', 'INVALID_API_KEY']],
+                ['hpae_pricing', 'public.pricing.list', 'GET', '/api/v1/public/pricing', 'catalog', 'List Approved Developer API Pricing', 'Returns CEO-approved developer API pricing separate from retail customer prices (zero wholesale cost exposure).', 'catalog:read', null, null, 0, 1, 1, 60, 16384, ['type' => 'object', 'properties' => ['domain' => ['type' => 'string']]], ['success' => true, 'pricing' => []], ['PUBLIC_API_DISABLED', 'INSUFFICIENT_API_SCOPE']],
+                ['hpae_account', 'public.account.summary', 'GET', '/api/v1/public/account', 'account', 'Developer API Account & Quota Summary', 'Returns authenticated partner account quota, spend cap, allowed scopes, and recent call counters.', 'account:read', null, null, 0, 1, 1, 60, 16384, ['type' => 'object', 'properties' => new \stdClass()], ['success' => true, 'account' => ['account_code' => 'API-DEMO01', 'environment' => 'sandbox', 'rpm_limit' => 30]], ['PUBLIC_API_DISABLED', 'PUBLIC_API_KEY_REQUIRED', 'INSUFFICIENT_API_SCOPE']],
+                ['hpae_tx_status', 'public.transactions.status', 'GET', '/api/v1/public/transactions/:reference', 'transactions', 'Query Transaction Status', 'Strictly tenant-isolated transaction status lookup by request_id, idempotency_key, or fulfilment reference.', 'account:read', null, null, 0, 1, 1, 60, 8192, ['type' => 'object', 'properties' => ['reference' => ['type' => 'string']]], ['success' => true, 'reference' => 'REQ-DEMO', 'status' => 'completed'], ['TRANSACTION_NOT_FOUND', 'PUBLIC_API_DISABLED', 'INSUFFICIENT_API_SCOPE']],
+                ['hpae_tplans', 'public.telecom.plans', 'GET', '/api/v1/public/telecom/plans', 'telecom', 'Query Available Telecom Data Plans', 'Returns live public data plans without exposing wholesale costs or loss-protected plans.', 'telecom:read', null, null, 0, 1, 1, 60, 16384, ['type' => 'object', 'properties' => ['network' => ['type' => 'string', 'enum' => ['MTN', 'AIRTEL', 'GLO', '9MOBILE']]]], ['success' => true, 'network' => 'MTN', 'plans' => []], ['PUBLIC_API_DISABLED', 'INSUFFICIENT_API_SCOPE', 'RATE_LIMIT_EXCEEDED']],
+                ['hpae_airtime', 'public.telecom.airtime', 'POST', '/api/v1/public/telecom/airtime', 'telecom', 'Vend Telecom Airtime Top-Up', 'Idempotent airtime purchase with automatic refund on confirmed failure and outbound webhook events.', 'telecom:write', 'airtime', 'PUB-AIRTIME', 1, 1, 0, 30, 32768, ['type' => 'object', 'required' => ['network', 'phone', 'amount_ngn'], 'properties' => ['network' => ['type' => 'string'], 'phone' => ['type' => 'string'], 'amount_ngn' => ['type' => 'number', 'minimum' => 50, 'maximum' => 50000]]], ['success' => true, 'reference' => 'PUB-AIR-001', 'status' => 'sandbox_simulated', 'charged_amount_ngn' => 0], ['IDEMPOTENCY_KEY_REQUIRED', 'IDEMPOTENCY_CONFLICT', 'LIVE_WALLET_BILLING_DISABLED', 'INSUFFICIENT_API_SCOPE']],
+                ['hpae_data', 'public.telecom.data', 'POST', '/api/v1/public/telecom/data', 'telecom', 'Vend Mobile Data Bundle', 'Idempotent mobile data bundle purchase validated against live non-loss-making developer catalogue.', 'telecom:write', 'data', 'PUB-DATA', 1, 1, 0, 30, 32768, ['type' => 'object', 'required' => ['network', 'phone', 'plan_code'], 'properties' => ['network' => ['type' => 'string'], 'phone' => ['type' => 'string'], 'plan_code' => ['type' => 'string']]], ['success' => true, 'reference' => 'PUB-DAT-001', 'status' => 'sandbox_simulated', 'charged_amount_ngn' => 0], ['IDEMPOTENCY_KEY_REQUIRED', 'IDEMPOTENCY_CONFLICT', 'LIVE_WALLET_BILLING_DISABLED', 'PLAN_UNAVAILABLE']],
+                ['hpae_cable_pkgs', 'public.cable.packages', 'GET', '/api/v1/public/cable/packages', 'cable', 'List Available Cable TV Packages', 'Returns live DSTV, GOtv, and Startimes packages without exposing internal wholesale costs.', 'bills:read', null, null, 0, 1, 1, 60, 16384, ['type' => 'object', 'properties' => ['provider' => ['type' => 'string', 'enum' => ['DSTV', 'GOTV', 'STARTIMES']]]], ['success' => true, 'packages' => []], ['PUBLIC_API_DISABLED', 'INSUFFICIENT_API_SCOPE']],
+                ['hpae_cable', 'public.bills.cable', 'POST', '/api/v1/public/bills/cable', 'cable', 'Pay Cable TV Subscription', 'Idempotent DSTV/GOtv/Startimes cable subscription fulfilment routed through live configured adapters.', 'bills:write', 'cable', 'PUB-CABLE', 1, 1, 0, 20, 32768, ['type' => 'object', 'required' => ['provider', 'smartcard_number', 'package_code'], 'properties' => ['provider' => ['type' => 'string', 'enum' => ['DSTV', 'GOTV', 'STARTIMES']], 'smartcard_number' => ['type' => 'string'], 'package_code' => ['type' => 'string'], 'phone' => ['type' => 'string']]], ['success' => true, 'reference' => 'PUB-CBL-001', 'status' => 'sandbox_simulated', 'charged_amount_ngn' => 0], ['IDEMPOTENCY_KEY_REQUIRED', 'IDEMPOTENCY_CONFLICT', 'LIVE_WALLET_BILLING_DISABLED', 'INVALID_INPUT']],
+                ['hpae_elec', 'public.bills.electricity', 'POST', '/api/v1/public/bills/electricity', 'bills', 'Pay Electricity Utility Bill', 'Idempotent electricity meter vend connected to real fulfilment adapters (no fabricated live tokens).', 'bills:write', 'electricity', 'PUB-ELECTRICITY', 1, 1, 0, 20, 32768, ['type' => 'object', 'required' => ['disco', 'meter_number', 'meter_type', 'amount_ngn'], 'properties' => ['disco' => ['type' => 'string'], 'meter_number' => ['type' => 'string'], 'meter_type' => ['type' => 'string', 'enum' => ['prepaid', 'postpaid']], 'amount_ngn' => ['type' => 'number', 'minimum' => 500]]], ['success' => true, 'reference' => 'PUB-ELC-001', 'status' => 'sandbox_simulated', 'charged_amount_ngn' => 0], ['IDEMPOTENCY_KEY_REQUIRED', 'IDEMPOTENCY_CONFLICT', 'LIVE_WALLET_BILLING_DISABLED', 'INSUFFICIENT_API_SCOPE']],
+                ['hpae_exam', 'public.education.exam_pin', 'POST', '/api/v1/public/education/exam-pin', 'education', 'Purchase Education Exam PIN', 'Idempotent WAEC/NECO/JAMB PIN fulfillment connected to real fulfilment adapters (no fabricated live PINs).', 'education:write', 'exam_pin', 'PUB-EXAM-PIN', 1, 1, 0, 20, 32768, ['type' => 'object', 'required' => ['exam_body', 'quantity'], 'properties' => ['exam_body' => ['type' => 'string', 'enum' => ['WAEC', 'NECO', 'JAMB']], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 10]]], ['success' => true, 'reference' => 'PUB-EXM-001', 'status' => 'sandbox_simulated', 'charged_amount_ngn' => 0], ['IDEMPOTENCY_KEY_REQUIRED', 'IDEMPOTENCY_CONFLICT', 'LIVE_WALLET_BILLING_DISABLED']],
+                ['hpae_nin', 'public.identity.nin_verify', 'POST', '/api/v1/public/identity/nin-verify', 'identity', 'Verify NIN (Masked Output)', 'Idempotent NIN verification returning real verified results with mandatory PII masking.', 'identity:verify', 'nin_verify', 'PUB-NIN-VERIFY', 1, 1, 0, 20, 32768, ['type' => 'object', 'required' => ['nin'], 'properties' => ['nin' => ['type' => 'string', 'pattern' => '^[0-9]{11}$']]], ['success' => true, 'verified' => true, 'nin_masked' => '123*******1', 'match_status' => 'verified'], ['IDEMPOTENCY_KEY_REQUIRED', 'INVALID_INPUT', 'INSUFFICIENT_API_SCOPE', 'LIVE_WALLET_BILLING_DISABLED']],
+                ['hpae_bvn', 'public.identity.bvn_verify', 'POST', '/api/v1/public/identity/bvn-verify', 'identity', 'Verify BVN (Masked Output)', 'Idempotent BVN verification returning real verified results with mandatory PII masking.', 'identity:verify', 'bvn_verify', 'PUB-BVN-VERIFY', 1, 1, 0, 20, 32768, ['type' => 'object', 'required' => ['bvn'], 'properties' => ['bvn' => ['type' => 'string', 'pattern' => '^[0-9]{11}$']]], ['success' => true, 'verified' => true, 'bvn_masked' => '222*******2', 'match_status' => 'verified'], ['IDEMPOTENCY_KEY_REQUIRED', 'INVALID_INPUT', 'INSUFFICIENT_API_SCOPE', 'LIVE_WALLET_BILLING_DISABLED']],
+                ['hpae_print', 'public.printing.catalog', 'GET', '/api/v1/public/printing/catalog', 'printing', 'List Approved Printing Categories & Specifications', 'Read-only public catalogue connected directly to live active printing categories.', 'printing:read', null, null, 0, 1, 1, 60, 16384, ['type' => 'object', 'properties' => new \stdClass()], ['success' => true, 'categories' => []], ['PUBLIC_API_DISABLED', 'INSUFFICIENT_API_SCOPE']],
+            ];
+
+            $inserted = 0;
+            foreach ($endpointSeeds as $ep) {
+                $db->execute(
+                    'INSERT IGNORE INTO `hacos_public_api_endpoints`
+                     (`id`, `endpoint_key`, `http_method`, `path_pattern`, `service_category`, `summary`, `description`,
+                      `required_scope`, `outbound_service_code`, `linked_commercial_service_code`, `requires_wallet_billing`,
+                      `is_runware_derived`, `sandbox_supported`, `production_supported`, `is_enabled`,
+                      `rate_limit_rpm`, `max_payload_bytes`, `request_schema_json`, `response_example_json`, `error_codes_json`)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 1, ?, ?, ?, ?, ?)',
+                    [
+                        $ep[0], $ep[1], $ep[2], $ep[3], $ep[4], $ep[5], $ep[6],
+                        $ep[7], $ep[8], $ep[9], $ep[10],
+                        $ep[11], $ep[12], $ep[13], $ep[14],
+                        json_encode($ep[15]), json_encode($ep[16]), json_encode($ep[17]),
+                    ]
+                );
+                $inserted++;
+            }
+            $res['applied'][] = "seed:hacos_public_api_endpoints_upserted:{$inserted}";
         } catch (Throwable $e) {
             $res['errors'][] = 'seed:hacos_public_api_endpoints => ' . $e->getMessage();
         }
 
+        return $res;
+    }
+
+    /**
+     * Phase 5A — Separate Developer Pricing, Outbound Webhooks & AI API Operations / Incidents.
+     *
+     * @return array{applied: array<int, string>, errors: array<int, string>}
+     */
+    public static function syncHacosPhase5aApiOpsSchema(Database $db, bool $quiet = false): array
+    {
+        $ddls = [
+            'hacos_developer_api_pricing' => "CREATE TABLE IF NOT EXISTS `hacos_developer_api_pricing` (
+                `id` VARCHAR(36) NOT NULL,
+                `service_domain` VARCHAR(32) NOT NULL,
+                `service_key` VARCHAR(80) NOT NULL,
+                `service_name` VARCHAR(160) NOT NULL,
+                `endpoint_key` VARCHAR(64) NULL,
+                `linked_retail_table` VARCHAR(64) NULL,
+                `linked_retail_id` VARCHAR(64) NULL,
+                `wholesale_cost_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `retail_price_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `developer_unit_price_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `developer_fee_ngn` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                `min_margin_pct` DECIMAL(6,2) NOT NULL DEFAULT 2.00,
+                `loss_protected` TINYINT(1) NOT NULL DEFAULT 0,
+                `loss_reason` VARCHAR(255) NULL,
+                `ceo_approved` TINYINT(1) NOT NULL DEFAULT 0,
+                `approved_by_user_id` VARCHAR(36) NULL,
+                `approved_at` DATETIME NULL,
+                `status` ENUM('draft', 'pending_ceo_review', 'approved', 'paused', 'blocked_loss') NOT NULL DEFAULT 'pending_ceo_review',
+                `notes` VARCHAR(500) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hdap_domain_key` (`service_domain`, `service_key`),
+                KEY `idx_hdap_status` (`status`),
+                KEY `idx_hdap_loss` (`loss_protected`, `ceo_approved`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_developer_webhooks' => "CREATE TABLE IF NOT EXISTS `hacos_developer_webhooks` (
+                `id` VARCHAR(36) NOT NULL,
+                `api_account_id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `app_id` VARCHAR(36) NULL,
+                `webhook_url` VARCHAR(255) NOT NULL,
+                `signing_secret_encrypted` TEXT NOT NULL,
+                `signing_secret_masked` VARCHAR(48) NOT NULL,
+                `subscribed_events_json` JSON NOT NULL,
+                `environment` ENUM('sandbox', 'production') NOT NULL DEFAULT 'sandbox',
+                `status` ENUM('active', 'paused', 'disabled') NOT NULL DEFAULT 'active',
+                `consecutive_failures` INT NOT NULL DEFAULT 0,
+                `last_delivery_at` DATETIME NULL,
+                `last_http_status` INT NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `idx_hdw_user_status` (`user_id`, `status`),
+                KEY `idx_hdw_acct_env` (`api_account_id`, `environment`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_developer_webhook_deliveries' => "CREATE TABLE IF NOT EXISTS `hacos_developer_webhook_deliveries` (
+                `id` VARCHAR(36) NOT NULL,
+                `webhook_id` VARCHAR(36) NOT NULL,
+                `api_account_id` VARCHAR(36) NOT NULL,
+                `user_id` VARCHAR(36) NOT NULL,
+                `event_type` VARCHAR(80) NOT NULL,
+                `event_id` VARCHAR(64) NOT NULL,
+                `idempotency_key` VARCHAR(120) NOT NULL,
+                `request_id` VARCHAR(64) NULL,
+                `payload_json` JSON NOT NULL,
+                `signature_header` VARCHAR(160) NULL,
+                `attempt_count` INT NOT NULL DEFAULT 0,
+                `max_attempts` INT NOT NULL DEFAULT 5,
+                `http_status` INT NULL,
+                `latency_ms` INT NOT NULL DEFAULT 0,
+                `status` ENUM('pending', 'delivered', 'retrying', 'failed', 'dead_letter') NOT NULL DEFAULT 'pending',
+                `last_error` VARCHAR(500) NULL,
+                `next_retry_at` DATETIME NULL,
+                `delivered_at` DATETIME NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hdwd_wh_idem` (`webhook_id`, `idempotency_key`),
+                KEY `idx_hdwd_user_time` (`user_id`, `created_at`),
+                KEY `idx_hdwd_status_retry` (`status`, `next_retry_at`),
+                KEY `idx_hdwd_req` (`request_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_api_incidents' => "CREATE TABLE IF NOT EXISTS `hacos_api_incidents` (
+                `id` VARCHAR(36) NOT NULL,
+                `incident_code` VARCHAR(48) NOT NULL,
+                `dedupe_fingerprint` CHAR(64) NOT NULL,
+                `source` ENUM('automated_scan', 'developer_support', 'ceo_command', 'webhook_monitor', 'reconciliation') NOT NULL DEFAULT 'automated_scan',
+                `severity` ENUM('low', 'medium', 'high', 'critical') NOT NULL DEFAULT 'medium',
+                `category` VARCHAR(64) NOT NULL DEFAULT 'api_error',
+                `service_domain` VARCHAR(48) NOT NULL DEFAULT 'gateway',
+                `endpoint_key` VARCHAR(64) NULL,
+                `request_id` VARCHAR(64) NULL,
+                `api_account_id` VARCHAR(36) NULL,
+                `user_id` VARCHAR(36) NULL,
+                `title` VARCHAR(180) NOT NULL,
+                `description` TEXT NOT NULL,
+                `sanitised_trace_json` JSON NULL,
+                `error_frequency` INT NOT NULL DEFAULT 1,
+                `business_impact` VARCHAR(255) NULL,
+                `root_cause` TEXT NULL,
+                `recommended_fix` TEXT NULL,
+                `assigned_to_type` ENUM('human', 'ai_employee') NOT NULL DEFAULT 'ai_employee',
+                `assigned_to_id` VARCHAR(64) NULL,
+                `assigned_to_code` VARCHAR(48) NOT NULL DEFAULT 'AIDEV',
+                `repair_classification` ENUM('low_risk_auto_eligible', 'ceo_approval_required', 'manual_only') NOT NULL DEFAULT 'ceo_approval_required',
+                `requires_ceo_approval` TINYINT(1) NOT NULL DEFAULT 1,
+                `approval_id` VARCHAR(36) NULL,
+                `status` ENUM('open', 'investigating', 'awaiting_approval', 'repairing', 'verifying', 'resolved', 'closed', 'blocked') NOT NULL DEFAULT 'open',
+                `resolution_summary` TEXT NULL,
+                `regression_verified` TINYINT(1) NOT NULL DEFAULT 0,
+                `live_verified` TINYINT(1) NOT NULL DEFAULT 0,
+                `developer_notified_at` DATETIME NULL,
+                `resolved_at` DATETIME NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hai_code` (`incident_code`),
+                KEY `idx_hai_dedupe` (`dedupe_fingerprint`, `status`),
+                KEY `idx_hai_status_sev` (`status`, `severity`),
+                KEY `idx_hai_user` (`user_id`, `created_at`),
+                KEY `idx_hai_endpoint` (`endpoint_key`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            'hacos_api_incident_events' => "CREATE TABLE IF NOT EXISTS `hacos_api_incident_events` (
+                `id` VARCHAR(36) NOT NULL,
+                `incident_id` VARCHAR(36) NOT NULL,
+                `step_number` INT NOT NULL DEFAULT 1,
+                `step_name` VARCHAR(64) NOT NULL,
+                `actor_type` VARCHAR(32) NOT NULL DEFAULT 'system',
+                `actor_id` VARCHAR(64) NULL,
+                `actor_code` VARCHAR(48) NULL,
+                `event_type` VARCHAR(64) NOT NULL,
+                `message` TEXT NOT NULL,
+                `evidence_json` JSON NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `idx_haie_incident_time` (`incident_id`, `created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+
+        $res = self::applyHacosDdlMap($db, $ddls);
+        try {
+            $db->execute("ALTER TABLE `hacos_commercial_services` MODIFY COLUMN `category` ENUM('text', 'image', 'video', 'audio_tts', 'audio_stt', 'embedding', 'multimodal', 'telecom', 'bills', 'cable', 'education', 'identity', 'printing') NOT NULL DEFAULT 'text'");
+        } catch (Throwable) {
+        }
         return $res;
     }
 
@@ -12715,6 +12911,36 @@ class SchemaSync
             } catch (Throwable $e) {
                 $errors[] = 'table:' . $tbl . ' => ' . $e->getMessage();
             }
+        }
+        return ['applied' => $applied, 'errors' => $errors];
+    }
+
+    /**
+     * Additive wholesale pricing audit metadata columns on provider_service_mappings.
+     * NEVER modifies customer selling prices, wallet balances, or provider credentials.
+     * @return array{applied: array<int, string>, errors: array<int, string>}
+     */
+    public static function syncWholesalePricingAuditSchema(Database $db): array
+    {
+        $applied = [];
+        $errors = [];
+        try {
+            $cols = $db->fetchAll('SHOW COLUMNS FROM `provider_service_mappings`');
+            $existing = array_map(static fn (array $c): string => strtolower((string)($c['Field'] ?? '')), $cols);
+            $adds = [
+                'failed_charge' => 'ALTER TABLE `provider_service_mappings` ADD COLUMN `failed_charge` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `wholesale_cost`',
+                'price_verification_status' => "ALTER TABLE `provider_service_mappings` ADD COLUMN `price_verification_status` VARCHAR(40) NOT NULL DEFAULT 'unverified' AFTER `failed_charge`",
+                'price_verification_source' => 'ALTER TABLE `provider_service_mappings` ADD COLUMN `price_verification_source` VARCHAR(255) NULL AFTER `price_verification_status`',
+                'last_verified_at' => 'ALTER TABLE `provider_service_mappings` ADD COLUMN `last_verified_at` DATETIME NULL AFTER `price_verification_source`',
+            ];
+            foreach ($adds as $col => $ddl) {
+                if (!in_array($col, $existing, true)) {
+                    $db->execute($ddl);
+                    $applied[] = 'col:provider_service_mappings.' . $col;
+                }
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'provider_service_mappings => ' . $e->getMessage();
         }
         return ['applied' => $applied, 'errors' => $errors];
     }

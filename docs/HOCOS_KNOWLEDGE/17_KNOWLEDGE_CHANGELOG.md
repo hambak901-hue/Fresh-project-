@@ -1,8 +1,12 @@
 # 17 — Knowledge Changelog
 
-> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Version History
+
+### `2026-12-19T02:52:46Z` — `workspace-refresh`
+- **Live Audit:** `No (static only)`
+- **Summary:** Files +19 / ~47 / -0 | Routes +16 / -0 | Tables +0 / -0 | EnvRefs +0 / -0
 
 ### `2026-12-19T01:32:07Z` — `workspace+ac3-pending-deploy`
 - **Live Audit:** `No (static only)`

@@ -15,6 +15,14 @@ import {
   submitDeveloperDocFeedback,
 } from '../services/devPortalService.js';
 import { getCustomerBillingSummary } from '../services/commercialBillingService.js';
+import {
+  createWebhookForDeveloper,
+  listIncidentsForDeveloper,
+  listWebhooksForDeveloper,
+  retryWebhookDelivery,
+  submitDeveloperSupportIncident,
+  updateWebhookForDeveloper,
+} from '../services/hacosPhase5aService.js';
 
 export const devPortalRouter = Router();
 
@@ -79,5 +87,43 @@ devPortalRouter.get('/billing', (req, res) => {
   const user = requirePortalUser(req, res);
   if (!user) return;
   return res.json(getCustomerBillingSummary(user.id));
+});
+
+// Phase 5A — Outbound Developer Webhooks & Support Incidents (strictly tenant-isolated)
+devPortalRouter.get('/webhooks', (req, res) => {
+  const user = requirePortalUser(req, res);
+  if (!user) return;
+  return res.json({ success: true, ...listWebhooksForDeveloper(user.id) });
+});
+
+devPortalRouter.post('/webhooks', (req, res) => {
+  const user = requirePortalUser(req, res);
+  if (!user) return;
+  return sendOut(res, createWebhookForDeveloper(user.id, req.body || {}));
+});
+
+devPortalRouter.put('/webhooks/:id', (req, res) => {
+  const user = requirePortalUser(req, res);
+  if (!user) return;
+  return sendOut(res, updateWebhookForDeveloper(user.id, req.params.id, req.body || {}));
+});
+
+devPortalRouter.post('/webhook-deliveries/:id/retry', (req, res) => {
+  const user = requirePortalUser(req, res);
+  if (!user) return;
+  const r = retryWebhookDelivery(req.params.id, user.id);
+  return res.status(r.status).json({ success: r.ok, error: r.error, delivery: r.delivery });
+});
+
+devPortalRouter.get('/incidents', (req, res) => {
+  const user = requirePortalUser(req, res);
+  if (!user) return;
+  return res.json({ success: true, incidents: listIncidentsForDeveloper(user.id) });
+});
+
+devPortalRouter.post('/incidents', (req, res) => {
+  const user = requirePortalUser(req, res);
+  if (!user) return;
+  return sendOut(res, submitDeveloperSupportIncident(user.id, req.body || {}));
 });
 

@@ -1,6 +1,6 @@
 # 04 — Frontend Architecture
 
-> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Tech Stack & Build Pipeline `[CODE-VERIFIED]`
 - **Framework:** React + TypeScript + Vite (`vite.config.ts`) + Tailwind CSS v4 (`@tailwindcss/vite`).
@@ -32,8 +32,8 @@
 - **`src/components/cms/`** (1 files): `CmsStudioModal.tsx`
 - **`src/components/common/`** (2 files): `BrandLogo.tsx`, `ResultAvailabilityBadge.tsx`
 - **`src/components/customer/`** (59 files): `AcademyComingSoonPage.tsx`, `AdditionalInfoSubmissionSection.tsx`, `AdditionalServicesSection.tsx`, `CustomerDashboard.tsx`, `CustomerKycPage.tsx`, `CustomerLoginScreen.tsx`, `DashboardOverview.tsx`, `DedicatedUnverifiedNoticeCard.tsx`, `DigitalServicesPage.tsx`, `EmailVerificationScreen.tsx`, `EnrolmentSection.tsx`, `IdentitySlipModal.tsx`, `LiveNotificationToast.tsx`, `MandatoryPasswordResetModal.tsx`, `MandatoryPinSetupModal.tsx`, `MessagesPage.tsx`, `ModificationSection.tsx`, `NinServicesPage.tsx`, `NotificationsPage.tsx`, `OrdersPage.tsx`, `PrintingServicesPage.tsx`, `ProfilePage.tsx`, `ReferralCentrePage.tsx`, `ReportsComingSoonPage.tsx` *(+35 more)*
-- **`src/components/developer/`** (1 files): `DeveloperPortalPage.tsx`
-- **`src/components/hacos/`** (15 files): `HacosBreadcrumbs.tsx`, `HacosCommercialBillingTab.tsx`, `HacosConfirmDialog.tsx`, `HacosCosChatComposer.tsx`, `HacosCredentialAccessPanel.tsx`, `HacosDataPanel.tsx`, `HacosFuturePhaseBanner.tsx`, `HacosHeader.tsx`, `HacosPermissionGuard.tsx`, `HacosPublicGatewayTab.tsx`, `HacosSectionNav.tsx`, `HacosStateViews.tsx`, `HacosStatusBadge.tsx`, `HacosSummaryCards.tsx`, `SafeExecutiveMarkdown.tsx`
+- **`src/components/developer/`** (2 files): `DeveloperPortalPage.tsx`, `DeveloperWebhooksAndIncidents.tsx`
+- **`src/components/hacos/`** (20 files): `HacosApiOpsTab.tsx`, `HacosBreadcrumbs.tsx`, `HacosCommercialBillingTab.tsx`, `HacosConfirmDialog.tsx`, `HacosCosCameraModal.tsx`, `HacosCosChatComposer.tsx`, `HacosCosMessageItem.tsx`, `HacosCosProcessingSteps.tsx`, `HacosCredentialAccessPanel.tsx`, `HacosDataPanel.tsx`, `HacosDeveloperPricingPanel.tsx`, `HacosFuturePhaseBanner.tsx`, `HacosHeader.tsx`, `HacosPermissionGuard.tsx`, `HacosPublicGatewayTab.tsx`, `HacosSectionNav.tsx`, `HacosStateViews.tsx`, `HacosStatusBadge.tsx`, `HacosSummaryCards.tsx`, `SafeExecutiveMarkdown.tsx`
 - **`src/components/instructor/`** (1 files): `InstructorDashboard.tsx`
 - **`src/components/public/`** (16 files): `AboutPage.tsx`, `AcademyPage.tsx`, `AnnouncementsPage.tsx`, `AuthModal.tsx`, `ContactPage.tsx`, `FaqPage.tsx`, `Footer.tsx`, `HowItWorksPage.tsx`, `LandingPage.tsx`, `PrivacyPage.tsx`, `PublicNavbar.tsx`, `RatesCalculator.tsx`, `RefundPolicyPage.tsx`, `ServicesPage.tsx`, `StudentVerifyPage.tsx`, `TermsPage.tsx`
 - **`src/components/pwa/`** (1 files): `InstallPromptSystem.tsx`
@@ -45,7 +45,8 @@
 - **`src/hooks/usePWAInstall.ts/`** (1 files): `usePWAInstall.ts`
 - **`src/lib/api.ts/`** (1 files): `api.ts`
 - **`src/lib/avatar.ts/`** (1 files): `avatar.ts`
-- **`src/lib/hacos/`** (2 files): `api.ts`, `permissions.ts`
+- **`src/lib/customerMessages.ts/`** (1 files): `customerMessages.ts`
+- **`src/lib/hacos/`** (3 files): `api.ts`, `mediaPermissions.ts`, `permissions.ts`
 - **`src/lib/idempotency.ts/`** (1 files): `idempotency.ts`
 - **`src/lib/lazyWithRetry.ts/`** (1 files): `lazyWithRetry.ts`
 - **`src/lib/manualPermissions.ts/`** (1 files): `manualPermissions.ts`

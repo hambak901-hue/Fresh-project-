@@ -3994,6 +3994,14 @@ export interface ProviderPriceAuditItem {
   service_name: string;
   provider_endpoint?: string | null;
   provider_cost: number | null;
+  selling_price?: number | null;
+  expected_profit?: number | null;
+  margin_percent?: number | null;
+  is_loss_making?: boolean;
+  failed_charge?: number;
+  price_verification_status?: string | null;
+  price_verification_source?: string | null;
+  last_verified_at?: string | null;
   currency: string;
   availability_status: 'AVAILABLE' | 'NOT AVAILABLE' | 'ERROR' | string;
   last_successful_check_at?: string | null;
@@ -4008,6 +4016,7 @@ export interface ProviderPriceAuditSummary {
   available_count: number;
   not_available_count: number;
   error_count: number;
+  loss_making_count?: number;
   last_checked_at?: string | null;
 }
 

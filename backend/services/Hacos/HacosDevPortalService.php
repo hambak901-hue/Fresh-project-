@@ -23,6 +23,7 @@ final class HacosDevPortalService
         'account:read',
         'telecom:read',
         'telecom:write',
+        'bills:read',
         'bills:write',
         'education:write',
         'identity:verify',
@@ -87,6 +88,21 @@ final class HacosDevPortalService
                     'content' => ['application/json' => ['schema' => self::schemaForEndpoint((string)$row['endpoint_key'])]],
                 ];
             }
+            if ($path === '/api/v1/public/transactions/:reference') {
+                $op['parameters'] = [[
+                    'name' => 'reference',
+                    'in' => 'path',
+                    'required' => true,
+                    'schema' => ['type' => 'string'],
+                    'description' => 'Request ID or Idempotency-Key belonging to your API account.',
+                ]];
+            } elseif ($path === '/api/v1/public/telecom/plans') {
+                $op['parameters'] = [['name' => 'network', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'enum' => ['MTN', 'AIRTEL', 'GLO', '9MOBILE']]]];
+            } elseif ($path === '/api/v1/public/cable/packages') {
+                $op['parameters'] = [['name' => 'provider', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'enum' => ['DSTV', 'GOTV', 'STARTIMES']]]];
+            } elseif ($path === '/api/v1/public/pricing') {
+                $op['parameters'] = [['name' => 'domain', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string']]];
+            }
             $paths[$path][$method] = $op;
         }
 
@@ -94,8 +110,8 @@ final class HacosDevPortalService
             'openapi' => '3.1.0',
             'info' => [
                 'title' => 'HambakTech Public API Gateway',
-                'version' => '1.0.0',
-                'description' => 'Official consumer API specification driven directly from Phase Q approved endpoints. Live access and billing remain governed by CEO commercialization gates.',
+                'version' => '1.1.0',
+                'description' => 'Official consumer API specification driven directly from live approved endpoints. Includes telecom, cable TV, electricity, exam PINs, masked NIN/BVN verification, printing catalog, transaction status, separate developer pricing, and HMAC-SHA256 outbound webhooks. Live access and billing remain governed by CEO commercialization gates.',
             ],
             'x-governance' => [
                 'gateway_enabled' => ((int)($gate['customer_api_access_enabled'] ?? 0)) === 1,
@@ -110,6 +126,35 @@ final class HacosDevPortalService
                     'ApiKeyHeader' => ['type' => 'apiKey', 'in' => 'header', 'name' => 'X-Api-Key'],
                     'BearerApiKey' => ['type' => 'http', 'scheme' => 'bearer', 'bearerFormat' => 'hbk_*'],
                 ],
+                'schemas' => [
+                    'ErrorResponse' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'success' => ['type' => 'boolean', 'example' => false],
+                            'code' => ['type' => 'string', 'example' => 'PUBLIC_API_DISABLED'],
+                            'message' => ['type' => 'string'],
+                            'request_id' => ['type' => 'string'],
+                            'timestamp' => ['type' => 'string', 'format' => 'date-time'],
+                        ],
+                    ],
+                    'WebhookEvent' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'event_id' => ['type' => 'string', 'example' => 'evt_abc123'],
+                            'event_type' => ['type' => 'string', 'enum' => HacosWebhookService::VALID_EVENTS],
+                            'environment' => ['type' => 'string', 'enum' => ['sandbox', 'production']],
+                            'request_id' => ['type' => 'string'],
+                            'timestamp' => ['type' => 'string', 'format' => 'date-time'],
+                            'data' => ['type' => 'object'],
+                        ],
+                    ],
+                ],
+            ],
+            'x-webhooks' => [
+                'signature_header' => 'X-Hambak-Signature',
+                'signature_format' => 't=<unix_timestamp>,v1=<hmac_sha256(signing_secret, timestamp + "." + raw_body)>',
+                'events' => HacosWebhookService::VALID_EVENTS,
+                'security' => 'HTTPS required; private/loopback/metadata IPs blocked; idempotent retries up to 5 attempts.',
             ],
             'paths' => $paths,
         ];
@@ -145,6 +190,16 @@ final class HacosDevPortalService
                     'meter_number' => ['type' => 'string', 'example' => '45012345678'],
                     'meter_type' => ['type' => 'string', 'enum' => ['prepaid', 'postpaid'], 'example' => 'prepaid'],
                     'amount_ngn' => ['type' => 'number', 'minimum' => 500, 'example' => 2000],
+                ],
+            ],
+            'public.bills.cable' => [
+                'type' => 'object',
+                'required' => ['provider', 'smartcard_number', 'package_code'],
+                'properties' => [
+                    'provider' => ['type' => 'string', 'enum' => ['DSTV', 'GOTV', 'STARTIMES'], 'example' => 'DSTV'],
+                    'smartcard_number' => ['type' => 'string', 'example' => '1234567890'],
+                    'package_code' => ['type' => 'string', 'example' => 'DSTV-COMPACT'],
+                    'phone' => ['type' => 'string', 'example' => '08030000000'],
                 ],
             ],
             'public.education.exam_pin' => [
@@ -211,6 +266,10 @@ final class HacosDevPortalService
             }
         }
 
+        $webhooks = HacosWebhookService::listWebhooksForUser($db, $userId);
+        $deliveries = HacosWebhookService::listDeliveriesForUser($db, $userId, 25);
+        $incidents = HacosApiOpsService::listIncidentsForDeveloper($db, $userId);
+
         return [
             'success' => true,
             'terms_version' => self::TERMS_VERSION,
@@ -224,6 +283,9 @@ final class HacosDevPortalService
             'apps' => array_map([self::class, 'safeApp'], $apps),
             'api_keys' => array_map([self::class, 'safeKey'], $keys),
             'recent_requests' => $requests,
+            'webhooks' => $webhooks,
+            'webhook_deliveries' => $deliveries,
+            'incidents' => $incidents,
             'feedback' => $feedback,
             'analytics' => [
                 'total_recent_requests' => $total,
@@ -234,8 +296,10 @@ final class HacosDevPortalService
                 'monthly_request_limit' => (int)($account['monthly_request_limit'] ?? 10000),
                 'active_apps_count' => count(array_filter($apps, fn ($a) => ($a['status'] ?? '') === 'active')),
                 'active_keys_count' => count(array_filter($keys, fn ($k) => ($k['status'] ?? '') === 'active')),
+                'active_webhooks_count' => count(array_filter($webhooks, fn ($w) => ($w['status'] ?? '') === 'active')),
             ],
             'valid_scopes' => self::VALID_SANDBOX_SCOPES,
+            'valid_webhook_events' => HacosWebhookService::VALID_EVENTS,
             'openapi_spec' => self::buildOpenApiSpec($db),
         ];
     }

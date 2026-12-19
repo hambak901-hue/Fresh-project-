@@ -172,6 +172,14 @@ import {
   updatePublicEndpointAdmin,
 } from '../services/publicApiGatewayService.js';
 import {
+  executeControlledRepair,
+  getApiOpsDashboardOverview,
+  getIncidentWithEvents,
+  listDeveloperPricingAdmin,
+  runAutomatedErrorScan,
+  updateDeveloperPricingAdmin,
+} from '../services/hacosPhase5aService.js';
+import {
   assignCommercialSubscription,
   generateCommercialInvoice,
   getCommercialBillingAdminOverview,
@@ -3626,6 +3634,10 @@ hacosRouter.post('/commercial/services', (req, res) => {
   if (!body.service_code || !body.service_name) {
     return res.status(422).json({ success: false, error: 'service_code and service_name are required.' });
   }
+  const allowedCats = ['text', 'image', 'video', 'audio_tts', 'audio_stt', 'embedding', 'multimodal', 'ai_workflow', 'telecom', 'bills', 'cable', 'education', 'identity', 'printing'];
+  if (body.category && !allowedCats.includes(String(body.category).toLowerCase())) {
+    return res.status(422).json({ success: false, error: `Invalid category '${body.category}'.` });
+  }
   const services: any[] = ((db.data as any).hacos_commercial_services ||= []);
   const versions: any[] = ((db.data as any).hacos_commercial_pricing_versions ||= []);
   const srv = {
@@ -5014,6 +5026,49 @@ mobileV1Router.post('/devices/:id/revoke', (req, res) => {
   if (!auth) return;
   const ctx = CONSOLE_ROLES.has(String(auth.user.role || '').toLowerCase()) ? buildExpressCtx(auth.user) : null;
   return sendOkResult(res, revokeMobileDevice(auth.user, ctx, req, req.params.id));
+});
+
+// Phase 5A + Phase 5 Addition — AI API Operations & Separate Developer Pricing
+hacosRouter.get('/api-ops/overview', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  return sendServiceResult(res, getApiOpsDashboardOverview());
+});
+
+hacosRouter.post('/api-ops/scan', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  return sendServiceResult(res, runAutomatedErrorScan(ctx));
+});
+
+hacosRouter.get('/api-ops/incidents/:id', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const inc = getIncidentWithEvents(req.params.id);
+  if (!inc) return res.status(404).json({ success: false, error: 'API incident not found.' });
+  return res.json({ success: true, incident: inc });
+});
+
+hacosRouter.post('/api-ops/incidents/:id/repair', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  return sendServiceResult(res, executeControlledRepair(ctx, req.params.id, req.body || {}));
+});
+
+hacosRouter.get('/developer-pricing', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const domain = req.query.domain ? String(req.query.domain) : undefined;
+  return sendServiceResult(res, listDeveloperPricingAdmin(domain));
+});
+
+hacosRouter.put('/developer-pricing/:id', (req, res) => {
+  const auth = requireCommercialManage(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  return sendServiceResult(res, updateDeveloperPricingAdmin(ctx, req.params.id, req.body || {}));
 });
 
 

@@ -1011,72 +1011,130 @@ export function ManualProviderCostManagement() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  <th className="py-3 px-4 font-semibold">Provider &amp; Service</th>
-                  <th className="py-3 px-3 font-semibold">Read-Only Endpoint</th>
-                  <th className="py-3 px-3 font-semibold text-right">Audited Provider Cost</th>
-                  <th className="py-3 px-3 font-semibold">Availability Status</th>
-                  <th className="py-3 px-3 font-semibold">Last Successful Check</th>
-                  <th className="py-3 px-4 font-semibold">Retrieval Status / Error</th>
+                  <th className="py-3 px-4 font-semibold">Provider &amp; Endpoint</th>
+                  <th className="py-3 px-3 font-semibold text-right">Wholesale / API Cost</th>
+                  <th className="py-3 px-3 font-semibold text-right">Customer Price</th>
+                  <th className="py-3 px-3 font-semibold text-right">Expected Profit</th>
+                  <th className="py-3 px-3 font-semibold">Verification Status</th>
+                  <th className="py-3 px-3 font-semibold">Last Verified</th>
+                  <th className="py-3 px-4 font-semibold">Notes / Source</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
                 {filteredAuditSnapshots.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-12 text-center text-slate-500">
+                    <td colSpan={7} className="py-12 text-center text-slate-500">
                       No provider price audit records yet. Click &ldquo;Run Live Audit Check&rdquo; to
                       query configured adapters safely.
                     </td>
                   </tr>
                 ) : (
-                  filteredAuditSnapshots.map(row => (
-                    <tr
-                      key={row.id}
-                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/30 transition align-top"
-                    >
-                      <td className="py-3 px-4">
-                        <p className="font-bold text-slate-900 dark:text-white">{row.service_name}</p>
-                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                          {row.provider_name} &bull; {row.service_key}
-                        </p>
-                      </td>
-                      <td className="py-3 px-3 font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                        {row.provider_endpoint || '—'}
-                      </td>
-                      <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums">
-                        {row.provider_cost !== null && row.availability_status === 'AVAILABLE' ? (
-                          <span className="font-bold text-emerald-700 dark:text-emerald-300">
-                            {formatCurrency(row.provider_cost)}
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-mono font-semibold">
-                            NOT AVAILABLE
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border ${
-                            row.availability_status === 'AVAILABLE'
-                              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
-                              : row.availability_status === 'ERROR'
-                              ? 'bg-red-500/10 text-red-700 dark:text-red-300 border-red-500/30'
-                              : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
-                          }`}
-                        >
-                          {row.availability_status}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap text-[11px] text-slate-600 dark:text-slate-300">
-                        {row.last_successful_check_at
-                          ? formatDateTime(row.last_successful_check_at)
-                          : 'Never succeeded'}
-                      </td>
-                      <td className="py-3 px-4 text-[11px] text-slate-600 dark:text-slate-400 max-w-sm">
-                        {row.retrieval_error ||
-                          (row.raw_summary ? JSON.stringify(row.raw_summary) : 'Retrieved live from provider API')}
-                      </td>
-                    </tr>
-                  ))
+                  filteredAuditSnapshots.map(row => {
+                    const vStatus = String(row.price_verification_status || '').toLowerCase();
+                    const profit = row.expected_profit ?? null;
+                    const isLoss = Boolean(row.is_loss_making) || (profit !== null && profit < 0);
+                    const failedChg = Number(row.failed_charge || 0);
+                    return (
+                      <tr
+                        key={row.id}
+                        className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/30 transition align-top ${
+                          isLoss ? 'bg-red-50/40 dark:bg-red-950/15' : ''
+                        }`}
+                      >
+                        <td className="py-3 px-4">
+                          <p className="font-bold text-slate-900 dark:text-white">{row.service_name}</p>
+                          <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            {row.provider_name} &bull; {row.service_key}
+                          </p>
+                          <p className="text-[10px] font-mono text-slate-400 dark:text-slate-500 mt-0.5 break-all">
+                            {row.provider_endpoint || '—'}
+                          </p>
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums">
+                          {row.provider_cost !== null ? (
+                            <span className="font-bold text-slate-900 dark:text-white">
+                              {formatCurrency(row.provider_cost)}
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-mono font-semibold">
+                              NOT AVAILABLE
+                            </span>
+                          )}
+                          {failedChg > 0 && (
+                            <p className="text-[10px] font-mono text-amber-700 dark:text-amber-300 mt-0.5">
+                              Fail fee: {formatCurrency(failedChg)}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums">
+                          {row.selling_price !== null && row.selling_price !== undefined ? (
+                            <span className="font-semibold text-blue-700 dark:text-blue-300">
+                              {formatCurrency(row.selling_price)}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums">
+                          {profit !== null ? (
+                            <div>
+                              <span
+                                className={`font-bold ${
+                                  isLoss
+                                    ? 'text-red-600 dark:text-red-400'
+                                    : profit > 0
+                                    ? 'text-emerald-700 dark:text-emerald-300'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                {isLoss ? '' : profit > 0 ? '+' : ''}
+                                {formatCurrency(profit)}
+                              </span>
+                              {row.margin_percent !== null && row.margin_percent !== undefined && (
+                                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                                  {Number(row.margin_percent).toFixed(1)}%
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <div className="flex flex-col gap-1 items-start">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                vStatus === 'live_api_verified' || row.availability_status === 'AVAILABLE'
+                                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                                  : vStatus === 'official_docs_verified'
+                                  ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30'
+                                  : row.availability_status === 'ERROR'
+                                  ? 'bg-red-500/10 text-red-700 dark:text-red-300 border-red-500/30'
+                                  : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                              }`}
+                            >
+                              {vStatus ? vStatus.replace(/_/g, ' ').toUpperCase() : row.availability_status}
+                            </span>
+                            {isLoss && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-red-600 text-white">
+                                LOSS ALERT
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap text-[11px] text-slate-600 dark:text-slate-300">
+                          {row.last_verified_at || row.last_successful_check_at
+                            ? formatDateTime(row.last_verified_at || row.last_successful_check_at)
+                            : 'Never verified'}
+                        </td>
+                        <td className="py-3 px-4 text-[11px] text-slate-600 dark:text-slate-400 max-w-xs">
+                          {row.retrieval_error ||
+                            row.price_verification_source ||
+                            (row.raw_summary ? JSON.stringify(row.raw_summary) : 'Verified from provider')}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

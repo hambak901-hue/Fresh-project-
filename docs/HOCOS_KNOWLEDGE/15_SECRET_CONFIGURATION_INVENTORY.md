@@ -1,6 +1,6 @@
 # 15 — Secret & Environment Configuration Inventory
 
-> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 > **ZERO SECRETS POLICY:** This inventory records **variable names, providers, file locations, permissions, consumer modules, and configured/missing status ONLY**. **No actual passwords, API keys, tokens, salts, or private keys appear anywhere in this package.**
 
@@ -17,7 +17,7 @@
 |---|---|---|---|---|---|
 | `APP_DEBUG` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
 | `APP_ENV` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+14) | Application runtime, CORS, URLs, storage & proxy settings |
-| `APP_KEY` | App Security | SECRET | `not in home .env` (may be in DB or optional) | `backend/services/MfaService.php` (+0) | Salting, MFA/TOTP & cryptographic helpers |
+| `APP_KEY` | App Security | SECRET | `not in home .env` (may be in DB or optional) | `backend/services/Hacos/HacosWebhookService.php` (+1) | Salting, MFA/TOTP & cryptographic helpers |
 | `APP_NAME` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
 | `APP_SALT` | App Security | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+1) | Salting, MFA/TOTP & cryptographic helpers |
 | `APP_URL` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+2) | Application runtime, CORS, URLs, storage & proxy settings |
@@ -53,7 +53,7 @@
 | `HAMBAK_ENV` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/services/Hacos/Adapters/MockAiAdapter.php` (+1) | Application runtime, CORS, URLs, storage & proxy settings |
 | `HOME` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/env.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
 | `HTTPS` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/controllers/AcademyLmsController.php` (+1) | Application runtime, CORS, URLs, storage & proxy settings |
-| `JWT_SECRET` | Auth / JWT | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+5) | Session bearer token signing secret |
+| `JWT_SECRET` | Auth / JWT | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+6) | Session bearer token signing secret |
 | `NODE_ENV` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/services/BaseProviderAdapter.php` (+4) | Application runtime, CORS, URLs, storage & proxy settings |
 | `OLAMICONNECT_API_KEY` | UlamaData | SECRET | `not in home .env` (may be in DB or optional) | `backend/services/UlamadataAdapter.php` (+0) | Primary Telecom/VTU data, airtime, PINs & webhooks |
 | `PAYSTACK_PUBLIC_KEY` | Paystack | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/PaystackAdapter.php` (+1) | Payment gateway checkout, DVA, transfers & webhook HMAC verification |

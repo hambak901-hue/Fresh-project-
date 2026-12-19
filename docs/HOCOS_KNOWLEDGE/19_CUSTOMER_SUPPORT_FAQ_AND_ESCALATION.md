@@ -18,7 +18,7 @@ Customers can access verified digital services from their HambakTech dashboard:
 ## 3. Refunds & Reversals Policy
 - Automated failed-order reversals are credited back to your HambakTech wallet once confirmed failed by the service provider.
 - Pending verifications, IPE clearance, validation, or modification orders may require provider confirmation before a refund or reversal decision can be made.
-- Refunds, wallet disputes, and duplicate debit claims **always require human Support review** and cannot be processed automatically by the support assistant.
+- Refunds, wallet disputes, and duplicate debit claims **always require Customer Care review** and cannot be processed automatically inside chat.
 
 ## 4. Transaction PIN & Account Security
 - Your **Transaction PIN** protects wallet purchases and sensitive actions. Never share your PIN, password, or OTP with anyone — HambakTech staff will never ask for them.
@@ -29,12 +29,13 @@ Customers can access verified digital services from their HambakTech dashboard:
 - Standard KYC checks confirm your identity so you can safely access higher transaction limits, withdrawals, and regulated identity services.
 - Submit clear, unobstructed images matching your registered account details. If a submission stays pending or is declined, escalate to Support with your submission reference.
 
-## 6. Escalation Policy (Human Support Desk)
-The automated assistant answers approved public FAQs and guides you through available services. It immediately escalates to a human Support Agent (opening a tracked ticket) whenever your request involves:
+## 6. Escalation Policy (Customer Care Desk)
+**HAMBAK Support** answers approved public FAQs and guides you through available services. It immediately escalates to our **Customer Care Desk** (opening a tracked ticket) whenever your request involves:
 - Refunds, reversals, or wallet disputes
 - Debited but uncredited or stuck/failed payments
 - Account lockouts, password resets, PIN lockouts, or KYC rejections
 - Suspected fraud or unauthorized access
-- Any request to speak directly with a human representative
+- Any request to connect directly with Customer Care
 
 Support Email: **support@hambaktech.com.ng**
+Support Phone: **09127469686** / **09155104724**

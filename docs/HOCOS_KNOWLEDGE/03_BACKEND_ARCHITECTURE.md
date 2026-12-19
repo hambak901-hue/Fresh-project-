@@ -1,15 +1,15 @@
 # 03 — Backend Architecture
 
-> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Runtime Overview `[CODE-VERIFIED]` `[LIVE-VERIFIED]`
-- **Entry Point:** `backend/index.php` (dispatches **1,083** routes via `HambakTech\Core\Router`).
+- **Entry Point:** `backend/index.php` (dispatches **1,099** routes via `HambakTech\Core\Router`).
 - **Dual Mirror Deployment:** Live cPanel serves PHP from both `/home/qfqzpeqx/public_html/backend/` and `/home/qfqzpeqx/public_html/api/`. **Always deploy PHP changes to BOTH directories** and call `opcache_reset()`.
 - **Autoloading:** `backend/core/autoload.php` expects `HAMBAKTECH_ROOT` to be defined as `/home/qfqzpeqx/public_html/backend` (PSR-4 mapping for `HambakTech\` and `Hambak\`).
 - **Environment Loading:** `backend/config/env.php` reads `.env` from `/home/qfqzpeqx/.env` (outside webroot) and falls back cleanly without overriding existing env vars.
 - **Database Layer:** `HambakTech\Core\Database` singleton over PDO MySQL (`withTransaction()`, `lockWalletForUpdate()` using `SELECT ... FOR UPDATE`).
 - **Authentication & Security:** `Auth.php` (JWT bearer + session table revocation + role/tier checks), `Security.php` (bcrypt password/PIN hashing, input sanitization, private error logging), `Encryption.php` (at-rest provider credential encryption), `PinSecurityService.php` & `SecurityControlService.php` (Transaction PIN with HTTP `422 INVALID_PIN` / `423 PIN_LOCKED`).
-- **Schema Evolution:** `backend/core/SchemaSync.php` (774 KB additive runtime sync) + 134 SQL migration files under `backend/database/migrations/`. There is **no** runtime `migrations` table in live MySQL.
+- **Schema Evolution:** `backend/core/SchemaSync.php` (774 KB additive runtime sync) + 136 SQL migration files under `backend/database/migrations/`. There is **no** runtime `migrations` table in live MySQL.
 
 ## Core Classes (`backend/core/`)
 | File | Class / Symbol | Size | Lines | Summary / Key Public Methods |
@@ -18,10 +18,10 @@
 | `backend/core/Database.php` | `Database` | 2,744 B | 111 | Thread-safe Database singleton with financial transaction control & row locking |
 | `backend/core/Encryption.php` | `Encryption` | 9,237 B | 271 | HambakTech Smart Digital Platform v1.0 Authoritative Encryption & Decryption Utility - Legacy AES-256-CBC (backward compatible with existing encrypted columns & |
 | `backend/core/Request.php` | `Request` | 5,719 B | 200 | Sanitized HTTP Request Wrapper |
-| `backend/core/Response.php` | `Response` | 6,217 B | 180 | Standardized JSON API Response Engine with Hardened CORS & Security Headers |
-| `backend/core/Router.php` | `Router` | 3,612 B | 112 | High-performance RESTful Router for HambakTech Enterprise Portal |
-| `backend/core/SchemaSync.php` | `SchemaSync` | 789,815 B | 12725 | Idempotent Production MySQL Schema Synchronizer Ensures all required tables and columns exist without dropping data. |
-| `backend/core/Security.php` | `Security` | 31,977 B | 711 | Enterprise Cryptographic & Input Sanitization Engine |
+| `backend/core/Response.php` | `Response` | 7,374 B | 204 | Standardized JSON API Response Engine with Hardened CORS & Security Headers |
+| `backend/core/Router.php` | `Router` | 3,549 B | 112 | High-performance RESTful Router for HambakTech Enterprise Portal |
+| `backend/core/SchemaSync.php` | `SchemaSync` | 810,929 B | 12921 | Idempotent Production MySQL Schema Synchronizer Ensures all required tables and columns exist without dropping data. |
+| `backend/core/Security.php` | `Security` | 34,689 B | 744 | Enterprise Cryptographic & Input Sanitization Engine |
 | `backend/core/autoload.php` | `autoload` | 1,314 B | 47 | Universal PSR-4 compatible autoloader for HambakTech Enterprise Backend |
 
 ## Middleware (`backend/middleware/`)
@@ -40,13 +40,13 @@
 | `backend/cron/periodic_accounting_reports.php` | `periodic_accounting_reports` | 6,148 B | 158 | Scheduled cPanel Cron Entry Point for HAMBAKTECH Weekly, Monthly & Yearly Accounting Reports and Automated Financial Shortage Detection Scans (Africa/Lagos time |
 | `backend/cron/poll_pending_identity_orders.php` | `poll_pending_identity_orders` | 2,860 B | 82 | Scheduled cPanel Cron Entry Point to poll pending provider-async additional identity orders (NIN Validation, IPE Clearance, NIN Personalisation) against upstrea |
 
-## Controllers (45 files in `backend/controllers/`)
+## Controllers (46 files in `backend/controllers/`)
 | File | Class / Symbol | Size | Lines | Summary / Key Public Methods |
 |---|---|---:|---:|---|
 | `backend/controllers/AcademyController.php` | `AcademyController` | 99,628 B | 2068 | HAMBAK TECH & SERVICES DIGITAL TRAINING ACADEMY Controller (Phase 1) Handles public course directory, privacy-preserving application & invitation activation, ca |
 | `backend/controllers/AcademyLmsController.php` | `AcademyLmsController` | 146,648 B | 3053 | HAMBAK TECH ACADEMY (HTDA) — Complete Learning Management System Controller Covers: - Student LMS Portal (Curriculum/Lessons, Progress, Timetable, Attendance, P |
 | `backend/controllers/AccountingController.php` | `AccountingController` | 35,514 B | 834 | REST API Controller for HAMBAKTECH Integrated Business Management & Accounting (11 Modules). |
-| `backend/controllers/AdditionalServicesController.php` | `AdditionalServicesController` | 303,202 B | 5857 | Phase 4 — Verified Async NIMC Clearance, Validation, Personalisation, NPC Attestation & Delinking Controller Strictly isolates `identity_type = "ADDITIONAL"` wo |
+| `backend/controllers/AdditionalServicesController.php` | `AdditionalServicesController` | 303,193 B | 5857 | Phase 4 — Verified Async NIMC Clearance, Validation, Personalisation, NPC Attestation & Delinking Controller Strictly isolates `identity_type = "ADDITIONAL"` wo |
 | `backend/controllers/AdminController.php` | `AdminController` | 502,589 B | 9743 | Super Administrator Global Management Controller Real-time financial analytics, customer registry, staff RBAC, and gateway management |
 | `backend/controllers/AdminOpsController.php` | `AdminOpsController` | 24,886 B | 589 | Private Admin NIN & BVN Operations API Controller. Strictly enforces server-side RBAC on every endpoint. Reuses the existing VerificationController, AdditionalS |
 | `backend/controllers/AuthController.php` | `AuthController` | 103,346 B | 2175 | Authentication and User Account Management Controller |
@@ -54,6 +54,7 @@
 | `backend/controllers/CustomerController.php` | `CustomerController` | 89,922 B | 1969 | Customer Dashboard Aggregator, Security, KYC, Documents, Store, Academy & Messages Controller |
 | `backend/controllers/EnrolmentController.php` | `EnrolmentController` | 203,476 B | 4077 | Stage 4 — HAMBAK ENROLMENT CENTRE Controller Manages verified 2SureVerify manual NIN Enrolment workflows: - NIN Enrolment (Adult): bvn_enroll_adult -> /api/v1/b |
 | `backend/controllers/HacosAiController.php` | `HacosAiController` | 15,273 B | 341 | HACOS Phase E — AI Employees, Providers, Models, Model Policies & Tool Registry Controller |
+| `backend/controllers/HacosApiOpsController.php` | `HacosApiOpsController` | 6,124 B | 150 | Controller for HACOS Phase 5A — Developer Pricing, Outbound Webhooks, AI-Operated API Operations Dashboard & Developer Support Incidents. |
 | `backend/controllers/HacosBillingCommercialController.php` | `HacosBillingCommercialController` | 6,244 B | 161 | HACOS Phase S — Billing, Usage & Commercial Management Controller. |
 | `backend/controllers/HacosCommandCentreController.php` | `HacosCommandCentreController` | 8,564 B | 214 | HACOS Phase I — Chief of Staff & CEO Command Centre REST Controller |
 | `backend/controllers/HacosCommercialController.php` | `HacosCommercialController` | 6,207 B | 143 | HACOS Phase F/G — Commercial AI Administration, Catalogue Sync, Cost Snapshots, Staff Model Assignment Workflow, Commercial Pricing & Customer API Safeguard RES |
@@ -77,17 +78,17 @@
 | `backend/controllers/HacosTaskProjectController.php` | `HacosTaskProjectController` | 4,592 B | 121 | HACOS Phase J — Projects, DAG Tasks & Execution Runs REST Controller |
 | `backend/controllers/HambakManualController.php` | `HambakManualController` | 175,588 B | 3798 | Unified Service Routing Configuration & HAMBAK MANUAL Fulfilment Desk Controller (Phase 5B) Enforces strict RBAC separation: - routing_config           -> servi |
 | `backend/controllers/ModificationController.php` | `ModificationController` | 245,273 B | 4860 | Stage 3 — Sovereign Manual NIN & BVN Modification Controller Strictly isolates NIN Modification and BVN Modification across service listing, input validation, d |
-| `backend/controllers/NecoNceeController.php` | `NecoNceeController` | 265,814 B | 5701 | NECO National Common Entrance Examination (NCEE) Registration Controller (Phase 1) Phase 1 Scope: - Examination session, Unity College & Exam Centre configurati |
+| `backend/controllers/NecoNceeController.php` | `NecoNceeController` | 265,822 B | 5701 | NECO National Common Entrance Examination (NCEE) Registration Controller (Phase 1) Phase 1 Scope: - Examination session, Unity College & Exam Centre configurati |
 | `backend/controllers/NotificationController.php` | `NotificationController` | 34,078 B | 795 | Comprehensive Notification, Broadcast & Announcement Administration Controller |
-| `backend/controllers/PrintingController.php` | `PrintingController` | 116,037 B | 2472 | Production Controller for Printing & Document Services Module Integrates cleanly with existing Auth, Wallet, Payment Adapters, Uploaded Documents & Notification |
+| `backend/controllers/PrintingController.php` | `PrintingController` | 116,065 B | 2472 | Production Controller for Printing & Document Services Module Integrates cleanly with existing Auth, Wallet, Payment Adapters, Uploaded Documents & Notification |
 | `backend/controllers/PublicApiGatewayController.php` | `PublicApiGatewayController` | 3,401 B | 88 | HACOS Phase Q — Inbound Public API Gateway Consumer & Admin Governance Controller. Consumer routes under `/api/v1/public/*` NEVER call Auth::requireAuth() (huma |
 | `backend/controllers/ReferralController.php` | `ReferralController` | 61,010 B | 1313 | Referral & Rewards Engine, Transaction PIN Governance, MFA & Session Security Controller |
 | `backend/controllers/SettingsController.php` | `SettingsController` | 32,490 B | 588 | Unified Global Settings Management Controller Reconciles and manages all 22 required administration categories with MySQL persistence. |
 | `backend/controllers/SupportController.php` | `SupportController` | 37,533 B | 850 | Enterprise Support & Help Centre Controller Real-time customer ticketing, staff assignment, internal notes, attachments, and status tracking |
 | `backend/controllers/SystemController.php` | `SystemController` | 14,170 B | 375 | System Health, Schema Sync, Diagnostics, Public Rates & cPanel Controller |
 | `backend/controllers/TelecomController.php` | `TelecomController` | 349,659 B | 7310 | Production Telecommunications & VTU Controller Target: cPanel PHP 8.2+ / MySQL 8.x |
-| `backend/controllers/VerificationController.php` | `VerificationController` | 207,890 B | 3974 | Sovereign Identity Verification & Modification Controller Supports Veripine and 2SureVerify Providers with atomic debit, honest provider checks & auto-refund |
-| `backend/controllers/WalletController.php` | `WalletController` | 249,495 B | 4862 | Production Financial Settlement & Wallet Management Controller Target: PHP 8.2+ / MySQL 8.x |
+| `backend/controllers/VerificationController.php` | `VerificationController` | 207,934 B | 3974 | Sovereign Identity Verification & Modification Controller Supports Veripine and 2SureVerify Providers with atomic debit, honest provider checks & auto-refund |
+| `backend/controllers/WalletController.php` | `WalletController` | 249,651 B | 4862 | Production Financial Settlement & Wallet Management Controller Target: PHP 8.2+ / MySQL 8.x |
 
 ## Core Business Services (58 files in `backend/services/`)
 | File | Class / Symbol | Size | Lines | Summary / Key Public Methods |
@@ -110,7 +111,7 @@
 | `backend/services/CustomerNotificationDispatcher.php` | `CustomerNotificationDispatcher` | 31,570 B | 727 | Unified Phase 6E Customer Lifecycle Notification Dispatcher. Centralizes customer notifications across: - `notifications` (in-app notification bell) - `customer |
 | `backend/services/CustomerSupportAssistantService.php` | `CustomerSupportAssistantService` | 33,431 B | 671 | Customer-Facing Support Assistant grounded strictly in published, customer_approved, public HOCOS knowledge documents and safe public FAQs. Security & Governanc |
 | `backend/services/DashboardConfigService.php` | `DashboardConfigService` | 50,240 B | 931 | Central Role Catalog, Dashboard Assignment, and Draft/Preview/Publish Dashboard Configuration Service |
-| `backend/services/EmailService.php` | `EmailService` | 140,211 B | 2522 | Centralized Transactional Email Service Manages SMTP configuration, template rendering, and delivery auditing via CommunicationDelivery. |
+| `backend/services/EmailService.php` | `EmailService` | 140,215 B | 2522 | Centralized Transactional Email Service Manages SMTP configuration, template rendering, and delivery auditing via CommunicationDelivery. |
 | `backend/services/FootprintService.php` | `FootprintService` | 10,258 B | 286 | Centralized Enterprise Activity Monitoring & Security Audit Trail Engine Records all user/customer/visitor/service transactions securely in MySQL. |
 | `backend/services/FulfilmentRouterService.php` | `FulfilmentRouterService` | 81,562 B | 1707 | Unified Service Routing & Fulfilment Engine (Phase 3) Central decision engine governing: 1. Resolving per-SKU fulfilment_mode ('provider_instant' \| 'provider_a |
 | `backend/services/IdentityNormalizationService.php` | `IdentityNormalizationService` | 17,068 B | 444 | Canonical identity payload unwrapping, date normalization, and KYC comparison across 2SureVerify, Veripine, NIN, and BVN verification responses. |
@@ -151,37 +152,40 @@
 | `backend/services/WalletService.php` | `WalletService` | 35,698 B | 813 | High-Integrity Financial Settlement Engine Guarantees ACID compliance, SELECT ... FOR UPDATE row-level locking, negative balance prevention, idempotency, and im |
 | `backend/services/WebPushService.php` | `WebPushService` | 30,605 B | 722 | HAMBAK — Pure PHP 8.3 Web Push Engine (RFC 8291 aes128gcm + RFC 8292 VAPID ES256). - Zero external Composer dependencies (uses native OpenSSL prime256v1, HKDF,  |
 
-## HOCOS AI Operating System Services (35 files in `backend/services/Hacos/`)
+## HOCOS AI Operating System Services (39 files in `backend/services/Hacos/`)
 | File | Class / Symbol | Size | Lines | Summary / Key Public Methods |
 |---|---|---:|---:|---|
 | `backend/services/Hacos/AiProviderGateway.php` | `AiProviderGateway` | 60,915 B | 1194 | HACOS Phase F — Unified Multi-Provider AI Gateway & Runware Execution Pipeline. Enforces: 1. Request validation & capability verification (zero unverified provi |
 | `backend/services/Hacos/HacosAiEmployeeService.php` | `HacosAiEmployeeService` | 45,372 B | 873 | HACOS Phase E — Managed Non-Human AI Employees, Lifecycle State Machine, Permissions & Controlled Task Runs. Security Guarantees: - AI Employees NEVER create `u |
 | `backend/services/Hacos/HacosAiProviderService.php` | `HacosAiProviderService` | 64,346 B | 1283 | HACOS Phase E — Multi-Provider AI Registry, Model Registry & Department Model Policies. Security Guarantees: - Provider API keys are encrypted via AEAD/HKDF Enc |
+| `backend/services/Hacos/HacosApiOpsService.php` | `HacosApiOpsService` | 40,306 B | 774 | HACOS Phase 5 Addition — AI-Operated API Management, Automated Error Detection, 12-Step Diagnosis & Resolution Workflow, Controlled Low-Risk Auto-Repair, Strict |
 | `backend/services/Hacos/HacosApprovalService.php` | `HacosApprovalService` | 60,302 B | 1118 | HACOS Phase E — Human / CEO Governance Approval Workflows & Hard-Blocked AI Guardrails. Security Guarantees: - Strict anti-self-approval: requester CANNOT appro |
 | `backend/services/Hacos/HacosBillingCommercialService.php` | `HacosBillingCommercialService` | 19,766 B | 364 | HACOS Phase S — Billing, Usage & Commercial Management Service. Financial Source-of-Truth Guarantee: - ZERO duplicate wallet or ledger tables. - Live wallet set |
 | `backend/services/Hacos/HacosBudgetUsageService.php` | `HacosBudgetUsageService` | 86,470 B | 1711 | HACOS Phase E — AI Budgets, Hard-Stop Enforcement, Usage Ledger & Performance Analytics. Guarantees: - Tracks spend caps across global, department, ai_employee, |
 | `backend/services/Hacos/HacosBusinessIntegrationService.php` | `HacosBusinessIntegrationService` | 14,398 B | 274 | HACOS Phase L — Read-Only Business Integration Adapters & Approval-Gated Action Proposals. Strictly zero duplicated transaction or wallet ledgers; reads directl |
-| `backend/services/Hacos/HacosCommandCentreService.php` | `HacosCommandCentreService` | 155,491 B | 2487 | HACOS Phase I — Chief of Staff & CEO Command Centre Service. Implements all 12 Appendix A Executive Overview Widgets, Grounded Chief of Staff Advisor with Citat |
-| `backend/services/Hacos/HacosCommercialService.php` | `HacosCommercialService` | 104,383 B | 2019 | HACOS Phase F/G — Live Provider Catalogue Sync, Immutable Cost Snapshots, Guided Internal Staff/Department/AI Model Assignments, Commercial Customer Pricing Eng |
+| `backend/services/Hacos/HacosCommandCentreService.php` | `HacosCommandCentreService` | 161,096 B | 2588 | HACOS Phase I — Chief of Staff & CEO Command Centre Service. Implements all 12 Appendix A Executive Overview Widgets, Grounded Chief of Staff Advisor with Citat |
+| `backend/services/Hacos/HacosCommercialService.php` | `HacosCommercialService` | 104,449 B | 2019 | HACOS Phase F/G — Live Provider Catalogue Sync, Immutable Cost Snapshots, Guided Internal Staff/Department/AI Model Assignments, Commercial Customer Pricing Eng |
 | `backend/services/Hacos/HacosCosAttachmentService.php` | `HacosCosAttachmentService` | 65,241 B | 1354 | Secure Private Attachment Processing, Safe Archive Inventory, SSRF-Safe Link Preview, and Server-Side Speech-to-Text Dispatch for the existing CEO–Chief of Staf |
 | `backend/services/Hacos/HacosCosResponseEngine.php` | `HacosCosResponseEngine` | 136,514 B | 2115 | Professional Executive & Technical Response Engine for the existing HOCOS Chief of Staff. Guarantees: - Zero fabricated metrics: distinguishes human employees,  |
 | `backend/services/Hacos/HacosCredentialAccessService.php` | `HacosCredentialAccessService` | 52,322 B | 1168 | Methods: `isMrCrisIdentity()`, `getMrCrisProfile()`, `expireOverdueRecords()`, `getOverview()`, `createRequest()`, `decideRequest()` |
 | `backend/services/Hacos/HacosCustomerServiceIntelligenceService.php` | `HacosCustomerServiceIntelligenceService` | 20,163 B | 370 | HACOS Phase M — Customer Service Intelligence, Grounded Triage & Human-Approved Reply Dispatch. |
 | `backend/services/Hacos/HacosDepartmentWorkflowService.php` | `HacosDepartmentWorkflowService` | 18,452 B | 351 | HACOS Phase K — Department Workflows & 40 Canonical Position Templates across 12 Departments. |
-| `backend/services/Hacos/HacosDevPortalService.php` | `HacosDevPortalService` | 26,214 B | 508 | HACOS Phase R — Customer Developer Portal & OpenAPI 3.1 Specification Service. Strictly isolated to authenticated customers managing THEIR OWN sandbox apps, key |
+| `backend/services/Hacos/HacosDevPortalService.php` | `HacosDevPortalService` | 30,413 B | 572 | HACOS Phase R — Customer Developer Portal & OpenAPI 3.1 Specification Service. Strictly isolated to authenticated customers managing THEIR OWN sandbox apps, key |
+| `backend/services/Hacos/HacosDeveloperPricingService.php` | `HacosDeveloperPricingService` | 19,941 B | 387 | HACOS Phase 5A — Separate Developer API Pricing System. Guarantees: - Completely separated from retail customer pricing tables (read-only snapshot links). - NEV |
 | `backend/services/Hacos/HacosDeveloperWorkforceService.php` | `HacosDeveloperWorkforceService` | 55,260 B | 1169 | HACOS Developer Workforce — Grounded System Knowledge, Source Code Intelligence, Production/Staging Topology, 16-Step Task Execution, Escalation Governance & Qu |
 | `backend/services/Hacos/HacosEngineeringService.php` | `HacosEngineeringService` | 62,884 B | 1306 | HACOS Phase O — Software Development Department Engineering Capabilities: - 12 Configurable Engineering Roles mapped cleanly to DEV & canonical templates - 10 E |
 | `backend/services/Hacos/HacosFeatureFlagService.php` | `HacosFeatureFlagService` | 23,602 B | 579 | HACOS Phase C — Master Kill Switch, Subsection Flags & Immutable Future-Phase Guard |
 | `backend/services/Hacos/HacosFinanceService.php` | `HacosFinanceService` | 13,500 B | 255 | HACOS Phase N — Finance & Reconciliation Governance Service. Integrates directly with authoritative `AccountingReconciliationService` and `HacosBudgetUsageServi |
-| `backend/services/Hacos/HacosFoundationService.php` | `HacosFoundationService` | 34,193 B | 756 | HACOS Phase C — Foundation Data, Organization, Governance & Hash-Chained Audit Service Guarantees: - Zero fake or placeholder AI employee counts, model telemetr |
+| `backend/services/Hacos/HacosFoundationService.php` | `HacosFoundationService` | 34,263 B | 757 | HACOS Phase C — Foundation Data, Organization, Governance & Hash-Chained Audit Service Guarantees: - Zero fake or placeholder AI employee counts, model telemetr |
 | `backend/services/Hacos/HacosIdentityService.php` | `HacosIdentityService` | 62,606 B | 1407 | HACOS Phase D — Identity Directory, CEO Governance, Scoped Role & Permission Overrides, Session Security Enforcement, Non-Login AI Identity Registry & Change Hi |
 | `backend/services/Hacos/HacosKnowledgeService.php` | `HacosKnowledgeService` | 98,746 B | 2078 | HACOS Phase H — Corporate Knowledge Repository, Ingestion & Extraction Pipeline, Versioning, Governance Approval, Expiry/Conflict Detection, Prompt-Injection Sa |
+| `backend/services/Hacos/HacosLiveAuditRouter.php` | `HacosLiveAuditRouter` | 20,472 B | 357 | Proportional intent-based live production audit router for the HOCOS Chief of Staff. Guarantees: - Only runs checks proportional to the CEO's actual question (n |
 | `backend/services/Hacos/HacosNotificationService.php` | `HacosNotificationService` | 20,041 B | 442 | HACOS Phase AA — Multi-Channel Governance Notification Engine. Dispatches real notifications across: 1. In-App Notification Center (`notifications` table) 2. Em |
 | `backend/services/Hacos/HacosOperationsService.php` | `HacosOperationsService` | 30,681 B | 591 | HACOS Phase X — Production Operations & Continuous Improvement Service Enforces: - Incident management (SEV-1/SEV-2 cannot resolve/close without linked postmort |
 | `backend/services/Hacos/HacosOrgService.php` | `HacosOrgService` | 45,322 B | 975 | HACOS Phase E — Organisation Management: Departments (create/edit/enable/disable/hierarchy), Positions (with cycle prevention), Human Employees (CRUD/link/suspe |
 | `backend/services/Hacos/HacosOutboundProviderService.php` | `HacosOutboundProviderService` | 53,645 B | 1060 | HACOS Phase P — Outbound External Provider Integrations Service. Security & Architectural Guarantees: - Outbound-only boundary (strictly separated from Phase Q  |
 | `backend/services/Hacos/HacosPermissionService.php` | `HacosPermissionService` | 42,293 B | 1067 | HACOS Phase C + D — Central Server-Side Identity, CEO Governance, Role & RBAC Resolution Engine Security Guarantees: - Denies all portal roles (customer, studen |
-| `backend/services/Hacos/HacosPublicApiService.php` | `HacosPublicApiService` | 72,175 B | 1398 | HACOS Phase Q — Inbound Public API Gateway Service. Security & Boundary Guarantees: - Strictly serves approved external endpoints under `/api/v1/public/*` ONLY. |
+| `backend/services/Hacos/HacosPublicApiService.php` | `HacosPublicApiService` | 87,209 B | 1682 | HACOS Phase Q — Inbound Public API Gateway Service. Security & Boundary Guarantees: - Strictly serves approved external endpoints under `/api/v1/public/*` ONLY. |
 | `backend/services/Hacos/HacosReportingAutomationService.php` | `HacosReportingAutomationService` | 60,267 B | 1151 | HACOS Phase T — Reporting, Schedules, Workflow Automation & Dead-Letter Governance Guarantees: - Zero duplicate finance, wallet, transaction, customer, or task  |
 | `backend/services/Hacos/HacosResilienceService.php` | `HacosResilienceService` | 15,742 B | 352 | HACOS Phase V — Performance, Reliability & Resilience Service Capabilities: - Provider circuit-breaker state inspection & bounded transitions (closed / open / h |
 | `backend/services/Hacos/HacosScaleMultiTenantService.php` | `HacosScaleMultiTenantService` | 57,857 B | 1169 | HACOS Phase Y — Scale, Multi-Tenant Isolation, Multi-Country, Multi-Currency, Mobile & Service Expansion Engine Guarantees: - Hierarchy: Platform -> Tenant/Orga |
@@ -189,6 +193,7 @@
 | `backend/services/Hacos/HacosSecurityComplianceService.php` | `HacosSecurityComplianceService` | 40,648 B | 818 | HACOS Phase U — Security, Privacy & Compliance Hardening Service Guarantees: - Zero duplicate users, wallets, wallet_ledger, transactions, approvals, or audit t |
 | `backend/services/Hacos/HacosTaskProjectService.php` | `HacosTaskProjectService` | 54,047 B | 1042 | HACOS Phase J — Central Task & Project Execution Engine. Guarantees: - DAG dependency cycle detection (DEPENDENCY_CYCLE_DETECTED) - Dependency completion gating |
 | `backend/services/Hacos/HacosToolRegistryService.php` | `HacosToolRegistryService` | 28,653 B | 508 | HACOS Phase E — AI Tool Registry, Allowlist Assignments & Governed Tool Execution. Security Guarantees: - Tools explicitly classify risk (`low\|medium\|high\|cr |
+| `backend/services/Hacos/HacosWebhookService.php` | `HacosWebhookService` | 21,702 B | 504 | HACOS Phase 5A — Secure Outbound Developer Webhooks Service. Security & Reliability Guarantees: - HTTPS-only URLs with strict SSRF blocklist (blocks loopback, R |
 
 ## Error Handling & Logging Conventions
 - Standard JSON responses via `HambakTech\Core\Response::success()` and `Response::error($msg, $status, $errors, $code)`.
