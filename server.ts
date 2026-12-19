@@ -52,6 +52,7 @@ import {
   handleReferralGrowthReport,
 } from './server/routes/referralsAndWithdrawals.js';
 import { listCustomerApprovedKnowledge } from './server/services/hacosKnowledgeService.js';
+import { supportAssistantRouter } from './server/routes/supportAssistant.js';
 import { parseToken } from './server/routes/auth.js';
 import { getDashboardConfig, normalizeDashboardKey } from './server/services/dashboardConfig.js';
 import { db } from './server/db/database.js';
@@ -211,6 +212,7 @@ async function startServer() {
   app.use('/api/v1/mobile/v1', mobileV1Router);
   app.use('/api/v1/public', publicApiRouter);
   app.use('/api/developer-portal', devPortalRouter);
+  app.use('/api/support/assistant', supportAssistantRouter);
   app.get('/api/v1/knowledge/public', (req, res) => {
     const data = listCustomerApprovedKnowledge(String(req.query.q || ''), String(req.query.department || ''));
     return res.json({ success: true, ...data });
@@ -250,6 +252,11 @@ async function startServer() {
         version: '1.0.1',
       },
     });
+  });
+
+  // Never expose uploaded AI Studio attachment files via static serving or SPA fallback
+  app.all('/assets/aistudio/*', (_req, res) => {
+    res.status(404).type('text/plain').send('Not Found');
   });
 
   // Ensure unmatched /api/* endpoints return JSON 404 instead of SPA HTML

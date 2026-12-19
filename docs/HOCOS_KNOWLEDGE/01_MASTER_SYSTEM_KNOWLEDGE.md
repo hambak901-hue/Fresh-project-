@@ -1,6 +1,6 @@
 # 01 — HAMBAK Master System Knowledge
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Executive Summary
 
@@ -9,20 +9,19 @@
 ### Verified Ecosystem Snapshot
 | Metric | Value | Source |
 |---|---|---|
-| Workspace Source Files (excl. `node_modules`/`dist`) | **883** | `[CODE-VERIFIED]` |
+| Workspace Source Files (excl. `node_modules`/`dist`) | **889** | `[CODE-VERIFIED]` |
 | Registered Backend API Routes | **1,099** (incl. 281 HOCOS routes) | `[CODE-VERIFIED]` |
 | PHP Backend Controllers | **46** | `[CODE-VERIFIED]` |
 | Core PHP Services / HOCOS Services | **58** / **39** | `[CODE-VERIFIED]` |
 | Provider & AI Adapters | **27** | `[CODE-VERIFIED]` |
-| SQL Migration Scripts (`upgrade` + `rollback`) | **136** | `[CODE-VERIFIED]` |
+| SQL Migration Scripts (`upgrade` + `rollback`) | **138** | `[CODE-VERIFIED]` |
 | Unique Backend Env Variable References | **81** | `[CODE-VERIFIED]` |
-| Production MySQL Database | **`qfqzpeqx_hambak`** (MySQL `unknown`) | `[LIVE-VERIFIED]` |
-| Production Tables / Views / Foreign Keys | **0 tables, 0 views, 0 FKs** | `[LIVE-VERIFIED]` |
-| Active HOCOS Departments (live DB) | **0** | `[LIVE-VERIFIED]` |
-| Active HOCOS AI Employees (live DB) | **0** | `[LIVE-VERIFIED]` |
-| Knowledge Docs in Live HOCOS DB (before upload) | **0** | `[LIVE-VERIFIED]` |
-| Hosting Stack | **LiteSpeed / PHP unknown / Linux** | `[LIVE-VERIFIED]` |
-| Disk Capacity | **? GB free / ? GB total** | `[LIVE-VERIFIED]` |
+| Production MySQL Database | **`qfqzpeqx_hambak`** (MySQL `8.0.42`) | `[LIVE-SNAPSHOT: 2026-12-18T22:50:34Z]` |
+| Production Tables / Views / Foreign Keys | **353 tables, 2 views, 98 FKs** | `[LIVE-SNAPSHOT: 2026-12-18T22:50:34Z]` |
+| Active HOCOS Departments (live DB) | **13** | `[LIVE-SNAPSHOT: 2026-12-18T22:50:34Z]` |
+| Active HOCOS AI Employees (live DB) | **1** | `[LIVE-SNAPSHOT: 2026-12-18T22:50:34Z]` |
+| Hosting Stack | **LiteSpeed / PHP 8.3.38 / Linux** | `[LIVE-SNAPSHOT: 2026-12-18T22:50:34Z]` |
+| Disk Capacity | **550.2 GB free / 2699.55 GB total** *(last snapshot)* | `[LIVE-SNAPSHOT: 2026-12-18T22:50:34Z]` |
 
 ## Complete Knowledge Index
 
@@ -31,7 +30,7 @@
 2. [`02_COMPLETE_PROJECT_DIRECTORY.md`](./02_COMPLETE_PROJECT_DIRECTORY.md) — Annotated full project directory tree and file inventory
 3. [`03_BACKEND_ARCHITECTURE.md`](./03_BACKEND_ARCHITECTURE.md) — PHP backend core, middleware, controllers, services, cron, and HOCOS engine
 4. [`04_FRONTEND_ARCHITECTURE.md`](./04_FRONTEND_ARCHITECTURE.md) — React/TypeScript/Vite/PWA frontend, dashboards, hooks, and Android wrapper
-5. [`05_PRODUCTION_DATABASE_SCHEMA.md`](./05_PRODUCTION_DATABASE_SCHEMA.md) — Complete live MySQL schema (all 0 tables & views, columns, types, indexes, FKs)
+5. [`05_PRODUCTION_DATABASE_SCHEMA.md`](./05_PRODUCTION_DATABASE_SCHEMA.md) — Complete live MySQL schema (all 355 tables & views, columns, types, indexes, FKs)
 6. [`06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md`](./06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md) — LiteSpeed, PHP 8.3, MySQL 8.0, extensions, limits, storage, `.htaccess`, cron
 7. [`07_DOMAINS_AND_SUBDOMAINS.md`](./07_DOMAINS_AND_SUBDOMAINS.md) — Complete domain, subdomain, and directory classification matrix
 8. [`08_API_AND_PROVIDER_INTEGRATIONS.md`](./08_API_AND_PROVIDER_INTEGRATIONS.md) — Every identity, telecom, payment, SMS, email, and AI provider documented

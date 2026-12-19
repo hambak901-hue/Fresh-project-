@@ -125,20 +125,32 @@ function sleepMs(ms) {
 function runCurlConfig(netrcPath, configLines, allowMissing = false) {
   const tmpDir = path.dirname(netrcPath);
   const cfgPath = path.join(tmpDir, `batch-${Date.now()}-${Math.random().toString(16).slice(2)}.cfg`);
-  fs.writeFileSync(cfgPath, configLines.join('\n') + '\n', { mode: 0o600 });
+  // Repeat netrc-file inside every `next` block because curl 7.88 resets per-request options after `next`.
+  const expanded = [];
+  for (const line of configLines) {
+    expanded.push(line);
+    if (line.startsWith('url = ')) {
+      expanded.push(`netrc-file = "${escapeCurlConfigValue(netrcPath)}"`);
+    }
+  }
+  fs.writeFileSync(cfgPath, expanded.join('\n') + '\n', { mode: 0o600 });
   try {
-    for (let attempt = 0; attempt < 5; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       const argsList = allowMissing
-        ? ['-sS', '--netrc-file', netrcPath, '-K', cfgPath]
-        : ['-sS', '--fail-with-body', '--netrc-file', netrcPath, '-K', cfgPath];
+        ? ['-sS', '-m', '45', '-K', cfgPath]
+        : ['-sS', '-m', '60', '--fail-with-body', '-K', cfgPath];
       const res = spawnSync('curl', argsList, { encoding: 'utf-8', maxBuffer: 20 * 1024 * 1024 });
       if (res.status === 0 || (allowMissing && res.status === 78)) {
         return res.stdout;
       }
       const errText = (res.stderr || res.stdout || '').trim();
-      const isTransient = res.status === 2 || res.status === 7 || res.status === 28 || res.status === 35 || res.status === 55 || res.status === 56 || /banner|timed out|reset|connection/i.test(errText);
-      if (isTransient && attempt < 4) {
-        sleepMs(2000 * (attempt + 1));
+      // Never hammer SSHD on explicit authentication failures (triggers Imunify360/CSF IP block).
+      if (res.status === 67 || /Authentication failure/i.test(errText)) {
+        fail(`SFTP authentication failed (exit ${res.status}): stopping immediately to avoid firewall lockout.`);
+      }
+      const isTransient = res.status === 7 || res.status === 28 || res.status === 35 || res.status === 55 || res.status === 56 || /timed out|reset/i.test(errText);
+      if (isTransient && attempt < 2) {
+        sleepMs(3000 * (attempt + 1));
         continue;
       }
       if (!allowMissing) {
@@ -154,7 +166,7 @@ function runCurlConfig(netrcPath, configLines, allowMissing = false) {
 
 function uploadBatched(netrcPath, uploads) {
   for (let i = 0; i < uploads.length; i += BATCH_SIZE) {
-    if (i > 0) sleepMs(750);
+    if (i > 0) sleepMs(1500);
     const chunk = uploads.slice(i, i + BATCH_SIZE);
     const lines = [];
     for (const item of chunk) {

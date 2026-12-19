@@ -1,8 +1,16 @@
 # 17 — Knowledge Changelog
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Version History
+
+### `2026-12-19T04:25:28Z` — `workspace-refresh`
+- **Live Audit:** `No (static only)`
+- **Summary:** Files +0 / ~1 / -0 | Routes +0 / -0 | Tables +0 / -0 | EnvRefs +0 / -0
+
+### `2026-12-19T04:24:56Z` — `workspace-refresh`
+- **Live Audit:** `No (static only)`
+- **Summary:** Files +8 / ~17 / -2 | Routes +0 / -0 | Tables +0 / -0 | EnvRefs +0 / -0
 
 ### `2026-12-19T02:52:46Z` — `workspace-refresh`
 - **Live Audit:** `No (static only)`

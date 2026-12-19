@@ -593,6 +593,30 @@ class HacosAiEmployeeService
         $steps = 0;
         $toolCalls = 0;
         $toolSummary = null;
+        $toolData = null;
+
+        // If no explicit tool_key was specified, automatically execute the employee's primary approved read-only tool
+        if ($toolKey === '') {
+            try {
+                HacosToolRegistryService::ensureDepartmentToolsForAiEmployee($db, $ai, $ctx['user_id'] ?? null);
+                $autoTool = $db->fetchOne(
+                    'SELECT t.tool_key
+                     FROM hacos_ai_employee_tools et
+                     INNER JOIN hacos_ai_tools t ON t.id = et.tool_id
+                     WHERE et.ai_employee_id = :eid AND et.status = "active"
+                       AND t.status = "active" AND t.availability_status = "available"
+                       AND t.is_hard_blocked = 0 AND t.requires_human_approval = 0
+                     ORDER BY FIELD(t.tool_key, "check_provider_health", "reconciliation_variance_scan", "triage_support_ticket", "draft_executive_briefing", "read_department_kpis") ASC, t.tool_key ASC
+                     LIMIT 1',
+                    ['eid' => $aiId]
+                );
+                if ($autoTool && !empty($autoTool['tool_key'])) {
+                    $toolKey = (string)$autoTool['tool_key'];
+                }
+            } catch (Throwable) {
+            }
+        }
+
         if ($toolKey !== '') {
             $steps++;
             $toolCalls++;
@@ -623,6 +647,7 @@ class HacosAiEmployeeService
                 $row = $db->fetchOne('SELECT * FROM hacos_ai_task_runs WHERE id = :id LIMIT 1', ['id' => $runId]);
                 return $row ? self::hydrateTaskRunRow($row) : [];
             }
+            $toolData = $toolRes['output'] ?? null;
             $toolSummary = json_encode($toolRes['output'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         }
 
@@ -630,6 +655,7 @@ class HacosAiEmployeeService
         // Gather department-scoped Knowledge RAG & approved company lessons (safe non-fatal)
         $ragFenced = [];
         $ragCitations = [];
+        $ragSnippets = [];
         $lessonNotes = [];
         try {
             $flags = HacosFeatureFlagService::getFlags($db);
@@ -658,6 +684,10 @@ class HacosAiEmployeeService
                     }
                     $cit = (string)($hit['citation'] ?? $hit['doc_code'] ?? 'KB');
                     $ragCitations[] = $cit;
+                    $rawSnippet = trim(strip_tags((string)($hit['content_text'] ?? $hit['snippet'] ?? '')));
+                    if ($rawSnippet !== '') {
+                        $ragSnippets[] = sprintf('- %s: %s', $cit, mb_substr(preg_replace('/\s+/', ' ', $rawSnippet) ?: $rawSnippet, 0, 220));
+                    }
                 }
             }
         } catch (Throwable) {
@@ -703,11 +733,12 @@ class HacosAiEmployeeService
             'system_prompt' => $sysPrompt,
         ]);
         $dur = (int)round((microtime(true) - $start) * 1000);
+        $usedDeterministicFallback = false;
 
         if (!empty($gwRes['ok'])) {
             $baseOutput = trim((string)($gwRes['output_text'] ?? $gwRes['summary'] ?? ''));
             if ($toolSummary) {
-                $baseOutput .= "\nTool output ({$toolKey}): " . mb_substr($toolSummary, 0, 500);
+                $baseOutput .= "\nTool output ({$toolKey}): " . mb_substr($toolSummary, 0, 600);
             }
             if (!empty($ragCitations)) {
                 $baseOutput .= "\nKnowledge Citations: " . implode('; ', array_slice($ragCitations, 0, 4));
@@ -726,18 +757,50 @@ class HacosAiEmployeeService
                     'dur' => $dur, 'id' => $runId,
                 ]
             );
+        } elseif ($toolSummary !== null || !empty($ragCitations) || !empty($lessonNotes)) {
+            // Honest deterministic tool/knowledge execution: NEVER claims live LLM synthesis ran.
+            $usedDeterministicFallback = true;
+            $errCode = (string)($gwRes['error_code'] ?? 'PROVIDER_UNAVAILABLE');
+            $errMsg = mb_substr((string)($gwRes['message'] ?? 'Live text model unavailable'), 0, 220);
+            $parts = [];
+            $parts[] = "Execution Mode: Deterministic Tool & Knowledge Briefing (Live LLM unavailable: {$errCode})";
+            $parts[] = "Assigned Specialist: {$ai['display_name']} ({$jobTitle}, {$deptCode}) — Task: {$title}";
+            if ($toolSummary !== null && $toolSummary !== '') {
+                $parts[] = "Authorized Tool Executed ({$toolKey}): " . mb_substr($toolSummary, 0, 1200);
+            }
+            if (!empty($ragCitations)) {
+                $parts[] = 'Department Knowledge Citations: ' . implode('; ', array_slice($ragCitations, 0, 4));
+            }
+            if (!empty($ragSnippets)) {
+                $parts[] = "Retrieved Guidance:\n" . implode("\n", array_slice($ragSnippets, 0, 3));
+            }
+            if (!empty($lessonNotes)) {
+                $parts[] = "Approved Company Lessons:\n- " . implode("\n- ", array_slice($lessonNotes, 0, 3));
+            }
+            $parts[] = "Disclosure: Live AI narrative synthesis could not run ({$errMsg}). Results above come strictly from authorized read-only tools and published department knowledge.";
+            $detOut = implode("\n\n", $parts);
+            $db->execute(
+                'UPDATE hacos_ai_task_runs
+                 SET provider_id = :pid, model_id = :mid, output_summary = :out,
+                     status = "completed", steps_taken = :steps, tool_calls_count = :tc,
+                     estimated_cost_usd = 0, duration_ms = :dur,
+                     error_code = :ec, error_message = :emsg, finished_at = NOW()
+                 WHERE id = :id',
+                [
+                    'pid' => $gwRes['provider_id'] ?? ($ai['provider_id'] ?? null),
+                    'mid' => $gwRes['model_id'] ?? ($ai['primary_model_id'] ?? null),
+                    'out' => $detOut,
+                    'steps' => $steps, 'tc' => $toolCalls,
+                    'dur' => $dur,
+                    'ec' => substr('LLM_FALLBACK_' . $errCode, 0, 64),
+                    'emsg' => mb_substr("Deterministic mode used; live LLM unavailable: {$errMsg}", 0, 250),
+                    'id' => $runId,
+                ]
+            );
         } else {
             $errCode = (string)($gwRes['error_code'] ?? 'RUN_FAILED');
             $errMsg = mb_substr((string)($gwRes['message'] ?? 'Provider execution failed'), 0, 250);
-            $partialParts = [];
-            if ($toolSummary !== null && $toolSummary !== '') {
-                $partialParts[] = "Authorized Tool Executed ({$toolKey}): " . mb_substr($toolSummary, 0, 1200);
-            }
-            if (!empty($ragCitations)) {
-                $partialParts[] = 'Knowledge Citations: ' . implode('; ', array_slice($ragCitations, 0, 4));
-            }
-            $partialParts[] = "LLM Synthesis Unavailable [{$errCode}]: {$errMsg}";
-            $partialOut = implode("\n", $partialParts);
+            $partialOut = "No authorized tool output or department knowledge matched.\nLLM Synthesis Unavailable [{$errCode}]: {$errMsg}";
             $db->execute(
                 'UPDATE hacos_ai_task_runs
                  SET provider_id = :pid, model_id = :mid, output_summary = :out,
@@ -765,12 +828,14 @@ class HacosAiEmployeeService
             [
                 'run_code' => $runCode,
                 'ai_employee_id' => $aiId,
-                'ok' => !empty($gwRes['ok']),
+                'ok' => !empty($gwRes['ok']) || $usedDeterministicFallback,
+                'execution_mode' => !empty($gwRes['ok']) ? 'live_llm' : ($usedDeterministicFallback ? 'deterministic_tool_rag' : 'failed'),
                 'request_id' => $gwRes['request_id'] ?? null,
                 'error_code' => $gwRes['error_code'] ?? null,
                 'tool_key' => $toolKey ?: null,
+                'rag_citations_count' => count($ragCitations),
             ],
-            !empty($gwRes['ok']) ? 'success' : 'failed',
+            (!empty($gwRes['ok']) || $usedDeterministicFallback) ? 'success' : 'failed',
             $request
         );
 
@@ -784,16 +849,18 @@ class HacosAiEmployeeService
         $title = trim((string)($run['task_title'] ?? 'Supervised Task'));
         $input = trim((string)($run['input_summary'] ?? ''));
         $out = trim((string)($run['output_summary'] ?? ''));
+        $errCode = strtoupper(trim((string)($run['error_code'] ?? '')));
         $errMsg = trim((string)($run['error_message'] ?? ''));
         $est = (float)($run['estimated_cost_usd'] ?? 0);
         $act = isset($run['actual_cost_usd']) && $run['actual_cost_usd'] !== null ? (float)$run['actual_cost_usd'] : null;
 
         $requested = $input !== '' ? "{$title} — {$input}" : $title;
         if ($status === 'completed') {
-            $completed = $out !== '' ? mb_substr($out, 0, 1200) : "Completed '{$title}' within assigned limits.";
-            $unfinished = 'None — all requested steps finished.';
-            $blockers = 'No blockers reported.';
-            $needsReview = 'Please review the completed deliverable before sharing or applying it externally.';
+            $completed = $out !== '' ? mb_substr($out, 0, 1400) : "Completed '{$title}' within assigned limits.";
+            $isDet = str_starts_with($errCode, 'LLM_FALLBACK_');
+            $unfinished = $isDet ? 'Narrative synthesis by a live AI text model did not run (deterministic tool & knowledge output delivered).' : 'None — all requested steps finished.';
+            $blockers = $isDet ? ($errMsg !== '' ? $errMsg : 'Live AI text model unavailable; deterministic mode used.') : 'No blockers reported.';
+            $needsReview = $isDet ? 'Review the grounded tool & knowledge summary. Configure a funded live text model to enable full AI narrative reasoning.' : 'Please review the completed deliverable before sharing or applying it externally.';
         } elseif ($status === 'pending_approval') {
             $completed = 'Initial preparation finished and paused safely before taking a governed action.';
             $unfinished = "Final execution of '{$title}' is waiting for human approval.";

@@ -28,6 +28,7 @@ use HambakTech\Core\Security;
 use HambakTech\Services\AccountingService;
 use HambakTech\Services\Hacos\HacosFeatureFlagService;
 use HambakTech\Services\Hacos\HacosFoundationService;
+use HambakTech\Services\Hacos\HacosKnowledgeAutoSyncService;
 use HambakTech\Services\Hacos\HacosNotificationService;
 use HambakTech\Services\Hacos\HacosReportingAutomationService;
 
@@ -353,6 +354,14 @@ try {
         }
     }
 
+    // Automatic checksum-gated knowledge sync across all active departments (lightweight when unchanged)
+    $kbSyncSummary = null;
+    try {
+        $kbSyncSummary = HacosKnowledgeAutoSyncService::runSync($db, false, null, $req);
+    } catch (Throwable $e) {
+        $kbSyncSummary = ['status' => 'error', 'error' => mb_substr($e->getMessage(), 0, 140)];
+    }
+
     $emit([
         'success' => true,
         'status' => 'completed',
@@ -362,6 +371,7 @@ try {
         'schedules_executed' => $schedulesExecuted,
         'schedules_dead_lettered' => $schedulesDeadLettered,
         'tasks_unlocked' => $tasksUnlocked,
+        'knowledge_autosync' => $kbSyncSummary,
         'processed' => $schedulesExecuted + $tasksUnlocked,
         'completed_at_utc' => gmdate('c'),
     ]);

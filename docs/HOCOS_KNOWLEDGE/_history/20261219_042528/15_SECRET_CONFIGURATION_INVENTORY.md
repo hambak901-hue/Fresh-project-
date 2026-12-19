@@ -1,0 +1,108 @@
+# 15 — Secret & Environment Configuration Inventory
+
+> **Last Audited:** `2026-12-19T04:24:56Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+
+> **ZERO SECRETS POLICY:** This inventory records **variable names, providers, file locations, permissions, consumer modules, and configured/missing status ONLY**. **No actual passwords, API keys, tokens, salts, or private keys appear anywhere in this package.**
+
+## Critical File-Permission Findings `[LIVE-VERIFIED]`
+| File | Current Perms | Recommended | Risk |
+|---|---|---|---|
+| `/home/qfqzpeqx/.env` | **`0666`** | `0600` | **HIGH — world-readable/writable!** |
+| `/home/qfqzpeqx/.env.production` | **`0666`** | `0600` | **HIGH — world-readable/writable!** |
+| `/home/qfqzpeqx/hambakai_app/.env` | **`0644`** | `0600` | **MEDIUM — world-readable!** |
+| `/home/qfqzpeqx/hambaktech_staging/.env` | `0600` | `0600` | OK |
+
+## Complete Environment & Secret Reference Table (81 entries)
+| Variable Name | Service / Provider | Class | Live Status (No Values!) | Primary Consumer File | Purpose |
+|---|---|---|---|---|---|
+| `APP_DEBUG` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
+| `APP_ENV` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+14) | Application runtime, CORS, URLs, storage & proxy settings |
+| `APP_KEY` | App Security | SECRET | `not in home .env` (may be in DB or optional) | `backend/services/Hacos/HacosWebhookService.php` (+1) | Salting, MFA/TOTP & cryptographic helpers |
+| `APP_NAME` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
+| `APP_SALT` | App Security | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+1) | Salting, MFA/TOTP & cryptographic helpers |
+| `APP_URL` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+2) | Application runtime, CORS, URLs, storage & proxy settings |
+| `BACKUP_ENCRYPTION_KEY` | Encryption | SECRET | `not in home .env` (may be in DB or optional) | `backend/database/backup.php` (+0) | At-rest encryption for provider keys and backups |
+| `CORS_ALLOWED_ORIGINS` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/core/Response.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
+| `CPANEL_SERVER_IP` | Hosting / SFTP | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Deployment/hosting connection references |
+| `CPANEL_SERVER_NAME` | Hosting / SFTP | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Deployment/hosting connection references |
+| `CPANEL_SFTP_HOST` | Hosting / SFTP | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Deployment/hosting connection references |
+| `CPANEL_SFTP_PASS` | Hosting / SFTP | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Deployment/hosting connection references |
+| `CPANEL_SFTP_USER` | Hosting / SFTP | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Deployment/hosting connection references |
+| `CRON_SECRET` | Cron / Scheduler | SECRET | `not in home .env` (may be in DB or optional) | `backend/cron/hacos_worker.php` (+1) | Shared secret for authenticating scheduled HTTP/CLI worker calls |
+| `DB_DATABASE` | MySQL Database | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
+| `DB_HOST` | MySQL Database | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
+| `DB_NAME` | MySQL Database | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
+| `DB_PASS` | MySQL Database | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
+| `DB_PASSWORD` | MySQL Database | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
+| `DB_PORT` | MySQL Database | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
+| `DB_USER` | MySQL Database | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
+| `DB_USERNAME` | MySQL Database | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
+| `EMAIL_FROM` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/services/EmailService.php` (+0) | Transactional email delivery (PHP mail() is disabled on host) |
+| `ENCRYPTION_KEY` | Encryption | SECRET | `not in home .env` (may be in DB or optional) | `backend/core/Encryption.php` (+4) | At-rest encryption for provider keys and backups |
+| `ENV_FILE` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/env.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
+| `FLUTTERWAVE_BASE_URL` | Flutterwave | Config | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+0) | Secondary payment gateway (currently inactive in live DB) |
+| `FLUTTERWAVE_ENCRYPTION_KEY` | Flutterwave | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
+| `FLUTTERWAVE_ENV` | Flutterwave | Config | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+0) | Secondary payment gateway (currently inactive in live DB) |
+| `FLUTTERWAVE_PUBLIC_KEY` | Flutterwave | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
+| `FLUTTERWAVE_SECRET_HASH` | Flutterwave | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
+| `FLUTTERWAVE_SECRET_KEY` | Flutterwave | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
+| `FLUTTERWAVE_WEBHOOK_SECRET` | Flutterwave | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
+| `FLW_SECRET_HASH` | Flutterwave | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
+| `FTP_HOST` | Hosting / SFTP | Config | `not in home .env` (may be in DB or optional) | `backend/controllers/SystemController.php` (+0) | Deployment/hosting connection references |
+| `HACOS_CRON_SECRET` | Cron / Scheduler | SECRET | `not in home .env` (may be in DB or optional) | `backend/cron/hacos_worker.php` (+1) | Shared secret for authenticating scheduled HTTP/CLI worker calls |
+| `HAMBAK_ENV` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/services/Hacos/Adapters/MockAiAdapter.php` (+1) | Application runtime, CORS, URLs, storage & proxy settings |
+| `HOME` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/env.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
+| `HTTPS` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/controllers/AcademyLmsController.php` (+1) | Application runtime, CORS, URLs, storage & proxy settings |
+| `JWT_SECRET` | Auth / JWT | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+6) | Session bearer token signing secret |
+| `NODE_ENV` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/services/BaseProviderAdapter.php` (+4) | Application runtime, CORS, URLs, storage & proxy settings |
+| `OLAMICONNECT_API_KEY` | UlamaData | SECRET | `not in home .env` (may be in DB or optional) | `backend/services/UlamadataAdapter.php` (+0) | Primary Telecom/VTU data, airtime, PINs & webhooks |
+| `PAYSTACK_PUBLIC_KEY` | Paystack | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/PaystackAdapter.php` (+1) | Payment gateway checkout, DVA, transfers & webhook HMAC verification |
+| `PAYSTACK_SECRET_KEY` | Paystack | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/PaystackAdapter.php` (+2) | Payment gateway checkout, DVA, transfers & webhook HMAC verification |
+| `PIN_SALT` | App Security | SECRET | `not in home .env` (may be in DB or optional) | `backend/core/Security.php` (+0) | Salting, MFA/TOTP & cryptographic helpers |
+| `PRIVATE_STORAGE_ROOT` | Core Platform | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
+| `RANDAVERIFY_API_KEY` | RandaVerify | SECRET | `not in home .env` (may be in DB or optional) | `backend/services/RandaAdapter.php` (+0) | Legacy/optional verification adapter (env ref only) |
+| `RANDAVERIFY_BASE_URL` | RandaVerify | Config | `not in home .env` (may be in DB or optional) | `backend/services/RandaAdapter.php` (+0) | Legacy/optional verification adapter (env ref only) |
+| `RANDA_API_KEY` | RandaVerify | SECRET | `not in home .env` (may be in DB or optional) | `backend/services/RandaAdapter.php` (+0) | Legacy/optional verification adapter (env ref only) |
+| `RANDA_BASE_URL` | RandaVerify | Config | `not in home .env` (may be in DB or optional) | `backend/services/RandaAdapter.php` (+0) | Legacy/optional verification adapter (env ref only) |
+| `SMTP_ENCRYPTION` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_FROM` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_FROM_NAME` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_HOST` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_PASS` | SMTP / Email | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_PASSWORD` | SMTP / Email | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_PORT` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_USER` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_USERNAME` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
+| `STAGING_PRIVATE_STORAGE_ROOT` | Core Platform | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
+| `SUREVERIFY_API_KEY` | 2SureVerify | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/TwoSureVerifyAdapter.php` (+2) | Primary NIN/BVN verification, modifications, IPE/Validation & webhooks |
+| `TERMII_API_KEY` | Termii | SECRET | `not in home .env` (may be in DB or optional) | `backend/controllers/AdminController.php` (+1) | SMS/OTP delivery provider |
+| `TERMII_SENDER_ID` | Termii | Config | `not in home .env` (may be in DB or optional) | `backend/services/SmsService.php` (+0) | SMS/OTP delivery provider |
+| `THEGREENDOME_API_KEY` | TheGreenDome | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/TheGreenDomeAdapter.php` (+2) | Additional NIN services (validation, IPE, personalization) |
+| `THEGREENDOME_BASE_URL` | TheGreenDome | Config | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/TheGreenDomeAdapter.php` (+2) | Additional NIN services (validation, IPE, personalization) |
+| `THEGREENDOME_WEBHOOK_SECRET` | TheGreenDome | SECRET | `not in home .env` (may be in DB or optional) | `backend/controllers/AdditionalServicesController.php` (+0) | Additional NIN services (validation, IPE, personalization) |
+| `TRUSTED_PROXY_IPS` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/core/Security.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
+| `TWOSUREVERIFY_API_KEY` | 2SureVerify | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/TwoSureVerifyAdapter.php` (+3) | Primary NIN/BVN verification, modifications, IPE/Validation & webhooks |
+| `TWOSUREVERIFY_BASE_URL` | 2SureVerify | Config | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/TwoSureVerifyAdapter.php` (+3) | Primary NIN/BVN verification, modifications, IPE/Validation & webhooks |
+| `TWOSUREVERIFY_WEBHOOK_SECRET` | 2SureVerify | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/TwoSureVerifyAdapter.php` (+0) | Primary NIN/BVN verification, modifications, IPE/Validation & webhooks |
+| `ULAMADATA_ALLOW_REQUERY_WEBHOOK` | UlamaData | SECRET | `not in home .env` (may be in DB or optional) | `backend/controllers/TelecomController.php` (+0) | Primary Telecom/VTU data, airtime, PINs & webhooks |
+| `ULAMADATA_API_KEY` | UlamaData | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/UlamaDataAdapter.php` (+2) | Primary Telecom/VTU data, airtime, PINs & webhooks |
+| `ULAMADATA_BASE_URL` | UlamaData | Config | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/UlamaDataAdapter.php` (+3) | Primary Telecom/VTU data, airtime, PINs & webhooks |
+| `VERIPINE_API_KEY` | Veripine | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/VeripineAdapter.php` (+3) | Secondary NIN/BVN verification & failover gateway |
+| `VERIPINE_BASE_URL` | Veripine | Config | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/VeripineAdapter.php` (+3) | Secondary NIN/BVN verification & failover gateway |
+| `VTPASS_ALLOW_REQUERY_WEBHOOK` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/controllers/TelecomController.php` (+0) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
+| `VTPASS_API_BASE_URL` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/VtpassAdapter.php` (+3) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
+| `VTPASS_API_KEY` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/VtpassAdapter.php` (+2) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
+| `VTPASS_BASE_URL` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/VtpassAdapter.php` (+3) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
+| `VTPASS_ENV` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/VtpassAdapter.php` (+2) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
+| `VTPASS_PUBLIC_KEY` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/VtpassAdapter.php` (+2) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
+| `VTPASS_SECRET_KEY` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/VtpassAdapter.php` (+2) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
+
+## Secure Secret-Reference Architecture for AI Staff
+- Backend class: `backend/services/Hacos/HacosSecretReferenceService.php` (returns metadata/status only — never raw secrets!).
+- Provider views: `HacosOutboundProviderService::getSafeProvider()` and `HacosAiProviderService::getSafeProvider()` strip encrypted key material before returning JSON.
+- Rotation requires explicit CEO approval (`rotate_api_keys` / `modify_system_credentials` are in `HARD_BLOCKED_AI_ACTIONS`).
+- **Phase AC-3 Automated Redaction & Reference Enforcement:**
+  - `HacosSecretReferenceService::getCatalogMetadata(?string $categoryKey)` exposes category-grouped metadata only (`configured` / `missing`, byte length, provider, rotation guide).
+  - `HacosSecretReferenceService::redactSecretValues(string $text)` scrubs private keys, API key prefixes, Bearer tokens, inline SFTP URI credentials, and `.env` key-value assignments.
+  - `HacosCredentialAccessService` rejects any access request containing raw secret patterns (`RAW_SECRET_IN_REQUEST_BLOCKED`) and logs the attempt with `outcome = 'denied_secret_exposure'` without saving the raw value.
+- **Rotation Checklist:** (1) Generate new key in provider dashboard → (2) Update protected `.env` (`0600`) and DB `providers` if overridden → (3) Verify live health check/ping → (4) Revoke old key → (5) Refresh HOCOS knowledge manifest.

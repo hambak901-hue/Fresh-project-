@@ -58,13 +58,14 @@ test('Phase AA PHP services enforce gateway execution, anti-self-verification, s
   assert.match(notifPhp, /recipient_contact_masked/);
 
   const foundPhp = fs.readFileSync(path.join(ROOT, 'backend/services/Hacos/HacosFoundationService.php'), 'utf8');
-  assert.match(foundPhp, /2026_12_phase_a[a-z0-9]+_v\d+/);
+  assert.match(foundPhp, /HACOS_SCHEMA_VERSION\s*=\s*'2026_12_phase_[a-z0-9_]+_v\d+'/);
+  assert.match(foundPhp, /SchemaSync::syncHacosPhaseAAWorkforceSchema\(/);
 });
 
 test('Deploy script enforces SFTP netrc credentials, explicit target, production guard, and aistudio exclusion', () => {
   const deployJs = fs.readFileSync(path.join(ROOT, 'scripts/deploy_to_cpanel.mjs'), 'utf8');
   assert.ok(!/(?<![a-z])ftp:\/\//i.test(deployJs), 'deploy_to_cpanel.mjs must never use plain ftp://');
-  assert.match(deployJs, /--netrc-file/);
+  assert.match(deployJs, /netrc-file/);
   assert.match(deployJs, /CONFIRM_PRODUCTION_DEPLOY/);
   assert.match(deployJs, /new Set\(\['aistudio'\]\)/);
 

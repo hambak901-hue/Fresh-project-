@@ -1816,7 +1816,7 @@ class HacosKnowledgeService
         return ['text' => $text, 'error' => null];
     }
 
-    private static function chunkText(string $text): array
+    public static function chunkText(string $text): array
     {
         $lines = explode("\n", $text);
         $sections = [];
@@ -1880,7 +1880,7 @@ class HacosKnowledgeService
         return $chunks;
     }
 
-    private static function extractKeywords(string $text, int $max = 10): array
+    public static function extractKeywords(string $text, int $max = 10): array
     {
         $stop = ['the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were', 'have', 'has', 'not', 'but', 'you', 'your', 'all', 'can', 'will', 'must', 'into', 'per', 'only'];
         $tokens = preg_split('/[^a-z0-9]+/', strtolower($text)) ?: [];
@@ -1895,7 +1895,7 @@ class HacosKnowledgeService
         return array_map('strval', array_slice(array_keys($freq), 0, $max));
     }
 
-    private static function computeFeatureVector(string $text): array
+    public static function computeFeatureVector(string $text): array
     {
         $dims = 64;
         $vec = array_fill(0, $dims, 0.0);

@@ -1,6 +1,6 @@
 # HAMBAK HOCOS — Consolidated Master Knowledge Bundle
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 
 
@@ -9,7 +9,7 @@
 
 # 01 — HAMBAK Master System Knowledge
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Executive Summary
 
@@ -18,20 +18,19 @@
 ### Verified Ecosystem Snapshot
 | Metric | Value | Source |
 |---|---|---|
-| Workspace Source Files (excl. `node_modules`/`dist`) | **883** | `[CODE-VERIFIED]` |
+| Workspace Source Files (excl. `node_modules`/`dist`) | **889** | `[CODE-VERIFIED]` |
 | Registered Backend API Routes | **1,099** (incl. 281 HOCOS routes) | `[CODE-VERIFIED]` |
 | PHP Backend Controllers | **46** | `[CODE-VERIFIED]` |
 | Core PHP Services / HOCOS Services | **58** / **39** | `[CODE-VERIFIED]` |
 | Provider & AI Adapters | **27** | `[CODE-VERIFIED]` |
-| SQL Migration Scripts (`upgrade` + `rollback`) | **136** | `[CODE-VERIFIED]` |
+| SQL Migration Scripts (`upgrade` + `rollback`) | **138** | `[CODE-VERIFIED]` |
 | Unique Backend Env Variable References | **81** | `[CODE-VERIFIED]` |
-| Production MySQL Database | **`qfqzpeqx_hambak`** (MySQL `unknown`) | `[LIVE-VERIFIED]` |
-| Production Tables / Views / Foreign Keys | **0 tables, 0 views, 0 FKs** | `[LIVE-VERIFIED]` |
-| Active HOCOS Departments (live DB) | **0** | `[LIVE-VERIFIED]` |
-| Active HOCOS AI Employees (live DB) | **0** | `[LIVE-VERIFIED]` |
-| Knowledge Docs in Live HOCOS DB (before upload) | **0** | `[LIVE-VERIFIED]` |
-| Hosting Stack | **LiteSpeed / PHP unknown / Linux** | `[LIVE-VERIFIED]` |
-| Disk Capacity | **? GB free / ? GB total** | `[LIVE-VERIFIED]` |
+| Production MySQL Database | **`qfqzpeqx_hambak`** (MySQL `8.0.42`) | `[LIVE-SNAPSHOT: 2026-12-18T22:50:34Z]` |
+| Production Tables / Views / Foreign Keys | **353 tables, 2 views, 98 FKs** | `[LIVE-SNAPSHOT: 2026-12-18T22:50:34Z]` |
+| Active HOCOS Departments (live DB) | **13** | `[LIVE-SNAPSHOT: 2026-12-18T22:50:34Z]` |
+| Active HOCOS AI Employees (live DB) | **1** | `[LIVE-SNAPSHOT: 2026-12-18T22:50:34Z]` |
+| Hosting Stack | **LiteSpeed / PHP 8.3.38 / Linux** | `[LIVE-SNAPSHOT: 2026-12-18T22:50:34Z]` |
+| Disk Capacity | **550.2 GB free / 2699.55 GB total** *(last snapshot)* | `[LIVE-SNAPSHOT: 2026-12-18T22:50:34Z]` |
 
 ## Complete Knowledge Index
 
@@ -40,7 +39,7 @@
 2. [`02_COMPLETE_PROJECT_DIRECTORY.md`](./02_COMPLETE_PROJECT_DIRECTORY.md) — Annotated full project directory tree and file inventory
 3. [`03_BACKEND_ARCHITECTURE.md`](./03_BACKEND_ARCHITECTURE.md) — PHP backend core, middleware, controllers, services, cron, and HOCOS engine
 4. [`04_FRONTEND_ARCHITECTURE.md`](./04_FRONTEND_ARCHITECTURE.md) — React/TypeScript/Vite/PWA frontend, dashboards, hooks, and Android wrapper
-5. [`05_PRODUCTION_DATABASE_SCHEMA.md`](./05_PRODUCTION_DATABASE_SCHEMA.md) — Complete live MySQL schema (all 0 tables & views, columns, types, indexes, FKs)
+5. [`05_PRODUCTION_DATABASE_SCHEMA.md`](./05_PRODUCTION_DATABASE_SCHEMA.md) — Complete live MySQL schema (all 355 tables & views, columns, types, indexes, FKs)
 6. [`06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md`](./06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md) — LiteSpeed, PHP 8.3, MySQL 8.0, extensions, limits, storage, `.htaccess`, cron
 7. [`07_DOMAINS_AND_SUBDOMAINS.md`](./07_DOMAINS_AND_SUBDOMAINS.md) — Complete domain, subdomain, and directory classification matrix
 8. [`08_API_AND_PROVIDER_INTEGRATIONS.md`](./08_API_AND_PROVIDER_INTEGRATIONS.md) — Every identity, telecom, payment, SMS, email, and AI provider documented
@@ -74,7 +73,7 @@
 
 # System Architecture Diagrams
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## High-Level Ecosystem Architecture
 
@@ -134,7 +133,7 @@ sequenceDiagram
 
 # 06 — cPanel & Hosting Infrastructure
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Server & Runtime Environment `[LIVE-VERIFIED]`
 | Property | Value |
@@ -188,7 +187,7 @@ not collected
 
 # 07 — Domains, Subdomains & Installation Map
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 > **Safety Rule:** Every subdomain belongs to the HAMBAK organisational ecosystem, **but never assume two subdomains share a database or that any subdomain is safe to overwrite.** Verify `.env` and document root before every deployment.
 
@@ -218,7 +217,7 @@ not collected
 
 # Environment Comparison Matrix
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 | Dimension | Production (`public_html`) | Staging (`staging.hambaktech.com.ng`) | Test (`test.hambaktech.com.ng`) | HambakAI (`hambakai_app`) | Local / AI Studio |
 |---|---|---|---|---|---|
@@ -234,12 +233,19 @@ not collected
 
 # 08 — API & Provider Integrations
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Live `providers` Database Registry `[LIVE-VERIFIED]`
 | Provider ID | Display Name | Base URL | Status | Last Updated |
 |---|---|---|---|---|
-| *(run with --live-audit)* | | | | |
+| `2sureverify` | 2SureVerify Gateway (Primary) | `https://2sureverify.com` | **Active** | `2026-12-17 21:44:20` |
+| `flutterwave` | Flutterwave Enterprise Gateway | `https://api.flutterwave.com/v4` | **Inactive** | `2026-12-16 09:17:44` |
+| `hambak_manual` | HAMBAK Internal Fulfilment Desk | `internal://hambak-manual` | **Active** | `2026-12-16 09:17:48` |
+| `paystack` | Paystack Merchant Checkout | `https://api.paystack.co` | **Active** | `2026-12-17 11:32:06` |
+| `thegreendome` | TheGreenDome Gateway | `https://thegreendome.com.ng/api` | **Active** | `2026-12-17 21:44:20` |
+| `ulamadata` | UlamaData Telecom API (Primary) | `https://www.ulamadata.ng` | **Active** | `2026-12-16 09:17:31` |
+| `veripine` | Veripine Identity API (Secondary Failover) | `https://veripine.com/api` | **Active** | `2026-12-16 10:51:34` |
+| `vtpass` | VTpass Gateway (Secondary Telecom) | `https://api-service.vtpass.com/api` | **Active** | `2026-12-16 09:17:35` |
 
 > **Note:** Credentials (`api_key`, `secret_key`, `public_key`) exist as columns in `providers` and in `/home/qfqzpeqx/.env`, but **no values are exported here**.
 
@@ -448,7 +454,7 @@ not collected
 
 # Provider Capability Matrix
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 | Provider | Domain | Live Status | NIN/BVN Instant | Add'l NIN (Subtypes) | Mod/Enrol | Telecom/Bills | Payments | AI | Webhooks |
 |---|---|---|---|---|---|---|---|---|---|
@@ -472,7 +478,7 @@ not collected
 
 # 09 — Wallet, Payment & Accounting Architecture
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Financial Integrity Safeguards `[CODE-VERIFIED]`
 1. **ACID Transactions & Row Locking:** `Database::withTransaction()` + `Database::lockWalletForUpdate($userId)` (`SELECT ... FOR UPDATE` on `wallets`) prevents race-condition double spending.
@@ -502,7 +508,7 @@ not collected
 
 # 10 — Business Services & Operational Workflows
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 Every transactional flow follows the standard HAMBAK lifecycle:
 **Customer Request → Auth & Email/KYC Gate → Transaction PIN Check (`422` on error) → Idempotency Check → Atomic Wallet Debit (`FOR UPDATE`) → Provider Routing (`FulfilmentRouterService`) → DB Update & Slip/Document Save → Email/Push Notification → Auto-Refund on Confirmed Failure (`RefundGuardService`)**.
@@ -531,7 +537,7 @@ Every transactional flow follows the standard HAMBAK lifecycle:
 
 # 11 — HOCOS AI Staff Responsibilities & Operating Model
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Live HOCOS Organisation State `[LIVE-VERIFIED]`
 ### Active Departments in `hacos_departments` (0)
@@ -613,7 +619,7 @@ Every transactional flow follows the standard HAMBAK lifecycle:
 
 # 12 — CEO Approval & Security Policy
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Backend-Enforced Hard-Blocked AI Actions `[CODE-VERIFIED]`
 Source: `HambakTech\Services\Hacos\HacosApprovalService::HARD_BLOCKED_AI_ACTIONS` (18 actions):
@@ -686,7 +692,7 @@ Source: `HambakTech\Services\Hacos\HacosApprovalService::HARD_BLOCKED_AI_ACTIONS
 
 # 13 — Deployment, Backup & Recovery
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Standard Production Deployment Procedure `[LIVE-VERIFIED]`
 1. **Verify target environment:** Production webroot is `/home/qfqzpeqx/public_html/` (`https://hambaktech.com.ng`, DB `qfqzpeqx_hambak`). Never mix with `staging.hambaktech.com.ng`, `test.hambaktech.com.ng`, or `hambakai_app`.
@@ -717,7 +723,7 @@ Source: `HambakTech\Services\Hacos\HacosApprovalService::HARD_BLOCKED_AI_ACTIONS
 
 # 14 — Troubleshooting & Error Reference
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Verified Production Incident Playbook `[LIVE-VERIFIED]`
 
@@ -759,7 +765,7 @@ Source: `HambakTech\Services\Hacos\HacosApprovalService::HARD_BLOCKED_AI_ACTIONS
 
 # 15 — Secret & Environment Configuration Inventory
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 > **ZERO SECRETS POLICY:** This inventory records **variable names, providers, file locations, permissions, consumer modules, and configured/missing status ONLY**. **No actual passwords, API keys, tokens, salts, or private keys appear anywhere in this package.**
 
@@ -871,7 +877,7 @@ Source: `HambakTech\Services\Hacos\HacosApprovalService::HARD_BLOCKED_AI_ACTIONS
 
 # 16 — Future Development & Provider Integration Guidelines
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Non-Negotiable Engineering Rules
 1. **Audit first, preserve everything:** Inspect existing code and live DB before editing. Make changes strictly additive.
@@ -900,7 +906,7 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 
 # 03 — Backend Architecture
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Runtime Overview `[CODE-VERIFIED]` `[LIVE-VERIFIED]`
 - **Entry Point:** `backend/index.php` (dispatches **1,099** routes via `HambakTech\Core\Router`).
@@ -909,7 +915,7 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 - **Environment Loading:** `backend/config/env.php` reads `.env` from `/home/qfqzpeqx/.env` (outside webroot) and falls back cleanly without overriding existing env vars.
 - **Database Layer:** `HambakTech\Core\Database` singleton over PDO MySQL (`withTransaction()`, `lockWalletForUpdate()` using `SELECT ... FOR UPDATE`).
 - **Authentication & Security:** `Auth.php` (JWT bearer + session table revocation + role/tier checks), `Security.php` (bcrypt password/PIN hashing, input sanitization, private error logging), `Encryption.php` (at-rest provider credential encryption), `PinSecurityService.php` & `SecurityControlService.php` (Transaction PIN with HTTP `422 INVALID_PIN` / `423 PIN_LOCKED`).
-- **Schema Evolution:** `backend/core/SchemaSync.php` (774 KB additive runtime sync) + 136 SQL migration files under `backend/database/migrations/`. There is **no** runtime `migrations` table in live MySQL.
+- **Schema Evolution:** `backend/core/SchemaSync.php` (774 KB additive runtime sync) + 138 SQL migration files under `backend/database/migrations/`. There is **no** runtime `migrations` table in live MySQL.
 
 ## Core Classes (`backend/core/`)
 | File | Class / Symbol | Size | Lines | Summary / Key Public Methods |
@@ -920,7 +926,7 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 | `backend/core/Request.php` | `Request` | 5,719 B | 200 | Sanitized HTTP Request Wrapper |
 | `backend/core/Response.php` | `Response` | 7,374 B | 204 | Standardized JSON API Response Engine with Hardened CORS & Security Headers |
 | `backend/core/Router.php` | `Router` | 3,549 B | 112 | High-performance RESTful Router for HambakTech Enterprise Portal |
-| `backend/core/SchemaSync.php` | `SchemaSync` | 810,929 B | 12921 | Idempotent Production MySQL Schema Synchronizer Ensures all required tables and columns exist without dropping data. |
+| `backend/core/SchemaSync.php` | `SchemaSync` | 812,712 B | 12951 | Idempotent Production MySQL Schema Synchronizer Ensures all required tables and columns exist without dropping data. |
 | `backend/core/Security.php` | `Security` | 34,689 B | 744 | Enterprise Cryptographic & Input Sanitization Engine |
 | `backend/core/autoload.php` | `autoload` | 1,314 B | 47 | Universal PSR-4 compatible autoloader for HambakTech Enterprise Backend |
 
@@ -1009,7 +1015,7 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 | `backend/services/AvailabilityNotificationService.php` | `AvailabilityNotificationService` | 102,168 B | 2017 | HAMBAK — Automatic Service Availability Notification Engine. Integrates directly with: - ServiceAvailabilityService (availability transitions & provider health) |
 | `backend/services/BaseProviderAdapter.php` | `BaseProviderAdapter` | 11,268 B | 356 | Base Integration Provider Adapter Provides reusable HTTP communication, credential decryption, transaction logging, and standard response transformations. |
 | `backend/services/CustomerNotificationDispatcher.php` | `CustomerNotificationDispatcher` | 31,570 B | 727 | Unified Phase 6E Customer Lifecycle Notification Dispatcher. Centralizes customer notifications across: - `notifications` (in-app notification bell) - `customer |
-| `backend/services/CustomerSupportAssistantService.php` | `CustomerSupportAssistantService` | 33,431 B | 671 | Customer-Facing Support Assistant grounded strictly in published, customer_approved, public HOCOS knowledge documents and safe public FAQs. Security & Governanc |
+| `backend/services/CustomerSupportAssistantService.php` | `CustomerSupportAssistantService` | 56,816 B | 1003 | HAMBAK Support & Customer Care Service. Grounded strictly in: - Published, customer_approved, public, non-expired knowledge documents - Live safe retail catalog |
 | `backend/services/DashboardConfigService.php` | `DashboardConfigService` | 50,240 B | 931 | Central Role Catalog, Dashboard Assignment, and Draft/Preview/Publish Dashboard Configuration Service |
 | `backend/services/EmailService.php` | `EmailService` | 140,215 B | 2522 | Centralized Transactional Email Service Manages SMTP configuration, template rendering, and delivery auditing via CommunicationDelivery. |
 | `backend/services/FootprintService.php` | `FootprintService` | 10,258 B | 286 | Centralized Enterprise Activity Monitoring & Security Audit Trail Engine Records all user/customer/visitor/service transactions securely in MySQL. |
@@ -1017,7 +1023,7 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 | `backend/services/IdentityNormalizationService.php` | `IdentityNormalizationService` | 17,068 B | 444 | Canonical identity payload unwrapping, date normalization, and KYC comparison across 2SureVerify, Veripine, NIN, and BVN verification responses. |
 | `backend/services/KycService.php` | `KycService` | 1,468 B | 49 | @deprecated Legacy v1 Prisma KYC service — quarantined in Phase 7E. Active KYC workflows run through HambakTech\Controllers\CustomerController and AdminControll |
 | `backend/services/MailService.php` | `MailService` | 38,994 B | 797 | Transactional Email & OTP Delivery Service Dispatches secure verification tokens, OTP alerts, and notifications via SMTP sockets. |
-| `backend/services/ManualCostAndAuditService.php` | `ManualCostAndAuditService` | 48,758 B | 1062 | HAMBAK TECH & SERVICES — Confidential Manual Internal Cost Management, Dual Margin Computation, Immutable Cost Audit Trails, and Read-Only External Provider Pri |
+| `backend/services/ManualCostAndAuditService.php` | `ManualCostAndAuditService` | 51,726 B | 1116 | HAMBAK TECH & SERVICES — Confidential Manual Internal Cost Management, Dual Margin Computation, Immutable Cost Audit Trails, and Read-Only External Provider Pri |
 | `backend/services/MfaService.php` | `MfaService` | 22,375 B | 480 | Multi-Factor Authentication Engine (Email OTP + RFC-6238 TOTP Authenticator + Recovery Codes) |
 | `backend/services/NecoAdminFulfilmentService.php` | `NecoAdminFulfilmentService` | 106,540 B | 2291 | Methods: `decodeServiceException()`, `canViewFinancialCosts()`, `isSeniorApprover()`, `csvSafeCell()`, `listQueue()`, `getBatchDetail()` |
 | `backend/services/NecoCustomerTrackingService.php` | `NecoCustomerTrackingService` | 39,237 B | 816 | NECO NCEE Registration Project — Phase 6: Customer & School Tracking, Secure Document Downloads (Single, Multi-Select & Batch ZIP) and Notification History. Str |
@@ -1066,12 +1072,12 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 | `backend/services/Hacos/HacosCommandCentreService.php` | `HacosCommandCentreService` | 161,096 B | 2588 | HACOS Phase I — Chief of Staff & CEO Command Centre Service. Implements all 12 Appendix A Executive Overview Widgets, Grounded Chief of Staff Advisor with Citat |
 | `backend/services/Hacos/HacosCommercialService.php` | `HacosCommercialService` | 104,449 B | 2019 | HACOS Phase F/G — Live Provider Catalogue Sync, Immutable Cost Snapshots, Guided Internal Staff/Department/AI Model Assignments, Commercial Customer Pricing Eng |
 | `backend/services/Hacos/HacosCosAttachmentService.php` | `HacosCosAttachmentService` | 65,241 B | 1354 | Secure Private Attachment Processing, Safe Archive Inventory, SSRF-Safe Link Preview, and Server-Side Speech-to-Text Dispatch for the existing CEO–Chief of Staf |
-| `backend/services/Hacos/HacosCosResponseEngine.php` | `HacosCosResponseEngine` | 136,514 B | 2115 | Professional Executive & Technical Response Engine for the existing HOCOS Chief of Staff. Guarantees: - Zero fabricated metrics: distinguishes human employees,  |
+| `backend/services/Hacos/HacosCosResponseEngine.php` | `HacosCosResponseEngine` | 162,129 B | 2378 | Professional Executive & Technical Response Engine for the existing HOCOS Chief of Staff. Guarantees: - Zero fabricated metrics: distinguishes human employees,  |
 | `backend/services/Hacos/HacosCredentialAccessService.php` | `HacosCredentialAccessService` | 52,322 B | 1168 | Methods: `isMrCrisIdentity()`, `getMrCrisProfile()`, `expireOverdueRecords()`, `getOverview()`, `createRequest()`, `decideRequest()` |
 | `backend/services/Hacos/HacosCustomerServiceIntelligenceService.php` | `HacosCustomerServiceIntelligenceService` | 20,163 B | 370 | HACOS Phase M — Customer Service Intelligence, Grounded Triage & Human-Approved Reply Dispatch. |
 | `backend/services/Hacos/HacosDepartmentWorkflowService.php` | `HacosDepartmentWorkflowService` | 18,452 B | 351 | HACOS Phase K — Department Workflows & 40 Canonical Position Templates across 12 Departments. |
 | `backend/services/Hacos/HacosDevPortalService.php` | `HacosDevPortalService` | 30,413 B | 572 | HACOS Phase R — Customer Developer Portal & OpenAPI 3.1 Specification Service. Strictly isolated to authenticated customers managing THEIR OWN sandbox apps, key |
-| `backend/services/Hacos/HacosDeveloperPricingService.php` | `HacosDeveloperPricingService` | 19,941 B | 387 | HACOS Phase 5A — Separate Developer API Pricing System. Guarantees: - Completely separated from retail customer pricing tables (read-only snapshot links). - NEV |
+| `backend/services/Hacos/HacosDeveloperPricingService.php` | `HacosDeveloperPricingService` | 20,147 B | 393 | HACOS Phase 5A — Separate Developer API Pricing System. Guarantees: - Completely separated from retail customer pricing tables (read-only snapshot links). - NEV |
 | `backend/services/Hacos/HacosDeveloperWorkforceService.php` | `HacosDeveloperWorkforceService` | 55,260 B | 1169 | HACOS Developer Workforce — Grounded System Knowledge, Source Code Intelligence, Production/Staging Topology, 16-Step Task Execution, Escalation Governance & Qu |
 | `backend/services/Hacos/HacosEngineeringService.php` | `HacosEngineeringService` | 62,884 B | 1306 | HACOS Phase O — Software Development Department Engineering Capabilities: - 12 Configurable Engineering Roles mapped cleanly to DEV & canonical templates - 10 E |
 | `backend/services/Hacos/HacosFeatureFlagService.php` | `HacosFeatureFlagService` | 23,602 B | 579 | HACOS Phase C — Master Kill Switch, Subsection Flags & Immutable Future-Phase Guard |
@@ -1105,7 +1111,7 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 
 # 04 — Frontend Architecture
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Tech Stack & Build Pipeline `[CODE-VERIFIED]`
 - **Framework:** React + TypeScript + Vite (`vite.config.ts`) + Tailwind CSS v4 (`@tailwindcss/vite`).
@@ -1174,9 +1180,17 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 
 # 17 — Knowledge Changelog
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Version History
+
+### `2026-12-19T04:25:28Z` — `workspace-refresh`
+- **Live Audit:** `No (static only)`
+- **Summary:** Files +0 / ~1 / -0 | Routes +0 / -0 | Tables +0 / -0 | EnvRefs +0 / -0
+
+### `2026-12-19T04:24:56Z` — `workspace-refresh`
+- **Live Audit:** `No (static only)`
+- **Summary:** Files +8 / ~17 / -2 | Routes +0 / -0 | Tables +0 / -0 | EnvRefs +0 / -0
 
 ### `2026-12-19T02:52:46Z` — `workspace-refresh`
 - **Live Audit:** `No (static only)`

@@ -1,6 +1,6 @@
 # 03 — Backend Architecture
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Runtime Overview `[CODE-VERIFIED]` `[LIVE-VERIFIED]`
 - **Entry Point:** `backend/index.php` (dispatches **1,099** routes via `HambakTech\Core\Router`).
@@ -9,7 +9,7 @@
 - **Environment Loading:** `backend/config/env.php` reads `.env` from `/home/qfqzpeqx/.env` (outside webroot) and falls back cleanly without overriding existing env vars.
 - **Database Layer:** `HambakTech\Core\Database` singleton over PDO MySQL (`withTransaction()`, `lockWalletForUpdate()` using `SELECT ... FOR UPDATE`).
 - **Authentication & Security:** `Auth.php` (JWT bearer + session table revocation + role/tier checks), `Security.php` (bcrypt password/PIN hashing, input sanitization, private error logging), `Encryption.php` (at-rest provider credential encryption), `PinSecurityService.php` & `SecurityControlService.php` (Transaction PIN with HTTP `422 INVALID_PIN` / `423 PIN_LOCKED`).
-- **Schema Evolution:** `backend/core/SchemaSync.php` (774 KB additive runtime sync) + 136 SQL migration files under `backend/database/migrations/`. There is **no** runtime `migrations` table in live MySQL.
+- **Schema Evolution:** `backend/core/SchemaSync.php` (774 KB additive runtime sync) + 138 SQL migration files under `backend/database/migrations/`. There is **no** runtime `migrations` table in live MySQL.
 
 ## Core Classes (`backend/core/`)
 | File | Class / Symbol | Size | Lines | Summary / Key Public Methods |
@@ -20,7 +20,7 @@
 | `backend/core/Request.php` | `Request` | 5,719 B | 200 | Sanitized HTTP Request Wrapper |
 | `backend/core/Response.php` | `Response` | 7,374 B | 204 | Standardized JSON API Response Engine with Hardened CORS & Security Headers |
 | `backend/core/Router.php` | `Router` | 3,549 B | 112 | High-performance RESTful Router for HambakTech Enterprise Portal |
-| `backend/core/SchemaSync.php` | `SchemaSync` | 810,929 B | 12921 | Idempotent Production MySQL Schema Synchronizer Ensures all required tables and columns exist without dropping data. |
+| `backend/core/SchemaSync.php` | `SchemaSync` | 812,712 B | 12951 | Idempotent Production MySQL Schema Synchronizer Ensures all required tables and columns exist without dropping data. |
 | `backend/core/Security.php` | `Security` | 34,689 B | 744 | Enterprise Cryptographic & Input Sanitization Engine |
 | `backend/core/autoload.php` | `autoload` | 1,314 B | 47 | Universal PSR-4 compatible autoloader for HambakTech Enterprise Backend |
 
@@ -109,7 +109,7 @@
 | `backend/services/AvailabilityNotificationService.php` | `AvailabilityNotificationService` | 102,168 B | 2017 | HAMBAK — Automatic Service Availability Notification Engine. Integrates directly with: - ServiceAvailabilityService (availability transitions & provider health) |
 | `backend/services/BaseProviderAdapter.php` | `BaseProviderAdapter` | 11,268 B | 356 | Base Integration Provider Adapter Provides reusable HTTP communication, credential decryption, transaction logging, and standard response transformations. |
 | `backend/services/CustomerNotificationDispatcher.php` | `CustomerNotificationDispatcher` | 31,570 B | 727 | Unified Phase 6E Customer Lifecycle Notification Dispatcher. Centralizes customer notifications across: - `notifications` (in-app notification bell) - `customer |
-| `backend/services/CustomerSupportAssistantService.php` | `CustomerSupportAssistantService` | 33,431 B | 671 | Customer-Facing Support Assistant grounded strictly in published, customer_approved, public HOCOS knowledge documents and safe public FAQs. Security & Governanc |
+| `backend/services/CustomerSupportAssistantService.php` | `CustomerSupportAssistantService` | 56,816 B | 1003 | HAMBAK Support & Customer Care Service. Grounded strictly in: - Published, customer_approved, public, non-expired knowledge documents - Live safe retail catalog |
 | `backend/services/DashboardConfigService.php` | `DashboardConfigService` | 50,240 B | 931 | Central Role Catalog, Dashboard Assignment, and Draft/Preview/Publish Dashboard Configuration Service |
 | `backend/services/EmailService.php` | `EmailService` | 140,215 B | 2522 | Centralized Transactional Email Service Manages SMTP configuration, template rendering, and delivery auditing via CommunicationDelivery. |
 | `backend/services/FootprintService.php` | `FootprintService` | 10,258 B | 286 | Centralized Enterprise Activity Monitoring & Security Audit Trail Engine Records all user/customer/visitor/service transactions securely in MySQL. |
@@ -117,7 +117,7 @@
 | `backend/services/IdentityNormalizationService.php` | `IdentityNormalizationService` | 17,068 B | 444 | Canonical identity payload unwrapping, date normalization, and KYC comparison across 2SureVerify, Veripine, NIN, and BVN verification responses. |
 | `backend/services/KycService.php` | `KycService` | 1,468 B | 49 | @deprecated Legacy v1 Prisma KYC service — quarantined in Phase 7E. Active KYC workflows run through HambakTech\Controllers\CustomerController and AdminControll |
 | `backend/services/MailService.php` | `MailService` | 38,994 B | 797 | Transactional Email & OTP Delivery Service Dispatches secure verification tokens, OTP alerts, and notifications via SMTP sockets. |
-| `backend/services/ManualCostAndAuditService.php` | `ManualCostAndAuditService` | 48,758 B | 1062 | HAMBAK TECH & SERVICES — Confidential Manual Internal Cost Management, Dual Margin Computation, Immutable Cost Audit Trails, and Read-Only External Provider Pri |
+| `backend/services/ManualCostAndAuditService.php` | `ManualCostAndAuditService` | 51,726 B | 1116 | HAMBAK TECH & SERVICES — Confidential Manual Internal Cost Management, Dual Margin Computation, Immutable Cost Audit Trails, and Read-Only External Provider Pri |
 | `backend/services/MfaService.php` | `MfaService` | 22,375 B | 480 | Multi-Factor Authentication Engine (Email OTP + RFC-6238 TOTP Authenticator + Recovery Codes) |
 | `backend/services/NecoAdminFulfilmentService.php` | `NecoAdminFulfilmentService` | 106,540 B | 2291 | Methods: `decodeServiceException()`, `canViewFinancialCosts()`, `isSeniorApprover()`, `csvSafeCell()`, `listQueue()`, `getBatchDetail()` |
 | `backend/services/NecoCustomerTrackingService.php` | `NecoCustomerTrackingService` | 39,237 B | 816 | NECO NCEE Registration Project — Phase 6: Customer & School Tracking, Secure Document Downloads (Single, Multi-Select & Batch ZIP) and Notification History. Str |
@@ -166,12 +166,12 @@
 | `backend/services/Hacos/HacosCommandCentreService.php` | `HacosCommandCentreService` | 161,096 B | 2588 | HACOS Phase I — Chief of Staff & CEO Command Centre Service. Implements all 12 Appendix A Executive Overview Widgets, Grounded Chief of Staff Advisor with Citat |
 | `backend/services/Hacos/HacosCommercialService.php` | `HacosCommercialService` | 104,449 B | 2019 | HACOS Phase F/G — Live Provider Catalogue Sync, Immutable Cost Snapshots, Guided Internal Staff/Department/AI Model Assignments, Commercial Customer Pricing Eng |
 | `backend/services/Hacos/HacosCosAttachmentService.php` | `HacosCosAttachmentService` | 65,241 B | 1354 | Secure Private Attachment Processing, Safe Archive Inventory, SSRF-Safe Link Preview, and Server-Side Speech-to-Text Dispatch for the existing CEO–Chief of Staf |
-| `backend/services/Hacos/HacosCosResponseEngine.php` | `HacosCosResponseEngine` | 136,514 B | 2115 | Professional Executive & Technical Response Engine for the existing HOCOS Chief of Staff. Guarantees: - Zero fabricated metrics: distinguishes human employees,  |
+| `backend/services/Hacos/HacosCosResponseEngine.php` | `HacosCosResponseEngine` | 162,129 B | 2378 | Professional Executive & Technical Response Engine for the existing HOCOS Chief of Staff. Guarantees: - Zero fabricated metrics: distinguishes human employees,  |
 | `backend/services/Hacos/HacosCredentialAccessService.php` | `HacosCredentialAccessService` | 52,322 B | 1168 | Methods: `isMrCrisIdentity()`, `getMrCrisProfile()`, `expireOverdueRecords()`, `getOverview()`, `createRequest()`, `decideRequest()` |
 | `backend/services/Hacos/HacosCustomerServiceIntelligenceService.php` | `HacosCustomerServiceIntelligenceService` | 20,163 B | 370 | HACOS Phase M — Customer Service Intelligence, Grounded Triage & Human-Approved Reply Dispatch. |
 | `backend/services/Hacos/HacosDepartmentWorkflowService.php` | `HacosDepartmentWorkflowService` | 18,452 B | 351 | HACOS Phase K — Department Workflows & 40 Canonical Position Templates across 12 Departments. |
 | `backend/services/Hacos/HacosDevPortalService.php` | `HacosDevPortalService` | 30,413 B | 572 | HACOS Phase R — Customer Developer Portal & OpenAPI 3.1 Specification Service. Strictly isolated to authenticated customers managing THEIR OWN sandbox apps, key |
-| `backend/services/Hacos/HacosDeveloperPricingService.php` | `HacosDeveloperPricingService` | 19,941 B | 387 | HACOS Phase 5A — Separate Developer API Pricing System. Guarantees: - Completely separated from retail customer pricing tables (read-only snapshot links). - NEV |
+| `backend/services/Hacos/HacosDeveloperPricingService.php` | `HacosDeveloperPricingService` | 20,147 B | 393 | HACOS Phase 5A — Separate Developer API Pricing System. Guarantees: - Completely separated from retail customer pricing tables (read-only snapshot links). - NEV |
 | `backend/services/Hacos/HacosDeveloperWorkforceService.php` | `HacosDeveloperWorkforceService` | 55,260 B | 1169 | HACOS Developer Workforce — Grounded System Knowledge, Source Code Intelligence, Production/Staging Topology, 16-Step Task Execution, Escalation Governance & Qu |
 | `backend/services/Hacos/HacosEngineeringService.php` | `HacosEngineeringService` | 62,884 B | 1306 | HACOS Phase O — Software Development Department Engineering Capabilities: - 12 Configurable Engineering Roles mapped cleanly to DEV & canonical templates - 10 E |
 | `backend/services/Hacos/HacosFeatureFlagService.php` | `HacosFeatureFlagService` | 23,602 B | 579 | HACOS Phase C — Master Kill Switch, Subsection Flags & Immutable Future-Phase Guard |

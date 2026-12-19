@@ -1,6 +1,6 @@
 # 10 — Business Services & Operational Workflows
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 Every transactional flow follows the standard HAMBAK lifecycle:
 **Customer Request → Auth & Email/KYC Gate → Transaction PIN Check (`422` on error) → Idempotency Check → Atomic Wallet Debit (`FOR UPDATE`) → Provider Routing (`FulfilmentRouterService`) → DB Update & Slip/Document Save → Email/Push Notification → Auto-Refund on Confirmed Failure (`RefundGuardService`)**.

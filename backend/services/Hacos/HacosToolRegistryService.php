@@ -410,6 +410,86 @@ class HacosToolRegistryService
         ];
     }
 
+    /**
+     * Safely ensure an active AI employee has its permitted, non-hard-blocked, low-risk
+     * read-only tools assigned according to department allowlist and permission ceiling.
+     *
+     * @return array<int, string> Newly or already active tool keys
+     */
+    public static function ensureDepartmentToolsForAiEmployee(Database $db, array $aiEmployee, ?string $actorUserId = null): array
+    {
+        $aiId = (string)($aiEmployee['id'] ?? '');
+        $deptCode = strtoupper(trim((string)($aiEmployee['department_code'] ?? '')));
+        if ($aiId === '' || $deptCode === '' || ($aiEmployee['status'] ?? '') !== 'active') {
+            return [];
+        }
+
+        // Ensure read_department_kpis permits DES as well (additive allowlist fix)
+        try {
+            $kpiTool = $db->fetchOne('SELECT id, permitted_departments_json FROM hacos_ai_tools WHERE tool_key = "read_department_kpis" LIMIT 1');
+            if ($kpiTool) {
+                $pd = json_decode((string)($kpiTool['permitted_departments_json'] ?? '[]'), true) ?: [];
+                if (!in_array('DES', $pd, true)) {
+                    $pd[] = 'DES';
+                    $db->execute('UPDATE hacos_ai_tools SET permitted_departments_json = :pd WHERE id = :id', ['pd' => json_encode(array_values(array_unique($pd))), 'id' => $kpiTool['id']]);
+                }
+            }
+        } catch (Throwable) {
+        }
+
+        $ceiling = json_decode((string)($aiEmployee['permission_ceiling_json'] ?? '[]'), true) ?: [];
+        $permRows = $db->fetchAll(
+            'SELECT permission_key, effect FROM hacos_ai_employee_permissions WHERE ai_employee_id = :eid AND status = "active"',
+            ['eid' => $aiId]
+        );
+        $explicitAllow = [];
+        $explicitDeny = [];
+        foreach ($permRows as $pr) {
+            if (($pr['effect'] ?? '') === 'deny') {
+                $explicitDeny[(string)$pr['permission_key']] = true;
+            } elseif (($pr['effect'] ?? '') === 'allow') {
+                $explicitAllow[(string)$pr['permission_key']] = true;
+            }
+        }
+
+        $tools = $db->fetchAll(
+            'SELECT * FROM hacos_ai_tools WHERE status = "active" AND availability_status = "available" AND is_hard_blocked = 0 AND requires_human_approval = 0'
+        );
+        $assigned = [];
+        foreach ($tools as $tool) {
+            $tk = (string)$tool['tool_key'];
+            if (HacosApprovalService::isHardBlockedAiAction($tk)) {
+                continue;
+            }
+            $reqPerm = (string)$tool['required_permission_key'];
+            if (!empty($explicitDeny[$reqPerm])) {
+                continue;
+            }
+            if (empty($explicitAllow[$reqPerm]) && !in_array($reqPerm, $ceiling, true)) {
+                continue;
+            }
+            $pd = json_decode((string)($tool['permitted_departments_json'] ?? '[]'), true) ?: [];
+            if (!empty($pd) && !in_array($deptCode, array_map('strtoupper', $pd), true)) {
+                continue;
+            }
+            $db->execute(
+                'INSERT INTO hacos_ai_employee_tools
+                 (id, ai_employee_id, tool_id, tool_key, max_calls_per_run, requires_approval_override, assigned_by_user_id, status)
+                 VALUES (:id, :eid, :tid, :tk, 3, NULL, :aby, "active")
+                 ON DUPLICATE KEY UPDATE status = IF(status = "revoked", status, "active")',
+                [
+                    'id' => Security::generateUuid(),
+                    'eid' => $aiId,
+                    'tid' => (string)$tool['id'],
+                    'tk' => $tk,
+                    'aby' => $actorUserId,
+                ]
+            );
+            $assigned[] = $tk;
+        }
+        return $assigned;
+    }
+
     private static function runSafeToolHandler(Database $db, string $toolKey, string $deptCode, array $params): array
     {
         switch ($toolKey) {
@@ -417,22 +497,44 @@ class HacosToolRegistryService
                 $dept = $db->fetchOne('SELECT dept_code, name, status, kpi_summary_json FROM hacos_departments WHERE dept_code = :dc LIMIT 1', ['dc' => $deptCode]);
                 $empCount = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_human_employees WHERE department_code = :dc AND employment_status = "active"', ['dc' => $deptCode]);
                 $aiCount = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE department_code = :dc AND status = "active"', ['dc' => $deptCode]);
+                $openTasks = 0;
+                $kbDocs = 0;
+                try {
+                    $openTasks = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE department_code = :dc AND status IN ("open","in_progress","blocked","escalated")', ['dc' => $deptCode])['cnt'] ?? 0);
+                } catch (Throwable) {
+                }
+                try {
+                    $kbDocs = (int)($db->fetchOne(
+                        'SELECT COUNT(*) AS cnt FROM hacos_knowledge_documents WHERE lifecycle_status = "published" AND (department_code = :dc OR JSON_CONTAINS(shared_departments_json, :dj))',
+                        ['dc' => $deptCode, 'dj' => json_encode($deptCode)]
+                    )['cnt'] ?? 0);
+                } catch (Throwable) {
+                }
                 return [
                     'department' => $dept['name'] ?? $deptCode,
+                    'department_code' => $deptCode,
                     'department_status' => $dept['status'] ?? 'active',
                     'active_humans' => (int)($empCount['cnt'] ?? 0),
                     'active_ai_employees' => (int)($aiCount['cnt'] ?? 0),
+                    'open_department_tasks' => $openTasks,
+                    'published_kb_documents' => $kbDocs,
                     'kpis' => json_decode((string)($dept['kpi_summary_json'] ?? '[]'), true) ?: [],
                 ];
 
             case 'check_provider_health':
-                $providers = $db->fetchAll('SELECT provider_code, display_name, health_status, status, last_health_check_at, last_health_message FROM hacos_ai_providers ORDER BY provider_code ASC');
+                $providers = $db->fetchAll('SELECT provider_code, display_name, vendor_type, health_status, status, last_health_check_at, last_health_message FROM hacos_ai_providers ORDER BY provider_code ASC');
                 $serviceProviders = [];
                 try {
                     $serviceProviders = $db->fetchAll('SELECT provider_id, is_active, COUNT(*) AS service_count FROM service_catalogue GROUP BY provider_id, is_active ORDER BY provider_id ASC, is_active DESC');
                 } catch (Throwable) {
                 }
-                return ['providers' => $providers, 'service_catalogue_providers' => $serviceProviders];
+                $unhealthyAi = count(array_filter($providers, fn($p) => ($p['health_status'] ?? '') !== 'healthy' && ($p['vendor_type'] ?? '') !== 'mock'));
+                return [
+                    'ai_providers_total' => count($providers),
+                    'ai_providers_unhealthy' => $unhealthyAi,
+                    'providers' => $providers,
+                    'service_catalogue_providers' => $serviceProviders,
+                ];
 
             case 'reconciliation_variance_scan':
                 $usageSummary = $db->fetchOne(
@@ -440,17 +542,57 @@ class HacosToolRegistryService
                      FROM hacos_ai_usage_logs WHERE department_code = :dc',
                     ['dc' => $deptCode]
                 );
-                return ['scope' => $deptCode, 'read_only' => true, 'ai_usage_totals' => $usageSummary];
+                $agg = [];
+                try {
+                    $agg['pending_deposits'] = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM wallet_deposits WHERE status IN ("pending","processing")')['cnt'] ?? 0);
+                } catch (Throwable) {
+                }
+                try {
+                    $agg['transactions_24h'] = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM transactions WHERE created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)')['cnt'] ?? 0);
+                    $agg['failed_transactions_24h'] = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM transactions WHERE status IN ("failed","error") AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)')['cnt'] ?? 0);
+                } catch (Throwable) {
+                }
+                return ['scope' => $deptCode, 'read_only' => true, 'ai_usage_totals' => $usageSummary, 'platform_aggregates' => $agg];
 
             case 'triage_support_ticket':
-            case 'draft_executive_briefing':
-            default:
+                $byStatus = [];
+                $byPriority = [];
+                try {
+                    $byStatus = $db->fetchAll('SELECT status, COUNT(*) AS cnt FROM support_tickets GROUP BY status ORDER BY cnt DESC LIMIT 10');
+                } catch (Throwable) {
+                }
+                try {
+                    $byPriority = $db->fetchAll('SELECT priority, COUNT(*) AS cnt FROM support_tickets WHERE status NOT IN ("closed","resolved") GROUP BY priority ORDER BY cnt DESC LIMIT 10');
+                } catch (Throwable) {
+                }
                 return [
                     'tool_key' => $toolKey,
                     'department_code' => $deptCode,
-                    'mode' => 'safe_read_only_draft',
+                    'mode' => 'safe_read_only_aggregate',
+                    'tickets_by_status' => $byStatus,
+                    'open_by_priority' => $byPriority,
+                    'topic' => mb_substr(trim((string)($params['topic'] ?? 'Support queue summary')), 0, 200),
+                ];
+
+            case 'draft_executive_briefing':
+            default:
+                $snapshot = ['active_departments' => 0, 'open_tasks' => 0, 'pending_approvals' => 0, 'open_alerts' => 0, 'published_kb_docs' => 0, 'active_ai_employees' => 0];
+                try {
+                    $snapshot['active_departments'] = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_departments WHERE status = "active"')['cnt'] ?? 0);
+                    $snapshot['open_tasks'] = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status IN ("open","in_progress","blocked","escalated")')['cnt'] ?? 0);
+                    $snapshot['pending_approvals'] = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status IN ("pending","clarification_requested")')['cnt'] ?? 0);
+                    $snapshot['open_alerts'] = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open"')['cnt'] ?? 0);
+                    $snapshot['published_kb_docs'] = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_knowledge_documents WHERE lifecycle_status = "published"')['cnt'] ?? 0);
+                    $snapshot['active_ai_employees'] = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE status = "active"')['cnt'] ?? 0);
+                } catch (Throwable) {
+                }
+                return [
+                    'tool_key' => $toolKey,
+                    'department_code' => $deptCode,
+                    'mode' => 'safe_read_only_briefing',
                     'draft_ready' => true,
-                    'note' => mb_substr(trim((string)($params['topic'] ?? 'Operational governance summary prepared for human review.')), 0, 200),
+                    'snapshot' => $snapshot,
+                    'note' => mb_substr(trim((string)($params['topic'] ?? 'Executive governance summary prepared from live records.')), 0, 200),
                 ];
         }
     }

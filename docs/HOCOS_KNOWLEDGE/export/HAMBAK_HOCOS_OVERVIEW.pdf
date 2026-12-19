@@ -24,7 +24,7 @@ BT
 /F1 9 Tf
 () Tj
 0 -14 Td
-(Generated: 2026-12-19T02:52:46Z | Environment: workspace-refresh) Tj
+(Generated: 2026-12-19T04:25:28Z | Environment: workspace-refresh) Tj
 0 -14 Td
 (Production DB: qfqzpeqx_hambak \(MySQL unknown\)) Tj
 0 -14 Td
@@ -34,13 +34,13 @@ BT
 (Ecosystem Summary) Tj
 0 -15 Td
 /F1 9 Tf
-(- Workspace files: 883) Tj
+(- Workspace files: 889) Tj
 0 -14 Td
 (- Backend API routes: 1,099 \(incl. 281 HOCOS endpoints\)) Tj
 0 -14 Td
 (- Controllers: 46 | Core Services: 58 | HOCOS Services: 39) Tj
 0 -14 Td
-(- Adapters: 27 | SQL migrations: 136 | Env refs: 81) Tj
+(- Adapters: 27 | SQL migrations: 138 | Env refs: 81) Tj
 0 -14 Td
 (- Live DB objects: 0 \(0 views, 0 FKs, 0 triggers, 0 procedures\)) Tj
 0 -14 Td

@@ -18,7 +18,7 @@
 | Support Centre | `support` | Ticket queue, replies, internal notes, escalations | `SupportController`, `support_tickets`, `support_replies` | Verified Live |
 | Reports & Analytics | `reports` | Operational volume, success rates, CSV/PDF exports | `AdminController`, `transactions`, `verification_records` | Verified Live |
 | HAMBAK Manual Desk (12 Sub-Views) | `hm_*` | Overview, Application Queue, Assigned, Unassigned, Document Review, Customer Info Requests, Result Verification, Completion Approval, Completed, Rejected/Cancelled, Application History, Staff Workload | `HambakManualController`, `modification_requests`, `enrolment_orders` | Verified Live |
-| NECO / NCEE Fulfilment | `neco_fulfilment` | Individual & school bulk registration fulfilment, photocard workbench | `NecoNceeController`, `neco_registration_batches` | Verified Live |
+| NECO / NCEE Fulfilment | `neco_admin` | Individual & school bulk registration fulfilment, photocard workbench | `NecoNceeController`, `neco_registration_batches` | Verified Live |
 
 ## B. Business Management & Accounting
 | Menu Item | Key Function | Primary Tables / Service | Status |

@@ -1,6 +1,6 @@
 # 02 — Complete Project Directory
 
-> **Last Audited:** `2026-12-19T02:52:46Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T04:25:28Z` | **Environment:** `workspace-refresh` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## File Count Summary by Extension `[CODE-VERIFIED]`
 
@@ -9,22 +9,22 @@
 | `.tsx` | 198 |
 | `.php` | 193 |
 | `.md` | 157 |
-| `.sql` | 138 |
-| `.ts` | 115 |
+| `.sql` | 140 |
+| `.ts` | 118 |
 | `.png` | 22 |
 | `.py` | 17 |
-| `.mjs` | 13 |
-| `.pdf` | 6 |
+| `.mjs` | 16 |
 | `.svg` | 5 |
 | `.json` | 5 |
 | `.xml` | 4 |
+| `.pdf` | 4 |
 | `(no-ext)` | 3 |
 | `.apk` | 2 |
 | `.html` | 2 |
 | `.sh` | 1 |
 | `.css` | 1 |
 | `.example` | 1 |
-| **Total** | **883** |
+| **Total** | **889** |
 
 ## Top-Level Directory Responsibilities
 - `backend/` — Primary production PHP 8.3 API (mirrored to both `public_html/backend/` and `public_html/api/` on live cPanel).
@@ -41,14 +41,6 @@
 
 ```text
 applet/
-├── .aistudio/
-│   └── artifacts/
-│       └── brain/
-│           └── 8cf844c9-a84e-4de7-b732-9a260c6c7f98/
-│               └── .system_generated/
-│                   └── logs/
-│                       └── media/
-│                           └── step_499_media_0.pdf (31,716 B)
 ├── android-app/
 │   ├── res/
 │   │   ├── mipmap-hdpi/
@@ -147,7 +139,7 @@ applet/
 │   │   ├── Request.php (5,719 B)
 │   │   ├── Response.php (7,374 B)
 │   │   ├── Router.php (3,549 B)
-│   │   ├── SchemaSync.php (811,085 B)
+│   │   ├── SchemaSync.php (812,868 B)
 │   │   └── Security.php (34,699 B)
 │   ├── cron/
 │   │   ├── admin_ops_daily_report.php (2,505 B)
@@ -292,7 +284,9 @@ applet/
 │   │   │   ├── 2026_12_unified_routing_phase3_rollback.sql (27,962 B)
 │   │   │   ├── 2026_12_unified_routing_phase3_upgrade.sql (31,361 B)
 │   │   │   ├── 2026_12_web_push_and_announcements_rollback.sql (174 B)
-│   │   │   └── 2026_12_web_push_and_announcements_upgrade.sql (2,205 B)
+│   │   │   ├── 2026_12_web_push_and_announcements_upgrade.sql (2,205 B)
+│   │   │   ├── 2026_12_wholesale_pricing_audit_rollback.sql (325 B)
+│   │   │   └── 2026_12_wholesale_pricing_audit_upgrade.sql (820 B)
 │   │   ├── backup.php (7,905 B)
 │   │   ├── migrate.php (25,117 B)
 │   │   ├── run_setup.php (1,624 B)
@@ -330,11 +324,11 @@ applet/
 │   │   │   ├── HacosCommandCentreService.php (162,652 B)
 │   │   │   ├── HacosCommercialService.php (104,451 B)
 │   │   │   ├── HacosCosAttachmentService.php (65,245 B)
-│   │   │   ├── HacosCosResponseEngine.php (136,777 B)
+│   │   │   ├── HacosCosResponseEngine.php (162,463 B)
 │   │   │   ├── HacosCredentialAccessService.php (52,326 B)
 │   │   │   ├── HacosCustomerServiceIntelligenceService.php (20,165 B)
 │   │   │   ├── HacosDepartmentWorkflowService.php (18,454 B)
-│   │   │   ├── HacosDeveloperPricingService.php (19,957 B)
+│   │   │   ├── HacosDeveloperPricingService.php (20,163 B)
 │   │   │   ├── HacosDeveloperWorkforceService.php (55,262 B)
 │   │   │   ├── HacosDevPortalService.php (30,415 B)
 │   │   │   ├── HacosEngineeringService.php (62,886 B)
@@ -374,7 +368,7 @@ applet/
 │   │   ├── AvailabilityNotificationService.php (102,202 B)
 │   │   ├── BaseProviderAdapter.php (11,270 B)
 │   │   ├── CustomerNotificationDispatcher.php (31,570 B)
-│   │   ├── CustomerSupportAssistantService.php (33,451 B)
+│   │   ├── CustomerSupportAssistantService.php (56,891 B)
 │   │   ├── DashboardConfigService.php (50,240 B)
 │   │   ├── EmailService.php (140,421 B)
 │   │   ├── FootprintService.php (10,258 B)
@@ -382,7 +376,7 @@ applet/
 │   │   ├── IdentityNormalizationService.php (17,068 B)
 │   │   ├── KycService.php (1,470 B)
 │   │   ├── MailService.php (39,006 B)
-│   │   ├── ManualCostAndAuditService.php (48,770 B)
+│   │   ├── ManualCostAndAuditService.php (51,740 B)
 │   │   ├── MfaService.php (22,375 B)
 │   │   ├── NecoAdminFulfilmentService.php (106,558 B)
 │   │   ├── NecoCustomerTrackingService.php (39,265 B)
@@ -537,9 +531,6 @@ applet/
 │       ├── standard-slip.svg (10,903 B)
 │       └── validating-slip.svg (9,007 B)
 ├── public/
-│   ├── assets/
-│   │   └── aistudio/
-│   │       └── credencials_c9406d7f.PDF (31,716 B)
 │   ├── downloads/
 │   │   ├── app-version.json (688 B)
 │   │   ├── hambaktech-v1.0.0.apk (87,407 B)
@@ -554,7 +545,8 @@ applet/
 │   ├── tests/
 │   │   ├── hacos_central_model_catalog.test.ts (15,594 B)
 │   │   ├── hacos_e2e_a_to_n_scenarios.test.ts (16,101 B)
-│   │   ├── hacos_phase_aa_workforce.test.ts (8,972 B)
+│   │   ├── hacos_phase5a_api_ops.test.ts (17,508 B)
+│   │   ├── hacos_phase_aa_workforce.test.ts (9,076 B)
 │   │   ├── hacos_phase_ab_nl_comms.test.ts (25,053 B)
 │   │   ├── hacos_phase_ac1.test.ts (20,210 B)
 │   │   ├── hacos_phase_ac3.test.ts (16,979 B)
@@ -581,6 +573,7 @@ applet/
 │   │   ├── hacos_phase_x_operations.test.ts (19,339 B)
 │   │   ├── hacos_phase_y_multitenant.test.ts (16,512 B)
 │   │   ├── hacos_superadmin_feature_controls.test.ts (15,689 B)
+│   │   ├── hambak_enterprise_support_audit.test.ts (13,678 B)
 │   │   ├── superadmin_password_reset.test.ts (23,833 B)
 │   │   ├── test_accounting_bi.py (9,273 B)
 │   │   ├── test_accounting_reconciliation.py (7,794 B)
@@ -601,7 +594,7 @@ applet/
 │   ├── check_live_users.mjs (1,438 B)
 │   ├── deploy_to_cpanel.mjs (12,738 B)
 │   ├── fix_admins.mjs (1,498 B)
-│   ├── generate_hocos_knowledge.py (102,908 B)
+│   ├── generate_hocos_knowledge.py (106,372 B)
 │   ├── query_hocos_knowledge.py (3,162 B)
 │   ├── refresh_hocos_knowledge.sh (533 B)
 │   ├── run_phase9_tests.ts (20,666 B)
@@ -632,7 +625,7 @@ applet/
 │   │   │   ├── resdoc_1797083959771_aj4v.pdf (48 B)
 │   │   │   ├── resdoc_1797083984995_81h8.pdf (48 B)
 │   │   │   └── resdoc_1797084002641_zaj8.pdf (48 B)
-│   │   ├── data.json (203,455 B)
+│   │   ├── data.json (322,664 B)
 │   │   └── database.ts (162,467 B)
 │   ├── routes/
 │   │   ├── academy.ts (68,271 B)
@@ -651,6 +644,7 @@ applet/
 │   │   ├── publicApi.ts (1,246 B)
 │   │   ├── referralsAndWithdrawals.ts (43,993 B)
 │   │   ├── routingAndManual.ts (93,003 B)
+│   │   ├── supportAssistant.ts (30,883 B)
 │   │   ├── system.ts (4,010 B)
 │   │   ├── telecom.ts (47,730 B)
 │   │   ├── verification.ts (43,645 B)
@@ -665,7 +659,7 @@ applet/
 │       ├── commercialBillingService.ts (19,635 B)
 │       ├── commercialDefaults.ts (59,534 B)
 │       ├── dashboardConfig.ts (27,420 B)
-│       ├── devPortalService.ts (22,181 B)
+│       ├── devPortalService.ts (22,137 B)
 │       ├── errorSanitizer.ts (2,743 B)
 │       ├── hacosApprovalService.ts (40,184 B)
 │       ├── hacosCommandCentreService.ts (84,124 B)
@@ -686,7 +680,7 @@ applet/
 │       ├── hacosTaskProjectService.ts (30,977 B)
 │       ├── mailer.ts (4,333 B)
 │       ├── paystackDvaLocal.ts (30,227 B)
-│       ├── publicApiGatewayService.ts (79,410 B)
+│       ├── publicApiGatewayService.ts (79,454 B)
 │       └── security.ts (7,548 B)
 ├── src/
 │   ├── components/
@@ -738,7 +732,7 @@ applet/
 │   │   │   ├── HambakManualDashboard.tsx (13,333 B)
 │   │   │   ├── LogoUploader.tsx (23,234 B)
 │   │   │   ├── ManualFundingQueue.tsx (64,513 B)
-│   │   │   ├── ManualProviderCostManagement.tsx (79,948 B)
+│   │   │   ├── ManualProviderCostManagement.tsx (83,515 B)
 │   │   │   ├── ModificationManagement.tsx (173,913 B)
 │   │   │   ├── NecoAdminFulfilmentSection.tsx (114,756 B)
 │   │   │   ├── NecoAdminPhotocardWorkbenchModal.tsx (39,958 B)
@@ -756,7 +750,7 @@ applet/
 │   │   │   ├── SmtpSettings.tsx (25,026 B)
 │   │   │   ├── StaffPermissionsManagement.tsx (38,289 B)
 │   │   │   ├── StoreManagement.tsx (28,736 B)
-│   │   │   ├── SuperAdminDashboard.tsx (84,750 B)
+│   │   │   ├── SuperAdminDashboard.tsx (85,432 B)
 │   │   │   ├── SuperAdminPasswordResetModal.tsx (23,983 B)
 │   │   │   ├── SupportManagement.tsx (32,067 B)
 │   │   │   └── WebsiteManagement.tsx (51,789 B)
@@ -821,7 +815,7 @@ applet/
 │   │   │   ├── ReportsComingSoonPage.tsx (12,126 B)
 │   │   │   ├── SettingsPage.tsx (64,527 B)
 │   │   │   ├── StoreComingSoonPage.tsx (14,117 B)
-│   │   │   ├── SupportChatWidget.tsx (16,247 B)
+│   │   │   ├── SupportChatWidget.tsx (15,961 B)
 │   │   │   ├── SupportPage.tsx (17,518 B)
 │   │   │   ├── TelecomPage.tsx (64,457 B)
 │   │   │   ├── TransactionPinModal.tsx (18,804 B)
@@ -832,7 +826,7 @@ applet/
 │   │   │   ├── DeveloperPortalPage.tsx (42,434 B)
 │   │   │   └── DeveloperWebhooksAndIncidents.tsx (19,753 B)
 │   │   ├── hacos/
-│   │   │   ├── HacosApiOpsTab.tsx (22,979 B)
+│   │   │   ├── HacosApiOpsTab.tsx (22,944 B)
 │   │   │   ├── HacosBreadcrumbs.tsx (2,727 B)
 │   │   │   ├── HacosCommercialBillingTab.tsx (32,021 B)
 │   │   │   ├── HacosConfirmDialog.tsx (2,806 B)
@@ -842,7 +836,7 @@ applet/
 │   │   │   ├── HacosCosProcessingSteps.tsx (2,795 B)
 │   │   │   ├── HacosCredentialAccessPanel.tsx (45,256 B)
 │   │   │   ├── HacosDataPanel.tsx (1,065 B)
-│   │   │   ├── HacosDeveloperPricingPanel.tsx (9,461 B)
+│   │   │   ├── HacosDeveloperPricingPanel.tsx (9,434 B)
 │   │   │   ├── HacosFuturePhaseBanner.tsx (1,274 B)
 │   │   │   ├── HacosHeader.tsx (3,901 B)
 │   │   │   ├── HacosPermissionGuard.tsx (903 B)
@@ -941,7 +935,11 @@ applet/
 │   ├── index.css (2,666 B)
 │   ├── main.tsx (822 B)
 │   ├── sw.ts (11,541 B)
-│   └── types.ts (140,827 B)
+│   └── types.ts (141,139 B)
+├── tmp/
+│   ├── check_envs.mjs (3,732 B)
+│   ├── deploy_enterprise_upgrade.mjs (19,633 B)
+│   └── verify_enterprise_live.mjs (13,321 B)
 ├── .env.example (1,249 B)
 ├── .gitignore (768 B)
 ├── .htaccess (4,385 B)
@@ -994,7 +992,7 @@ applet/
 ├── PROVIDER_PRIVACY_AUDIT.md (4,239 B)
 ├── SECURITY_AUDIT.md (8,645 B)
 ├── SECURITY_REMEDIATION_REPORT.md (6,553 B)
-├── server.ts (12,040 B)
+├── server.ts (12,179 B)
 ├── SLIP_TEMPLATE_MANAGEMENT_REPORT.md (4,786 B)
 ├── STAGING_EXECUTION_MANUAL.md (36,714 B)
 ├── SUPPORT_MANAGEMENT_REPORT.md (2,813 B)

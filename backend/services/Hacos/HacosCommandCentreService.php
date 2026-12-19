@@ -864,17 +864,21 @@ class HacosCommandCentreService
 
         $activeTextModel = self::safeFetchOne(
             $db,
-            'SELECT m.id, m.provider_model_id, m.display_name
+            'SELECT m.id, m.provider_model_id, m.display_name, p.provider_code, p.vendor_type
              FROM hacos_ai_models m
              INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
-             WHERE m.category = "text" AND m.status = "active" AND m.availability_status = "available" AND p.status = "active"
+             WHERE m.category = "text" AND m.status = "active" AND m.availability_status = "available"
+               AND p.status = "active"
+               AND LOWER(COALESCE(p.vendor_type, "")) NOT IN ("mock", "sandbox")
+               AND UPPER(COALESCE(p.provider_code, "")) NOT LIKE "%SANDBOX%"
+               AND UPPER(COALESCE(p.provider_code, "")) NOT LIKE "%MOCK%"
              ORDER BY m.is_default_for_category DESC, m.created_at ASC
              LIMIT 1'
         );
 
         $allowLlmSynthesis = $activeTextModel
             && !empty($flags['future_phases']['ai_provider_gateway'])
-            && $intentKey !== 'natural_language_approval';
+            && !in_array($intentKey, ['natural_language_approval', 'natural_language_delegation', 'delegated_task_status'], true);
 
         if ($allowLlmSynthesis) {
             $emitStage('synthesis', 'Synthesizing executive response with active AI model...');
@@ -1084,7 +1088,13 @@ class HacosCommandCentreService
             $emit('status', ['stage' => $stage, 'message' => $message, 'status' => $status]);
         };
 
-        $result = self::sendMessage($db, $ctx, $threadId, $payload, $request, $stageEmitter);
+        try {
+            $result = self::sendMessage($db, $ctx, $threadId, $payload, $request, $stageEmitter);
+        } catch (Throwable $e) {
+            $errMsg = trim($e->getMessage()) !== '' ? mb_substr($e->getMessage(), 0, 260) : 'Chief of Staff request failed.';
+            $emit('error', ['success' => false, 'error' => $errMsg]);
+            exit;
+        }
         $messages = $result['messages'] ?? [];
         $lastCosIdx = -1;
         for ($i = count($messages) - 1; $i >= 0; $i--) {
@@ -1932,6 +1942,23 @@ class HacosCommandCentreService
         $deptScope = (string)($thread['department_scope'] ?? '*');
         $today = gmdate('Y-m-d');
 
+        // 00. Natural-language cross-department task delegation & delegated task progress tracking
+        $delegationHit = self::handleNaturalLanguageDelegation(
+            $db,
+            $ctx,
+            $prompt,
+            $allDepts,
+            $deptScope,
+            $request,
+            $verifiedFacts,
+            $missingGaps,
+            $recommendedActions,
+            $toolTrace
+        );
+        if ($delegationHit !== null) {
+            return $delegationHit;
+        }
+
         // 0a. Live API Operations, Errors, Incidents & Discrepancies NL commands (Phase 5 Addition)
         try {
             $apiOpsHit = HacosApiOpsService::handleNaturalLanguageCommand($db, $ctx, $prompt);
@@ -2582,6 +2609,335 @@ class HacosCommandCentreService
                     'You can ask directly about staffing & vacancies, department heads, Finance or any department status, overdue tasks, pending approvals, financial position, failed payments, or a NIN/BVN & services audit.',
                 ],
             ]),
+        ];
+    }
+
+    /**
+     * Parse natural-language executive delegation instructions and create real `hacos_department_tasks`
+     * records across one or more departments (with safe read-only AI execution when an active AI employee exists).
+     * Also answers live status queries on delegated department tasks.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function handleNaturalLanguageDelegation(
+        Database $db,
+        array $ctx,
+        string $prompt,
+        array $allDepts,
+        string $deptScope,
+        Request $request,
+        array &$verifiedFacts,
+        array &$missingGaps,
+        array &$recommendedActions,
+        array &$toolTrace
+    ): ?array {
+        $lower = strtolower(trim($prompt));
+
+        // 1. Live delegated task progress query
+        $isStatusAsk = (bool)preg_match('/\b(status|progress|track|update|list|show|check)\b.*\b(delegated|department)\s+tasks?\b/i', $lower)
+            || (bool)preg_match('/\b(delegated\s+tasks?|assigned\s+tasks?)\s+(status|progress|summary)\b/i', $lower);
+        $hasDelegateVerb = (bool)preg_match('/\b(delegate|assign|instruct)\b/i', $lower)
+            || (bool)preg_match('/\bcreate\s+(?:a\s+)?task\s+for\b/i', $lower);
+
+        if ($isStatusAsk && !$hasDelegateVerb) {
+            $rows = [];
+            try {
+                $rows = $db->fetchAll(
+                    'SELECT t.task_code, t.title, t.department_code, t.priority, t.status, t.resolution_notes, t.created_at,
+                            ae.employee_code AS ai_code, ae.display_name AS ai_name
+                     FROM hacos_department_tasks t
+                     LEFT JOIN hacos_ai_employees ae ON ae.id = t.assigned_ai_employee_id
+                     ORDER BY t.created_at DESC
+                     LIMIT 25'
+                );
+            } catch (Throwable) {
+            }
+            $toolTrace[] = ['tool' => 'delegated_task_tracker', 'scope' => $deptScope, 'status' => 'ok', 'summary' => 'Read ' . count($rows) . ' department task(s)'];
+            if (empty($rows)) {
+                return [
+                    'intent_key' => 'delegated_task_status',
+                    'action_preview' => ['type' => 'delegated_task_status', 'count' => 0],
+                    'summary_text' => '### Delegated Department Tasks\nThere are currently **0** delegated tasks recorded. You can instruct me directly, e.g., *"Delegate a task to Operations to check provider health, and delegate a task to Finance to reconcile pending deposits."*',
+                ];
+            }
+            $counts = [];
+            $lines = [
+                '### Delegated Department Tasks (Live Status)',
+                '| Task Code | Department | Assignee | Priority | Status | Deliverable Summary |',
+                '| --- | --- | --- | --- | --- | --- |',
+            ];
+            foreach ($rows as $r) {
+                $st = (string)$r['status'];
+                $counts[$st] = ($counts[$st] ?? 0) + 1;
+                $assignee = !empty($r['ai_code']) ? ($r['ai_name'] . ' (' . $r['ai_code'] . ')') : 'Unassigned';
+                $note = trim((string)($r['resolution_notes'] ?? ''));
+                $noteShort = $note !== '' ? str_replace('|', '/', mb_substr(preg_replace('/\s+/', ' ', $note) ?: $note, 0, 90)) : 'Pending action';
+                $lines[] = sprintf(
+                    '| `%s` | %s | %s | %s | **%s** | %s |',
+                    (string)$r['task_code'],
+                    (string)$r['department_code'],
+                    $assignee,
+                    strtoupper((string)$r['priority']),
+                    $st,
+                    $noteShort
+                );
+            }
+            $summaryParts = [];
+            foreach ($counts as $k => $v) {
+                $summaryParts[] = "{$k}: {$v}";
+            }
+            $verifiedFacts[] = 'Live delegated tasks tracked: ' . count($rows) . ' (' . implode(', ', $summaryParts) . ').';
+            return [
+                'intent_key' => 'delegated_task_status',
+                'action_preview' => ['type' => 'delegated_task_status', 'count' => count($rows), 'counts' => $counts],
+                'summary_text' => implode("\n", $lines),
+            ];
+        }
+
+        // 2. Real multi-department natural-language delegation
+        if (!$hasDelegateVerb) {
+            return null;
+        }
+
+        // Build alias -> canonical dept_code map from real hacos_departments + standard aliases
+        $deptAliases = [
+            'operations' => 'OPS', 'operation' => 'OPS', 'ops' => 'OPS',
+            'finance' => 'FIN', 'accounting' => 'FIN', 'fin' => 'FIN',
+            'customer service' => 'CS', 'customer support' => 'CS', 'support' => 'CS', 'cs' => 'CS',
+            'technology & infrastructure' => 'TECH', 'technology' => 'TECH', 'infrastructure' => 'TECH', 'infra' => 'TECH', 'tech' => 'TECH',
+            'software development' => 'DEV', 'development' => 'DEV', 'engineering' => 'DEV', 'developers' => 'DEV', 'dev' => 'DEV',
+            'marketing' => 'MKT', 'mkt' => 'MKT',
+            'sales & business development' => 'SALES', 'sales' => 'SALES',
+            'human resources' => 'HR', 'hr' => 'HR',
+            'compliance & risk' => 'COMP', 'compliance' => 'COMP', 'legal' => 'COMP', 'risk' => 'COMP', 'comp' => 'COMP',
+            'academy' => 'ACAD', 'htda' => 'ACAD', 'lms' => 'ACAD', 'acad' => 'ACAD',
+            'api & integration' => 'API', 'integration' => 'API', 'api' => 'API',
+            'design & media' => 'DES', 'design' => 'DES', 'media' => 'DES', 'des' => 'DES',
+            'executive office' => 'EXEC', 'executive' => 'EXEC', 'exec' => 'EXEC',
+        ];
+        foreach ($allDepts as $d) {
+            $dc = strtoupper((string)($d['dept_code'] ?? ''));
+            $nm = strtolower(trim((string)($d['name'] ?? '')));
+            if ($dc !== '') {
+                $deptAliases[strtolower($dc)] = $dc;
+                if ($nm !== '') {
+                    $deptAliases[$nm] = $dc;
+                }
+            }
+        }
+        $aliasKeys = array_keys($deptAliases);
+        usort($aliasKeys, fn($a, $b) => strlen($b) <=> strlen($a));
+        $aliasPattern = implode('|', array_map(fn($k) => preg_quote($k, '/'), $aliasKeys));
+
+        // Split compound multi-task commands safely on comma/semicolon/"and" before another delegation verb
+        $clauses = preg_split('/(?:;|,\s*(?:and\s+)?(?=(?:delegate|assign|instruct|create\s+a?\s*task|task)\b)|\s+and\s+(?=(?:delegate|assign|instruct|create\s+a?\s*task|task)\b))/i', $prompt) ?: [$prompt];
+        $parsed = [];
+        foreach ($clauses as $clause) {
+            $c = trim($clause, " \t\n\r\0\x0B.,;");
+            if ($c === '') {
+                continue;
+            }
+            if (preg_match('/\b(?:delegate|assign|instruct|create\s+(?:a\s+)?task\s+for)\s+(?:a\s+task\s+to\s+|to\s+|the\s+)?(' . $aliasPattern . ')(?:\s+department)?\s+(?:to|for|:)\s+(.+)$/i', $c, $m)) {
+                $deptKey = strtolower(trim($m[1]));
+                $deptCode = $deptAliases[$deptKey] ?? '';
+                $taskTitle = trim($m[2], " \t\n\r\0\x0B.,;");
+                if ($deptCode !== '' && $taskTitle !== '') {
+                    $priority = preg_match('/\b(urgent|critical|immediately|emergency|p0)\b/i', $c) ? 'critical'
+                        : (preg_match('/\b(high\s+priority|important|asap|p1)\b/i', $c) ? 'high' : 'medium');
+                    $parsed[] = [
+                        'department_code' => $deptCode,
+                        'title' => mb_substr(ucfirst($taskTitle), 0, 180),
+                        'priority' => $priority,
+                        'raw_clause' => $c,
+                    ];
+                }
+            }
+        }
+
+        if (empty($parsed)) {
+            return null;
+        }
+
+        if (!HacosPermissionService::hasPermissionInContext($ctx, 'hacos.tasks.manage')) {
+            $missingGaps[] = 'Your account does not have permission to create or delegate department tasks.';
+            return [
+                'intent_key' => 'natural_language_delegation',
+                'action_preview' => ['type' => 'delegation_denied', 'requested' => count($parsed)],
+                'summary_text' => 'I understood your delegation request, but your current role does not have permission to assign department tasks. Please escalate to an authorized manager or the CEO.',
+            ];
+        }
+
+        $createdTasks = [];
+        $blockedTasks = [];
+        foreach ($parsed as $item) {
+            $dc = $item['department_code'];
+            // Safety check: refuse restricted financial/security/production mutations inside NL task delegation
+            if (preg_match('/\b(transfer\s+money|debit\s+wallet|credit\s+wallet|refund\s+customer|change\s+password|delete\s+database|drop\s+table|deploy\s+production|expose\s+api\s+key)\b/i', $item['title'])) {
+                $blockedTasks[] = "{$dc}: '{$item['title']}' — requires explicit CEO/Tier 4 approval (cannot be delegated automatically).";
+                continue;
+            }
+            try {
+                HacosPermissionService::assertDepartmentScope($ctx, $dc, $db, $request);
+            } catch (Throwable) {
+                $blockedTasks[] = "{$dc}: '{$item['title']}' — outside your department scope.";
+                continue;
+            }
+
+            // Pick an active AI employee in the target department if one exists
+            $aiEmp = null;
+            try {
+                $aiEmp = $db->fetchOne(
+                    'SELECT * FROM hacos_ai_employees WHERE department_code = :dc AND status = "active" ORDER BY updated_at DESC LIMIT 1',
+                    ['dc' => $dc]
+                );
+            } catch (Throwable) {
+            }
+
+            $taskId = Security::generateUuid();
+            $taskCode = 'TSK-' . $dc . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 5));
+            $initialStatus = 'open';
+            $resNotes = '';
+            $runCode = null;
+            $execMode = 'manual_pending';
+
+            $db->execute(
+                'INSERT INTO hacos_department_tasks
+                 (id, task_code, title, description, department_code, country_code, priority, status, assigned_to_user_id, assigned_ai_employee_id, created_by_user_id)
+                 VALUES (:id, :code, :title, :desc, :dc, :cc, :pri, "open", NULL, :aaid, :cuid)',
+                [
+                    'id' => $taskId,
+                    'code' => $taskCode,
+                    'title' => $item['title'],
+                    'desc' => 'Delegated via Chief of Staff natural-language instruction: ' . $item['raw_clause'],
+                    'dc' => $dc,
+                    'cc' => strtoupper(trim((string)($ctx['country_scope'] ?? 'NG'))) ?: 'NG',
+                    'pri' => $item['priority'],
+                    'aaid' => $aiEmp ? (string)$aiEmp['id'] : null,
+                    'cuid' => $ctx['user_id'],
+                ]
+            );
+
+            // If an active AI employee exists in this department, run its safe read-only duty immediately
+            if ($aiEmp && HacosPermissionService::hasPermissionInContext($ctx, 'hacos.tools.execute')) {
+                try {
+                    $run = HacosAiEmployeeService::runControlledTask($db, $ctx, (string)$aiEmp['id'], [
+                        'task_title' => $item['title'],
+                        'input_summary' => "Delegated task {$taskCode} for {$dc}: {$item['title']}",
+                    ], $request);
+                    if (!empty($run['run_code'])) {
+                        $runCode = (string)$run['run_code'];
+                        $runStatus = (string)($run['status'] ?? 'unknown');
+                        $runErr = (string)($run['error_code'] ?? '');
+                        $execMode = $runStatus === 'completed'
+                            ? (str_starts_with($runErr, 'LLM_FALLBACK_') ? 'ai_deterministic_review_ready' : 'ai_live_llm_review_ready')
+                            : 'ai_run_' . $runStatus;
+                        $initialStatus = $runStatus === 'completed' ? 'in_progress' : 'open';
+                        $resNotes = sprintf(
+                            'AI Specialist %s (%s) executed read-only run %s [%s]: %s',
+                            (string)$aiEmp['display_name'],
+                            (string)$aiEmp['employee_code'],
+                            $runCode,
+                            $runStatus,
+                            mb_substr(preg_replace('/\s+/', ' ', (string)($run['output_summary'] ?? $run['error_message'] ?? '')) ?: '', 0, 220)
+                        );
+                        $db->execute(
+                            'UPDATE hacos_department_tasks SET status = :st, resolution_notes = :rn WHERE id = :id',
+                            ['st' => $initialStatus, 'rn' => $resNotes, 'id' => $taskId]
+                        );
+                    }
+                } catch (Throwable $e) {
+                    $resNotes = 'Task queued; initial AI run skipped: ' . mb_substr($e->getMessage(), 0, 140);
+                    $db->execute('UPDATE hacos_department_tasks SET resolution_notes = :rn WHERE id = :id', ['rn' => $resNotes, 'id' => $taskId]);
+                }
+            } else {
+                $resNotes = "No active AI employee assigned in {$dc} yet — queued for department head or CEO appointment.";
+                $db->execute('UPDATE hacos_department_tasks SET resolution_notes = :rn WHERE id = :id', ['rn' => $resNotes, 'id' => $taskId]);
+            }
+
+            HacosFoundationService::appendAuditEvent(
+                $db,
+                $ctx['user'],
+                'HACOS_COS_NL_TASK_DELEGATED',
+                'department_task',
+                $taskId,
+                [
+                    'task_code' => $taskCode,
+                    'department_code' => $dc,
+                    'assigned_ai_employee_id' => $aiEmp ? (string)$aiEmp['id'] : null,
+                    'run_code' => $runCode,
+                    'execution_mode' => $execMode,
+                ],
+                'success',
+                $request,
+                $dc
+            );
+
+            $createdTasks[] = [
+                'id' => $taskId,
+                'task_code' => $taskCode,
+                'department_code' => $dc,
+                'title' => $item['title'],
+                'priority' => $item['priority'],
+                'status' => $initialStatus,
+                'assigned_ai' => $aiEmp ? ($aiEmp['display_name'] . ' (' . $aiEmp['employee_code'] . ')') : null,
+                'run_code' => $runCode,
+                'execution_mode' => $execMode,
+                'notes' => $resNotes,
+            ];
+        }
+
+        $toolTrace[] = [
+            'tool' => 'nl_cross_dept_delegator',
+            'scope' => $deptScope,
+            'status' => !empty($createdTasks) ? 'executed' : 'blocked',
+            'summary' => sprintf('Created %d real department task(s), blocked %d', count($createdTasks), count($blockedTasks)),
+        ];
+
+        $lines = [
+            '### Cross-Department Task Delegation Executed',
+            !empty($createdTasks)
+                ? 'I created **' . count($createdTasks) . '** live department task(s) from your instruction and recorded them in the task tracker:'
+                : 'No tasks were created because all requested items required additional approval or permissions.',
+        ];
+        if (!empty($createdTasks)) {
+            $lines[] = '';
+            $lines[] = '| Task Code | Department | Task | Assignee | Priority | Status | Execution |';
+            $lines[] = '| --- | --- | --- | --- | --- | --- | --- |';
+            foreach ($createdTasks as $t) {
+                $assigneeLabel = $t['assigned_ai'] ?? 'Unassigned (needs staff)';
+                $execLabel = $t['run_code'] ? ($t['run_code'] . ' (' . $t['execution_mode'] . ')') : 'Queued';
+                $lines[] = sprintf(
+                    '| `%s` | %s | %s | %s | %s | **%s** | %s |',
+                    $t['task_code'],
+                    $t['department_code'],
+                    str_replace('|', '/', $t['title']),
+                    $assigneeLabel,
+                    strtoupper($t['priority']),
+                    $t['status'],
+                    $execLabel
+                );
+                $verifiedFacts[] = "Created task {$t['task_code']} in {$t['department_code']} (status: {$t['status']}).";
+            }
+            $recommendedActions[] = 'Review each task deliverable in the Tasks & Projects board or ask *"Check delegated task status"* at any time.';
+        }
+        if (!empty($blockedTasks)) {
+            $lines[] = '';
+            $lines[] = '### Items Held for Governance Approval';
+            foreach ($blockedTasks as $bt) {
+                $lines[] = '- ' . $bt;
+                $missingGaps[] = $bt;
+            }
+        }
+
+        return [
+            'intent_key' => 'natural_language_delegation',
+            'action_preview' => [
+                'type' => 'natural_language_delegation',
+                'created_count' => count($createdTasks),
+                'blocked_count' => count($blockedTasks),
+                'tasks' => $createdTasks,
+            ],
+            'summary_text' => implode("\n", $lines),
         ];
     }
 }

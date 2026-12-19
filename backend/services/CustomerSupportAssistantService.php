@@ -85,7 +85,10 @@ class CustomerSupportAssistantService
             if ($selfService !== null) {
                 return $selfService;
             }
-        } elseif (preg_match('/(?<![\p{L}\p{N}])(my\s+(?:wallet|balance|ticket|order|transaction|payment|application|kyc|referral|batch|enrollment|enrolment|certificate|nin|bvn))\b/i', $message)) {
+        } elseif (
+            !preg_match('/(?<![\p{L}\p{N}])(how\s+(?:do|can|to)\s+(?:i\s+)?(?:fund|set|change|create|setup|update|complete|verify|get|use|top\s*up|add\s+money)|fund\s+my\s+wallet|top\s*up\s+my\s+wallet|add\s+money\s+to\s+my\s+wallet|wallet\s+funding|dva|paystack|virtual\s+account|transaction\s+pin)\b/i', $message)
+            && preg_match('/(?<![\p{L}\p{N}])(my\s+(?:(?:current|available|latest|recent|last|pending|failed|completed|active|open|own|full|exact|live|total|remaining|actual|main|personal|account|hambak|deposit|withdrawal)\s+){0,3}(?:wallet(?:\s+balance)?|balance|ticket|order|transaction|payment|application|kyc|referral|batch|enrollment|enrolment|certificate|nin|bvn))\b/i', $message)
+        ) {
             return [
                 'ok' => true,
                 'reply' => "To check your personal wallet balance, orders, applications, KYC status, or support tickets securely, please **sign in to your HAMBAK account** first.\n\nIf you are having trouble signing in, click **Connect with Customer Care** below and our team will assist you.",

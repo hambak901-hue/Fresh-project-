@@ -1,14 +1,14 @@
 {
-  "generated_at": "2026-12-19T02:52:46Z",
+  "generated_at": "2026-12-19T04:25:28Z",
   "environment": "workspace-refresh",
   "counts": {
-    "workspace_files": 883,
+    "workspace_files": 889,
     "routes": 1099,
     "controllers": 46,
     "core_services": 58,
     "hacos_services": 39,
     "adapters": 27,
-    "migrations_sql": 136,
+    "migrations_sql": 138,
     "env_refs": 81,
     "live_tables": 0,
     "live_fks": 0,
@@ -17,17 +17,17 @@
   "documents": [
     {
       "file": "01_MASTER_SYSTEM_KNOWLEDGE.md",
-      "bytes": 5813,
-      "lines": 62
+      "bytes": 5897,
+      "lines": 61
     },
     {
       "file": "02_COMPLETE_PROJECT_DIRECTORY.md",
-      "bytes": 59186,
-      "lines": 1015
+      "bytes": 59248,
+      "lines": 1013
     },
     {
       "file": "03_BACKEND_ARCHITECTURE.md",
-      "bytes": 40254,
+      "bytes": 40255,
       "lines": 202
     },
     {
@@ -37,8 +37,8 @@
     },
     {
       "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "bytes": 362,
-      "lines": 6
+      "bytes": 453125,
+      "lines": 9039
     },
     {
       "file": "06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md",
@@ -52,8 +52,8 @@
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
-      "bytes": 17563,
-      "lines": 211
+      "bytes": 18477,
+      "lines": 218
     },
     {
       "file": "09_WALLET_PAYMENT_AND_ACCOUNTING.md",
@@ -97,8 +97,8 @@
     },
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
-      "bytes": 1229,
-      "lines": 26
+      "bytes": 1580,
+      "lines": 34
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
@@ -107,8 +107,8 @@
     },
     {
       "file": "DATABASE_RELATIONSHIP_DIAGRAM.md",
-      "bytes": 1073,
-      "lines": 30
+      "bytes": 8363,
+      "lines": 127
     },
     {
       "file": "ENVIRONMENT_COMPARISON.md",
@@ -178,25 +178,25 @@
       "file": "01_MASTER_SYSTEM_KNOWLEDGE.md",
       "level": 2,
       "heading": "Complete Knowledge Index",
-      "line": 27
+      "line": 26
     },
     {
       "file": "01_MASTER_SYSTEM_KNOWLEDGE.md",
       "level": 3,
       "heading": "Core Documentation (01\u201317)",
-      "line": 29
+      "line": 28
     },
     {
       "file": "01_MASTER_SYSTEM_KNOWLEDGE.md",
       "level": 3,
       "heading": "Companion Reference Files",
-      "line": 48
+      "line": 47
     },
     {
       "file": "01_MASTER_SYSTEM_KNOWLEDGE.md",
       "level": 2,
       "heading": "Key Immediate Governance & Security Priorities",
-      "line": 56
+      "line": 55
     },
     {
       "file": "02_COMPLETE_PROJECT_DIRECTORY.md",
@@ -307,6 +307,2232 @@
       "line": 1
     },
     {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Database Summary `[LIVE-VERIFIED]`",
+      "line": 7
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Tables by Module Domain",
+      "line": 18
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: Academy (HTDA LMS) (21 objects)",
+      "line": 39
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_account_invitations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 42
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_announcements` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 63
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_application_events` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 86
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_applications` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 80 KB idx)",
+      "line": 106
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_assessments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 160
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_attendance` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 187
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_certificates` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 207
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_cohorts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 238
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_courses` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 263
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_instructors` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 296
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_labs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 319
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_lesson_progress` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 337
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_lessons` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 357
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_modules` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 382
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_payments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 96 KB idx)",
+      "line": 400
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_practical_bookings` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 429
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_students` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 80 KB idx)",
+      "line": 453
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_submissions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 490
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_timetable_sessions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 518
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_tuition_invoices` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 540
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`academy_workstations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 565
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: Accounting & Finance (11 objects)",
+      "line": 585
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`accounting_accounts` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 588
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`accounting_adjustment_audit_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 609
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`accounting_adjustments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 96 KB idx)",
+      "line": 630
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`accounting_entries` (InnoDB \u00b7 ~155 rows \u00b7 192 KB data / 224 KB idx)",
+      "line": 667
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`accounting_expenses_income` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 712
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`accounting_inventory_items` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 744
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`accounting_inventory_movements` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 767
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`accounting_periodic_report_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 795
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`accounting_physical_sales` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 816
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`accounting_reconciliations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 857
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`accounting_report_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 887
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: CMS, Website & System Settings (4 objects)",
+      "line": 912
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`cms_pages` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 915
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`cms_sections` (InnoDB \u00b7 ~14 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 933
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`system_settings` (InnoDB \u00b7 ~30 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 946
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`website_branding` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 961
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: HOCOS AI & Governance (122 objects)",
+      "line": 997
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_access_reviews` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 1000
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ai_employee_permissions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 1023
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ai_employee_tools` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 1041
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ai_employees` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 1061
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ai_gateway_jobs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 1103
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ai_identity_registry` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 1142
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ai_models` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 1163
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ai_provider_circuits` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 1224
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ai_providers` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 1246
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ai_routing_rules` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 1278
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ai_task_runs` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 1311
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ai_tool_execution_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 1344
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ai_tools` (InnoDB \u00b7 ~8 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 1369
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ai_usage_logs` (InnoDB \u00b7 ~11 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 1396
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_approval_history` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 1436
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_approvals` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 1454
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_audit_events` (InnoDB \u00b7 ~47 rows \u00b7 48 KB data / 80 KB idx)",
+      "line": 1497
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_automation_runs` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 96 KB idx)",
+      "line": 1524
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_automation_schedules` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 1555
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_automation_workflows` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 1588
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_billing_usage_records` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 1620
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_budget_alerts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 1648
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_budget_reservations` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 1673
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_budgets` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 1695
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_business_action_proposals` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 1722
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_business_integration_adapters` (InnoDB \u00b7 ~8 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 1746
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_business_integration_snapshots` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 1766
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ceo_appointments` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 1783
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_change_records` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 1808
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_commercial_authorizations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 1834
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_commercial_customer_overrides` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 1854
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_commercial_invoice_items` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 1879
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_commercial_invoices` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 1897
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_commercial_plans` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 1927
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_commercial_pricing_versions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 1950
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_commercial_services` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 1973
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_commercial_subscriptions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2005
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_compliance_evidence` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2029
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_cos_messages` (InnoDB \u00b7 ~18 rows \u00b7 64 KB data / 48 KB idx)",
+      "line": 2054
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_cos_threads` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2082
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_countries` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 2103
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_country_configs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 2129
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_cs_escalations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 2148
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_cs_reply_drafts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2170
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_cs_ticket_analyses` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 2200
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_customer_api_accounts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2223
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_customer_api_keys` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2246
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_customer_api_usage_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 2276
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_department_model_policies` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2306
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_department_reports` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2330
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_department_tasks` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2351
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_department_workflow_runs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2378
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_department_workflow_steps` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 2400
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_department_workflows` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 2419
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_departments` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2440
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_dev_change_requests` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 2464
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_dev_change_reviews` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 2502
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_dev_repositories` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 2520
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_dev_roles` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 2547
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_dev_test_runs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2575
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_developer_audit_snapshots` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 2603
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_developer_doc_feedback` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2623
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_developer_escalations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2641
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_developer_portal_profiles` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2664
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_developer_tasks` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 2687
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_employee_roles` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 2724
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_employee_transfers` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 2744
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_executive_alerts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2769
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_executive_briefs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2791
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_executive_decisions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2816
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_finance_audit_briefs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 2839
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_finance_correction_proposals` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2859
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_finance_discrepancies` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 2885
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_human_employees` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 2910
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_integration_contracts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 2938
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_job_dead_letters` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 2965
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_knowledge_chunks` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 2992
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_knowledge_conflicts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 3016
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_knowledge_documents` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 3036
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_knowledge_ingestion_jobs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 3079
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_knowledge_retrieval_logs` (InnoDB \u00b7 ~10 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 3100
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_knowledge_versions` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 3123
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_learning_lessons` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 3144
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_mobile_devices` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 3177
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_notification_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3203
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ops_incidents` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3225
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_ops_postmortems` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3249
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_outbound_provider_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 3272
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_outbound_provider_proposals` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3302
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_outbound_providers` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3325
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_performance_benchmarks` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3375
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_periodic_reviews` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3400
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_permission_history` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 3423
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_position_templates` (InnoDB \u00b7 ~40 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 3447
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_positions` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3469
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_privacy_data_flows` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3493
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_project_tasks` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 3518
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_projects` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3549
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_provider_cost_snapshots` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 3572
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_public_api_abuse_counters` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 3598
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_public_api_apps` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3614
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_public_api_endpoints` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3642
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_public_api_requests` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 80 KB idx)",
+      "line": 3674
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_release_records` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3708
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_report_definitions` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3732
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_reports` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 3755
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_resilience_drills` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 3784
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_retention_requests` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 3807
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_security_events` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 3833
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_service_provider_routes` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 3856
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_session_policies` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 3880
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_staff_model_assignments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 3901
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_task_attachments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 3939
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_task_comments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 3956
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_task_dependencies` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 3972
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_task_execution_runs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 3987
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_tenant_country_pricing` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 4019
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_tenant_memberships` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 4047
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_tenants` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 4067
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_user_department_scopes` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 4091
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_user_permission_overrides` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 4111
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`hacos_user_role_assignments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 4133
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: Identity, NIN/BVN, KYC & Manual Desk (23 objects)",
+      "line": 4157
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`NINRequest` (VIEW \u00b7 ~0 rows \u00b7 0 KB data / 0 KB idx)",
+      "line": 4160
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`NINRequestStatusHistory` (InnoDB \u00b7 ~29 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 4193
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`NINServiceRequest` (InnoDB \u00b7 ~23 rows \u00b7 16 KB data / 96 KB idx)",
+      "line": 4209
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`NinSlipConfig` (InnoDB \u00b7 ~7 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 4246
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`NinSlipOrder` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 4269
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`VerificationRecord` (InnoDB \u00b7 ~38 rows \u00b7 2576 KB data / 64 KB idx)",
+      "line": 4291
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`bvn_modification_banks` (InnoDB \u00b7 ~15 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 4311
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`enrolment_orders` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 208 KB idx)",
+      "line": 4327
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`enrolment_sample_documents` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 4408
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`enrolment_status_history` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 4429
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`identity_result_documents` (InnoDB \u00b7 ~13 rows \u00b7 16 KB data / 112 KB idx)",
+      "line": 4447
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`identity_webhook_deliveries` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 4488
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`kyc_submissions` (InnoDB \u00b7 ~11 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 4508
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`manual_cost_audit_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 4553
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`manual_fulfilment_assignment_history` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 4584
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`manual_fulfilment_notes` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 4604
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`modification_bvn_types` (InnoDB \u00b7 ~14 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 4622
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`modification_requests` (InnoDB \u00b7 ~65 rows \u00b7 1536 KB data / 240 KB idx)",
+      "line": 4640
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`modification_status_history` (InnoDB \u00b7 ~156 rows \u00b7 48 KB data / 16 KB idx)",
+      "line": 4722
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`nin_over_age_tiers` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 4740
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`slip_templates` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 4756
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`verification_records` (InnoDB \u00b7 ~29 rows \u00b7 3088 KB data / 192 KB idx)",
+      "line": 4780
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`verification_status_history` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 4854
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: NECO / NCEE Exam Portal (9 objects)",
+      "line": 4875
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`neco_batch_payment_items` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 4878
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`neco_batch_payments` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 4898
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`neco_candidates` (InnoDB \u00b7 ~25 rows \u00b7 64 KB data / 208 KB idx)",
+      "line": 4927
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`neco_document_downloads` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 5011
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`neco_exam_centres` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 5034
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`neco_exam_sessions` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 5056
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`neco_registration_batches` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 128 KB idx)",
+      "line": 5085
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`neco_status_history` (InnoDB \u00b7 ~23 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 5146
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`neco_unity_colleges` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 5167
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: Notifications, Comms & Support (20 objects)",
+      "line": 5188
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Announcement` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 5191
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Notification` (InnoDB \u00b7 ~251 rows \u00b7 96 KB data / 96 KB idx)",
+      "line": 5212
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`NotificationPreference` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 5239
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`SmtpConfig` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 5269
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`SupportMessage` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 5294
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`SupportTicket` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 112 KB idx)",
+      "line": 5311
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`announcement_email_deliveries` (InnoDB \u00b7 ~62 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 5333
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`announcements` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 5355
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`email_logs` (InnoDB \u00b7 ~286 rows \u00b7 80 KB data / 16 KB idx)",
+      "line": 5379
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`email_templates` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 5395
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`email_verifications` (InnoDB \u00b7 ~17 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 5414
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`notifications` (InnoDB \u00b7 ~240 rows \u00b7 176 KB data / 96 KB idx)",
+      "line": 5434
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`push_delivery_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 5453
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`push_subscriptions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 5477
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`sms_configs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 5502
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`sms_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 5521
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`sms_templates` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 5539
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`smtp_configs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 5555
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`support_replies` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 5578
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`support_tickets` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 5595
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: Other / Shared (47 objects)",
+      "line": 5620
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`AcademyAdmissionApplication` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 80 KB idx)",
+      "line": 5623
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`AdmissionApplication` (VIEW \u00b7 ~0 rows \u00b7 0 KB data / 0 KB idx)",
+      "line": 5665
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Attachment` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 5703
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`CMSPage` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 5724
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Cohort` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 5745
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`CommunicationDelivery` (InnoDB \u00b7 ~272 rows \u00b7 96 KB data / 64 KB idx)",
+      "line": 5763
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`CompanySettings` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 5783
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`ContentBlock` (InnoDB \u00b7 ~7 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 5825
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Course` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 5848
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`DashboardConfig` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 5872
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`DashboardQuickAction` (InnoDB \u00b7 ~15 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 5899
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`DashboardWidget` (InnoDB \u00b7 ~17 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 5919
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`EmailTemplate` (InnoDB \u00b7 ~12 rows \u00b7 416 KB data / 16 KB idx)",
+      "line": 5940
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`EmailVerification` (InnoDB \u00b7 ~100 rows \u00b7 48 KB data / 32 KB idx)",
+      "line": 5959
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Enrollment` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 112 KB idx)",
+      "line": 5974
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`FAQ` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 5994
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`FailedLoginAttempt` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 6014
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`HomepageFeature` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 6027
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`HomepageTestimonial` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 6044
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`IntegrationProvider` (InnoDB \u00b7 ~8 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 6063
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`LedgerEntry` (InnoDB \u00b7 ~96 rows \u00b7 48 KB data / 96 KB idx)",
+      "line": 6092
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`LegalDocument` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 6114
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`LegalDocumentHistory` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 6133
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`MediaAsset` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 6150
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`PlatformSettings` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 6169
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`PromotionalBanner` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 6190
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Refund` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 6211
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`SeoMetadata` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 6228
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Service` (InnoDB \u00b7 ~61 rows \u00b7 48 KB data / 112 KB idx)",
+      "line": 6249
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`ServiceAssignment` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 6286
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`ServiceCategory` (InnoDB \u00b7 ~5 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 6300
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`ServicePricingTier` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 6318
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`ServiceRequirement` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 6333
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`ServiceTariff` (InnoDB \u00b7 ~61 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 6352
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Student` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 80 KB idx)",
+      "line": 6375
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`StudentCard` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 6391
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`WebsiteNavigation` (InnoDB \u00b7 ~22 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 6406
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`activity_footprints` (InnoDB \u00b7 ~362 rows \u00b7 176 KB data / 240 KB idx)",
+      "line": 6426
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`broadcasts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 6453
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`bulk_sms_records` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 6474
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`dashboard_modules` (InnoDB \u00b7 ~10 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 6494
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`faqs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 6512
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`financial_alerts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 6528
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`navigation_menus` (InnoDB \u00b7 ~7 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 6564
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`school_profiles` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 6579
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`uploaded_documents` (InnoDB \u00b7 ~83 rows \u00b7 64 KB data / 48 KB idx)",
+      "line": 6604
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`webhook_deliveries` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 6629
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: Printing & Orders (12 objects)",
+      "line": 6650
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Order` (InnoDB \u00b7 ~80 rows \u00b7 16 KB data / 80 KB idx)",
+      "line": 6653
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`OrderItem` (InnoDB \u00b7 ~58 rows \u00b7 48 KB data / 48 KB idx)",
+      "line": 6677
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`OrderStatusHistory` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 6697
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Product` (InnoDB \u00b7 ~8 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 6713
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`ProductOrder` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 6734
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`printing_delivery_zones` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 6757
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`printing_order_messages` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 6780
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`printing_order_status_history` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 6798
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`printing_orders` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 96 KB idx)",
+      "line": 6817
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`printing_payments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 6892
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`printing_service_categories` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 6917
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`store_items` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 6951
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: Providers, Catalogue & Routing (21 objects)",
+      "line": 6973
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`ProviderPriceHistory` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 80 KB idx)",
+      "line": 6976
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`ProviderProduct` (InnoDB \u00b7 ~198 rows \u00b7 80 KB data / 64 KB idx)",
+      "line": 6999
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`ProviderTransaction` (InnoDB \u00b7 ~82 rows \u00b7 12816 KB data / 96 KB idx)",
+      "line": 7027
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`ProviderWebhookConfig` (InnoDB \u00b7 ~5 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 7056
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`ProviderWebhookLog` (InnoDB \u00b7 ~20 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 7086
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`pricing_cost_verifications` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 7120
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`pricing_exception_usage_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 7140
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`pricing_subsidy_exceptions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 7164
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`provider_logs` (InnoDB \u00b7 ~633 rows \u00b7 1280 KB data / 208 KB idx)",
+      "line": 7191
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`provider_price_audit_snapshots` (InnoDB \u00b7 ~68 rows \u00b7 48 KB data / 32 KB idx)",
+      "line": 7210
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`provider_service_mappings` (InnoDB \u00b7 ~51 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 7234
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`providers` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 7255
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`service_availability_events` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 7280
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`service_availability_incidents` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 7302
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`service_availability_states` (InnoDB \u00b7 ~14 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 7341
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`service_catalogue` (InnoDB \u00b7 ~42 rows \u00b7 144 KB data / 96 KB idx)",
+      "line": 7373
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`service_categories` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 7418
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`service_manual_cost_tiers` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 7435
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`service_notification_deliveries` (InnoDB \u00b7 ~49 rows \u00b7 64 KB data / 80 KB idx)",
+      "line": 7460
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`service_routing_audit_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 7491
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`service_security_rules` (InnoDB \u00b7 ~13 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 7524
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: Referrals & Rewards (8 objects)",
+      "line": 7552
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`referral_audit_logs` (InnoDB \u00b7 ~95 rows \u00b7 48 KB data / 32 KB idx)",
+      "line": 7555
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`referral_balances` (InnoDB \u00b7 ~20 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 7574
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`referral_campaigns` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 7593
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`referral_points_ledger` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 7618
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`referral_rewards` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 7638
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`referral_tiers` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 7669
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`referral_withdrawals` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 7691
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`referrals` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 7721
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: Telecom & VTU (9 objects)",
+      "line": 7749
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`airtime_pin_denominations` (InnoDB \u00b7 ~16 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 7752
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`airtime_swap_configs` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 7781
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`cable_packages` (InnoDB \u00b7 ~106 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 7796
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`data_pin_denominations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 7822
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`electricity_discos` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 7853
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`exam_packages` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 7877
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`telecom_orders` (InnoDB \u00b7 ~42 rows \u00b7 64 KB data / 64 KB idx)",
+      "line": 7902
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`telecom_plans` (InnoDB \u00b7 ~179 rows \u00b7 48 KB data / 16 KB idx)",
+      "line": 7931
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`telecom_vouchers` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 7961
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: Users, Auth, Security & Audit (37 objects)",
+      "line": 7988
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`AuditLog` (InnoDB \u00b7 ~106 rows \u00b7 48 KB data / 64 KB idx)",
+      "line": 7991
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`CustomerProfile` (InnoDB \u00b7 ~116 rows \u00b7 48 KB data / 32 KB idx)",
+      "line": 8010
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`MFAFactor` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 8045
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`PasswordReset` (InnoDB \u00b7 ~16 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 8060
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Permission` (InnoDB \u00b7 ~41 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 8075
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Role` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 8088
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`RolePermission` (InnoDB \u00b7 ~94 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 8102
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`SecurityEvent` (InnoDB \u00b7 ~306 rows \u00b7 144 KB data / 112 KB idx)",
+      "line": 8114
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Session` (InnoDB \u00b7 ~266 rows \u00b7 112 KB data / 144 KB idx)",
+      "line": 8131
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`User` (InnoDB \u00b7 ~87 rows \u00b7 48 KB data / 64 KB idx)",
+      "line": 8149
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`UserActivity` (InnoDB \u00b7 ~18 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 8174
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`UserRole` (InnoDB \u00b7 ~85 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 8208
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`admin_ops_daily_report_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 8222
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`admin_ops_funding_requests` (InnoDB \u00b7 ~10 rows \u00b7 16 KB data / 96 KB idx)",
+      "line": 8242
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`admin_ops_markup_settings` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 8269
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`admin_ops_service_markups` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 8291
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`admin_ops_transactions` (InnoDB \u00b7 ~28 rows \u00b7 48 KB data / 144 KB idx)",
+      "line": 8308
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`admin_ops_wallet_ledger` (InnoDB \u00b7 ~37 rows \u00b7 48 KB data / 128 KB idx)",
+      "line": 8350
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`admin_ops_wallets` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 8378
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`audit_logs` (InnoDB \u00b7 ~746 rows \u00b7 320 KB data / 192 KB idx)",
+      "line": 8399
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`customer_feature_subscriptions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 8421
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`customer_messages` (InnoDB \u00b7 ~19 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 8437
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`customer_virtual_accounts` (InnoDB \u00b7 ~15 rows \u00b7 16 KB data / 96 KB idx)",
+      "line": 8457
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`login_attempts` (InnoDB \u00b7 ~36 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 8495
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`mfa_challenges` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 48 KB idx)",
+      "line": 8511
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`password_reset_cooldowns` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 8532
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`password_resets` (InnoDB \u00b7 ~5 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 8545
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`permissions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 8573
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`pin_reset_requests` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 8588
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`role_dashboard_configs` (InnoDB \u00b7 ~7 rows \u00b7 128 KB data / 0 KB idx)",
+      "line": 8606
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`role_permissions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 8625
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`roles` (InnoDB \u00b7 ~8 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 8636
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`staff_accounts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 8651
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`user_mfa_configs` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 8669
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`user_profiles` (InnoDB \u00b7 ~40 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 8685
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`user_sessions` (InnoDB \u00b7 ~413 rows \u00b7 208 KB data / 144 KB idx)",
+      "line": 8711
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`users` (InnoDB \u00b7 ~56 rows \u00b7 48 KB data / 80 KB idx)",
+      "line": 8733
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 2,
+      "heading": "Domain: Wallets, Payments & Ledger (11 objects)",
+      "line": 8784
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Payment` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 160 KB idx)",
+      "line": 8787
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`PaymentAttempt` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 8813
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`PaymentTransaction` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
+      "line": 8833
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`PaymentWebhook` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
+      "line": 8853
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`Wallet` (InnoDB \u00b7 ~85 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 8869
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`manual_funding_requests` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 8889
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`payment_records` (InnoDB \u00b7 ~70 rows \u00b7 144 KB data / 64 KB idx)",
+      "line": 8915
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`paystack_dva_settlements` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
+      "line": 8934
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`transactions` (InnoDB \u00b7 ~130 rows \u00b7 160 KB data / 96 KB idx)",
+      "line": 8979
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`wallet_ledger` (InnoDB \u00b7 ~114 rows \u00b7 48 KB data / 64 KB idx)",
+      "line": 9003
+    },
+    {
+      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
+      "level": 3,
+      "heading": "`wallets` (InnoDB \u00b7 ~56 rows \u00b7 16 KB data / 32 KB idx)",
+      "line": 9023
+    },
+    {
       "file": "06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md",
       "level": 1,
       "heading": "06 \u2014 cPanel & Hosting Infrastructure",
@@ -400,229 +2626,229 @@
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 2,
       "heading": "Detailed Integration Notes (Verified Live & From Code)",
-      "line": 12
+      "line": 19
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "1. 2SureVerify (`2sureverify`) \u2014 Primary Identity & Additional NIN Services `[LIVE-VERIFIED]`",
-      "line": 14
+      "line": 21
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "2. TheGreenDome (`thegreendome`) \u2014 Secondary Additional NIN Services `[LIVE-VERIFIED]`",
-      "line": 27
-    },
-    {
-      "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
-      "level": 3,
-      "heading": "3. Veripine (`veripine`) \u2014 Secondary Identity Failover `[LIVE-VERIFIED]`",
       "line": 34
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
-      "heading": "4. UlamaData (`ulamadata`) \u2014 Primary Telecom / VTU `[LIVE-VERIFIED]`",
-      "line": 40
+      "heading": "3. Veripine (`veripine`) \u2014 Secondary Identity Failover `[LIVE-VERIFIED]`",
+      "line": 41
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
-      "heading": "5. VTpass (`vtpass`) \u2014 Secondary Telecom / Bills / Exam PINs `[LIVE-VERIFIED]`",
+      "heading": "4. UlamaData (`ulamadata`) \u2014 Primary Telecom / VTU `[LIVE-VERIFIED]`",
       "line": 47
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
+      "heading": "5. VTpass (`vtpass`) \u2014 Secondary Telecom / Bills / Exam PINs `[LIVE-VERIFIED]`",
+      "line": 54
+    },
+    {
+      "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
+      "level": 3,
       "heading": "6. Paystack (`paystack`) \u2014 Primary Payment Gateway & DVA `[LIVE-VERIFIED]`",
-      "line": 53
+      "line": 60
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "7. Flutterwave (`flutterwave`) \u2014 Inactive Payment Gateway `[LIVE-VERIFIED]`",
-      "line": 58
+      "line": 65
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "8. HAMBAK Internal Fulfilment Desk (`hambak_manual`) `[LIVE-VERIFIED]`",
-      "line": 63
+      "line": 70
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "9. Legacy / Optional / Messaging / AI Providers `[CODE-VERIFIED]`",
-      "line": 67
+      "line": 74
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 2,
       "heading": "Complete Adapter File Inventory (27 files)",
-      "line": 75
+      "line": 82
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`FlutterwaveAdapter` \u2014 `backend/adapters/payment/FlutterwaveAdapter.php` (33,284 B)",
-      "line": 76
+      "line": 83
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`PaymentGatewayInterface` \u2014 `backend/adapters/payment/PaymentGatewayInterface.php` (698 B)",
-      "line": 81
+      "line": 88
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`PaystackAdapter` \u2014 `backend/adapters/payment/PaystackAdapter.php` (26,726 B)",
-      "line": 86
+      "line": 93
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`TelecomAdapterInterface` \u2014 `backend/adapters/telecom/TelecomAdapterInterface.php` (1,697 B)",
-      "line": 91
+      "line": 98
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`UlamaDataAdapter` \u2014 `backend/adapters/telecom/UlamaDataAdapter.php` (102,597 B)",
-      "line": 96
+      "line": 103
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`VtpassAdapter` \u2014 `backend/adapters/telecom/VtpassAdapter.php` (28,801 B)",
-      "line": 101
+      "line": 108
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`TheGreenDomeAdapter` \u2014 `backend/adapters/verification/TheGreenDomeAdapter.php` (64,202 B)",
-      "line": 106
+      "line": 113
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`TwoSureVerifyAdapter` \u2014 `backend/adapters/verification/TwoSureVerifyAdapter.php` (124,646 B)",
-      "line": 111
+      "line": 118
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`VerificationAdapterInterface` \u2014 `backend/adapters/verification/VerificationAdapterInterface.php` (371 B)",
-      "line": 116
+      "line": 123
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`VeripineAdapter` \u2014 `backend/adapters/verification/VeripineAdapter.php` (27,378 B)",
-      "line": 121
+      "line": 128
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`BaseProviderAdapter` \u2014 `backend/services/BaseProviderAdapter.php` (11,268 B)",
-      "line": 126
+      "line": 133
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`AiAdapterRegistry` \u2014 `backend/services/Hacos/Adapters/AiAdapterRegistry.php` (1,138 B)",
-      "line": 131
+      "line": 138
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`AiProviderAdapterInterface` \u2014 `backend/services/Hacos/Adapters/AiProviderAdapterInterface.php` (2,309 B)",
-      "line": 136
+      "line": 143
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`AnthropicAiAdapter` \u2014 `backend/services/Hacos/Adapters/AnthropicAiAdapter.php` (9,568 B)",
-      "line": 141
+      "line": 148
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`BaseHttpAiAdapter` \u2014 `backend/services/Hacos/Adapters/BaseHttpAiAdapter.php` (8,061 B)",
-      "line": 146
+      "line": 153
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`GeminiAiAdapter` \u2014 `backend/services/Hacos/Adapters/GeminiAiAdapter.php` (12,667 B)",
-      "line": 151
+      "line": 158
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`MockAiAdapter` \u2014 `backend/services/Hacos/Adapters/MockAiAdapter.php` (7,019 B)",
-      "line": 156
+      "line": 163
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`OpenAiCompatibleAdapter` \u2014 `backend/services/Hacos/Adapters/OpenAiCompatibleAdapter.php` (10,212 B)",
-      "line": 161
+      "line": 168
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`RunwareAiAdapter` \u2014 `backend/services/Hacos/Adapters/RunwareAiAdapter.php` (23,696 B)",
-      "line": 166
+      "line": 173
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`NimcPartnerAdapter` \u2014 `backend/services/NimcPartnerAdapter.php` (10,053 B)",
-      "line": 171
+      "line": 178
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`RandaAdapter` \u2014 `backend/services/RandaAdapter.php` (26,859 B)",
-      "line": 176
+      "line": 183
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`ServiceProviderAdapterInterface` \u2014 `backend/services/ServiceProviderAdapterInterface.php` (3,570 B)",
-      "line": 181
+      "line": 188
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`TwoSureVerifyAdapter` \u2014 `backend/services/TwoSureVerifyAdapter.php` (45,124 B)",
-      "line": 186
+      "line": 193
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`UlamadataAdapter` \u2014 `backend/services/UlamadataAdapter.php` (18,035 B)",
-      "line": 191
+      "line": 198
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`VeripineAdapter` \u2014 `backend/services/VeripineAdapter.php` (35,628 B)",
-      "line": 196
+      "line": 203
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`VtpassAdapter` \u2014 `backend/services/VtpassAdapter.php` (3,843 B)",
-      "line": 201
+      "line": 208
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`VtuProviderAdapter` \u2014 `backend/services/VtuProviderAdapter.php` (14,348 B)",
-      "line": 206
+      "line": 213
     },
     {
       "file": "09_WALLET_PAYMENT_AND_ACCOUNTING.md",
@@ -903,32 +3129,44 @@
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
       "level": 3,
-      "heading": "`2026-12-19T02:52:46Z` \u2014 `workspace-refresh`",
+      "heading": "`2026-12-19T04:25:28Z` \u2014 `workspace-refresh`",
       "line": 7
     },
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
       "level": 3,
-      "heading": "`2026-12-19T01:32:07Z` \u2014 `workspace+ac3-pending-deploy`",
+      "heading": "`2026-12-19T04:24:56Z` \u2014 `workspace-refresh`",
       "line": 11
     },
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
       "level": 3,
-      "heading": "`2026-12-19T01:31:40Z` \u2014 `workspace+ac3-pending-deploy`",
+      "heading": "`2026-12-19T02:52:46Z` \u2014 `workspace-refresh`",
       "line": 15
     },
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
       "level": 3,
-      "heading": "`2026-12-18T22:50:34Z` \u2014 `production+workspace`",
+      "heading": "`2026-12-19T01:32:07Z` \u2014 `workspace+ac3-pending-deploy`",
       "line": 19
     },
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
       "level": 3,
-      "heading": "`2026-12-18T22:50:05Z` \u2014 `production+workspace`",
+      "heading": "`2026-12-19T01:31:40Z` \u2014 `workspace+ac3-pending-deploy`",
       "line": 23
+    },
+    {
+      "file": "17_KNOWLEDGE_CHANGELOG.md",
+      "level": 3,
+      "heading": "`2026-12-18T22:50:34Z` \u2014 `production+workspace`",
+      "line": 27
+    },
+    {
+      "file": "17_KNOWLEDGE_CHANGELOG.md",
+      "level": 3,
+      "heading": "`2026-12-18T22:50:05Z` \u2014 `production+workspace`",
+      "line": 31
     },
     {
       "file": "SYSTEM_ARCHITECTURE.md",
@@ -1251,7 +3489,7 @@
     {
       "file": "DATABASE_RELATIONSHIP_DIAGRAM.md",
       "level": 2,
-      "heading": "All Live Production Foreign Keys (0 verified) `[LIVE-VERIFIED]`",
+      "heading": "All Live Production Foreign Keys (98 verified) `[LIVE-SNAPSHOT: 2026-12-18T22:50:34Z]`",
       "line": 26
     },
     {
