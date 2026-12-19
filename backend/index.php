@@ -1050,6 +1050,8 @@ $router->patch('/api/v1/hacos/org/human-employees/:id/status', [HacosOrgControll
 $router->post('/api/v1/hacos/org/human-employees/:id/status', [HacosOrgController::class, 'updateHumanEmployeeStatus']);
 $router->post('/api/v1/hacos/org/transfers', [HacosOrgController::class, 'transferEmployee']);
 $router->get('/api/v1/hacos/org/chart', [HacosOrgController::class, 'orgChart']);
+$router->get('/api/v1/hacos/workforce/status', [HacosOrgController::class, 'workforceStatus']);
+$router->post('/api/v1/hacos/workforce/provision', [HacosOrgController::class, 'provisionWorkforce']);
 
 // HACOS Phase E — AI Employees, Providers, Models, Model Policies & Tool Registry
 $router->get('/api/v1/hacos/ai-employees', [HacosAiController::class, 'listAiEmployees']);

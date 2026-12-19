@@ -11,6 +11,7 @@ export interface HacosSummaryCardItem {
   helper: string;
   icon: React.FC<{ className?: string }>;
   tone?: 'default' | 'emerald' | 'indigo' | 'amber';
+  onClick?: () => void;
 }
 
 interface HacosSummaryCardsProps {
@@ -30,12 +31,9 @@ export function HacosSummaryCards({ items }: HacosSummaryCardsProps) {
       {items.map(item => {
         const Icon = item.icon;
         const tone = item.tone || 'default';
-        return (
-          <div
-            key={item.id}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 flex items-start justify-between gap-3"
-          >
-            <div className="min-w-0 space-y-1">
+        const inner = (
+          <>
+            <div className="min-w-0 space-y-1 text-left">
               <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
                 {item.label}
               </p>
@@ -49,6 +47,28 @@ export function HacosSummaryCards({ items }: HacosSummaryCardsProps) {
             <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${ICON_TONE[tone]}`}>
               <Icon className="w-5 h-5" />
             </div>
+          </>
+        );
+
+        if (item.onClick) {
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={item.onClick}
+              className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/50 rounded-2xl p-4 sm:p-5 flex items-start justify-between gap-3 transition text-left"
+            >
+              {inner}
+            </button>
+          );
+        }
+
+        return (
+          <div
+            key={item.id}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 flex items-start justify-between gap-3"
+          >
+            {inner}
           </div>
         );
       })}

@@ -110,4 +110,25 @@ class HacosOrgController
         $chart = HacosOrgService::getOrgChart($this->db, $ctx, $request);
         Response::success($chart, 'Organization hierarchy loaded');
     }
+
+    public function workforceStatus(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        HacosPermissionService::requirePermission($ctx, 'hacos.organization.view', $this->db, $request);
+        $status = \HambakTech\Services\Hacos\HacosWorkforceProvisioningService::getStatus($this->db);
+        Response::success($status, 'Workforce status loaded');
+    }
+
+    public function provisionWorkforce(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        HacosPermissionService::requirePermission($ctx, 'hacos.ai_employees.manage', $this->db, $request);
+        $summary = \HambakTech\Services\Hacos\HacosWorkforceProvisioningService::provisionAll(
+            $this->db,
+            $ctx['user_id'] ?? null,
+            $request,
+            $ctx['user'] ?? null
+        );
+        Response::success(['summary' => $summary], 'Complete 13-department AI workforce provisioned idempotently');
+    }
 }

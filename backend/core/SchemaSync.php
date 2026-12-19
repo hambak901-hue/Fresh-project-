@@ -9343,6 +9343,15 @@ class SchemaSync
         $phaseGEmpCols = [
             'daily_request_limit' => "ADD COLUMN `daily_request_limit` INT NULL AFTER `budget_monthly_usd`",
             'monthly_request_limit' => "ADD COLUMN `monthly_request_limit` INT NULL AFTER `daily_request_limit`",
+            'reports_to_ai_employee_id' => "ADD COLUMN `reports_to_ai_employee_id` VARCHAR(36) NULL AFTER `supervisor_user_id`",
+            'reports_to_label' => "ADD COLUMN `reports_to_label` VARCHAR(160) NULL AFTER `reports_to_ai_employee_id`",
+            'is_department_head' => "ADD COLUMN `is_department_head` TINYINT(1) NOT NULL DEFAULT 0 AFTER `reports_to_label`",
+            'assigned_dashboard_label' => "ADD COLUMN `assigned_dashboard_label` VARCHAR(180) NULL AFTER `is_department_head`",
+            'assigned_modules_json' => "ADD COLUMN `assigned_modules_json` JSON NULL AFTER `assigned_dashboard_label`",
+            'knowledge_domains_json' => "ADD COLUMN `knowledge_domains_json` JSON NULL AFTER `assigned_modules_json`",
+            'approval_boundaries_json' => "ADD COLUMN `approval_boundaries_json` JSON NULL AFTER `knowledge_domains_json`",
+            'measurable_kpis_json' => "ADD COLUMN `measurable_kpis_json` JSON NULL AFTER `approval_boundaries_json`",
+            'operational_readiness' => "ADD COLUMN `operational_readiness` VARCHAR(48) NOT NULL DEFAULT 'profile_configured' AFTER `measurable_kpis_json`",
         ];
         foreach ($phaseGEmpCols as $col => $clause) {
             try {
@@ -9357,6 +9366,20 @@ class SchemaSync
             } catch (Throwable $e) {
                 $errors[] = "col:hacos_ai_employees.{$col} => " . $e->getMessage();
             }
+        }
+        try {
+            $db->execute(
+                "INSERT IGNORE INTO `hacos_departments`
+                 (`id`, `tenant_id`, `country_code`, `dept_code`, `name`, `mission`, `reporting_line`, `is_independent_oversight`, `display_order`, `status`)
+                 VALUES ('dept_des', 'hambak_ng', 'NG', 'DES', 'Design & Media', 'Owns visual brand consistency, printing layouts, UI/UX design systems, media assets, and brand quality checks.', 'Chief of Staff -> CEO', 0, 13, 'active')"
+            );
+            $db->execute(
+                "INSERT IGNORE INTO `hacos_ai_tools`
+                 (`id`, `tool_key`, `display_name`, `category`, `description`, `required_permission_key`, `permitted_departments_json`, `risk_classification`, `requires_human_approval`, `approval_tier`, `rate_limit_per_hour`, `timeout_sec`, `is_hard_blocked`, `availability_status`, `status`)
+                 VALUES ('tool_retrieve_kb', 'retrieve_dept_knowledge', 'Department Knowledge Lookup', 'knowledge', 'Read-only retrieval of published departmental SOPs, playbooks, and authorized internal documentation.', 'hacos.data.read', JSON_ARRAY('EXEC','FIN','OPS','CS','TECH','DEV','MKT','SALES','HR','COMP','ACAD','API','DES'), 'low', 0, 1, 180, 15, 0, 'available', 'active')"
+            );
+        } catch (Throwable $e) {
+            $errors[] = "seed:workforce_des_kb_tool => " . $e->getMessage();
         }
         try {
             $resCol = $db->fetchOne(

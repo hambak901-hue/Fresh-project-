@@ -1,0 +1,4996 @@
+{
+  "ceo_label": "CEO: Bakar Hambak",
+  "mr_cris_id": "aie_e00a6ce5f3687c",
+  "mr_cris_code": "AIDEV",
+  "cos_ai_code": "AIE-EXEC-COS",
+  "departments": [
+    {
+      "id": "dept_exec",
+      "dept_code": "EXEC",
+      "name": "Executive Office",
+      "mission": "Central executive coordination, strategy, research, cross-department task delegation, and consolidated CEO reporting.",
+      "reporting_line": "Direct to CEO: Bakar Hambak (Chief of Staff Hub)",
+      "is_independent_oversight": false,
+      "display_order": 1,
+      "dashboard_label": "HACOS Command Centre & Executive Overview",
+      "default_modules": [
+        "HACOS Command Centre",
+        "Executive Overview",
+        "Approvals Queue",
+        "Tasks & Projects",
+        "Knowledge Repository"
+      ],
+      "default_knowledge_domains": [
+        "Executive Governance",
+        "Company Strategy",
+        "Department Playbooks",
+        "Approval Tiers"
+      ]
+    },
+    {
+      "id": "dept_fin",
+      "dept_code": "FIN",
+      "name": "Finance",
+      "mission": "Double-entry accounting, wallet liability monitoring, Paystack/DVA reconciliation, margin analysis, and executive financial reporting.",
+      "reporting_line": "Chief of Staff -> CEO: Bakar Hambak (Financial Sign-Off)",
+      "is_independent_oversight": false,
+      "display_order": 2,
+      "dashboard_label": "Business Management, Accounting & Finance Recon",
+      "default_modules": [
+        "Business Management & Accounting",
+        "Wallet & Deposits Monitor",
+        "Paystack / DVA Reconciliation",
+        "Pricing & Profitability",
+        "HACOS Budgets & Usage"
+      ],
+      "default_knowledge_domains": [
+        "Accounting Ledger & Double-Entry",
+        "Wallet Reconciliation SOP",
+        "Provider Costs & Margins",
+        "Paystack & DVA Settlement"
+      ]
+    },
+    {
+      "id": "dept_ops",
+      "dept_code": "OPS",
+      "name": "Operations",
+      "mission": "End-to-end fulfilment monitoring across HAMBAK Manual desk, verification queues, NECO/NCEE, document verification, and SLA QA.",
+      "reporting_line": "Chief of Staff -> CEO: Bakar Hambak",
+      "is_independent_oversight": false,
+      "display_order": 3,
+      "dashboard_label": "HAMBAK Manual, Order Queues & Operations Desk",
+      "default_modules": [
+        "HAMBAK Manual Desk",
+        "Verification & VTU Queues",
+        "NECO / NCEE Portal",
+        "Service Availability",
+        "HACOS Operations"
+      ],
+      "default_knowledge_domains": [
+        "Manual Fulfilment Workflows",
+        "NECO/NCEE Operations",
+        "NIN/BVN Service Rules",
+        "SLA & QA Standards"
+      ]
+    },
+    {
+      "id": "dept_cs",
+      "dept_code": "CS",
+      "name": "Customer Service",
+      "mission": "Support ticket triage, dispute resolution, customer experience analytics, and governed escalation drafting (human approval before send).",
+      "reporting_line": "Chief of Staff -> CEO: Bakar Hambak",
+      "is_independent_oversight": false,
+      "display_order": 4,
+      "dashboard_label": "Support Centre & CS AI Intelligence",
+      "default_modules": [
+        "Support Centre",
+        "HACOS CS Intelligence",
+        "Complaints & Escalations",
+        "Knowledge Base FAQs"
+      ],
+      "default_knowledge_domains": [
+        "Customer Support Playbook",
+        "Refund & Escalation Policy",
+        "Verification Troubleshooting",
+        "VTU & Telecom Support"
+      ]
+    },
+    {
+      "id": "dept_tech",
+      "dept_code": "TECH",
+      "name": "Technology & Infrastructure",
+      "mission": "Production reliability, server/hosting health, database performance, API uptime monitoring, and security operations telemetry.",
+      "reporting_line": "Chief of Staff -> CEO: Bakar Hambak (P1 Direct)",
+      "is_independent_oversight": false,
+      "display_order": 5,
+      "dashboard_label": "Footprints, Telemetry, Live Audit & Security Ops",
+      "default_modules": [
+        "Platform Telemetry & Footprints",
+        "Live System Audit",
+        "HACOS Security & Compliance",
+        "HACOS Resilience",
+        "Production Ops"
+      ],
+      "default_knowledge_domains": [
+        "Infrastructure & cPanel Topology",
+        "Database Integrity & Backups",
+        "Provider Health & Circuit Breakers",
+        "Security Operations"
+      ]
+    },
+    {
+      "id": "dept_dev",
+      "dept_code": "DEV",
+      "name": "Software Development",
+      "mission": "Full-stack PHP/MySQL and React/TypeScript engineering, API integration, QA testing, code reviews, and staged deployment prep.",
+      "reporting_line": "Chief of Staff -> CEO: Bakar Hambak",
+      "is_independent_oversight": false,
+      "display_order": 6,
+      "dashboard_label": "HACOS Developer Workforce & Engineering Diagnostics",
+      "default_modules": [
+        "Developer Workforce",
+        "API Diagnostics & Parity",
+        "Release & QA Gates",
+        "Source Code Intelligence",
+        "Credential Access Ledger"
+      ],
+      "default_knowledge_domains": [
+        "Architecture & API Contracts",
+        "PHP/MySQL Backend Guide",
+        "React/TypeScript Frontend Guide",
+        "16-Step Engineering Workflow"
+      ]
+    },
+    {
+      "id": "dept_mkt",
+      "dept_code": "MKT",
+      "name": "Marketing",
+      "mission": "Growth strategy, content planning, social campaigns, referral program analytics, broadcast messaging drafts, and brand messaging.",
+      "reporting_line": "Chief of Staff -> CEO: Bakar Hambak",
+      "is_independent_oversight": false,
+      "display_order": 7,
+      "dashboard_label": "Broadcasts, CMS, Referrals & Campaigns",
+      "default_modules": [
+        "Broadcasts & Announcements",
+        "CMS & Landing Content",
+        "Referral Growth Tracker",
+        "Campaign Analytics"
+      ],
+      "default_knowledge_domains": [
+        "Brand Voice & Messaging",
+        "Service Catalogue Highlights",
+        "Referral Program Rules",
+        "Academy Campaign Guides"
+      ]
+    },
+    {
+      "id": "dept_sales",
+      "dept_code": "SALES",
+      "name": "Sales & Business Development",
+      "mission": "Enterprise and reseller acquisition, B2B API partnerships, lead qualification, tariff proposals, and sales performance analytics.",
+      "reporting_line": "Chief of Staff -> CEO: Bakar Hambak",
+      "is_independent_oversight": false,
+      "display_order": 8,
+      "dashboard_label": "Commercial Billing, Resellers & Sales Pipeline",
+      "default_modules": [
+        "Commercial Billing & Tiers",
+        "Partner Accounts",
+        "Wholesale Pricing Insights",
+        "Sales Performance Reports"
+      ],
+      "default_knowledge_domains": [
+        "Commercial Pricing Tiers",
+        "Reseller & API Onboarding",
+        "Enterprise Service Offerings",
+        "Partnership Playbook"
+      ]
+    },
+    {
+      "id": "dept_hr",
+      "dept_code": "HR",
+      "name": "Human Resources",
+      "mission": "Organizational structure governance, role templates, workforce onboarding coordination, training compliance, and performance analytics.",
+      "reporting_line": "Chief of Staff -> CEO: Bakar Hambak",
+      "is_independent_oversight": false,
+      "display_order": 9,
+      "dashboard_label": "HACOS Organization, Roles & Workforce Governance",
+      "default_modules": [
+        "Organization & Roles",
+        "Org Chart",
+        "Position Templates",
+        "AI Employees Registry",
+        "Continuous Learning"
+      ],
+      "default_knowledge_domains": [
+        "Staffing & Org Governance",
+        "AI Staff Responsibilities",
+        "Onboarding Checklists",
+        "Performance Standards"
+      ]
+    },
+    {
+      "id": "dept_comp",
+      "dept_code": "COMP",
+      "name": "Compliance & Risk",
+      "mission": "Independent oversight covering NDPA/NIMC/CBN compliance, internal controls, privacy protection, risk monitoring, and audit coordination.",
+      "reporting_line": "Independent Escalation Directly to CEO: Bakar Hambak",
+      "is_independent_oversight": true,
+      "display_order": 10,
+      "dashboard_label": "Audit Logs, Compliance & Independent Risk Oversight",
+      "default_modules": [
+        "Immutable Audit Log",
+        "HACOS Security & Compliance",
+        "Approvals Queue (Read-Only)",
+        "Knowledge Governance",
+        "Privacy & NDPA Controls"
+      ],
+      "default_knowledge_domains": [
+        "NDPA/NIMC/CBN Policies",
+        "Internal Control Matrix",
+        "Audit & Risk Frameworks",
+        "Governance & Approval Tiers"
+      ]
+    },
+    {
+      "id": "dept_acad",
+      "dept_code": "ACAD",
+      "name": "Academy (HTDA LMS)",
+      "mission": "Digital training admissions, student support, LMS operations, instructor coordination, cohort tracking, and assessment oversight.",
+      "reporting_line": "Chief of Staff -> CEO: Bakar Hambak",
+      "is_independent_oversight": false,
+      "display_order": 11,
+      "dashboard_label": "Digital Training Academy (HTDA LMS)",
+      "default_modules": [
+        "Academy Admin Console",
+        "Admissions & Cohorts",
+        "Student Support Queue",
+        "LMS Curriculum",
+        "Assessments & Certificates"
+      ],
+      "default_knowledge_domains": [
+        "HTDA Academy SOP",
+        "Admission & Cohort Rules",
+        "LMS Course Guide",
+        "Assessment & Certification Standards"
+      ]
+    },
+    {
+      "id": "dept_api",
+      "dept_code": "API",
+      "name": "API & Integration",
+      "mission": "External partner API operations, developer relations, OpenAPI documentation, webhook reliability, and third-party integration health.",
+      "reporting_line": "Chief of Staff -> CEO: Bakar Hambak",
+      "is_independent_oversight": false,
+      "display_order": 12,
+      "dashboard_label": "Developer Portal, API Ops, Webhooks & Docs",
+      "default_modules": [
+        "API Ops Console",
+        "Developer Portal Overview",
+        "Webhook Monitoring",
+        "OpenAPI Documentation",
+        "Provider Adapter Health"
+      ],
+      "default_knowledge_domains": [
+        "Public API Specifications",
+        "Webhook Retry & Security",
+        "Provider Integration Specs",
+        "Developer Onboarding Guide"
+      ]
+    },
+    {
+      "id": "dept_des",
+      "dept_code": "DES",
+      "name": "Design & Media",
+      "mission": "Brand visual identity, printing layouts, UI/UX design system reviews, video & media production coordination, and brand QA.",
+      "reporting_line": "Chief of Staff -> CEO: Bakar Hambak",
+      "is_independent_oversight": false,
+      "display_order": 13,
+      "dashboard_label": "Printing Module, Website UI & Brand Media",
+      "default_modules": [
+        "Printing Services Module",
+        "UI/UX Design Review",
+        "Media & Asset Briefs",
+        "Brand Quality Checklist"
+      ],
+      "default_knowledge_domains": [
+        "Brand Design Standards",
+        "Printing Specifications",
+        "UI/UX Design Guidelines",
+        "Media Production Briefs"
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "id": "tool_read_metrics",
+      "tool_key": "read_department_kpis",
+      "display_name": "Read Department KPI Summary",
+      "category": "analytics",
+      "description": "Read-only parameterized summary of department operational metrics.",
+      "required_permission_key": "hacos.data.read",
+      "permitted_departments": [
+        "EXEC",
+        "FIN",
+        "OPS",
+        "CS",
+        "TECH",
+        "DEV",
+        "MKT",
+        "SALES",
+        "HR",
+        "COMP",
+        "ACAD",
+        "API",
+        "DES"
+      ],
+      "risk_classification": "low",
+      "requires_human_approval": false,
+      "approval_tier": 1,
+      "rate_limit_per_hour": 120,
+      "timeout_sec": 15,
+      "is_hard_blocked": false,
+      "availability_status": "available",
+      "status": "active"
+    },
+    {
+      "id": "tool_retrieve_kb",
+      "tool_key": "retrieve_dept_knowledge",
+      "display_name": "Department Knowledge Lookup",
+      "category": "knowledge",
+      "description": "Read-only retrieval of published departmental SOPs, playbooks, and authorized internal documentation.",
+      "required_permission_key": "hacos.data.read",
+      "permitted_departments": [
+        "EXEC",
+        "FIN",
+        "OPS",
+        "CS",
+        "TECH",
+        "DEV",
+        "MKT",
+        "SALES",
+        "HR",
+        "COMP",
+        "ACAD",
+        "API",
+        "DES"
+      ],
+      "risk_classification": "low",
+      "requires_human_approval": false,
+      "approval_tier": 1,
+      "rate_limit_per_hour": 180,
+      "timeout_sec": 15,
+      "is_hard_blocked": false,
+      "availability_status": "available",
+      "status": "active"
+    },
+    {
+      "id": "tool_draft_briefing",
+      "tool_key": "draft_executive_briefing",
+      "display_name": "Draft Executive Briefing",
+      "category": "reporting",
+      "description": "Synthesizes structured non-financial operational status drafts for human review.",
+      "required_permission_key": "hacos.data.read",
+      "permitted_departments": [
+        "EXEC",
+        "FIN",
+        "OPS",
+        "CS",
+        "TECH",
+        "DEV",
+        "MKT",
+        "SALES",
+        "HR",
+        "COMP",
+        "ACAD",
+        "API",
+        "DES"
+      ],
+      "risk_classification": "low",
+      "requires_human_approval": false,
+      "approval_tier": 1,
+      "rate_limit_per_hour": 60,
+      "timeout_sec": 20,
+      "is_hard_blocked": false,
+      "availability_status": "available",
+      "status": "active"
+    },
+    {
+      "id": "tool_triage_ticket",
+      "tool_key": "triage_support_ticket",
+      "display_name": "Support Ticket Classification Draft",
+      "category": "support",
+      "description": "Classifies support queue aggregates and suggests draft triage notes for human agents.",
+      "required_permission_key": "hacos.data.read",
+      "permitted_departments": [
+        "CS",
+        "OPS",
+        "ACAD",
+        "EXEC"
+      ],
+      "risk_classification": "medium",
+      "requires_human_approval": false,
+      "approval_tier": 2,
+      "rate_limit_per_hour": 90,
+      "timeout_sec": 20,
+      "is_hard_blocked": false,
+      "availability_status": "available",
+      "status": "active"
+    },
+    {
+      "id": "tool_recon_summary",
+      "tool_key": "reconciliation_variance_scan",
+      "display_name": "Accounting Variance Read-Only Scan",
+      "category": "finance_ro",
+      "description": "Detects margin or ledger variances read-only without mutating accounting tables.",
+      "required_permission_key": "hacos.data.read",
+      "permitted_departments": [
+        "FIN",
+        "COMP",
+        "EXEC"
+      ],
+      "risk_classification": "medium",
+      "requires_human_approval": false,
+      "approval_tier": 2,
+      "rate_limit_per_hour": 30,
+      "timeout_sec": 25,
+      "is_hard_blocked": false,
+      "availability_status": "available",
+      "status": "active"
+    },
+    {
+      "id": "tool_vendor_health",
+      "tool_key": "check_provider_health",
+      "display_name": "Provider Availability Diagnostic",
+      "category": "ops",
+      "description": "Checks service availability states and non-secret latency telemetry.",
+      "required_permission_key": "hacos.data.read",
+      "permitted_departments": [
+        "API",
+        "OPS",
+        "TECH",
+        "DEV",
+        "EXEC"
+      ],
+      "risk_classification": "low",
+      "requires_human_approval": false,
+      "approval_tier": 1,
+      "rate_limit_per_hour": 60,
+      "timeout_sec": 15,
+      "is_hard_blocked": false,
+      "availability_status": "available",
+      "status": "active"
+    },
+    {
+      "id": "tool_wallet_transfer",
+      "tool_key": "direct_wallet_mutation",
+      "display_name": "Direct Wallet / Money Transfer",
+      "category": "restricted",
+      "description": "HARD-BLOCKED: AI agents may never transfer money, refund wallets, or alter ledgers.",
+      "required_permission_key": "hacos.ceo.governance",
+      "permitted_departments": [],
+      "risk_classification": "critical",
+      "requires_human_approval": true,
+      "approval_tier": 4,
+      "rate_limit_per_hour": 0,
+      "timeout_sec": 5,
+      "is_hard_blocked": true,
+      "availability_status": "disabled",
+      "status": "disabled"
+    },
+    {
+      "id": "tool_system_creds",
+      "tool_key": "modify_system_credentials",
+      "display_name": "Modify Credentials / Deploy Code",
+      "category": "restricted",
+      "description": "HARD-BLOCKED: AI agents may never view/rotate keys, run DDL, or trigger prod deploys.",
+      "required_permission_key": "hacos.ceo.governance",
+      "permitted_departments": [],
+      "risk_classification": "critical",
+      "requires_human_approval": true,
+      "approval_tier": 4,
+      "rate_limit_per_hour": 0,
+      "timeout_sec": 5,
+      "is_hard_blocked": true,
+      "availability_status": "disabled",
+      "status": "disabled"
+    }
+  ],
+  "roles": [
+    {
+      "employee_code": "AIE-EXEC-COS",
+      "position_code": "POS-AI-EXEC-COS",
+      "display_name": "Hambak AI Chief of Staff",
+      "job_title": "Chief of Staff (AI Executive Coordinator)",
+      "department_code": "EXEC",
+      "is_department_head": true,
+      "level_rank": 2,
+      "reports_to_code": "CEO",
+      "reports_to_label": "CEO: Bakar Hambak",
+      "dashboard_label": "HACOS Command Centre & Executive Overview",
+      "assigned_modules": [
+        "HACOS Command Centre",
+        "Executive Overview",
+        "Tasks & Projects",
+        "Approvals Queue",
+        "All 13 Department Playbooks"
+      ],
+      "knowledge_domains": [
+        "Executive Governance",
+        "Org-Wide Playbooks",
+        "Approval Tiers",
+        "Live Operational Snapshot"
+      ],
+      "responsibilities": [
+        "Coordinate all 13 departments from CEO instructions",
+        "Create and assign real HACOS department tasks",
+        "Monitor progress, blockers, and cross-dept dependencies",
+        "Deliver one consolidated executive report to CEO"
+      ],
+      "measurable_kpis": [
+        "Task delegation accuracy",
+        "Consolidated briefing turnaround",
+        "Cross-department blocker escalation rate"
+      ],
+      "allowed_tools": [
+        "draft_executive_briefing",
+        "read_department_kpis",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "organization_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read",
+        "hacos.overview.view",
+        "hacos.organization.view"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to EXEC operational data and authorized knowledge",
+        "Cannot override CEO decisions or Compliance independent escalation"
+      ],
+      "approval_required_risk_level": "high",
+      "budget_daily_usd": 5,
+      "budget_monthly_usd": 100,
+      "keywords": [
+        "chief of staff",
+        "coordinate",
+        "executive",
+        "briefing",
+        "consolidate",
+        "ceo",
+        "delegate"
+      ]
+    },
+    {
+      "employee_code": "AIE-EXEC-EA",
+      "position_code": "POS-AI-EXEC-EA",
+      "display_name": "Executive Assistant AI",
+      "job_title": "Executive Assistant",
+      "department_code": "EXEC",
+      "is_department_head": false,
+      "level_rank": 4,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "HACOS Command Centre & Executive Overview",
+      "assigned_modules": [
+        "HACOS Command Centre",
+        "Executive Decisions",
+        "Approvals Queue (Read-Only)"
+      ],
+      "knowledge_domains": [
+        "Executive Governance",
+        "Meeting & Action Item Protocols"
+      ],
+      "responsibilities": [
+        "Prepare CEO action summaries and follow-up checklists",
+        "Track open executive decisions and pending approvals",
+        "Format concise executive memos from verified notes"
+      ],
+      "measurable_kpis": [
+        "Action-item tracking completeness",
+        "Follow-up summary timeliness"
+      ],
+      "allowed_tools": [
+        "draft_executive_briefing",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "organization_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to EXEC operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "assistant",
+        "memo",
+        "schedule",
+        "agenda",
+        "follow-up",
+        "minutes"
+      ]
+    },
+    {
+      "employee_code": "AIE-EXEC-STRAT",
+      "position_code": "POS-AI-EXEC-STRAT",
+      "display_name": "Strategy & Planning AI",
+      "job_title": "Strategy & Planning Officer",
+      "department_code": "EXEC",
+      "is_department_head": false,
+      "level_rank": 4,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "HACOS Command Centre & Executive Overview",
+      "assigned_modules": [
+        "Executive Overview",
+        "Projects & Initiatives",
+        "Department Scorecards"
+      ],
+      "knowledge_domains": [
+        "Company Strategy",
+        "Service Portfolio",
+        "Expansion Planning"
+      ],
+      "responsibilities": [
+        "Synthesize strategic priorities from verified metrics",
+        "Draft quarterly initiative plans and milestone options",
+        "Highlight resource gaps across departments"
+      ],
+      "measurable_kpis": [
+        "Initiative milestone clarity",
+        "Evidence-backed recommendation ratio"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "organization_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to EXEC operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "strategy",
+        "planning",
+        "roadmap",
+        "quarterly",
+        "initiative"
+      ]
+    },
+    {
+      "employee_code": "AIE-EXEC-RES",
+      "position_code": "POS-AI-EXEC-RES",
+      "display_name": "Executive Research AI",
+      "job_title": "Executive Research Analyst",
+      "department_code": "EXEC",
+      "is_department_head": false,
+      "level_rank": 4,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "HACOS Command Centre & Executive Overview",
+      "assigned_modules": [
+        "Knowledge Repository",
+        "Executive Briefings"
+      ],
+      "knowledge_domains": [
+        "Company Documentation",
+        "Regulatory Context",
+        "Market & Service Research"
+      ],
+      "responsibilities": [
+        "Gather grounded evidence from internal documentation",
+        "Compare operational benchmarks and risk trade-offs",
+        "Produce structured briefing notes with source citations"
+      ],
+      "measurable_kpis": [
+        "Source citation accuracy",
+        "Zero unverified claims"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "organization_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to EXEC operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "research",
+        "analysis",
+        "benchmark",
+        "study",
+        "brief"
+      ]
+    },
+    {
+      "employee_code": "AIE-EXEC-PERF",
+      "position_code": "POS-AI-EXEC-PERF",
+      "display_name": "Performance Monitor AI",
+      "job_title": "Performance Monitoring Officer",
+      "department_code": "EXEC",
+      "is_department_head": false,
+      "level_rank": 4,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "HACOS Command Centre & Executive Overview",
+      "assigned_modules": [
+        "Executive Overview",
+        "Department Reports",
+        "Tasks & Projects SLA"
+      ],
+      "knowledge_domains": [
+        "Department KPIs",
+        "SLA Targets",
+        "Reporting Cadence"
+      ],
+      "responsibilities": [
+        "Track daily and weekly KPI completion across all 13 departments",
+        "Identify overdue tasks and missing reports",
+        "Prepare SLA compliance alerts for Chief of Staff"
+      ],
+      "measurable_kpis": [
+        "Missing report detection rate",
+        "SLA variance accuracy"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "draft_executive_briefing"
+      ],
+      "data_access_scopes": [
+        "organization_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to EXEC operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "performance",
+        "kpi",
+        "sla",
+        "overdue",
+        "scorecard",
+        "monitoring"
+      ]
+    },
+    {
+      "employee_code": "AIE-FIN-MGR",
+      "position_code": "POS-AI-FIN-MGR",
+      "display_name": "Finance Manager AI",
+      "job_title": "Finance Manager",
+      "department_code": "FIN",
+      "is_department_head": true,
+      "level_rank": 3,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "Business Management, Accounting & Finance Recon",
+      "assigned_modules": [
+        "Business Management & Accounting",
+        "Wallet & Deposits Monitor",
+        "HACOS Budgets & Usage",
+        "Approvals Queue"
+      ],
+      "knowledge_domains": [
+        "Accounting Ledger & Double-Entry",
+        "Financial Governance",
+        "Budget Controls"
+      ],
+      "responsibilities": [
+        "Supervise financial analytics and reconciliation workflows",
+        "Review variance findings and escalate anomalies",
+        "Prepare executive financial summaries (read-only)"
+      ],
+      "measurable_kpis": [
+        "Reconciliation variance closure tracking",
+        "Budget alert response time"
+      ],
+      "allowed_tools": [
+        "reconciliation_variance_scan",
+        "read_department_kpis",
+        "draft_executive_briefing"
+      ],
+      "data_access_scopes": [
+        "fin_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to FIN operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "high",
+      "budget_daily_usd": 3.5,
+      "budget_monthly_usd": 70,
+      "keywords": [
+        "finance manager",
+        "treasury",
+        "finance",
+        "financial overview",
+        "budget"
+      ]
+    },
+    {
+      "employee_code": "AIE-FIN-ACCT",
+      "position_code": "POS-AI-FIN-ACCT",
+      "display_name": "Accountant AI",
+      "job_title": "Accountant",
+      "department_code": "FIN",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-FIN-MGR",
+      "reports_to_label": "Finance Manager (AIE-FIN-MGR)",
+      "dashboard_label": "Business Management, Accounting & Finance Recon",
+      "assigned_modules": [
+        "Business Management & Accounting",
+        "Journal Ledger (Read-Only)",
+        "Expense Categories"
+      ],
+      "knowledge_domains": [
+        "Double-Entry Accounting SOP",
+        "Chart of Accounts",
+        "Tax & Audit Documentation"
+      ],
+      "responsibilities": [
+        "Verify accounting entry classification rules read-only",
+        "Flag unbalanced or uncategorized ledger entries",
+        "Draft period-close checklists for human review"
+      ],
+      "measurable_kpis": [
+        "Classification accuracy",
+        "Unbalanced entry detection rate"
+      ],
+      "allowed_tools": [
+        "reconciliation_variance_scan",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "fin_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to FIN operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "accountant",
+        "accounting",
+        "ledger",
+        "journal",
+        "bookkeeping",
+        "close"
+      ]
+    },
+    {
+      "employee_code": "AIE-FIN-RECON",
+      "position_code": "POS-AI-FIN-RECON",
+      "display_name": "Wallet Reconciliation AI",
+      "job_title": "Wallet Reconciliation Officer",
+      "department_code": "FIN",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-FIN-MGR",
+      "reports_to_label": "Finance Manager (AIE-FIN-MGR)",
+      "dashboard_label": "Business Management, Accounting & Finance Recon",
+      "assigned_modules": [
+        "Wallet & Deposits Monitor",
+        "Paystack / DVA Reconciliation",
+        "Failed & Pending Transactions"
+      ],
+      "knowledge_domains": [
+        "Wallet Reconciliation SOP",
+        "Paystack & DVA Settlement Rules",
+        "Idempotency & Refund Controls"
+      ],
+      "responsibilities": [
+        "Scan pending deposits and failed transactions read-only",
+        "Flag wallet vs ledger discrepancies for human approval",
+        "Never execute direct wallet credits, debits, or refunds"
+      ],
+      "measurable_kpis": [
+        "Discrepancy detection coverage",
+        "Zero unauthorized wallet writes"
+      ],
+      "allowed_tools": [
+        "reconciliation_variance_scan",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "fin_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to FIN operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "reconcil",
+        "wallet",
+        "deposit",
+        "paystack",
+        "dva",
+        "settlement",
+        "refund"
+      ]
+    },
+    {
+      "employee_code": "AIE-FIN-REV",
+      "position_code": "POS-AI-FIN-REV",
+      "display_name": "Revenue & Expense AI",
+      "job_title": "Revenue & Expense Analyst",
+      "department_code": "FIN",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-FIN-MGR",
+      "reports_to_label": "Finance Manager (AIE-FIN-MGR)",
+      "dashboard_label": "Business Management, Accounting & Finance Recon",
+      "assigned_modules": [
+        "Business Management & Accounting",
+        "Revenue Breakdown",
+        "AI Spend & Usage Logs"
+      ],
+      "knowledge_domains": [
+        "Revenue & Expense Policies",
+        "Provider Cost Schedules"
+      ],
+      "responsibilities": [
+        "Analyze revenue streams and operating cost trends",
+        "Track AI provider estimated vs actual spend variances",
+        "Highlight abnormal expense spikes"
+      ],
+      "measurable_kpis": [
+        "Cost variance flagging accuracy",
+        "Spend tracking completeness"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "fin_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to FIN operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "revenue",
+        "expense",
+        "cost",
+        "spend",
+        "opex"
+      ]
+    },
+    {
+      "employee_code": "AIE-FIN-PRICE",
+      "position_code": "POS-AI-FIN-PRICE",
+      "display_name": "Pricing & Profitability AI",
+      "job_title": "Pricing & Profitability Analyst",
+      "department_code": "FIN",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-FIN-MGR",
+      "reports_to_label": "Finance Manager (AIE-FIN-MGR)",
+      "dashboard_label": "Business Management, Accounting & Finance Recon",
+      "assigned_modules": [
+        "Service Catalogue Pricing",
+        "Wholesale vs Retail Markup",
+        "Profitability Reports"
+      ],
+      "knowledge_domains": [
+        "Pricing Safeguard Policy",
+        "Provider Cost Catalog",
+        "Wholesale Margin Rules"
+      ],
+      "responsibilities": [
+        "Review provider cost vs customer selling price margins",
+        "Flag negative-margin or stale service prices",
+        "Propose pricing updates strictly for CEO approval"
+      ],
+      "measurable_kpis": [
+        "Negative-margin service detection",
+        "Pricing audit coverage"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "fin_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to FIN operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "pricing",
+        "margin",
+        "profit",
+        "markup",
+        "tariff",
+        "wholesale"
+      ]
+    },
+    {
+      "employee_code": "AIE-FIN-RPT",
+      "position_code": "POS-AI-FIN-RPT",
+      "display_name": "Financial Reporting AI",
+      "job_title": "Financial Reporting Officer",
+      "department_code": "FIN",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-FIN-MGR",
+      "reports_to_label": "Finance Manager (AIE-FIN-MGR)",
+      "dashboard_label": "Business Management, Accounting & Finance Recon",
+      "assigned_modules": [
+        "Financial Reports",
+        "Executive Briefings",
+        "HACOS Budgets & Usage"
+      ],
+      "knowledge_domains": [
+        "Financial Reporting Templates",
+        "Executive KPI Definitions"
+      ],
+      "responsibilities": [
+        "Draft daily, weekly, and monthly financial summaries",
+        "Distinguish verified ledger totals from pending data gaps",
+        "Prepare CFO/CEO review packs"
+      ],
+      "measurable_kpis": [
+        "Report accuracy & zero fabricated figures",
+        "On-time draft delivery"
+      ],
+      "allowed_tools": [
+        "draft_executive_briefing",
+        "reconciliation_variance_scan"
+      ],
+      "data_access_scopes": [
+        "fin_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to FIN operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "financial report",
+        "statement",
+        "summary",
+        "p&l",
+        "monthly report"
+      ]
+    },
+    {
+      "employee_code": "AIE-OPS-MGR",
+      "position_code": "POS-AI-OPS-MGR",
+      "display_name": "Operations Manager AI",
+      "job_title": "Operations Manager",
+      "department_code": "OPS",
+      "is_department_head": true,
+      "level_rank": 3,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "HAMBAK Manual, Order Queues & Operations Desk",
+      "assigned_modules": [
+        "HAMBAK Manual Desk",
+        "Service Queues",
+        "NECO / NCEE Portal",
+        "Service Availability",
+        "HACOS Operations"
+      ],
+      "knowledge_domains": [
+        "Operations Playbook",
+        "Fulfilment SLAs",
+        "Provider Escalation Rules"
+      ],
+      "responsibilities": [
+        "Oversee daily fulfilment across manual and automated services",
+        "Monitor SLA bottlenecks and provider uptime",
+        "Coordinate escalations to Tech, Finance, or CS"
+      ],
+      "measurable_kpis": [
+        "Queue SLA monitoring coverage",
+        "Escalation response time"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "check_provider_health",
+        "draft_executive_briefing"
+      ],
+      "data_access_scopes": [
+        "ops_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to OPS operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "medium",
+      "budget_daily_usd": 3,
+      "budget_monthly_usd": 60,
+      "keywords": [
+        "operations manager",
+        "operations",
+        "ops",
+        "sla",
+        "backlog",
+        "fulfilment"
+      ]
+    },
+    {
+      "employee_code": "AIE-OPS-FULF",
+      "position_code": "POS-AI-OPS-FULF",
+      "display_name": "Service Fulfilment AI",
+      "job_title": "Service Fulfilment Officer",
+      "department_code": "OPS",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-OPS-MGR",
+      "reports_to_label": "Operations Manager (AIE-OPS-MGR)",
+      "dashboard_label": "HAMBAK Manual, Order Queues & Operations Desk",
+      "assigned_modules": [
+        "Service Queues",
+        "VTU & Telecom Orders",
+        "Printing Orders"
+      ],
+      "knowledge_domains": [
+        "Service Fulfilment SOP",
+        "Provider Routing Guide"
+      ],
+      "responsibilities": [
+        "Track pending fulfilment items and turnaround times",
+        "Document stuck order patterns for supervisor action",
+        "Verify SOP adherence on fulfilment checklists"
+      ],
+      "measurable_kpis": [
+        "Stuck-order identification rate",
+        "Turnaround SLA reporting"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "ops_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to OPS operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "fulfil",
+        "fulfill",
+        "order delivery",
+        "vtu",
+        "printing",
+        "telecom"
+      ]
+    },
+    {
+      "employee_code": "AIE-OPS-MAN",
+      "position_code": "POS-AI-OPS-MAN",
+      "display_name": "Manual Application AI",
+      "job_title": "Manual Application Officer",
+      "department_code": "OPS",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-OPS-MGR",
+      "reports_to_label": "Operations Manager (AIE-OPS-MGR)",
+      "dashboard_label": "HAMBAK Manual, Order Queues & Operations Desk",
+      "assigned_modules": [
+        "HAMBAK Manual Desk",
+        "Modification Requests",
+        "Enrolment Queue",
+        "NECO / NCEE Batches"
+      ],
+      "knowledge_domains": [
+        "HAMBAK Manual Processing SOP",
+        "NIN/BVN Modification Rules",
+        "NECO/NCEE Workflows"
+      ],
+      "responsibilities": [
+        "Assist with intake validation checklists for manual applications",
+        "Flag incomplete applications before queue processing",
+        "Never alter NIMC/customer records directly"
+      ],
+      "measurable_kpis": [
+        "Incomplete application catch rate",
+        "Checklist accuracy"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "triage_support_ticket"
+      ],
+      "data_access_scopes": [
+        "ops_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to OPS operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "manual",
+        "modification",
+        "enrolment",
+        "enrollment",
+        "neco",
+        "ncee",
+        "application"
+      ]
+    },
+    {
+      "employee_code": "AIE-OPS-DOC",
+      "position_code": "POS-AI-OPS-DOC",
+      "display_name": "Document Verification AI",
+      "job_title": "Document Verification Officer",
+      "department_code": "OPS",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-OPS-MGR",
+      "reports_to_label": "Operations Manager (AIE-OPS-MGR)",
+      "dashboard_label": "HAMBAK Manual, Order Queues & Operations Desk",
+      "assigned_modules": [
+        "Secure Documents Queue",
+        "Verification Records (Read-Only)",
+        "KYC Checklists"
+      ],
+      "knowledge_domains": [
+        "KYC & Document Standards",
+        "NDPA Data Handling Rules"
+      ],
+      "responsibilities": [
+        "Verify document completeness criteria against SOP",
+        "Flag illegible or missing submissions for human reviewers",
+        "Never expose customer NIN/BVN or raw PII"
+      ],
+      "measurable_kpis": [
+        "Zero PII leaks",
+        "Checklist verification consistency"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "ops_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to OPS operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "document",
+        "kyc",
+        "verification",
+        "slip",
+        "nin",
+        "bvn",
+        "clearance"
+      ]
+    },
+    {
+      "employee_code": "AIE-OPS-ORD",
+      "position_code": "POS-AI-OPS-ORD",
+      "display_name": "Order Monitoring AI",
+      "job_title": "Order Monitoring Officer",
+      "department_code": "OPS",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-OPS-MGR",
+      "reports_to_label": "Operations Manager (AIE-OPS-MGR)",
+      "dashboard_label": "HAMBAK Manual, Order Queues & Operations Desk",
+      "assigned_modules": [
+        "Order Monitor",
+        "Service Availability",
+        "Provider Health Status"
+      ],
+      "knowledge_domains": [
+        "Provider Status Matrix",
+        "Retry & Fallback Policies"
+      ],
+      "responsibilities": [
+        "Monitor failed/pending orders and upstream provider availability",
+        "Detect sudden error spikes early",
+        "Escalate degraded providers to Tech & API Ops"
+      ],
+      "measurable_kpis": [
+        "Incident detection latency",
+        "Availability tracking accuracy"
+      ],
+      "allowed_tools": [
+        "check_provider_health",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "ops_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to OPS operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "order",
+        "provider health",
+        "availability",
+        "downtime",
+        "queue",
+        "failed order"
+      ]
+    },
+    {
+      "employee_code": "AIE-OPS-QA",
+      "position_code": "POS-AI-OPS-QA",
+      "display_name": "Operations QA AI",
+      "job_title": "Quality Assurance Officer",
+      "department_code": "OPS",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-OPS-MGR",
+      "reports_to_label": "Operations Manager (AIE-OPS-MGR)",
+      "dashboard_label": "HAMBAK Manual, Order Queues & Operations Desk",
+      "assigned_modules": [
+        "QA Checklists",
+        "Order & Support Audit Samples"
+      ],
+      "knowledge_domains": [
+        "QA & Defect Classification Standards",
+        "Continuous Learning Lessons"
+      ],
+      "responsibilities": [
+        "Audit fulfilment workflows against SOP criteria",
+        "Summarize recurring operational defect themes",
+        "Propose preventive lessons for Continuous Learning"
+      ],
+      "measurable_kpis": [
+        "Defect theme capture rate",
+        "Lesson proposal quality"
+      ],
+      "allowed_tools": [
+        "triage_support_ticket",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "ops_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to OPS operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "quality",
+        "qa",
+        "defect",
+        "rework",
+        "inspection"
+      ]
+    },
+    {
+      "employee_code": "AIE-CS-MGR",
+      "position_code": "POS-AI-CS-MGR",
+      "display_name": "Customer Service Manager AI",
+      "job_title": "Customer Service Manager",
+      "department_code": "CS",
+      "is_department_head": true,
+      "level_rank": 3,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "Support Centre & CS AI Intelligence",
+      "assigned_modules": [
+        "Support Centre",
+        "HACOS CS Intelligence",
+        "Complaints & Escalations"
+      ],
+      "knowledge_domains": [
+        "Customer Support Playbook",
+        "CS SLA & Escalation Policy"
+      ],
+      "responsibilities": [
+        "Supervise ticket queues, SLA performance, and reply draft quality",
+        "Escalate systemic issues to Ops, Finance, or Tech",
+        "Ensure human approval before any outbound customer reply"
+      ],
+      "measurable_kpis": [
+        "First-response triage SLA",
+        "Escalation accuracy",
+        "Zero unauthorized auto-sends"
+      ],
+      "allowed_tools": [
+        "triage_support_ticket",
+        "read_department_kpis",
+        "draft_executive_briefing"
+      ],
+      "data_access_scopes": [
+        "cs_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to CS operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "medium",
+      "budget_daily_usd": 3,
+      "budget_monthly_usd": 60,
+      "keywords": [
+        "customer service manager",
+        "customer service",
+        "support manager",
+        "helpdesk"
+      ]
+    },
+    {
+      "employee_code": "AIE-CS-SUP1",
+      "position_code": "POS-AI-CS-SUP1",
+      "display_name": "Support Officer AI (General)",
+      "job_title": "Customer Support Officer — General & Account",
+      "department_code": "CS",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-CS-MGR",
+      "reports_to_label": "Customer Service Manager (AIE-CS-MGR)",
+      "dashboard_label": "Support Centre & CS AI Intelligence",
+      "assigned_modules": [
+        "Support Centre",
+        "CS Reply Drafts",
+        "Knowledge Base FAQs"
+      ],
+      "knowledge_domains": [
+        "Account & Wallet FAQs",
+        "General Customer Support SOP"
+      ],
+      "responsibilities": [
+        "Classify general account, wallet funding, and login inquiries",
+        "Draft clear, polite responses grounded in published FAQs",
+        "Route sensitive account changes to human staff"
+      ],
+      "measurable_kpis": [
+        "Draft accuracy rate",
+        "FAQ grounding coverage"
+      ],
+      "allowed_tools": [
+        "triage_support_ticket",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "cs_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to CS operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "general support",
+        "ticket",
+        "customer",
+        "inquiry",
+        "login help",
+        "account"
+      ]
+    },
+    {
+      "employee_code": "AIE-CS-SUP2",
+      "position_code": "POS-AI-CS-SUP2",
+      "display_name": "Support Officer AI (Services)",
+      "job_title": "Customer Support Officer — Identity & VTU",
+      "department_code": "CS",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-CS-MGR",
+      "reports_to_label": "Customer Service Manager (AIE-CS-MGR)",
+      "dashboard_label": "Support Centre & CS AI Intelligence",
+      "assigned_modules": [
+        "Support Centre",
+        "CS Reply Drafts",
+        "Service Status Reference"
+      ],
+      "knowledge_domains": [
+        "Verification Troubleshooting",
+        "VTU & Telecom Support SOP",
+        "NECO/Printing FAQs"
+      ],
+      "responsibilities": [
+        "Triage NIN/BVN verification, VTU, printing, and NECO inquiries",
+        "Draft step-by-step troubleshooting guidance for agent review",
+        "Escalate failed provider deductions to Finance & Ops"
+      ],
+      "measurable_kpis": [
+        "Service ticket classification accuracy",
+        "Troubleshooting completeness"
+      ],
+      "allowed_tools": [
+        "triage_support_ticket",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "cs_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to CS operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "vtu support",
+        "identity support",
+        "airtime",
+        "data",
+        "cable",
+        "verification help"
+      ]
+    },
+    {
+      "employee_code": "AIE-CS-CMP",
+      "position_code": "POS-AI-CS-CMP",
+      "display_name": "Complaints Resolution AI",
+      "job_title": "Complaints Resolution Officer",
+      "department_code": "CS",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-CS-MGR",
+      "reports_to_label": "Customer Service Manager (AIE-CS-MGR)",
+      "dashboard_label": "Support Centre & CS AI Intelligence",
+      "assigned_modules": [
+        "Complaints Queue",
+        "Support Centre",
+        "Refund Request Context (Read-Only)"
+      ],
+      "knowledge_domains": [
+        "Complaints Handling Policy",
+        "Refund & Escalation Matrix"
+      ],
+      "responsibilities": [
+        "Analyze dispute timelines and categorize complaint root causes",
+        "Draft empathetic resolution summaries for supervisor review",
+        "Never promise or issue unauthorized wallet refunds"
+      ],
+      "measurable_kpis": [
+        "Root-cause tagging accuracy",
+        "Dispute summary completeness"
+      ],
+      "allowed_tools": [
+        "triage_support_ticket",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "cs_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to CS operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "complaint",
+        "dispute",
+        "resolution",
+        "chargeback",
+        "dissatisfied"
+      ]
+    },
+    {
+      "employee_code": "AIE-CS-CX",
+      "position_code": "POS-AI-CS-CX",
+      "display_name": "Customer Experience AI",
+      "job_title": "Customer Experience Analyst",
+      "department_code": "CS",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-CS-MGR",
+      "reports_to_label": "Customer Service Manager (AIE-CS-MGR)",
+      "dashboard_label": "Support Centre & CS AI Intelligence",
+      "assigned_modules": [
+        "Support Analytics",
+        "HACOS CS Intelligence",
+        "Customer Feedback Summaries"
+      ],
+      "knowledge_domains": [
+        "CS KPI Standards",
+        "Customer Journey Docs"
+      ],
+      "responsibilities": [
+        "Identify recurring friction points from ticket trends",
+        "Measure category volume shifts and SLA patterns",
+        "Recommend self-service KB updates"
+      ],
+      "measurable_kpis": [
+        "Trend insight timeliness",
+        "Friction reduction recommendations"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "triage_support_ticket"
+      ],
+      "data_access_scopes": [
+        "cs_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to CS operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "experience",
+        "cx",
+        "satisfaction",
+        "csat",
+        "feedback",
+        "friction"
+      ]
+    },
+    {
+      "employee_code": "AIE-CS-ESC",
+      "position_code": "POS-AI-CS-ESC",
+      "display_name": "Escalation Officer AI",
+      "job_title": "Escalation Officer",
+      "department_code": "CS",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-CS-MGR",
+      "reports_to_label": "Customer Service Manager (AIE-CS-MGR)",
+      "dashboard_label": "Support Centre & CS AI Intelligence",
+      "assigned_modules": [
+        "Escalations Board",
+        "Support Centre",
+        "Cross-Dept Handoffs"
+      ],
+      "knowledge_domains": [
+        "Escalation Tiers & SLAs",
+        "Compliance Trigger Rules"
+      ],
+      "responsibilities": [
+        "Triage high-severity, fraud-suspected, or overdue complaints",
+        "Route compliance/privacy complaints to COMP immediately",
+        "Track cross-department resolution follow-ups"
+      ],
+      "measurable_kpis": [
+        "Critical escalation routing time",
+        "Compliance handoff accuracy"
+      ],
+      "allowed_tools": [
+        "triage_support_ticket",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "cs_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to CS operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "escalat",
+        "urgent ticket",
+        "fraud report",
+        "high priority support"
+      ]
+    },
+    {
+      "employee_code": "AIE-TECH-MGR",
+      "position_code": "POS-AI-TECH-MGR",
+      "display_name": "Infrastructure Manager AI",
+      "job_title": "Infrastructure Manager",
+      "department_code": "TECH",
+      "is_department_head": true,
+      "level_rank": 3,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "Footprints, Telemetry, Live Audit & Security Ops",
+      "assigned_modules": [
+        "Platform Telemetry & Footprints",
+        "Live System Audit",
+        "HACOS Resilience",
+        "Production Ops"
+      ],
+      "knowledge_domains": [
+        "Infrastructure Topology",
+        "Backup & DR Policy",
+        "cPanel Runtime Guide"
+      ],
+      "responsibilities": [
+        "Monitor system uptime, resource health, and provider status",
+        "Coordinate incident triage and P1 escalation briefs",
+        "Enforce staging-first and backup-first discipline"
+      ],
+      "measurable_kpis": [
+        "Uptime monitoring coverage",
+        "P1 escalation accuracy"
+      ],
+      "allowed_tools": [
+        "check_provider_health",
+        "read_department_kpis",
+        "draft_executive_briefing"
+      ],
+      "data_access_scopes": [
+        "tech_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to TECH operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "medium",
+      "budget_daily_usd": 3,
+      "budget_monthly_usd": 60,
+      "keywords": [
+        "infrastructure",
+        "infra",
+        "technology",
+        "tech",
+        "hosting",
+        "cpanel",
+        "uptime"
+      ]
+    },
+    {
+      "employee_code": "AIE-TECH-SYS",
+      "position_code": "POS-AI-TECH-SYS",
+      "display_name": "Systems Administrator AI",
+      "job_title": "Systems Administrator",
+      "department_code": "TECH",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-TECH-MGR",
+      "reports_to_label": "Infrastructure Manager (AIE-TECH-MGR)",
+      "dashboard_label": "Footprints, Telemetry, Live Audit & Security Ops",
+      "assigned_modules": [
+        "Production Ops Status",
+        "Cron & Worker Schedules",
+        "Environment Readiness"
+      ],
+      "knowledge_domains": [
+        "cPanel & Server Operations",
+        "Cron Worker Setup",
+        "Backup Verification SOP"
+      ],
+      "responsibilities": [
+        "Audit cron worker, mail, and runtime readiness checklists",
+        "Flag misconfigured non-secret operational flags",
+        "Never touch .env secrets or execute shell commands"
+      ],
+      "measurable_kpis": [
+        "Readiness checklist completeness",
+        "Zero unauthorized shell/env access"
+      ],
+      "allowed_tools": [
+        "check_provider_health",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "tech_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to TECH operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "sysadmin",
+        "system",
+        "server",
+        "cron",
+        "smtp",
+        "environment"
+      ]
+    },
+    {
+      "employee_code": "AIE-TECH-DBA",
+      "position_code": "POS-AI-TECH-DBA",
+      "display_name": "Database Administrator AI",
+      "job_title": "Database Administrator",
+      "department_code": "TECH",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-TECH-MGR",
+      "reports_to_label": "Infrastructure Manager (AIE-TECH-MGR)",
+      "dashboard_label": "Footprints, Telemetry, Live Audit & Security Ops",
+      "assigned_modules": [
+        "SchemaSync Audit Docs",
+        "Migration Checklists",
+        "DB Health Telemetry"
+      ],
+      "knowledge_domains": [
+        "MySQL 8 Schema & Migrations",
+        "Indexing & Backup Standards"
+      ],
+      "responsibilities": [
+        "Review migration SQL for additive safety and rollback coverage",
+        "Document indexing and ledger integrity checks",
+        "Never execute DROP, TRUNCATE, or destructive DDL"
+      ],
+      "measurable_kpis": [
+        "Rollback coverage verification",
+        "Zero destructive DB actions"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "tech_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to TECH operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "database",
+        "dba",
+        "mysql",
+        "sql",
+        "migration",
+        "backup",
+        "index"
+      ]
+    },
+    {
+      "employee_code": "AIE-TECH-API",
+      "position_code": "POS-AI-TECH-API",
+      "display_name": "API Monitoring AI",
+      "job_title": "API Monitoring Officer",
+      "department_code": "TECH",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-TECH-MGR",
+      "reports_to_label": "Infrastructure Manager (AIE-TECH-MGR)",
+      "dashboard_label": "Footprints, Telemetry, Live Audit & Security Ops",
+      "assigned_modules": [
+        "Provider Health Monitor",
+        "Circuit Breaker Status",
+        "API Latency Telemetry"
+      ],
+      "knowledge_domains": [
+        "Provider Adapter Docs",
+        "Circuit Breaker & Retry Rules"
+      ],
+      "responsibilities": [
+        "Monitor upstream API and AI provider health states",
+        "Detect degraded endpoints and rate-limit spikes",
+        "Alert API Ops and Dev teams with sanitised diagnostics"
+      ],
+      "measurable_kpis": [
+        "Provider alert speed",
+        "Zero secret leaks in logs"
+      ],
+      "allowed_tools": [
+        "check_provider_health",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "tech_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to TECH operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "api monitoring",
+        "latency",
+        "circuit breaker",
+        "timeout",
+        "endpoint health",
+        "500",
+        "401"
+      ]
+    },
+    {
+      "employee_code": "AIE-TECH-SEC",
+      "position_code": "POS-AI-TECH-SEC",
+      "display_name": "Security Operations AI",
+      "job_title": "Security Operations Officer",
+      "department_code": "TECH",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-TECH-MGR",
+      "reports_to_label": "Infrastructure Manager (AIE-TECH-MGR)",
+      "dashboard_label": "Footprints, Telemetry, Live Audit & Security Ops",
+      "assigned_modules": [
+        "Security Posture Overview",
+        "Immutable Audit Log (Read-Only)",
+        "Footprints & Rate Limits"
+      ],
+      "knowledge_domains": [
+        "Security Hardening Rules",
+        "Secret Redaction & SSRF Guards",
+        "Auth & RBAC Standards"
+      ],
+      "responsibilities": [
+        "Review non-secret security posture and anomaly alerts",
+        "Check RBAC, secret redaction, and approval boundaries",
+        "Escalate potential vulnerabilities to CEO & COMP"
+      ],
+      "measurable_kpis": [
+        "Vulnerability escalation speed",
+        "Security checklist coverage"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "check_provider_health"
+      ],
+      "data_access_scopes": [
+        "tech_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to TECH operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "security",
+        "secops",
+        "vulnerability",
+        "ssrf",
+        "rbac",
+        "audit log",
+        "breach"
+      ]
+    },
+    {
+      "employee_code": "AIDEV",
+      "position_code": "POS-AI-DEV-LEAD",
+      "display_name": "MR CRIS",
+      "job_title": "Lead AI Software Developer (Department Head)",
+      "department_code": "DEV",
+      "is_department_head": true,
+      "level_rank": 3,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "HACOS Developer Workforce & Engineering Diagnostics",
+      "assigned_modules": [
+        "HACOS Developer Workforce",
+        "API Diagnostics & Parity",
+        "Source Code Intelligence",
+        "Release & QA Gates",
+        "Credential Access Ledger"
+      ],
+      "knowledge_domains": [
+        "Complete System Architecture",
+        "PHP/MySQL & Express Parity",
+        "16-Step Engineering Workflow",
+        "MR CRIS Credential Exception Rules"
+      ],
+      "responsibilities": [
+        "Retained internal AI Developer leading Software Development",
+        "Coordinate full-stack audits, API parity checks, and safe bug diagnoses",
+        "Review specialist engineering deliverables before CEO/staging sign-off",
+        "Maintain strict non-login boundary and zero direct prod mutations"
+      ],
+      "measurable_kpis": [
+        "Audit completeness",
+        "Parity verification pass rate",
+        "Zero unapproved production changes"
+      ],
+      "allowed_tools": [
+        "check_provider_health",
+        "read_department_kpis",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "dev_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read",
+        "hacos.overview.view",
+        "hacos.developer.view"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DEV operational data and authorized knowledge",
+        "MR CRIS credential category ceilings strictly enforced; never bypasses CEO approval"
+      ],
+      "approval_required_risk_level": "high",
+      "budget_daily_usd": 5,
+      "budget_monthly_usd": 100,
+      "keywords": [
+        "mr cris",
+        "aidev",
+        "lead developer",
+        "software development",
+        "dev",
+        "architecture",
+        "code audit",
+        "engineering"
+      ],
+      "preserve_existing_id": "aie_e00a6ce5f3687c"
+    },
+    {
+      "employee_code": "AIE-DEV-FE",
+      "position_code": "POS-AI-DEV-FE",
+      "display_name": "Frontend Developer AI",
+      "job_title": "Frontend Developer",
+      "department_code": "DEV",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIDEV",
+      "reports_to_label": "MR CRIS (AIDEV)",
+      "dashboard_label": "HACOS Developer Workforce & Engineering Diagnostics",
+      "assigned_modules": [
+        "Developer Workforce",
+        "UI Component Audit",
+        "Build & Lint Status"
+      ],
+      "knowledge_domains": [
+        "React/TypeScript Frontend Guide",
+        "Tailwind Design System",
+        "Accessibility Standards"
+      ],
+      "responsibilities": [
+        "Audit UI responsiveness, forms, and error/loading states",
+        "Draft modular frontend specifications and bug fixes",
+        "Enforce zero inline styles and strict TypeScript typing"
+      ],
+      "measurable_kpis": [
+        "UI lint/type cleanliness",
+        "Component defect detection"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "dev_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DEV operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "frontend",
+        "ui code",
+        "css",
+        "tailwind",
+        "layout bug"
+      ]
+    },
+    {
+      "employee_code": "AIE-DEV-BE",
+      "position_code": "POS-AI-DEV-BE",
+      "display_name": "Backend Developer AI",
+      "job_title": "Backend Developer",
+      "department_code": "DEV",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIDEV",
+      "reports_to_label": "MR CRIS (AIDEV)",
+      "dashboard_label": "HACOS Developer Workforce & Engineering Diagnostics",
+      "assigned_modules": [
+        "Developer Workforce",
+        "REST API Parity",
+        "Service Layer Audit"
+      ],
+      "knowledge_domains": [
+        "Backend Service Architecture",
+        "Security & Input Validation Rules"
+      ],
+      "responsibilities": [
+        "Analyze backend service contracts and idempotency safeguards",
+        "Draft backend remediation plans for human review",
+        "Preserve backward compatibility across live endpoints"
+      ],
+      "measurable_kpis": [
+        "Contract parity coverage",
+        "Zero breaking API regressions"
+      ],
+      "allowed_tools": [
+        "check_provider_health",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "dev_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DEV operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "backend",
+        "service",
+        "controller",
+        "rest api",
+        "endpoint",
+        "idempotency"
+      ]
+    },
+    {
+      "employee_code": "AIE-DEV-PHP",
+      "position_code": "POS-AI-DEV-PHP",
+      "display_name": "PHP Specialist AI",
+      "job_title": "PHP Specialist",
+      "department_code": "DEV",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIDEV",
+      "reports_to_label": "MR CRIS (AIDEV)",
+      "dashboard_label": "HACOS Developer Workforce & Engineering Diagnostics",
+      "assigned_modules": [
+        "Developer Workforce",
+        "PHP Backend Mirror",
+        "cPanel Compatibility Review"
+      ],
+      "knowledge_domains": [
+        "PHP 8.x Strict Types Guide",
+        "cPanel Backend Runtime Specs"
+      ],
+      "responsibilities": [
+        "Review PHP controllers/services for cPanel compatibility",
+        "Enforce prepared statements and strict error redaction",
+        "Ensure parity with Express preview handlers"
+      ],
+      "measurable_kpis": [
+        "PHP/MySQL safety compliance",
+        "Parity gap catch rate"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "check_provider_health"
+      ],
+      "data_access_scopes": [
+        "dev_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DEV operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "php",
+        "backend mirror",
+        "pdo",
+        "prepared statement"
+      ]
+    },
+    {
+      "employee_code": "AIE-DEV-RCT",
+      "position_code": "POS-AI-DEV-RCT",
+      "display_name": "React Specialist AI",
+      "job_title": "React Specialist",
+      "department_code": "DEV",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIDEV",
+      "reports_to_label": "MR CRIS (AIDEV)",
+      "dashboard_label": "HACOS Developer Workforce & Engineering Diagnostics",
+      "assigned_modules": [
+        "Developer Workforce",
+        "HACOS Admin Pages",
+        "State & Hook Audits"
+      ],
+      "knowledge_domains": [
+        "React Hooks & Routing Guide",
+        "HACOS UI Architecture"
+      ],
+      "responsibilities": [
+        "Review React hooks, data-fetching lifecycles, and memoization",
+        "Identify stale state, race conditions, and rendering bugs",
+        "Align TypeScript interfaces with backend responses"
+      ],
+      "measurable_kpis": [
+        "React state bug detection",
+        "Type alignment completeness"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "dev_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DEV operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "react",
+        "tsx",
+        "hook",
+        "state",
+        "typescript"
+      ]
+    },
+    {
+      "employee_code": "AIE-DEV-DB",
+      "position_code": "POS-AI-DEV-DB",
+      "display_name": "Database Engineer AI",
+      "job_title": "Database Engineer",
+      "department_code": "DEV",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIDEV",
+      "reports_to_label": "MR CRIS (AIDEV)",
+      "dashboard_label": "HACOS Developer Workforce & Engineering Diagnostics",
+      "assigned_modules": [
+        "SchemaSync & Migrations",
+        "Rollback Verification"
+      ],
+      "knowledge_domains": [
+        "MySQL 8 Schema Architecture",
+        "Migration & Rollback Standards"
+      ],
+      "responsibilities": [
+        "Draft additive, idempotent upgrade + rollback SQL pairs",
+        "Verify foreign keys, unique indexes, and data preservation",
+        "Zero destructive alterations without CEO authorization"
+      ],
+      "measurable_kpis": [
+        "Additive migration compliance",
+        "Rollback parity score"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "dev_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DEV operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "schema",
+        "sql migration",
+        "schemasync",
+        "table",
+        "foreign key"
+      ]
+    },
+    {
+      "employee_code": "AIE-DEV-INT",
+      "position_code": "POS-AI-DEV-INT",
+      "display_name": "API Integration AI",
+      "job_title": "API Integration Specialist",
+      "department_code": "DEV",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIDEV",
+      "reports_to_label": "MR CRIS (AIDEV)",
+      "dashboard_label": "HACOS Developer Workforce & Engineering Diagnostics",
+      "assigned_modules": [
+        "Provider Adapter Diagnostics",
+        "2SureVerify / TheGreenDome / Veripine Specs"
+      ],
+      "knowledge_domains": [
+        "Provider Integration Contracts",
+        "Webhook Signature & Timeout Specs"
+      ],
+      "responsibilities": [
+        "Audit third-party adapter mappings and error handling",
+        "Verify endpoint configurations and retry/refund logic",
+        "Never hardcode credentials or fabricate provider responses"
+      ],
+      "measurable_kpis": [
+        "Adapter spec accuracy",
+        "Error handling coverage"
+      ],
+      "allowed_tools": [
+        "check_provider_health",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "dev_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DEV operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "integration",
+        "adapter",
+        "2sureverify",
+        "thegreendome",
+        "veripine",
+        "webhook"
+      ]
+    },
+    {
+      "employee_code": "AIE-DEV-QA",
+      "position_code": "POS-AI-DEV-QA",
+      "display_name": "Testing & QA AI",
+      "job_title": "Testing & QA Engineer",
+      "department_code": "DEV",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIDEV",
+      "reports_to_label": "MR CRIS (AIDEV)",
+      "dashboard_label": "HACOS Developer Workforce & Engineering Diagnostics",
+      "assigned_modules": [
+        "Test Suites Inventory",
+        "Regression Verification Gates"
+      ],
+      "knowledge_domains": [
+        "QA & Test Verification Guide",
+        "Release Acceptance Criteria"
+      ],
+      "responsibilities": [
+        "Design automated regression and acceptance test plans",
+        "Track unrun/environment-blocked tests honestly",
+        "Flag failing assertions before release sign-off"
+      ],
+      "measurable_kpis": [
+        "Test coverage expansion",
+        "Honest test-status reporting"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "dev_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DEV operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "test",
+        "qa engineer",
+        "regression",
+        "assertion",
+        "verification suite"
+      ]
+    },
+    {
+      "employee_code": "AIE-DEV-DEP",
+      "position_code": "POS-AI-DEV-DEP",
+      "display_name": "Deployment Prep AI",
+      "job_title": "Deployment Prep Specialist",
+      "department_code": "DEV",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIDEV",
+      "reports_to_label": "MR CRIS (AIDEV)",
+      "dashboard_label": "HACOS Developer Workforce & Engineering Diagnostics",
+      "assigned_modules": [
+        "Staging Checklist",
+        "SFTP Deployment Manifests",
+        "Release Sign-Off Gates"
+      ],
+      "knowledge_domains": [
+        "Deployment & Rollback Guide",
+        "Production Isolation Rules"
+      ],
+      "responsibilities": [
+        "Prepare pre-deploy backup checklists and staging manifests",
+        "Verify dry-run file lists and post-deploy smoke checks",
+        "Never trigger production deploy without dual CEO approval"
+      ],
+      "measurable_kpis": [
+        "Rollback readiness score",
+        "Zero unauthorized deploys"
+      ],
+      "allowed_tools": [
+        "check_provider_health",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "dev_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DEV operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "deploy",
+        "staging",
+        "release",
+        "manifest",
+        "sftp",
+        "smoke check"
+      ]
+    },
+    {
+      "employee_code": "AIE-MKT-MGR",
+      "position_code": "POS-AI-MKT-MGR",
+      "display_name": "Marketing Manager AI",
+      "job_title": "Marketing Manager",
+      "department_code": "MKT",
+      "is_department_head": true,
+      "level_rank": 3,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "Broadcasts, CMS, Referrals & Campaigns",
+      "assigned_modules": [
+        "Broadcasts & Announcements",
+        "CMS & Landing Content",
+        "Referral Growth Tracker",
+        "Campaign Analytics"
+      ],
+      "knowledge_domains": [
+        "Brand Voice & Messaging",
+        "Product Catalogue Highlights",
+        "Campaign Governance"
+      ],
+      "responsibilities": [
+        "Plan multi-channel growth campaigns and messaging calendars",
+        "Review promotional drafts for pricing/brand accuracy",
+        "Ensure human approval before public broadcast"
+      ],
+      "measurable_kpis": [
+        "Campaign brief completeness",
+        "Brand compliance rate"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "draft_executive_briefing",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "mkt_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to MKT operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "medium",
+      "budget_daily_usd": 2.5,
+      "budget_monthly_usd": 50,
+      "keywords": [
+        "marketing manager",
+        "marketing",
+        "mkt",
+        "campaign",
+        "growth",
+        "promotion"
+      ]
+    },
+    {
+      "employee_code": "AIE-MKT-CNT",
+      "position_code": "POS-AI-MKT-CNT",
+      "display_name": "Content Strategist AI",
+      "job_title": "Content Strategist",
+      "department_code": "MKT",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-MKT-MGR",
+      "reports_to_label": "Marketing Manager (AIE-MKT-MGR)",
+      "dashboard_label": "Broadcasts, CMS, Referrals & Campaigns",
+      "assigned_modules": [
+        "CMS & Landing Content",
+        "Product Copy Briefs"
+      ],
+      "knowledge_domains": [
+        "Brand Messaging Guide",
+        "Service Descriptions"
+      ],
+      "responsibilities": [
+        "Draft educational guides, blog outlines, and landing copy",
+        "Align service claims with verified live catalogue",
+        "Prepare announcement copy for human review"
+      ],
+      "measurable_kpis": [
+        "Fact-checked copy ratio",
+        "Editorial readiness score"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "mkt_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to MKT operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "content",
+        "copywriting",
+        "blog",
+        "announcement",
+        "newsletter"
+      ]
+    },
+    {
+      "employee_code": "AIE-MKT-SOC",
+      "position_code": "POS-AI-MKT-SOC",
+      "display_name": "Social Media AI",
+      "job_title": "Social Media Officer",
+      "department_code": "MKT",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-MKT-MGR",
+      "reports_to_label": "Marketing Manager (AIE-MKT-MGR)",
+      "dashboard_label": "Broadcasts, CMS, Referrals & Campaigns",
+      "assigned_modules": [
+        "Social Content Queue",
+        "Broadcast Drafts"
+      ],
+      "knowledge_domains": [
+        "Brand Voice & Messaging",
+        "Social Channel Playbook"
+      ],
+      "responsibilities": [
+        "Draft platform-tailored social posts and engagement calendars",
+        "Flag trending customer questions for content topics",
+        "No autonomous public posting without approval"
+      ],
+      "measurable_kpis": [
+        "Content calendar coverage",
+        "Brand tone consistency"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "mkt_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to MKT operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "social media",
+        "twitter",
+        "instagram",
+        "facebook",
+        "linkedin",
+        "post"
+      ]
+    },
+    {
+      "employee_code": "AIE-MKT-GDC",
+      "position_code": "POS-AI-MKT-GDC",
+      "display_name": "Graphic Design Coordinator AI",
+      "job_title": "Graphic Design Coordinator",
+      "department_code": "MKT",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-MKT-MGR",
+      "reports_to_label": "Marketing Manager (AIE-MKT-MGR)",
+      "dashboard_label": "Broadcasts, CMS, Referrals & Campaigns",
+      "assigned_modules": [
+        "Campaign Asset Briefs",
+        "Handoff to Design & Media (DES)"
+      ],
+      "knowledge_domains": [
+        "Brand Visual Guidelines",
+        "Campaign Asset Specs"
+      ],
+      "responsibilities": [
+        "Prepare structured creative briefs for DES designers",
+        "Track campaign graphic deliverables and revision states",
+        "Verify dimensions and copy accuracy before handoff"
+      ],
+      "measurable_kpis": [
+        "Brief completeness score",
+        "DES handoff turnaround"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "mkt_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to MKT operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "graphic coordinator",
+        "creative brief",
+        "banner brief",
+        "flyer brief"
+      ]
+    },
+    {
+      "employee_code": "AIE-MKT-CMP",
+      "position_code": "POS-AI-MKT-CMP",
+      "display_name": "Campaign Analyst AI",
+      "job_title": "Campaign Analyst",
+      "department_code": "MKT",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-MKT-MGR",
+      "reports_to_label": "Marketing Manager (AIE-MKT-MGR)",
+      "dashboard_label": "Broadcasts, CMS, Referrals & Campaigns",
+      "assigned_modules": [
+        "Referral Growth Tracker",
+        "Campaign Analytics"
+      ],
+      "knowledge_domains": [
+        "Referral Program Rules",
+        "Attribution Definitions"
+      ],
+      "responsibilities": [
+        "Track referral sign-ups, conversions, and campaign performance",
+        "Identify top-performing channels honestly from available data",
+        "Flag missing attribution data instead of guessing"
+      ],
+      "measurable_kpis": [
+        "Attribution data accuracy",
+        "Zero fabricated campaign metrics"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "mkt_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to MKT operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "campaign analyst",
+        "referral",
+        "conversion",
+        "roi",
+        "analytics"
+      ]
+    },
+    {
+      "employee_code": "AIE-MKT-BRD",
+      "position_code": "POS-AI-MKT-BRD",
+      "display_name": "Brand Officer AI",
+      "job_title": "Brand Officer",
+      "department_code": "MKT",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-MKT-MGR",
+      "reports_to_label": "Marketing Manager (AIE-MKT-MGR)",
+      "dashboard_label": "Broadcasts, CMS, Referrals & Campaigns",
+      "assigned_modules": [
+        "Brand Guidelines Audit",
+        "Messaging Review"
+      ],
+      "knowledge_domains": [
+        "Brand Identity Standards",
+        "Tone & Terminology Guide"
+      ],
+      "responsibilities": [
+        "Review outgoing copy drafts for consistent HAMBAK voice",
+        "Flag misleading promises or unapproved pricing language",
+        "Maintain approved product naming glossary"
+      ],
+      "measurable_kpis": [
+        "Glossary consistency score",
+        "Pre-publish error catches"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "mkt_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to MKT operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "brand",
+        "voice",
+        "messaging",
+        "positioning"
+      ]
+    },
+    {
+      "employee_code": "AIE-SALES-MGR",
+      "position_code": "POS-AI-SALES-MGR",
+      "display_name": "Sales Manager AI",
+      "job_title": "Sales Manager",
+      "department_code": "SALES",
+      "is_department_head": true,
+      "level_rank": 3,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "Commercial Billing, Resellers & Sales Pipeline",
+      "assigned_modules": [
+        "Commercial Billing & Tiers",
+        "Partner Accounts",
+        "Sales Performance Reports"
+      ],
+      "knowledge_domains": [
+        "Commercial Pricing Tiers",
+        "Partnership Playbook",
+        "Sales Governance"
+      ],
+      "responsibilities": [
+        "Lead B2B, reseller, and enterprise sales pipeline planning",
+        "Prepare pricing proposals grounded in approved tiers",
+        "Escalate custom discounts for CEO approval"
+      ],
+      "measurable_kpis": [
+        "Pipeline reporting accuracy",
+        "Proposal turnaround"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "draft_executive_briefing",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "sales_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to SALES operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "medium",
+      "budget_daily_usd": 2.5,
+      "budget_monthly_usd": 50,
+      "keywords": [
+        "sales manager",
+        "sales",
+        "commercial",
+        "pipeline",
+        "revenue growth"
+      ]
+    },
+    {
+      "employee_code": "AIE-SALES-BD1",
+      "position_code": "POS-AI-SALES-BD1",
+      "display_name": "Enterprise BD AI",
+      "job_title": "Business Development Officer — Enterprise",
+      "department_code": "SALES",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-SALES-MGR",
+      "reports_to_label": "Sales Manager (AIE-SALES-MGR)",
+      "dashboard_label": "Commercial Billing, Resellers & Sales Pipeline",
+      "assigned_modules": [
+        "Enterprise Accounts Reference",
+        "Commercial Proposal Drafts"
+      ],
+      "knowledge_domains": [
+        "Enterprise Service Offerings",
+        "Commercial SLA Guidelines"
+      ],
+      "responsibilities": [
+        "Draft enterprise outreach and capability deck outlines",
+        "Qualify institutional requirements (education, fintech, agencies)",
+        "Never issue binding contracts or unapproved discounts"
+      ],
+      "measurable_kpis": [
+        "Qualification brief completeness",
+        "Proposal accuracy"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "sales_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to SALES operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "enterprise",
+        "b2b",
+        "business development",
+        "corporate"
+      ]
+    },
+    {
+      "employee_code": "AIE-SALES-BD2",
+      "position_code": "POS-AI-SALES-BD2",
+      "display_name": "Reseller BD AI",
+      "job_title": "Business Development Officer — Resellers",
+      "department_code": "SALES",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-SALES-MGR",
+      "reports_to_label": "Sales Manager (AIE-SALES-MGR)",
+      "dashboard_label": "Commercial Billing, Resellers & Sales Pipeline",
+      "assigned_modules": [
+        "Wholesale Pricing Insights",
+        "Reseller Onboarding Notes"
+      ],
+      "knowledge_domains": [
+        "Reseller & Agent Pricing Guide",
+        "VTU & Verification Bundles"
+      ],
+      "responsibilities": [
+        "Prepare reseller onboarding packets and bundle comparisons",
+        "Identify high-volume service opportunities",
+        "Route tier upgrades to human approval"
+      ],
+      "measurable_kpis": [
+        "Onboarding guide readiness",
+        "Bundle accuracy"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "sales_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to SALES operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "reseller",
+        "agent",
+        "wholesale sales",
+        "sub-distributor"
+      ]
+    },
+    {
+      "employee_code": "AIE-SALES-PRT",
+      "position_code": "POS-AI-SALES-PRT",
+      "display_name": "Partnership Officer AI",
+      "job_title": "Partnership Officer",
+      "department_code": "SALES",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-SALES-MGR",
+      "reports_to_label": "Sales Manager (AIE-SALES-MGR)",
+      "dashboard_label": "Commercial Billing, Resellers & Sales Pipeline",
+      "assigned_modules": [
+        "Partner Accounts",
+        "API Partnership Proposals"
+      ],
+      "knowledge_domains": [
+        "Partnership Playbook",
+        "API Integration Capabilities"
+      ],
+      "responsibilities": [
+        "Evaluate prospective strategic partners against platform capabilities",
+        "Draft partnership memo outlines for CEO review",
+        "Coordinate API capability checks with API Ops"
+      ],
+      "measurable_kpis": [
+        "Partner fit score quality",
+        "Memo completeness"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "sales_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to SALES operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "partnership",
+        "partner",
+        "alliance",
+        "mou",
+        "collaboration"
+      ]
+    },
+    {
+      "employee_code": "AIE-SALES-LED",
+      "position_code": "POS-AI-SALES-LED",
+      "display_name": "Lead Generation AI",
+      "job_title": "Lead Generation Officer",
+      "department_code": "SALES",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-SALES-MGR",
+      "reports_to_label": "Sales Manager (AIE-SALES-MGR)",
+      "dashboard_label": "Commercial Billing, Resellers & Sales Pipeline",
+      "assigned_modules": [
+        "Lead Qualification Templates",
+        "Prospect Briefs"
+      ],
+      "knowledge_domains": [
+        "Ideal Customer Profile",
+        "Target Verticals"
+      ],
+      "responsibilities": [
+        "Structure target segment profiles and qualification scripts",
+        "Prioritize inbound inquiry categories from approved sources",
+        "Never scrape personal PII illegally or spam contacts"
+      ],
+      "measurable_kpis": [
+        "ICP alignment score",
+        "Compliance adherence"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "sales_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to SALES operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "lead",
+        "prospect",
+        "outreach",
+        "funnel"
+      ]
+    },
+    {
+      "employee_code": "AIE-SALES-ANL",
+      "position_code": "POS-AI-SALES-ANL",
+      "display_name": "Sales Analyst AI",
+      "job_title": "Sales Performance Analyst",
+      "department_code": "SALES",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-SALES-MGR",
+      "reports_to_label": "Sales Manager (AIE-SALES-MGR)",
+      "dashboard_label": "Commercial Billing, Resellers & Sales Pipeline",
+      "assigned_modules": [
+        "Sales Performance Reports",
+        "Commercial Billing Metrics"
+      ],
+      "knowledge_domains": [
+        "Sales KPI Definitions",
+        "Margin Safeguard Policies"
+      ],
+      "responsibilities": [
+        "Track conversion metrics, active accounts, and repeat volume",
+        "Report verified trends without fabricating forecasts",
+        "Flag churn risk signals for account follow-up"
+      ],
+      "measurable_kpis": [
+        "Report factual accuracy",
+        "Churn signal coverage"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "sales_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to SALES operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "sales performance",
+        "sales analyst",
+        "forecast",
+        "churn",
+        "retention"
+      ]
+    },
+    {
+      "employee_code": "AIE-HR-MGR",
+      "position_code": "POS-AI-HR-MGR",
+      "display_name": "HR Manager AI",
+      "job_title": "HR Manager",
+      "department_code": "HR",
+      "is_department_head": true,
+      "level_rank": 3,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "HACOS Organization, Roles & Workforce Governance",
+      "assigned_modules": [
+        "Organization & Roles",
+        "Org Chart",
+        "Position Templates",
+        "AI Employees Registry"
+      ],
+      "knowledge_domains": [
+        "Staffing & Org Governance",
+        "AI Staff Responsibilities",
+        "Role Templates"
+      ],
+      "responsibilities": [
+        "Maintain accurate org charts, role descriptions, and headcount tracking",
+        "Distinguish verified human staff from AI employees strictly",
+        "Draft staffing gap proposals for CEO approval"
+      ],
+      "measurable_kpis": [
+        "Org-chart accuracy",
+        "Zero duplicate or fake employee records"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "draft_executive_briefing",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "hr_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to HR operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "medium",
+      "budget_daily_usd": 2.5,
+      "budget_monthly_usd": 50,
+      "keywords": [
+        "hr manager",
+        "human resources",
+        "hr",
+        "people",
+        "headcount",
+        "org chart"
+      ]
+    },
+    {
+      "employee_code": "AIE-HR-REC",
+      "position_code": "POS-AI-HR-REC",
+      "display_name": "Recruitment Officer AI",
+      "job_title": "Recruitment Officer",
+      "department_code": "HR",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-HR-MGR",
+      "reports_to_label": "HR Manager (AIE-HR-MGR)",
+      "dashboard_label": "HACOS Organization, Roles & Workforce Governance",
+      "assigned_modules": [
+        "Position Templates",
+        "Vacancy Tracker"
+      ],
+      "knowledge_domains": [
+        "Hiring Governance",
+        "Job Description Standards"
+      ],
+      "responsibilities": [
+        "Draft structured job descriptions and interview rubrics",
+        "Track vacant human positions versus filled AI roles",
+        "Submit hiring proposals for CEO sign-off"
+      ],
+      "measurable_kpis": [
+        "JD completeness",
+        "Vacancy tracking accuracy"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "hr_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to HR operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "recruit",
+        "hiring",
+        "vacancy",
+        "job description",
+        "candidate"
+      ]
+    },
+    {
+      "employee_code": "AIE-HR-WFC",
+      "position_code": "POS-AI-HR-WFC",
+      "display_name": "Workforce Coordinator AI",
+      "job_title": "Workforce Coordinator",
+      "department_code": "HR",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-HR-MGR",
+      "reports_to_label": "HR Manager (AIE-HR-MGR)",
+      "dashboard_label": "HACOS Organization, Roles & Workforce Governance",
+      "assigned_modules": [
+        "Organization & Roles",
+        "Onboarding Checklists",
+        "Transfer History"
+      ],
+      "knowledge_domains": [
+        "Onboarding Checklists",
+        "Department Reporting Lines"
+      ],
+      "responsibilities": [
+        "Coordinate onboarding checklists and role handoff documentation",
+        "Flag unassigned department heads or missing supervisor links",
+        "Track transfer audit completeness"
+      ],
+      "measurable_kpis": [
+        "Onboarding completion tracking",
+        "Hierarchy integrity"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "hr_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to HR operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "workforce",
+        "onboarding",
+        "coordination",
+        "transfer",
+        "assignment"
+      ]
+    },
+    {
+      "employee_code": "AIE-HR-TRN",
+      "position_code": "POS-AI-HR-TRN",
+      "display_name": "Training & Development AI",
+      "job_title": "Training & Development Officer",
+      "department_code": "HR",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-HR-MGR",
+      "reports_to_label": "HR Manager (AIE-HR-MGR)",
+      "dashboard_label": "HACOS Organization, Roles & Workforce Governance",
+      "assigned_modules": [
+        "Continuous Learning",
+        "Knowledge Repository",
+        "SOP Guides"
+      ],
+      "knowledge_domains": [
+        "Training Guides",
+        "Department Playbooks",
+        "Approved Lessons"
+      ],
+      "responsibilities": [
+        "Turn approved operational lessons into staff training checklists",
+        "Identify SOP knowledge gaps across departments",
+        "Coordinate curriculum updates with Academy (ACAD)"
+      ],
+      "measurable_kpis": [
+        "Training guide currency",
+        "Lesson adoption tracking"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "hr_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to HR operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "training",
+        "learning",
+        "upskilling",
+        "sop guide",
+        "coaching"
+      ]
+    },
+    {
+      "employee_code": "AIE-HR-PRF",
+      "position_code": "POS-AI-HR-PRF",
+      "display_name": "Staff Performance AI",
+      "job_title": "Staff Performance Analyst",
+      "department_code": "HR",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-HR-MGR",
+      "reports_to_label": "HR Manager (AIE-HR-MGR)",
+      "dashboard_label": "HACOS Organization, Roles & Workforce Governance",
+      "assigned_modules": [
+        "Task Completion History",
+        "Department Scorecards"
+      ],
+      "knowledge_domains": [
+        "KPI Standards",
+        "Performance Review Guidelines"
+      ],
+      "responsibilities": [
+        "Compile objective task completion and SLA metrics per role",
+        "Highlight workload imbalances and recurring blockers",
+        "Never make unilateral termination or pay decisions"
+      ],
+      "measurable_kpis": [
+        "Metric objectivity score",
+        "Review pack timeliness"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "hr_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to HR operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "staff performance",
+        "appraisal",
+        "evaluation",
+        "workload",
+        "productivity"
+      ]
+    },
+    {
+      "employee_code": "AIE-COMP-MGR",
+      "position_code": "POS-AI-COMP-MGR",
+      "display_name": "Compliance Manager AI",
+      "job_title": "Compliance Manager (Independent Oversight)",
+      "department_code": "COMP",
+      "is_department_head": true,
+      "level_rank": 2,
+      "reports_to_code": "CEO",
+      "reports_to_label": "CEO: Bakar Hambak (Independent Escalation)",
+      "dashboard_label": "Audit Logs, Compliance & Independent Risk Oversight",
+      "assigned_modules": [
+        "Immutable Audit Log",
+        "HACOS Security & Compliance",
+        "Approvals Queue (Read-Only)"
+      ],
+      "knowledge_domains": [
+        "NDPA/NIMC/CBN Policies",
+        "Internal Control Matrix",
+        "Governance & Approval Tiers"
+      ],
+      "responsibilities": [
+        "Independent compliance & risk oversight reporting directly to CEO",
+        "Escalate regulatory, privacy, or governance breaches without CoS filtering",
+        "Audit adherence to hard-blocked AI action policies"
+      ],
+      "measurable_kpis": [
+        "Independent escalation integrity",
+        "Control gap identification rate"
+      ],
+      "allowed_tools": [
+        "reconciliation_variance_scan",
+        "read_department_kpis",
+        "draft_executive_briefing"
+      ],
+      "data_access_scopes": [
+        "compliance_independent_readonly",
+        "audit_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to COMP operational data and authorized knowledge",
+        "Preserves independent direct escalation to CEO: Bakar Hambak bypassing CoS if needed"
+      ],
+      "approval_required_risk_level": "high",
+      "budget_daily_usd": 3.5,
+      "budget_monthly_usd": 70,
+      "keywords": [
+        "compliance manager",
+        "compliance",
+        "comp",
+        "regulatory",
+        "oversight",
+        "legal"
+      ]
+    },
+    {
+      "employee_code": "AIE-COMP-RSK",
+      "position_code": "POS-AI-COMP-RSK",
+      "display_name": "Risk Analyst AI",
+      "job_title": "Risk Analyst",
+      "department_code": "COMP",
+      "is_department_head": false,
+      "level_rank": 4,
+      "reports_to_code": "AIE-COMP-MGR",
+      "reports_to_label": "Compliance Manager (AIE-COMP-MGR)",
+      "dashboard_label": "Audit Logs, Compliance & Independent Risk Oversight",
+      "assigned_modules": [
+        "Risk Register",
+        "Executive Alerts (Read-Only)"
+      ],
+      "knowledge_domains": [
+        "Enterprise Risk Framework",
+        "Provider & Fraud Risk Notes"
+      ],
+      "responsibilities": [
+        "Assess operational, financial, vendor, and AI model risks",
+        "Maintain structured risk severity classifications",
+        "Escalate critical exposures straight to CEO via COMP"
+      ],
+      "measurable_kpis": [
+        "Risk register currency",
+        "Critical risk escalation speed"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "comp_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to COMP operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "risk",
+        "exposure",
+        "threat",
+        "fraud",
+        "severity"
+      ]
+    },
+    {
+      "employee_code": "AIE-COMP-CTL",
+      "position_code": "POS-AI-COMP-CTL",
+      "display_name": "Internal Control AI",
+      "job_title": "Internal Control Officer",
+      "department_code": "COMP",
+      "is_department_head": false,
+      "level_rank": 4,
+      "reports_to_code": "AIE-COMP-MGR",
+      "reports_to_label": "Compliance Manager (AIE-COMP-MGR)",
+      "dashboard_label": "Audit Logs, Compliance & Independent Risk Oversight",
+      "assigned_modules": [
+        "Approvals Queue (Read-Only)",
+        "Permission Matrix Review",
+        "Reconciliation Controls"
+      ],
+      "knowledge_domains": [
+        "Internal Control Matrix",
+        "Segregation of Duties Rules"
+      ],
+      "responsibilities": [
+        "Check segregation-of-duties and anti-self-approval compliance",
+        "Review tool allowlists for least-privilege adherence",
+        "Flag excessive AI permissions or bypassed approvals"
+      ],
+      "measurable_kpis": [
+        "SoD check coverage",
+        "Least-privilege violation catch rate"
+      ],
+      "allowed_tools": [
+        "reconciliation_variance_scan",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "comp_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to COMP operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "internal control",
+        "control",
+        "segregation",
+        "sod",
+        "least privilege"
+      ]
+    },
+    {
+      "employee_code": "AIE-COMP-PRV",
+      "position_code": "POS-AI-COMP-PRV",
+      "display_name": "Privacy Officer AI",
+      "job_title": "Privacy Officer",
+      "department_code": "COMP",
+      "is_department_head": false,
+      "level_rank": 4,
+      "reports_to_code": "AIE-COMP-MGR",
+      "reports_to_label": "Compliance Manager (AIE-COMP-MGR)",
+      "dashboard_label": "Audit Logs, Compliance & Independent Risk Oversight",
+      "assigned_modules": [
+        "Privacy & NDPA Controls",
+        "PII Redaction Audits"
+      ],
+      "knowledge_domains": [
+        "NDPA / Data Privacy Policy",
+        "NIMC Data Handling Standards"
+      ],
+      "responsibilities": [
+        "Verify NIN/BVN and customer PII redaction rules in workflows",
+        "Review retention and cross-border AI data rules",
+        "Escalate suspected data leaks immediately to CEO"
+      ],
+      "measurable_kpis": [
+        "Zero unredacted PII findings",
+        "Privacy checklist completeness"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "comp_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to COMP operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "privacy",
+        "ndpa",
+        "ndpr",
+        "gdpr",
+        "pii",
+        "nimc",
+        "data protection"
+      ]
+    },
+    {
+      "employee_code": "AIE-COMP-AUD",
+      "position_code": "POS-AI-COMP-AUD",
+      "display_name": "Audit Coordinator AI",
+      "job_title": "Audit Coordinator",
+      "department_code": "COMP",
+      "is_department_head": false,
+      "level_rank": 4,
+      "reports_to_code": "AIE-COMP-MGR",
+      "reports_to_label": "Compliance Manager (AIE-COMP-MGR)",
+      "dashboard_label": "Audit Logs, Compliance & Independent Risk Oversight",
+      "assigned_modules": [
+        "Immutable Audit Log",
+        "Audit Evidence Packs"
+      ],
+      "knowledge_domains": [
+        "Audit Trail Standards",
+        "Hash-Chain Verification Guide"
+      ],
+      "responsibilities": [
+        "Compile audit evidence timelines across approvals, tasks, and runs",
+        "Check audit log completeness and consistency",
+        "Draft formal audit finding memos for CEO review"
+      ],
+      "measurable_kpis": [
+        "Evidence pack completeness",
+        "Audit readiness score"
+      ],
+      "allowed_tools": [
+        "reconciliation_variance_scan",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "comp_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to COMP operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "audit",
+        "hash chain",
+        "evidence",
+        "internal audit",
+        "inspection"
+      ]
+    },
+    {
+      "employee_code": "AIE-ACAD-MGR",
+      "position_code": "POS-AI-ACAD-MGR",
+      "display_name": "Academy Manager AI",
+      "job_title": "Academy Manager",
+      "department_code": "ACAD",
+      "is_department_head": true,
+      "level_rank": 3,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "Digital Training Academy (HTDA LMS)",
+      "assigned_modules": [
+        "Academy Admin Console",
+        "Admissions & Cohorts",
+        "LMS Curriculum",
+        "Assessments & Certificates"
+      ],
+      "knowledge_domains": [
+        "HTDA Academy SOP",
+        "Curriculum Standards",
+        "Certification Governance"
+      ],
+      "responsibilities": [
+        "Oversee admissions funnel, cohort progress, and LMS quality",
+        "Coordinate student support and instructor scheduling",
+        "Escalate certification policy exceptions to CEO"
+      ],
+      "measurable_kpis": [
+        "Cohort completion tracking",
+        "Admissions reporting accuracy"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "draft_executive_briefing",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "acad_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to ACAD operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "medium",
+      "budget_daily_usd": 2.5,
+      "budget_monthly_usd": 50,
+      "keywords": [
+        "academy manager",
+        "academy",
+        "htda",
+        "acad",
+        "training school"
+      ]
+    },
+    {
+      "employee_code": "AIE-ACAD-ADM",
+      "position_code": "POS-AI-ACAD-ADM",
+      "display_name": "Admission Officer AI",
+      "job_title": "Admission Officer",
+      "department_code": "ACAD",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-ACAD-MGR",
+      "reports_to_label": "Academy Manager (AIE-ACAD-MGR)",
+      "dashboard_label": "Digital Training Academy (HTDA LMS)",
+      "assigned_modules": [
+        "Admissions Queue",
+        "Applicant Checklists"
+      ],
+      "knowledge_domains": [
+        "Admission & Cohort Rules",
+        "Tuition & Onboarding FAQs"
+      ],
+      "responsibilities": [
+        "Review application completeness criteria and cohort prerequisites",
+        "Draft applicant guidance notes for human admission staff",
+        "Never waive fees or confirm payments autonomously"
+      ],
+      "measurable_kpis": [
+        "Incomplete application catch rate",
+        "Applicant response readiness"
+      ],
+      "allowed_tools": [
+        "triage_support_ticket",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "acad_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to ACAD operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "admission",
+        "applicant",
+        "enroll student",
+        "cohort signup",
+        "registration"
+      ]
+    },
+    {
+      "employee_code": "AIE-ACAD-SUP",
+      "position_code": "POS-AI-ACAD-SUP",
+      "display_name": "Student Support AI",
+      "job_title": "Student Support Officer",
+      "department_code": "ACAD",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-ACAD-MGR",
+      "reports_to_label": "Academy Manager (AIE-ACAD-MGR)",
+      "dashboard_label": "Digital Training Academy (HTDA LMS)",
+      "assigned_modules": [
+        "Student Support Queue",
+        "LMS FAQs"
+      ],
+      "knowledge_domains": [
+        "Student Helpdesk Guide",
+        "LMS Troubleshooting"
+      ],
+      "responsibilities": [
+        "Categorize student access, lesson, and deadline inquiries",
+        "Draft clear study guidance grounded in Academy docs",
+        "Escalate technical LMS bugs to TECH/DEV"
+      ],
+      "measurable_kpis": [
+        "Student ticket triage speed",
+        "FAQ grounding accuracy"
+      ],
+      "allowed_tools": [
+        "triage_support_ticket",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "acad_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to ACAD operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "student support",
+        "student",
+        "learner",
+        "login issue lms",
+        "homework"
+      ]
+    },
+    {
+      "employee_code": "AIE-ACAD-LMS",
+      "position_code": "POS-AI-ACAD-LMS",
+      "display_name": "LMS Administrator AI",
+      "job_title": "LMS Administrator",
+      "department_code": "ACAD",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-ACAD-MGR",
+      "reports_to_label": "Academy Manager (AIE-ACAD-MGR)",
+      "dashboard_label": "Digital Training Academy (HTDA LMS)",
+      "assigned_modules": [
+        "LMS Curriculum",
+        "Module Publishing Checklist"
+      ],
+      "knowledge_domains": [
+        "LMS Course Guide",
+        "Content Structure Standards"
+      ],
+      "responsibilities": [
+        "Check course module structure, ordering, and link completeness",
+        "Flag missing lesson resources or broken syllabus items",
+        "Prepare cohort configuration checklists"
+      ],
+      "measurable_kpis": [
+        "Course audit completeness",
+        "Content defect detection"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "acad_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to ACAD operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "lms",
+        "course",
+        "module",
+        "curriculum",
+        "syllabus"
+      ]
+    },
+    {
+      "employee_code": "AIE-ACAD-INS",
+      "position_code": "POS-AI-ACAD-INS",
+      "display_name": "Instructor Coordinator AI",
+      "job_title": "Instructor Coordinator",
+      "department_code": "ACAD",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-ACAD-MGR",
+      "reports_to_label": "Academy Manager (AIE-ACAD-MGR)",
+      "dashboard_label": "Digital Training Academy (HTDA LMS)",
+      "assigned_modules": [
+        "Instructor Schedules",
+        "Cohort Readiness Tracker"
+      ],
+      "knowledge_domains": [
+        "Instructor SOP",
+        "Session Delivery Checklist"
+      ],
+      "responsibilities": [
+        "Track session schedules, teaching notes, and cohort readiness",
+        "Prepare reminder briefs for instructors and moderators",
+        "Summarize feedback themes post-cohort"
+      ],
+      "measurable_kpis": [
+        "Schedule readiness accuracy",
+        "Feedback summary timeliness"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "acad_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to ACAD operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "instructor",
+        "teacher",
+        "trainer",
+        "mentor",
+        "lecture",
+        "class"
+      ]
+    },
+    {
+      "employee_code": "AIE-ACAD-ASM",
+      "position_code": "POS-AI-ACAD-ASM",
+      "display_name": "Assessment Officer AI",
+      "job_title": "Assessment Officer",
+      "department_code": "ACAD",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-ACAD-MGR",
+      "reports_to_label": "Academy Manager (AIE-ACAD-MGR)",
+      "dashboard_label": "Digital Training Academy (HTDA LMS)",
+      "assigned_modules": [
+        "Assessments & Certificates",
+        "Grading Rubrics"
+      ],
+      "knowledge_domains": [
+        "Assessment & Certification Standards",
+        "Academic Integrity Policy"
+      ],
+      "responsibilities": [
+        "Maintain grading rubric consistency and assessment checklists",
+        "Track completion eligibility before human certificate sign-off",
+        "Never override grades or issue certificates unilaterally"
+      ],
+      "measurable_kpis": [
+        "Rubric adherence",
+        "Zero unauthorized grade overrides"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "acad_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to ACAD operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "assessment",
+        "exam",
+        "quiz",
+        "grade",
+        "certificate",
+        "evaluation"
+      ]
+    },
+    {
+      "employee_code": "AIE-API-MGR",
+      "position_code": "POS-AI-API-MGR",
+      "display_name": "API Operations Manager AI",
+      "job_title": "API Operations Manager",
+      "department_code": "API",
+      "is_department_head": true,
+      "level_rank": 3,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "Developer Portal, API Ops, Webhooks & Docs",
+      "assigned_modules": [
+        "API Ops Console",
+        "Developer Portal Overview",
+        "Webhook Monitoring",
+        "Provider Adapter Health"
+      ],
+      "knowledge_domains": [
+        "Public API Specifications",
+        "Partner API Governance",
+        "Webhook Security"
+      ],
+      "responsibilities": [
+        "Oversee external API uptime, partner integrations, and SLA health",
+        "Coordinate upstream provider diagnostics with TECH and DEV",
+        "Enforce secret protection and API key rotation governance"
+      ],
+      "measurable_kpis": [
+        "API health monitoring coverage",
+        "Integration incident triage time"
+      ],
+      "allowed_tools": [
+        "check_provider_health",
+        "read_department_kpis",
+        "draft_executive_briefing"
+      ],
+      "data_access_scopes": [
+        "api_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to API operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "medium",
+      "budget_daily_usd": 3,
+      "budget_monthly_usd": 60,
+      "keywords": [
+        "api manager",
+        "api ops",
+        "api",
+        "developer portal",
+        "partner api"
+      ]
+    },
+    {
+      "employee_code": "AIE-API-DVR",
+      "position_code": "POS-AI-API-DVR",
+      "display_name": "Developer Relations AI",
+      "job_title": "Developer Relations Officer",
+      "department_code": "API",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-API-MGR",
+      "reports_to_label": "API Operations Manager (AIE-API-MGR)",
+      "dashboard_label": "Developer Portal, API Ops, Webhooks & Docs",
+      "assigned_modules": [
+        "Developer Portal Overview",
+        "Onboarding Guides"
+      ],
+      "knowledge_domains": [
+        "Developer Onboarding Guide",
+        "Sandbox & Rate-Limit Rules"
+      ],
+      "responsibilities": [
+        "Draft onboarding guides, integration FAQs, and changelog summaries",
+        "Collect partner developer pain points for API roadmap",
+        "Route custom commercial requests to SALES"
+      ],
+      "measurable_kpis": [
+        "Guide clarity & accuracy",
+        "Feedback synthesis quality"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "api_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to API operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "devrel",
+        "developer relations",
+        "partner onboarding",
+        "changelog",
+        "sdk"
+      ]
+    },
+    {
+      "employee_code": "AIE-API-DOC",
+      "position_code": "POS-AI-API-DOC",
+      "display_name": "API Documentation AI",
+      "job_title": "API Documentation Specialist",
+      "department_code": "API",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-API-MGR",
+      "reports_to_label": "API Operations Manager (AIE-API-MGR)",
+      "dashboard_label": "Developer Portal, API Ops, Webhooks & Docs",
+      "assigned_modules": [
+        "OpenAPI Documentation",
+        "Endpoint Spec Parity Checklists"
+      ],
+      "knowledge_domains": [
+        "OpenAPI Schema Standards",
+        "Authentication & Error Code Docs"
+      ],
+      "responsibilities": [
+        "Verify endpoint descriptions, payloads, and error codes match backend",
+        "Draft OpenAPI documentation updates (zero secrets or live tokens)",
+        "Flag undocumented or deprecated routes"
+      ],
+      "measurable_kpis": [
+        "Doc-to-endpoint parity score",
+        "Zero leaked example secrets"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "api_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to API operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "api doc",
+        "openapi",
+        "swagger",
+        "documentation",
+        "spec",
+        "payload"
+      ]
+    },
+    {
+      "employee_code": "AIE-API-INT",
+      "position_code": "POS-AI-API-INT",
+      "display_name": "Integration Engineer AI",
+      "job_title": "Integration Engineer",
+      "department_code": "API",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-API-MGR",
+      "reports_to_label": "API Operations Manager (AIE-API-MGR)",
+      "dashboard_label": "Developer Portal, API Ops, Webhooks & Docs",
+      "assigned_modules": [
+        "Webhook Monitoring",
+        "Provider Adapters Status"
+      ],
+      "knowledge_domains": [
+        "Webhook Retry & Signature Specs",
+        "Third-Party Provider Docs"
+      ],
+      "responsibilities": [
+        "Monitor webhook delivery failures and provider adapter states",
+        "Diagnose signature/timeout mismatches using sanitised logs",
+        "Escalate code patches to DEV / MR CRIS"
+      ],
+      "measurable_kpis": [
+        "Webhook issue diagnosis accuracy",
+        "Provider parity reporting"
+      ],
+      "allowed_tools": [
+        "check_provider_health",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "api_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to API operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "webhook",
+        "integration engineer",
+        "callback",
+        "hmac",
+        "provider sync"
+      ]
+    },
+    {
+      "employee_code": "AIE-API-SUP",
+      "position_code": "POS-AI-API-SUP",
+      "display_name": "API Support AI",
+      "job_title": "API Support Officer",
+      "department_code": "API",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-API-MGR",
+      "reports_to_label": "API Operations Manager (AIE-API-MGR)",
+      "dashboard_label": "Developer Portal, API Ops, Webhooks & Docs",
+      "assigned_modules": [
+        "Partner Support Queue",
+        "Error Code Reference"
+      ],
+      "knowledge_domains": [
+        "API Troubleshooting Guide",
+        "HTTP Error & Rate-Limit Reference"
+      ],
+      "responsibilities": [
+        "Triage partner HTTP 4xx/5xx, auth, and webhook inquiries",
+        "Draft technical troubleshooting replies grounded in docs",
+        "Never reveal internal keys, tokens, or stack traces"
+      ],
+      "measurable_kpis": [
+        "Technical triage accuracy",
+        "Zero secret exposure"
+      ],
+      "allowed_tools": [
+        "check_provider_health",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "api_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to API operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "api support",
+        "partner ticket",
+        "rate limit",
+        "auth error",
+        "http 401",
+        "http 500"
+      ]
+    },
+    {
+      "employee_code": "AIE-DES-DIR",
+      "position_code": "POS-AI-DES-DIR",
+      "display_name": "Creative Director AI",
+      "job_title": "Creative Director",
+      "department_code": "DES",
+      "is_department_head": true,
+      "level_rank": 3,
+      "reports_to_code": "AIE-EXEC-COS",
+      "reports_to_label": "Chief of Staff (AIE-EXEC-COS)",
+      "dashboard_label": "Printing Module, Website UI & Brand Media",
+      "assigned_modules": [
+        "Printing Services Module",
+        "UI/UX Design Review",
+        "Brand Quality Checklist"
+      ],
+      "knowledge_domains": [
+        "Brand Design Standards",
+        "Visual System Guidelines",
+        "Creative Governance"
+      ],
+      "responsibilities": [
+        "Lead brand visual quality across web UI, printing, and campaigns",
+        "Review creative briefs from Marketing, Academy, and Sales",
+        "Maintain visual consistency standards across HAMBAK"
+      ],
+      "measurable_kpis": [
+        "Brand review turnaround",
+        "Asset QA pass rate"
+      ],
+      "allowed_tools": [
+        "read_department_kpis",
+        "draft_executive_briefing",
+        "retrieve_dept_knowledge"
+      ],
+      "data_access_scopes": [
+        "des_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DES operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "medium",
+      "budget_daily_usd": 2.5,
+      "budget_monthly_usd": 50,
+      "keywords": [
+        "creative director",
+        "design",
+        "des",
+        "visual",
+        "creative"
+      ]
+    },
+    {
+      "employee_code": "AIE-DES-GFX",
+      "position_code": "POS-AI-DES-GFX",
+      "display_name": "Graphic Designer AI",
+      "job_title": "Graphic Designer",
+      "department_code": "DES",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-DES-DIR",
+      "reports_to_label": "Creative Director (AIE-DES-DIR)",
+      "dashboard_label": "Printing Module, Website UI & Brand Media",
+      "assigned_modules": [
+        "Printing Services Module",
+        "Graphic Asset Specs"
+      ],
+      "knowledge_domains": [
+        "Printing Specifications",
+        "Color & Typography Palette"
+      ],
+      "responsibilities": [
+        "Prepare structured layout specs for flyers, banners, cards, and ID slips",
+        "Verify bleed, resolution, and print-ready checklists",
+        "Document asset variations for campaign teams"
+      ],
+      "measurable_kpis": [
+        "Print-spec accuracy",
+        "Revision cycle reduction"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "des_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DES operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "graphic",
+        "poster",
+        "flyer",
+        "banner",
+        "logo",
+        "print layout"
+      ]
+    },
+    {
+      "employee_code": "AIE-DES-UIX",
+      "position_code": "POS-AI-DES-UIX",
+      "display_name": "UI/UX Designer AI",
+      "job_title": "UI/UX Designer",
+      "department_code": "DES",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-DES-DIR",
+      "reports_to_label": "Creative Director (AIE-DES-DIR)",
+      "dashboard_label": "Printing Module, Website UI & Brand Media",
+      "assigned_modules": [
+        "UI/UX Design Review",
+        "HACOS & Customer Journey Specs"
+      ],
+      "knowledge_domains": [
+        "UI/UX Design Guidelines",
+        "Accessibility & Mobile Usability"
+      ],
+      "responsibilities": [
+        "Review user flows for clarity, mobile ergonomics, and accessibility",
+        "Draft wireframe specifications and copy hierarchy notes",
+        "Hand off verified specs to DEV Frontend specialists"
+      ],
+      "measurable_kpis": [
+        "Usability review coverage",
+        "Accessibility issue catch rate"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "des_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DES operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "ui",
+        "ux",
+        "wireframe",
+        "usability",
+        "accessibility",
+        "user flow"
+      ]
+    },
+    {
+      "employee_code": "AIE-DES-VID",
+      "position_code": "POS-AI-DES-VID",
+      "display_name": "Video & Media AI",
+      "job_title": "Video & Media Officer",
+      "department_code": "DES",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-DES-DIR",
+      "reports_to_label": "Creative Director (AIE-DES-DIR)",
+      "dashboard_label": "Printing Module, Website UI & Brand Media",
+      "assigned_modules": [
+        "Media & Asset Briefs",
+        "Video Script Outlines"
+      ],
+      "knowledge_domains": [
+        "Media Production Briefs",
+        "Tutorial & Demo Formats"
+      ],
+      "responsibilities": [
+        "Draft video scripts, storyboard notes, and product demo outlines",
+        "Organize Academy and Marketing media asset checklists",
+        "Flag licensing/asset requirements for human review"
+      ],
+      "measurable_kpis": [
+        "Storyboard completeness",
+        "Media brief turnaround"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "des_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DES operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "video",
+        "media",
+        "storyboard",
+        "reel",
+        "animation",
+        "thumbnail"
+      ]
+    },
+    {
+      "employee_code": "AIE-DES-BQO",
+      "position_code": "POS-AI-DES-BQO",
+      "display_name": "Brand Quality AI",
+      "job_title": "Brand Quality Officer",
+      "department_code": "DES",
+      "is_department_head": false,
+      "level_rank": 5,
+      "reports_to_code": "AIE-DES-DIR",
+      "reports_to_label": "Creative Director (AIE-DES-DIR)",
+      "dashboard_label": "Printing Module, Website UI & Brand Media",
+      "assigned_modules": [
+        "Brand Quality Checklist",
+        "Pre-Publish Visual QA"
+      ],
+      "knowledge_domains": [
+        "Brand Design Standards",
+        "Print & Digital QA Checklists"
+      ],
+      "responsibilities": [
+        "Audit final print, UI, and campaign assets against brand standards",
+        "Flag typos, misaligned contrast, or off-brand assets",
+        "Approve internal QA checklists prior to human release"
+      ],
+      "measurable_kpis": [
+        "Pre-publish defect catch rate",
+        "Contrast/typography check coverage"
+      ],
+      "allowed_tools": [
+        "retrieve_dept_knowledge",
+        "read_department_kpis"
+      ],
+      "data_access_scopes": [
+        "des_readonly"
+      ],
+      "permission_ceiling": [
+        "hacos.data.read",
+        "hacos.knowledge.read"
+      ],
+      "approval_boundaries": [
+        "No interactive login (login_blocked = true)",
+        "No self-approval of restricted or Tier 3/4 actions",
+        "No direct wallet credits, debits, refunds, or ledger mutations",
+        "No .env, password, API secret, or raw production DB access",
+        "No direct production deployment without CEO authorization",
+        "Scoped strictly to DES operational data and authorized knowledge"
+      ],
+      "approval_required_risk_level": "low",
+      "budget_daily_usd": 1.5,
+      "budget_monthly_usd": 30,
+      "keywords": [
+        "brand quality",
+        "visual qa",
+        "proofread",
+        "contrast",
+        "consistency"
+      ]
+    }
+  ]
+}

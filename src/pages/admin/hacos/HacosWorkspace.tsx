@@ -83,6 +83,7 @@ export function HacosWorkspace({
   onSelectSection,
 }: HacosWorkspaceProps) {
   const [activeSection, setActiveSection] = useState<HacosSectionKey>(section);
+  const [selectedDeptCode, setSelectedDeptCode] = useState<string | null>(null);
   const [context, setContext] = useState<HacosAccessContextResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -116,9 +117,20 @@ export function HacosWorkspace({
   }, [loadContext]);
 
   const handleNavigateSection = (nextSec: HacosSectionKey) => {
+    if (nextSec !== 'organization') {
+      setSelectedDeptCode(null);
+    }
     setActiveSection(nextSec);
     if (onSelectSection) {
       onSelectSection(nextSec);
+    }
+  };
+
+  const handleOpenDepartment = (deptCode: string) => {
+    setSelectedDeptCode(deptCode);
+    setActiveSection('organization');
+    if (onSelectSection) {
+      onSelectSection('organization');
     }
   };
 
@@ -187,8 +199,11 @@ export function HacosWorkspace({
           {activeSection === 'overview' && (
             <HacosOverviewPage
               actor={actor}
+              capabilities={capabilities}
+              flags={flags}
               refreshSignal={refreshSignal}
               onNavigateSection={handleNavigateSection}
+              onOpenDepartment={handleOpenDepartment}
             />
           )}
           {activeSection === 'command_centre' && (
@@ -270,7 +285,12 @@ export function HacosWorkspace({
             />
           )}
           {activeSection === 'organization' && (
-            <HacosOrganizationPage actor={actor} refreshSignal={refreshSignal} />
+            <HacosOrganizationPage
+              actor={actor}
+              refreshSignal={refreshSignal}
+              initialDepartmentCode={selectedDeptCode}
+              onConsumedInitialDepartment={() => setSelectedDeptCode(null)}
+            />
           )}
           {activeSection === 'identity' && (
             <HacosIdentityPage

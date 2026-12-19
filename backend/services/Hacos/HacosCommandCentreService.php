@@ -2783,14 +2783,18 @@ class HacosCommandCentreService
                 continue;
             }
 
-            // Pick an active AI employee in the target department if one exists
+            // Pick the best-matching active AI specialist (or department head) for this delegated task
             $aiEmp = null;
             try {
-                $aiEmp = $db->fetchOne(
-                    'SELECT * FROM hacos_ai_employees WHERE department_code = :dc AND status = "active" ORDER BY updated_at DESC LIMIT 1',
-                    ['dc' => $dc]
-                );
+                $aiEmp = HacosWorkforceProvisioningService::selectBestSpecialist($db, $dc, $item['title'] . ' ' . $item['raw_clause']);
             } catch (Throwable) {
+                try {
+                    $aiEmp = $db->fetchOne(
+                        'SELECT * FROM hacos_ai_employees WHERE department_code = :dc AND status = "active" ORDER BY updated_at DESC LIMIT 1',
+                        ['dc' => $dc]
+                    );
+                } catch (Throwable) {
+                }
             }
 
             $taskId = Security::generateUuid();

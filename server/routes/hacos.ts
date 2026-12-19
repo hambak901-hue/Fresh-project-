@@ -84,6 +84,15 @@ import {
   updateDepartmentTaskStatus,
 } from '../services/hacosCommandCentreService.js';
 import {
+  assignToolToEmployeeExpress,
+  buildOrgChartResponse,
+  checkLiveTextModelAvailability,
+  getAiEmployeeGovernanceDetail,
+  getWorkforceStatus,
+  provisionCompleteWorkforce,
+  runDeterministicWorkforceTask,
+} from '../services/hacosWorkforceService.js';
+import {
   buildHumanAiRunReport,
   cancelApproval,
   createApprovalRequest,
@@ -293,6 +302,7 @@ const DEFAULT_DEPARTMENTS = [
   { id: 'dept_comp', dept_code: 'COMP', name: 'Compliance & Risk', reporting_line: 'Independent Escalation Directly to CEO', status: 'active', is_independent_oversight: true },
   { id: 'dept_acad', dept_code: 'ACAD', name: 'Academy (HTDA LMS)', reporting_line: 'Chief of Staff -> CEO', status: 'active', is_independent_oversight: false },
   { id: 'dept_api', dept_code: 'API', name: 'API & Integration', reporting_line: 'Chief of Staff -> CEO', status: 'active', is_independent_oversight: false },
+  { id: 'dept_des', dept_code: 'DES', name: 'Design & Media', reporting_line: 'Chief of Staff -> CEO', status: 'active', is_independent_oversight: false },
 ];
 
 const TEN_STEP_WORKFLOW_STAGES = [
@@ -854,15 +864,20 @@ const DEFAULT_COUNTRIES = [
 hacosRouter.get('/organization', (req, res) => {
   if (!requireHacosConsole(req, res)) return;
   const aiEmps = db.data.hacos_ai_employees || [];
-  const depts = DEFAULT_DEPARTMENTS.map((d) => ({
-    ...d,
-    tenant_id: 'default',
-    country_code: 'NG',
-    mission: `Governed ${d.name} operational unit.`,
-    kpi_summary: [],
-    display_order: 1,
-    assigned_ai_count: aiEmps.filter((e: any) => e.department_code === d.dept_code).length,
-  }));
+  const storedDepts = ((db.data as any).hacos_departments || []) as any[];
+  const depts = DEFAULT_DEPARTMENTS.map((d, idx) => {
+    const stored = storedDepts.find((sd) => String(sd.dept_code || '').toUpperCase() === d.dept_code);
+    return {
+      ...d,
+      ...(stored || {}),
+      tenant_id: stored?.tenant_id || 'default',
+      country_code: stored?.country_code || 'NG',
+      mission: stored?.mission || `Governed ${d.name} operational unit.`,
+      kpi_summary: Array.isArray(stored?.kpi_summary) ? stored.kpi_summary : [],
+      display_order: stored?.display_order || idx + 1,
+      assigned_ai_count: aiEmps.filter((e: any) => e.department_code === d.dept_code).length,
+    };
+  });
   const roles = [
     { id: 'r_ceo', role_slug: 'ceo', display_name: 'Chief Executive Officer', actor_class: 'human', hierarchy_rank: 1, description: 'Primary superadmin executive authority', default_permissions: ['*'], restrictions: [], is_system_locked: true, available_in_phase_c: true },
     { id: 'r_cos', role_slug: 'chief_of_staff', display_name: 'Chief of Staff', actor_class: 'human', hierarchy_rank: 2, description: 'Operational coordination without CEO bypass', default_permissions: ['hacos.*'], restrictions: ['no_ceo_override'], is_system_locked: true, available_in_phase_c: true },
@@ -871,6 +886,7 @@ hacosRouter.get('/organization', (req, res) => {
   const consoleUsers = (db.data.users || [])
     .filter((u: any) => CONSOLE_ROLES.has(String(u.role || '').toLowerCase()) && u.status === 'active')
     .map((u: any) => ({ id: u.id, full_name: u.full_name, email: u.email, role: u.role, status: u.status }));
+  const llm = checkLiveTextModelAvailability();
   return res.json({
     success: true,
     departments: depts,
@@ -879,40 +895,111 @@ hacosRouter.get('/organization', (req, res) => {
     eligible_console_users: consoleUsers,
     countries: DEFAULT_COUNTRIES,
     ai_workforce_status: {
-      phase_c_status: 'active',
+      phase_c_status: llm.available ? 'active' : 'tool_and_knowledge_ready_model_blocked',
       provisioned_count: aiEmps.length,
-      message: `${aiEmps.length} managed AI employee profile(s) configured.`,
+      live_text_model_available: llm.available,
+      message: llm.available
+        ? `${aiEmps.length} managed AI employee profile(s) configured and live text model available.`
+        : `${aiEmps.length} managed AI employee profile(s) configured. ${llm.note}`,
     },
     scopes: [],
   });
 });
 
+hacosRouter.get('/org/chart', (req, res) => {
+  if (!requireHacosConsole(req, res)) return;
+  return res.json(buildOrgChartResponse());
+});
+
+hacosRouter.get('/workforce/status', (req, res) => {
+  if (!requireHacosConsole(req, res)) return;
+  return res.json(getWorkforceStatus());
+});
+
+hacosRouter.post('/workforce/provision', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const result = provisionCompleteWorkforce(auth.user.id);
+  return res.json(result);
+});
+
 hacosRouter.get('/overview', (req, res) => {
   if (!requireHacosConsole(req, res)) return;
-  const aiEmps = db.data.hacos_ai_employees || [];
+  const aiEmps = (db.data.hacos_ai_employees || []).filter((e: any) => e.status !== 'archived');
   const taskRuns = db.data.hacos_ai_task_runs || [];
   const approvals = (db.data as any).hacos_approvals || [];
+  const pendingApprovals = approvals.filter((a: any) => ['pending', 'clarification_requested'].includes(a.status));
   const auditEvents = (db.data as any).hacos_audit_events || [];
+  const providers = (db.data.hacos_providers || []) as any[];
+  const models = (db.data.hacos_models || []) as any[];
+  const tools = ((db.data as any).hacos_ai_tools || []) as any[];
+  const budgets = ((db.data as any).hacos_budgets || []) as any[];
+  const positions = ((db.data as any).hacos_positions || []).filter((p: any) => p.status === 'active');
   const consoleUsers = (db.data.users || []).filter(
     (u: any) => CONSOLE_ROLES.has(String(u.role || '').toLowerCase()) && u.status === 'active'
   );
-  const depts = DEFAULT_DEPARTMENTS.map((d, idx) => ({
-    ...d,
-    tenant_id: 'default',
-    country_code: 'NG',
-    mission: `Governed ${d.name} operational unit.`,
-    kpi_summary: [],
-    display_order: idx + 1,
-    assigned_ai_count: aiEmps.filter((e: any) => e.department_code === d.dept_code).length,
-  }));
+  const activeProviders = providers.filter((p) => p.status === 'active');
+  const healthyProviders = activeProviders.filter((p) => p.health_status === 'healthy');
+  const unhealthyProviders = activeProviders.filter((p) => p.health_status === 'unhealthy');
+  const activeModels = models.filter((m) => m.status === 'active');
+  const liveLlmAvailable = healthyProviders.length > 0 && activeModels.length > 0;
+  const depts = DEFAULT_DEPARTMENTS.map((d, idx) => {
+    const deptAis = aiEmps.filter((e: any) => e.department_code === d.dept_code);
+    const aiHead = deptAis.find((e: any) => Boolean(e.is_department_head));
+    return {
+      ...d,
+      tenant_id: 'default',
+      country_code: 'NG',
+      mission: `Governed ${d.name} operational unit.`,
+      kpi_summary: [],
+      display_order: idx + 1,
+      assigned_ai_count: deptAis.length,
+      positions_count: positions.filter((p: any) => p.department_code === d.dept_code).length,
+      ai_head_name: aiHead ? aiHead.display_name : null,
+      ai_head_code: aiHead ? aiHead.employee_code : null,
+      ai_head_title: aiHead ? aiHead.job_title : null,
+    };
+  });
+
+  const activeTaskRuns = taskRuns.filter((t: any) => ['queued', 'running', 'pending_approval'].includes(t.status));
+  const knowledgeDocs = ((db.data as any).hacos_knowledge_documents || []).filter((d: any) => d.lifecycle_status !== 'archived');
+  const publishedDocs = knowledgeDocs.filter((d: any) => d.lifecycle_status === 'published');
+  const activeBudgets = budgets.filter((b: any) => b.status === 'active');
+  const budgetLimitUsdTotal = activeBudgets.reduce((acc, b) => acc + Number(b.limit_usd || 0), 0);
+  const aiSpendUsdTotal = activeBudgets.reduce(
+    (acc, b) => acc + Math.max(Number(b.spent_estimated_usd || 0), Number(b.spent_actual_usd || 0)),
+    0
+  );
+  const flags = getExpressFeatureFlags();
 
   return res.json({
     success: true,
     phase: {
-      current: 'Phases C–N — Complete HACOS Executive Operating System & Operations Suite',
-      status: 'phase_n_active',
-      ai_runtime_available: true,
-      ai_runtime_message: 'HACOS preview runtime active across Org, AI Workforce, Gateway, Knowledge RAG, Command Centre, Projects/Tasks, Workflows, Business Integrations, CS Intelligence & Finance Reconciliation.',
+      current: liveLlmAvailable
+        ? 'HACOS Executive Operating System — Operational'
+        : 'HACOS Executive Operating System — Deterministic AI Mode',
+      status: liveLlmAvailable ? 'operational' : 'degraded',
+      ai_runtime_available: Boolean(flags.future_phases?.ai_employee_runtime),
+      live_llm_available: liveLlmAvailable,
+      ai_runtime_message: liveLlmAvailable
+        ? 'Governance, organization structure, live AI text inference, knowledge retrieval, and approval controls are operational. Unattended autonomous loops remain safety-locked.'
+        : 'Governance, org structure, and safe tools are operational. No healthy text-model provider is currently active; AI employees run in grounded deterministic tool and knowledge mode.',
+    },
+    system_health: {
+      live_llm_available: liveLlmAvailable,
+      providers: providers.map((p) => ({
+        id: p.id,
+        provider_code: p.provider_code || p.slug || '',
+        display_name: p.display_name || p.name || '',
+        status: p.status || 'active',
+        health_status: p.health_status || 'unknown',
+        circuit_state: p.circuit_state || 'closed',
+        consecutive_failures: Number(p.consecutive_failures || 0),
+      })),
+      open_circuit_breakers_count: unhealthyProviders.length,
+      open_dead_letters_count: 0,
+      open_incidents_count: 0,
+      cron_worker_enabled: Boolean(flags.future_phases?.cron_worker),
     },
     summary: {
       visible_departments_count: depts.length,
@@ -921,23 +1008,69 @@ hacosRouter.get('/overview', (req, res) => {
       active_console_humans_count: consoleUsers.length,
       active_department_scopes_count: 0,
       configured_countries_count: DEFAULT_COUNTRIES.length,
+      expansion_countries_count: DEFAULT_COUNTRIES.length,
+      active_countries_count: DEFAULT_COUNTRIES.filter((c) => c.status === 'active').length,
       audit_events_count: auditEvents.length,
+      positions_count: positions.length,
+      human_employees_count: ((db.data as any).hacos_human_employees || []).filter((h: any) => h.employment_status !== 'archived').length,
       provisioned_ai_employees_count: aiEmps.length,
-      active_ai_tasks_count: taskRuns.length,
-      pending_tier4_approvals_count: approvals.filter((a: any) => a.status === 'pending' && Number(a.tier) === 4).length,
-      providers_count: (db.data.hacos_providers || []).length,
-      models_count: (db.data.hacos_models || []).length,
+      ai_department_heads_count: aiEmps.filter((e: any) => Boolean(e.is_department_head)).length,
+      active_ai_tasks_count: activeTaskRuns.length,
+      total_ai_task_runs_count: taskRuns.length,
+      pending_approvals_count: pendingApprovals.length,
+      pending_tier4_approvals_count: pendingApprovals.filter((a: any) => Number(a.tier) === 4).length,
+      pending_tier3_approvals_count: pendingApprovals.filter((a: any) => Number(a.tier) === 3).length,
+      providers_count: providers.length,
+      active_providers_count: activeProviders.length,
+      healthy_providers_count: healthyProviders.length,
+      unhealthy_providers_count: unhealthyProviders.length,
+      open_circuit_breakers_count: 0,
+      models_count: models.length,
+      active_models_count: activeModels.length,
+      tools_count: tools.length,
+      enabled_tools_count: tools.filter((t) => !t.is_hard_blocked && ['active', 'enabled'].includes(t.status)).length,
+      hard_blocked_tools_count: tools.filter((t) => Boolean(t.is_hard_blocked)).length,
+      budgets_count: activeBudgets.length,
+      budget_limit_usd_total: Math.round(budgetLimitUsdTotal * 100) / 100,
+      ai_spend_usd_total: Math.round(aiSpendUsdTotal * 100) / 100,
       gateway_jobs_count: (db.data.hacos_gateway_jobs || []).length,
       open_department_tasks_count: ((db.data as any).hacos_department_tasks || []).filter((t: any) => !['completed', 'cancelled'].includes(t.status)).length,
+      open_executive_alerts_count: ((db.data as any).hacos_executive_alerts || []).filter((a: any) => a.status === 'open').length,
       critical_executive_alerts_count: ((db.data as any).hacos_executive_alerts || []).filter((a: any) => a.status === 'open' && ['high', 'critical'].includes(a.severity)).length,
-      published_knowledge_docs_count: ((db.data as any).hacos_knowledge_documents || []).filter((d: any) => d.lifecycle_status === 'published').length,
+      total_knowledge_docs_count: knowledgeDocs.length,
+      published_knowledge_docs_count: publishedDocs.length,
+      knowledge_chunks_count: ((db.data as any).hacos_knowledge_chunks || []).length,
+      total_projects_count: ((db.data as any).hacos_projects || []).filter((p: any) => p.status !== 'archived').length,
       active_projects_count: ((db.data as any).hacos_projects || []).filter((p: any) => !['archived', 'cancelled'].includes(p.status)).length,
       open_project_tasks_count: ((db.data as any).hacos_project_tasks || []).filter((t: any) => !['verified', 'cancelled', 'archived'].includes(t.status)).length,
+      position_templates_count: ((db.data as any).hacos_position_templates || []).length,
+      workflow_departments_covered_count: new Set(((db.data as any).hacos_position_templates || []).map((t: any) => t.department_code)).size,
       active_workflows_count: ((db.data as any).hacos_department_workflows || []).filter((w: any) => w.status === 'active').length,
+      business_adapters_count: ((db.data as any).hacos_business_integration_adapters || []).length,
+      enabled_business_adapters_count: ((db.data as any).hacos_business_integration_adapters || []).filter((a: any) => Boolean(a.is_enabled)).length,
+      open_cs_tickets_count: 0,
       pending_cs_drafts_count: ((db.data as any).hacos_cs_reply_drafts || []).filter((d: any) => d.status === 'pending_approval').length,
-      open_finance_discrepancies_count: ((db.data as any).hacos_finance_discrepancies || []).filter((d: any) => d.status === 'open').length,
+      open_cs_escalations_count: ((db.data as any).hacos_cs_escalations || []).filter((e: any) => e.status === 'open').length,
+      open_finance_discrepancies_count: ((db.data as any).hacos_finance_discrepancies || []).filter((d: any) => ['open', 'investigating'].includes(d.status)).length,
+      pending_correction_proposals_count: ((db.data as any).hacos_finance_correction_proposals || []).filter((p: any) => ['awaiting_approval', 'pending', 'pending_approval'].includes(p.status)).length,
+      authoritative_wallet_liability_ngn: null,
+      dev_roles_count: ((db.data as any).hacos_dev_roles || []).length,
+      dev_open_tasks_count: ((db.data as any).hacos_developer_tasks || []).filter((t: any) => !['completed', 'verified', 'cancelled', 'archived'].includes(t.status)).length,
+      report_definitions_count: ((db.data as any).hacos_report_definitions || []).length,
+      reports_generated_count: ((db.data as any).hacos_reports || []).length,
+      active_schedules_count: ((db.data as any).hacos_automation_schedules || []).filter((s: any) => s.status === 'active').length,
+      open_security_events_count: ((db.data as any).hacos_security_events || []).filter((e: any) => ['open', 'investigating'].includes(e.status) && ['high', 'critical'].includes(e.severity)).length,
+      verified_compliance_controls_count: 0,
+      total_compliance_controls_count: 0,
+      open_dead_letters_count: 0,
+      open_incidents_count: 0,
+      total_releases_count: 0,
+      tenants_count: 1,
+      active_tenants_count: 1,
+      commercial_services_count: 0,
+      public_api_endpoints_count: 0,
     },
-    feature_flags: getExpressFeatureFlags(),
+    feature_flags: flags,
     countries: DEFAULT_COUNTRIES,
     departments_snapshot: depts,
     recent_audit_events: auditEvents.slice(0, 15),
@@ -1099,7 +1232,14 @@ hacosRouter.get('/tools', (req, res) => {
 
 hacosRouter.get('/tool-logs', (req, res) => {
   if (!requireHacosConsole(req, res)) return;
-  return res.json({ success: true, tool_logs: [] });
+  let logs = ((db.data as any).hacos_ai_tool_execution_logs || []) as any[];
+  const aiId = String(req.query.ai_employee_id || '').trim();
+  const toolKey = String(req.query.tool_key || '').trim().toLowerCase();
+  const resultStatus = String(req.query.result_status || '').trim().toLowerCase();
+  if (aiId) logs = logs.filter((l) => l.ai_employee_id === aiId);
+  if (toolKey) logs = logs.filter((l) => String(l.tool_key || '').toLowerCase() === toolKey);
+  if (resultStatus) logs = logs.filter((l) => String(l.result_status || '').toLowerCase() === resultStatus);
+  return res.json({ success: true, tool_logs: logs.slice(0, 200) });
 });
 
 hacosRouter.get('/approvals', (req, res) => {
@@ -1927,6 +2067,11 @@ function hydrateEmployee(emp: any) {
     .filter((l) => l.status === 'success')
     .reduce((acc, l) => acc + Number(l.actual_cost_usd ?? l.estimated_cost_usd ?? 0), 0);
 
+  const assignedToolRecords = (((db.data as any).hacos_ai_employee_tools || []) as any[]).filter(
+    (t) => t.ai_employee_id === emp.id && t.status === 'active'
+  );
+  const llm = checkLiveTextModelAvailability();
+
   return {
     ...emp,
     provider_code: prv?.provider_code || null,
@@ -1934,6 +2079,9 @@ function hydrateEmployee(emp: any) {
     primary_model_name: pm?.display_name || null,
     primary_provider_model_id: pm?.provider_model_id || null,
     fallback_model_name: fm?.display_name || null,
+    assigned_tools_count: assignedToolRecords.length,
+    assigned_tool_keys: assignedToolRecords.map((t) => t.tool_key),
+    operational_readiness: emp.operational_readiness || (llm.available ? 'operational' : 'tool_and_knowledge_ready_model_blocked'),
     total_runs_count: runs.length,
     total_spend_usd: Number(totalSpend.toFixed(6)),
     login_blocked: true,
@@ -1945,12 +2093,16 @@ hacosRouter.get('/ai-employees', (req, res) => {
   const dept = String(req.query.department || '').trim().toUpperCase();
   const status = String(req.query.status || '').trim().toLowerCase();
   const q = String(req.query.q || '').trim().toLowerCase();
+  const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 100));
+  const page = Math.max(1, Number(req.query.page) || 1);
   let list = (db.data.hacos_ai_employees || []) as any[];
   if (dept) list = list.filter((e) => String(e.department_code || '').toUpperCase() === dept);
   if (status) list = list.filter((e) => e.status === status);
-  if (q) list = list.filter((e) => `${e.display_name} ${e.employee_code} ${e.job_title}`.toLowerCase().includes(q));
-  const hydrated = list.map(hydrateEmployee);
-  return res.json({ success: true, ai_employees: hydrated, total: hydrated.length, page: 1, limit: 100 });
+  if (q) list = list.filter((e) => `${e.display_name} ${e.employee_code} ${e.job_title} ${e.assigned_dashboard_label || ''}`.toLowerCase().includes(q));
+  const total = list.length;
+  const offset = (page - 1) * limit;
+  const hydrated = list.slice(offset, offset + limit).map(hydrateEmployee);
+  return res.json({ success: true, ai_employees: hydrated, total, page, limit });
 });
 
 hacosRouter.get('/ai-employees/:id', (req, res) => {
@@ -1961,6 +2113,7 @@ hacosRouter.get('/ai-employees/:id', (req, res) => {
     .filter((r) => r.ai_employee_id === emp.id)
     .slice(0, 20)
     .map((r) => ({ ...r, human_report: r.human_report || buildHumanAiRunReport(r) }));
+  const gov = getAiEmployeeGovernanceDetail(emp.id) || { permissions: [], tools: [] };
   const transitions: Record<string, string[]> = {
     draft: ['active', 'paused', 'disabled', 'archived'],
     active: ['paused', 'suspended', 'disabled', 'archived'],
@@ -1972,11 +2125,32 @@ hacosRouter.get('/ai-employees/:id', (req, res) => {
   return res.json({
     success: true,
     ai_employee: hydrateEmployee(emp),
-    permissions: [],
-    assigned_tools: [],
+    permissions: gov.permissions,
+    assigned_tools: gov.tools,
     recent_runs: runs,
     allowed_transitions: transitions[emp.status] || [],
   });
+});
+
+hacosRouter.get('/ai-employees/:id/tools', (req, res) => {
+  if (!requireHacosConsole(req, res)) return;
+  const gov = getAiEmployeeGovernanceDetail(req.params.id);
+  if (!gov) return res.status(404).json({ success: false, error: 'AI Employee not found.' });
+  return res.json({ success: true, assigned_tools: gov.tools });
+});
+
+hacosRouter.post('/ai-employees/:id/tools', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const toolIdOrKey = String(req.body?.tool_id || req.body?.tool_key || '').trim();
+  const status = String(req.body?.status || 'active').trim().toLowerCase() === 'revoked' ? 'revoked' : 'active';
+  const maxCalls = Number(req.body?.max_calls_per_run || 3);
+  if (!toolIdOrKey) return res.status(422).json({ success: false, error: 'tool_id or tool_key is required.' });
+  const result = assignToolToEmployeeExpress(req.params.id, toolIdOrKey, status, maxCalls, auth.user.id);
+  if (!result.ok) {
+    return res.status(result.status).json({ success: false, code: (result as any).code, error: result.error });
+  }
+  return res.json({ success: true, assigned_tools: result.assigned_tools });
 });
 
 function handleSaveAiEmployee(req: any, res: any) {
@@ -2130,6 +2304,15 @@ hacosRouter.post('/ai-employees/:id/run', async (req, res) => {
     ...(lessons.length > 0 ? [`APPROVED COMPANY LESSONS:\n- ${lessons.join('\n- ')}`] : []),
     ...(ragFenced.length > 0 ? [`DEPARTMENT KNOWLEDGE EXCERPTS:\n${ragFenced.join('\n')}`] : []),
   ].join('\n\n');
+
+  const explicitToolKey = req.body?.tool_key ? String(req.body.tool_key).trim().toLowerCase() : undefined;
+  const llm = checkLiveTextModelAvailability();
+  if (explicitToolKey || !llm.available) {
+    const ragCtx = buildKnowledgeCtx(auth.user);
+    const detRun = runDeterministicWorkforceTask(emp, title, inputSummary, ragCtx, explicitToolKey);
+    const enrichedRun = { ...detRun, human_report: buildHumanAiRunReport(detRun) };
+    return res.status(201).json({ success: true, task_run: enrichedRun });
+  }
 
   const gwRes = await executeGatewayRequest({
     category: (req.body?.category || 'text') as any,
@@ -2566,7 +2749,12 @@ hacosRouter.get('/performance', (req, res) => {
 
 hacosRouter.get('/org/positions', (req, res) => {
   if (!requireHacosConsole(req, res)) return;
-  return res.json({ success: true, positions: [] });
+  let positions = ((db.data as any).hacos_positions || []) as any[];
+  const dept = String(req.query.department || '').trim().toUpperCase();
+  const status = String(req.query.status || '').trim().toLowerCase();
+  if (dept) positions = positions.filter((p) => String(p.department_code || '').toUpperCase() === dept);
+  if (status) positions = positions.filter((p) => String(p.status || '').toLowerCase() === status);
+  return res.json({ success: true, positions });
 });
 
 // -----------------------------------------------------------------------------

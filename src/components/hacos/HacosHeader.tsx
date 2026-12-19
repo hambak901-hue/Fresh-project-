@@ -28,8 +28,12 @@ export function HacosHeader({
   onRefresh,
   onNavigateSection,
 }: HacosHeaderProps) {
+  const currencyByCountry: Record<string, string> = { NG: 'NGN', GH: 'GHS', KE: 'KES' };
+  const countryCode = (actor.country_scope || 'NG').toUpperCase();
+  const countryCurrency = currencyByCountry[countryCode] || '';
+
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-6 space-y-4">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5 min-w-0">
           <HacosBreadcrumbs
@@ -42,12 +46,12 @@ export function HacosHeader({
               HAMBAK Executive Operating System (HACOS)
             </h2>
             <HacosStatusBadge
-              label={flags.hacos_master_enabled ? 'Phase E Active' : 'Module Disabled'}
+              label={flags.hacos_master_enabled ? 'Operational' : 'Module Disabled'}
               tone={flags.hacos_master_enabled ? 'emerald' : 'red'}
             />
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400 max-w-3xl">
-            Enterprise governance &amp; AI Company OS: corporate departments, positions, human &amp; non-login AI workforce, encrypted multi-provider gateway, tool registry, approval queues, budgets, and hash-chained auditing.
+            Enterprise governance and AI Company OS: corporate departments, positions, human and non-login AI workforce, encrypted multi-provider gateway, tool registry, approval queues, budgets, and tamper-evident audit ledger.
           </p>
         </div>
 
@@ -67,7 +71,7 @@ export function HacosHeader({
             <div className="leading-tight">
               <p className="text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400">Country Scope</p>
               <p className="font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                {actor.country_scope} (NGN)
+                {countryCurrency ? `${countryCode} (${countryCurrency})` : countryCode}
               </p>
             </div>
           </div>

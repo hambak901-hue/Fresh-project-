@@ -881,19 +881,59 @@ class HacosOrgService
              WHERE employment_status != "archived"
              ORDER BY full_name ASC'
         );
-        $ais = $db->fetchAll(
-            'SELECT id, employee_code, display_name, job_title, department_code, position_id, status
-             FROM hacos_ai_employees
-             WHERE status != "archived"
-             ORDER BY display_name ASC'
-        );
+        $ais = [];
+        try {
+            $ais = $db->fetchAll(
+                'SELECT id, employee_code, display_name, job_title, department_code, position_id, status,
+                        reports_to_ai_employee_id, reports_to_label, is_department_head,
+                        assigned_dashboard_label, assigned_modules_json, knowledge_domains_json,
+                        operational_readiness, login_blocked
+                 FROM hacos_ai_employees
+                 WHERE status != "archived"
+                 ORDER BY is_department_head DESC, display_name ASC'
+            );
+        } catch (Throwable) {
+            // Backward-compatible fallback if additive workforce columns haven't been synced yet
+            $ais = $db->fetchAll(
+                'SELECT id, employee_code, display_name, job_title, department_code, position_id, status
+                 FROM hacos_ai_employees
+                 WHERE status != "archived"
+                 ORDER BY display_name ASC'
+            );
+        }
 
+        $toolMap = [];
+        try {
+            $tRows = $db->fetchAll('SELECT ai_employee_id, tool_key FROM hacos_ai_employee_tools WHERE status = "active"');
+            foreach ($tRows as $tr) {
+                $toolMap[(string)$tr['ai_employee_id']][] = (string)$tr['tool_key'];
+            }
+        } catch (Throwable) {
+        }
+
+        $aiChiefsOfStaff = [];
+        $activeAiCount = 0;
+        $headsCount = 0;
+        $mrCrisMatches = 0;
         $humansByDept = [];
         foreach ($humans as $h) {
             $humansByDept[strtoupper((string)$h['department_code'])][] = $h;
         }
         $aisByDept = [];
         foreach ($ais as $a) {
+            $a['is_department_head'] = !empty($a['is_department_head']);
+            $a['assigned_modules'] = json_decode((string)($a['assigned_modules_json'] ?? '[]'), true) ?: [];
+            $a['knowledge_domains'] = json_decode((string)($a['knowledge_domains_json'] ?? '[]'), true) ?: [];
+            $a['assigned_tools'] = $toolMap[(string)$a['id']] ?? [];
+            $a['login_blocked'] = true;
+            unset($a['assigned_modules_json'], $a['knowledge_domains_json']);
+
+            if (($a['status'] ?? '') === 'active') $activeAiCount++;
+            if ($a['is_department_head']) $headsCount++;
+            $ec = strtoupper((string)($a['employee_code'] ?? ''));
+            if ($ec === 'AIDEV' || (string)$a['id'] === 'aie_e00a6ce5f3687c') $mrCrisMatches++;
+            if ($ec === 'AIE-EXEC-COS') $aiChiefsOfStaff[] = $a;
+
             $aisByDept[strtoupper((string)$a['department_code'])][] = $a;
         }
 
@@ -902,12 +942,53 @@ class HacosOrgService
             $d['is_independent_oversight'] = (bool)($d['is_independent_oversight'] ?? false);
             $d['human_employees'] = $humansByDept[$dc] ?? [];
             $d['ai_employees'] = $aisByDept[$dc] ?? [];
+            $aiHead = null;
+            foreach ($d['ai_employees'] as $ae) {
+                if (!empty($ae['is_department_head'])) {
+                    $aiHead = $ae;
+                    break;
+                }
+            }
+            $d['ai_head'] = $aiHead;
         }
         unset($d);
+
+        $liveTextAvailable = false;
+        try {
+            $healthyText = $db->fetchOne(
+                'SELECT m.id FROM hacos_ai_models m
+                 INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
+                 WHERE m.category = "text" AND m.status = "active" AND p.status = "active"
+                   AND p.vendor_type != "mock" AND p.health_status = "healthy"
+                 LIMIT 1'
+            );
+            $liveTextAvailable = (bool)$healthyText;
+        } catch (Throwable) {
+        }
+
+        $posCount = 0;
+        try {
+            $posCount = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_positions WHERE status = "active"')['cnt'] ?? 0);
+        } catch (Throwable) {
+        }
 
         return [
             'ceos' => $ceos,
             'chiefs_of_staff' => $chiefsOfStaff,
+            'ai_chiefs_of_staff' => $aiChiefsOfStaff,
+            'workforce_summary' => [
+                'departments_count' => count($depts),
+                'positions_count' => $posCount,
+                'human_employees_count' => count($humans),
+                'ai_employees_count' => count($ais),
+                'active_ai_employees_count' => $activeAiCount,
+                'department_heads_count' => $headsCount,
+                'mr_cris_retained' => $mrCrisMatches === 1,
+                'live_text_model_available' => $liveTextAvailable,
+                'live_text_model_note' => $liveTextAvailable
+                    ? 'Healthy live text model provider is connected.'
+                    : 'No funded healthy live AI text model provider is currently available; employees execute deterministic tools & department knowledge retrieval honestly.',
+            ],
             'departments' => $depts,
         ];
     }

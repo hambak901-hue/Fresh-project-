@@ -22,6 +22,8 @@ import {
   ArrowRightLeft,
   Search,
   Bot,
+  ShieldAlert,
+  RefreshCw,
 } from 'lucide-react';
 import { hacosApi } from '../../../lib/hacos/api';
 import { hasHacosPermission } from '../../../lib/hacos/permissions';
@@ -43,11 +45,18 @@ import { HacosEmptyState, HacosErrorState, HacosLoadingState } from '../../../co
 interface HacosOrganizationPageProps {
   actor: HacosActorContext;
   refreshSignal: number;
+  initialDepartmentCode?: string | null;
+  onConsumedInitialDepartment?: () => void;
 }
 
 type OrgSubTab = 'departments' | 'positions' | 'employees' | 'org_chart';
 
-export function HacosOrganizationPage({ actor, refreshSignal }: HacosOrganizationPageProps) {
+export function HacosOrganizationPage({
+  actor,
+  refreshSignal,
+  initialDepartmentCode,
+  onConsumedInitialDepartment,
+}: HacosOrganizationPageProps) {
   const [subTab, setSubTab] = useState<OrgSubTab>('departments');
   const [data, setData] = useState<HacosOrganizationResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -192,6 +201,8 @@ export function HacosOrganizationPage({ actor, refreshSignal }: HacosOrganizatio
     }
   }, [empQuery, empDeptFilter, empStatusFilter, empPage]);
 
+  const [syncingWorkforce, setSyncingWorkforce] = useState(false);
+
   const loadOrgChart = useCallback(async () => {
     setChartLoading(true);
     try {
@@ -203,6 +214,23 @@ export function HacosOrganizationPage({ actor, refreshSignal }: HacosOrganizatio
       setChartLoading(false);
     }
   }, []);
+
+  const handleSyncWorkforce = async () => {
+    setSyncingWorkforce(true);
+    setFeedback(null);
+    try {
+      const res = await hacosApi.provisionCompleteWorkforce();
+      setFeedback({
+        type: 'success',
+        text: res.message || `Complete AI Workforce synced (${res.summary.total_ai_employees} AI employees across ${res.summary.departments_total} departments).`,
+      });
+      await Promise.all([loadOrganization(), loadOrgChart()]);
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: err?.message || 'Failed to sync AI workforce.' });
+    } finally {
+      setSyncingWorkforce(false);
+    }
+  };
 
   useEffect(() => {
     loadOrganization();
@@ -219,7 +247,7 @@ export function HacosOrganizationPage({ actor, refreshSignal }: HacosOrganizatio
     }
   }, [subTab, loadPositions, loadHumanEmployees, loadOrgChart, refreshSignal]);
 
-  const handleInspectDepartment = async (code: string) => {
+  const handleInspectDepartment = useCallback(async (code: string) => {
     setDetailLoading(true);
     setFeedback(null);
     try {
@@ -230,7 +258,14 @@ export function HacosOrganizationPage({ actor, refreshSignal }: HacosOrganizatio
     } finally {
       setDetailLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!initialDepartmentCode || loading || !data) return;
+    setSubTab('departments');
+    handleInspectDepartment(initialDepartmentCode);
+    onConsumedInitialDepartment?.();
+  }, [initialDepartmentCode, loading, data, handleInspectDepartment, onConsumedInitialDepartment]);
 
   const openCreateDepartment = () => {
     setEditingDept(null);
@@ -1254,12 +1289,53 @@ export function HacosOrganizationPage({ actor, refreshSignal }: HacosOrganizatio
       {subTab === 'org_chart' && (
         <HacosDataPanel
           title="Enterprise Reporting Hierarchy (Scoped Org Chart)"
-          description="Live governance topology across CEO authority, Chief of Staff, departments, human staff, and non-login AI employees."
+          description="Live governance topology across CEO authority, AI Chief of Staff, 13 departments, human staff, and non-login AI employees."
+          actions={
+            canManageOrg || actor.is_ceo ? (
+              <button
+                type="button"
+                disabled={syncingWorkforce}
+                onClick={handleSyncWorkforce}
+                className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+              >
+                {syncingWorkforce ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                <span>Sync Complete AI Workforce</span>
+              </button>
+            ) : undefined
+          }
         >
           {chartLoading || !orgChart ? (
             <HacosLoadingState label="Building live enterprise org chart..." />
           ) : (
             <div className="space-y-5 text-xs">
+              {orgChart.workforce_summary && !orgChart.workforce_summary.live_text_model_available && (
+                <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-200 flex items-start gap-2.5">
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Live Text Model Unavailable — Honest Tool &amp; Knowledge Mode</p>
+                    <p className="text-[11px] opacity-90 mt-0.5">{orgChart.workforce_summary.live_text_model_note}</p>
+                  </div>
+                </div>
+              )}
+
+              {orgChart.workforce_summary && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                  {[
+                    { label: 'Departments', val: orgChart.workforce_summary.departments_count },
+                    { label: 'Positions', val: orgChart.workforce_summary.positions_count },
+                    { label: 'AI Employees', val: `${orgChart.workforce_summary.active_ai_employees_count} / ${orgChart.workforce_summary.ai_employees_count}` },
+                    { label: 'AI Dept Heads', val: orgChart.workforce_summary.department_heads_count },
+                    { label: 'Human Staff', val: orgChart.workforce_summary.human_employees_count },
+                    { label: 'MR CRIS Retained', val: orgChart.workforce_summary.mr_cris_retained ? 'Yes (AIDEV)' : 'Not Found' },
+                  ].map(item => (
+                    <div key={item.label} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                      <p className="text-[10px] font-mono uppercase text-slate-500">{item.label}</p>
+                      <p className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">{item.val}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-4 rounded-xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 space-y-2">
                   <p className="text-[10px] font-mono uppercase tracking-wider text-indigo-700 dark:text-indigo-300 font-bold">
@@ -1276,12 +1352,26 @@ export function HacosOrganizationPage({ actor, refreshSignal }: HacosOrganizatio
                   <p className="text-[10px] font-mono uppercase tracking-wider text-slate-600 dark:text-slate-400 font-bold">
                     Chief of Staff Coordination Layer
                   </p>
-                  {orgChart.chiefs_of_staff.length === 0 ? (
+                  {(orgChart.ai_chiefs_of_staff || []).map(aiCos => (
+                    <div key={aiCos.id} className="p-2.5 rounded-lg bg-indigo-50/60 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                          <Bot className="w-3.5 h-3.5" />
+                          <span>{aiCos.display_name} ({aiCos.employee_code})</span>
+                        </p>
+                        <HacosStatusBadge label={aiCos.status} tone={aiCos.status === 'active' ? 'emerald' : 'amber'} />
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                        {aiCos.job_title} &bull; Non-login AI Coordinator &bull; {(aiCos.assigned_tools || []).length} tools
+                      </p>
+                    </div>
+                  ))}
+                  {orgChart.chiefs_of_staff.length === 0 && (orgChart.ai_chiefs_of_staff || []).length === 0 ? (
                     <p className="text-slate-500 italic">No Chief of Staff currently appointed.</p>
                   ) : (
                     orgChart.chiefs_of_staff.map(cos => (
                       <div key={cos.user_id} className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                        <p className="font-bold text-slate-900 dark:text-white">{cos.full_name}</p>
+                        <p className="font-bold text-slate-900 dark:text-white">{cos.full_name} (Human)</p>
                         <p className="text-[11px] font-mono text-slate-500">{cos.email} ({cos.country_code})</p>
                       </div>
                     ))
@@ -1291,18 +1381,43 @@ export function HacosOrganizationPage({ actor, refreshSignal }: HacosOrganizatio
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {orgChart.departments.map(dept => (
-                  <div key={dept.id} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                  <div
+                    key={dept.id}
+                    className={`p-4 rounded-xl border space-y-3 ${
+                      dept.is_independent_oversight
+                        ? 'bg-amber-50/50 dark:bg-amber-500/5 border-amber-300 dark:border-amber-500/40'
+                        : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="text-[10px] font-mono font-bold text-indigo-700 dark:text-indigo-400">{dept.dept_code}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-[10px] font-mono font-bold text-indigo-700 dark:text-indigo-400">{dept.dept_code}</p>
+                          {dept.is_independent_oversight && (
+                            <span className="text-[9px] font-mono uppercase font-bold px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-500/20 text-amber-900 dark:text-amber-200">
+                              Independent → CEO
+                            </span>
+                          )}
+                        </div>
                         <h4 className="font-bold text-slate-900 dark:text-white">{dept.name}</h4>
                         <p className="text-[11px] text-slate-500">{dept.reporting_line}</p>
                       </div>
                       <HacosStatusBadge label={dept.status} tone={dept.status === 'active' ? 'emerald' : 'amber'} />
                     </div>
-                    <p className="text-[11px] text-slate-700 dark:text-slate-300">
-                      <span className="font-semibold">Head:</span> {dept.head_name || 'Unassigned'}
-                    </p>
+
+                    {dept.ai_head && (
+                      <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200/70 dark:border-indigo-500/30">
+                        <p className="text-[9px] font-mono uppercase text-indigo-600 dark:text-indigo-400 font-bold">AI Department Head</p>
+                        <div className="flex items-center justify-between gap-2 mt-0.5">
+                          <span className="font-semibold text-slate-900 dark:text-white truncate">{dept.ai_head.display_name}</span>
+                          <span className="font-mono text-[10px] text-slate-500 shrink-0">{dept.ai_head.employee_code}</span>
+                        </div>
+                        {dept.ai_head.assigned_dashboard_label && (
+                          <p className="text-[10px] text-slate-500 mt-0.5 truncate">{dept.ai_head.assigned_dashboard_label}</p>
+                        )}
+                      </div>
+                    )}
+
                     <div className="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-800">
                       <p className="text-[10px] font-mono uppercase text-slate-500">
                         Human Staff ({dept.human_employees.length})
@@ -1319,12 +1434,27 @@ export function HacosOrganizationPage({ actor, refreshSignal }: HacosOrganizatio
                     </div>
                     <div className="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-800">
                       <p className="text-[10px] font-mono uppercase text-slate-500">
-                        AI Employees ({dept.ai_employees.length})
+                        AI Workforce ({dept.ai_employees.length})
                       </p>
                       {dept.ai_employees.map(ai => (
-                        <div key={ai.id} className="flex items-center justify-between text-[11px]">
-                          <span className="text-indigo-700 dark:text-indigo-300 truncate">{ai.display_name}</span>
-                          <HacosStatusBadge label={ai.status} tone={ai.status === 'active' ? 'emerald' : 'slate'} />
+                        <div key={ai.id} className="flex items-center justify-between gap-2 text-[11px]">
+                          <div className="min-w-0">
+                            <span className="text-indigo-700 dark:text-indigo-300 font-medium truncate block">
+                              {ai.display_name}
+                              {ai.employee_code === 'AIDEV' && (
+                                <span className="ml-1 text-[9px] font-mono px-1 py-0.5 rounded bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200">
+                                  RETAINED
+                                </span>
+                              )}
+                            </span>
+                            <span className="text-[10px] text-slate-500 font-mono truncate block">
+                              {ai.employee_code} &bull; {(ai.assigned_tools || []).length} tools
+                            </span>
+                          </div>
+                          <HacosStatusBadge
+                            label={ai.operational_readiness === 'operational' ? ai.status : 'tool+kb'}
+                            tone={ai.operational_readiness === 'operational' ? 'emerald' : 'amber'}
+                          />
                         </div>
                       ))}
                       {dept.ai_employees.length === 0 && (

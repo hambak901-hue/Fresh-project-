@@ -606,7 +606,7 @@ class HacosAiEmployeeService
                      WHERE et.ai_employee_id = :eid AND et.status = "active"
                        AND t.status = "active" AND t.availability_status = "available"
                        AND t.is_hard_blocked = 0 AND t.requires_human_approval = 0
-                     ORDER BY FIELD(t.tool_key, "check_provider_health", "reconciliation_variance_scan", "triage_support_ticket", "draft_executive_briefing", "read_department_kpis") ASC, t.tool_key ASC
+                     ORDER BY FIELD(t.tool_key, "check_provider_health", "reconciliation_variance_scan", "triage_support_ticket", "draft_executive_briefing", "read_department_kpis", "retrieve_dept_knowledge") ASC, t.tool_key ASC
                      LIMIT 1',
                     ['eid' => $aiId]
                 );
@@ -917,6 +917,11 @@ class HacosAiEmployeeService
         $r['responsibilities'] = json_decode((string)($r['responsibilities_json'] ?? '[]'), true) ?: [];
         $r['data_access_scopes'] = json_decode((string)($r['data_access_scopes_json'] ?? '[]'), true) ?: [];
         $r['permission_ceiling'] = json_decode((string)($r['permission_ceiling_json'] ?? '[]'), true) ?: [];
+        $r['assigned_modules'] = json_decode((string)($r['assigned_modules_json'] ?? '[]'), true) ?: [];
+        $r['knowledge_domains'] = json_decode((string)($r['knowledge_domains_json'] ?? '[]'), true) ?: [];
+        $r['approval_boundaries'] = json_decode((string)($r['approval_boundaries_json'] ?? '[]'), true) ?: [];
+        $r['measurable_kpis'] = json_decode((string)($r['measurable_kpis_json'] ?? '[]'), true) ?: [];
+        $r['is_department_head'] = !empty($r['is_department_head']);
         $r['budget_daily_usd'] = (float)($r['budget_daily_usd'] ?? 0);
         $r['budget_monthly_usd'] = (float)($r['budget_monthly_usd'] ?? 0);
         $r['daily_request_limit'] = isset($r['daily_request_limit']) && $r['daily_request_limit'] !== null ? (int)$r['daily_request_limit'] : null;
@@ -933,7 +938,15 @@ class HacosAiEmployeeService
         if (isset($r['total_spend_usd'])) {
             $r['total_spend_usd'] = (float)$r['total_spend_usd'];
         }
-        unset($r['responsibilities_json'], $r['data_access_scopes_json'], $r['permission_ceiling_json']);
+        unset(
+            $r['responsibilities_json'],
+            $r['data_access_scopes_json'],
+            $r['permission_ceiling_json'],
+            $r['assigned_modules_json'],
+            $r['knowledge_domains_json'],
+            $r['approval_boundaries_json'],
+            $r['measurable_kpis_json']
+        );
         return $r;
     }
 }

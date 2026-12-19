@@ -452,13 +452,38 @@ class HacosToolRegistryService
             }
         }
 
+        // Check if this AI employee already has explicit active tool assignments (preserve least privilege!)
+        $existingActive = $db->fetchAll(
+            'SELECT tool_key FROM hacos_ai_employee_tools WHERE ai_employee_id = :eid AND status = "active"',
+            ['eid' => $aiId]
+        );
+        if (!empty($existingActive)) {
+            return array_values(array_map(fn($r) => (string)$r['tool_key'], $existingActive));
+        }
+
+        $blueprintAllowed = null;
+        try {
+            $bp = HacosWorkforceProvisioningService::loadBlueprint();
+            $empCode = strtoupper(trim((string)($aiEmployee['employee_code'] ?? '')));
+            foreach ($bp['roles'] as $r) {
+                if (strtoupper((string)$r['employee_code']) === $empCode) {
+                    $blueprintAllowed = array_map('strtolower', (array)($r['allowed_tools'] ?? []));
+                    break;
+                }
+            }
+        } catch (Throwable) {
+        }
+
         $tools = $db->fetchAll(
             'SELECT * FROM hacos_ai_tools WHERE status = "active" AND availability_status = "available" AND is_hard_blocked = 0 AND requires_human_approval = 0'
         );
         $assigned = [];
         foreach ($tools as $tool) {
-            $tk = (string)$tool['tool_key'];
+            $tk = strtolower((string)$tool['tool_key']);
             if (HacosApprovalService::isHardBlockedAiAction($tk)) {
+                continue;
+            }
+            if ($blueprintAllowed !== null && !in_array($tk, $blueprintAllowed, true)) {
                 continue;
             }
             $reqPerm = (string)$tool['required_permission_key'];
@@ -572,6 +597,31 @@ class HacosToolRegistryService
                     'tickets_by_status' => $byStatus,
                     'open_by_priority' => $byPriority,
                     'topic' => mb_substr(trim((string)($params['topic'] ?? 'Support queue summary')), 0, 200),
+                ];
+
+            case 'retrieve_dept_knowledge':
+                $topic = mb_substr(trim((string)($params['topic'] ?? $deptCode . ' operating playbook')), 0, 180);
+                $docs = [];
+                try {
+                    $docs = $db->fetchAll(
+                        'SELECT doc_code, title, summary, department_code, lifecycle_status
+                         FROM hacos_knowledge_documents
+                         WHERE lifecycle_status = "published"
+                           AND (department_code = :dc OR JSON_CONTAINS(shared_departments_json, :dj))
+                           AND (classification NOT IN ("restricted") OR :dc2 = "EXEC")
+                         ORDER BY updated_at DESC
+                         LIMIT 5',
+                        ['dc' => $deptCode, 'dj' => json_encode($deptCode), 'dc2' => $deptCode]
+                    );
+                } catch (Throwable) {
+                }
+                return [
+                    'tool_key' => $toolKey,
+                    'department_code' => $deptCode,
+                    'mode' => 'safe_read_only_knowledge',
+                    'query' => $topic,
+                    'documents_found' => count($docs),
+                    'documents' => $docs,
                 ];
 
             case 'draft_executive_briefing':

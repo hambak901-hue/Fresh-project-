@@ -308,6 +308,10 @@ export interface HacosDepartment {
   status: 'active' | 'paused' | 'disabled';
   parent_dept_id?: string | null;
   assigned_ai_count: number;
+  positions_count?: number;
+  ai_head_name?: string | null;
+  ai_head_code?: string | null;
+  ai_head_title?: string | null;
 }
 
 export interface HacosEmployeeRole {
@@ -377,13 +381,32 @@ export interface HacosChainIntegrity {
   broken_seq: number | null;
 }
 
+export interface HacosOverviewProviderHealth {
+  id: string;
+  provider_code: string;
+  display_name: string;
+  status: string;
+  health_status: string;
+  circuit_state: string;
+  consecutive_failures: number;
+}
+
 export interface HacosOverviewResponse {
   success: boolean;
   phase: {
     current: string;
     status: string;
     ai_runtime_available: boolean;
+    live_llm_available?: boolean;
     ai_runtime_message: string;
+  };
+  system_health?: {
+    live_llm_available: boolean;
+    providers: HacosOverviewProviderHealth[];
+    open_circuit_breakers_count: number;
+    open_dead_letters_count: number;
+    open_incidents_count: number;
+    cron_worker_enabled: boolean;
   };
   summary: {
     visible_departments_count: number;
@@ -392,13 +415,66 @@ export interface HacosOverviewResponse {
     active_console_humans_count: number;
     active_department_scopes_count: number;
     configured_countries_count: number;
+    expansion_countries_count?: number;
+    active_countries_count?: number;
     audit_events_count: number;
+    positions_count?: number;
+    human_employees_count?: number;
     provisioned_ai_employees_count: number;
+    ai_department_heads_count?: number;
     active_ai_tasks_count: number;
+    total_ai_task_runs_count?: number;
+    pending_approvals_count?: number;
     pending_tier4_approvals_count: number;
+    pending_tier3_approvals_count?: number;
+    providers_count?: number;
+    active_providers_count?: number;
+    healthy_providers_count?: number;
+    unhealthy_providers_count?: number;
+    open_circuit_breakers_count?: number;
+    models_count?: number;
+    active_models_count?: number;
+    tools_count?: number;
+    enabled_tools_count?: number;
+    hard_blocked_tools_count?: number;
+    budgets_count?: number;
+    budget_limit_usd_total?: number;
+    ai_spend_usd_total?: number;
     open_department_tasks_count?: number;
+    open_executive_alerts_count?: number;
     critical_executive_alerts_count?: number;
+    total_knowledge_docs_count?: number;
     published_knowledge_docs_count?: number;
+    knowledge_chunks_count?: number;
+    total_projects_count?: number;
+    active_projects_count?: number;
+    open_project_tasks_count?: number;
+    position_templates_count?: number;
+    workflow_departments_covered_count?: number;
+    active_workflows_count?: number;
+    business_adapters_count?: number;
+    enabled_business_adapters_count?: number;
+    open_cs_tickets_count?: number;
+    pending_cs_drafts_count?: number;
+    open_cs_escalations_count?: number;
+    open_finance_discrepancies_count?: number;
+    pending_correction_proposals_count?: number;
+    authoritative_wallet_liability_ngn?: number | null;
+    dev_roles_count?: number;
+    dev_open_tasks_count?: number;
+    report_definitions_count?: number;
+    reports_generated_count?: number;
+    active_schedules_count?: number;
+    open_security_events_count?: number;
+    verified_compliance_controls_count?: number;
+    total_compliance_controls_count?: number;
+    open_dead_letters_count?: number;
+    open_incidents_count?: number;
+    total_releases_count?: number;
+    tenants_count?: number;
+    active_tenants_count?: number;
+    commercial_services_count?: number;
+    public_api_endpoints_count?: number;
   };
   feature_flags: HacosFeatureFlags;
   countries: HacosCountryConfig[];
@@ -719,10 +795,40 @@ export interface HacosEmployeeTransfer {
   created_at: string;
 }
 
+export interface HacosOrgChartAiEmployee {
+  id: string;
+  employee_code: string;
+  display_name: string;
+  job_title: string;
+  status: string;
+  position_id?: string | null;
+  reports_to_ai_employee_id?: string | null;
+  reports_to_label?: string | null;
+  is_department_head?: boolean;
+  assigned_dashboard_label?: string | null;
+  assigned_modules?: string[];
+  knowledge_domains?: string[];
+  assigned_tools?: string[];
+  operational_readiness?: string;
+  login_blocked?: boolean;
+}
+
 export interface HacosOrgChartResponse {
   success: boolean;
   ceos: Array<{ id: string; user_id: string; title: string; country_code: string; full_name: string; email: string }>;
   chiefs_of_staff: Array<{ user_id: string; full_name: string; email: string; country_code: string }>;
+  ai_chiefs_of_staff?: HacosOrgChartAiEmployee[];
+  workforce_summary?: {
+    departments_count: number;
+    positions_count: number;
+    human_employees_count: number;
+    ai_employees_count: number;
+    active_ai_employees_count: number;
+    department_heads_count: number;
+    mr_cris_retained: boolean;
+    live_text_model_available: boolean;
+    live_text_model_note: string;
+  };
   departments: Array<{
     id: string;
     dept_code: string;
@@ -731,8 +837,9 @@ export interface HacosOrgChartResponse {
     status: string;
     is_independent_oversight: boolean;
     head_name?: string | null;
+    ai_head?: HacosOrgChartAiEmployee | null;
     human_employees: Array<{ id: string; employee_code: string; full_name: string; job_title: string; employment_status: string }>;
-    ai_employees: Array<{ id: string; employee_code: string; display_name: string; job_title: string; status: string }>;
+    ai_employees: HacosOrgChartAiEmployee[];
   }>;
 }
 
@@ -873,6 +980,18 @@ export interface HacosAiEmployee {
   approval_required_risk_level: 'low' | 'medium' | 'high' | 'critical';
   status: HacosAiEmployeeStatus;
   login_blocked: boolean;
+  reports_to_ai_employee_id?: string | null;
+  reports_to_label?: string | null;
+  is_department_head?: boolean;
+  assigned_dashboard_label?: string | null;
+  assigned_modules?: string[];
+  knowledge_domains?: string[];
+  approval_boundaries?: string[];
+  measurable_kpis?: string[];
+  assigned_tools?: string[];
+  assigned_tools_count?: number;
+  assigned_tool_keys?: string[];
+  operational_readiness?: string;
   total_runs_count?: number;
   total_spend_usd?: number;
 }

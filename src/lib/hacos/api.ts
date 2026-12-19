@@ -469,6 +469,48 @@ export const hacosApi = {
     return hacosRequest('/api/v1/hacos/org/chart');
   },
 
+  getWorkforceStatus(): Promise<{
+    success: boolean;
+    departments_count: number;
+    positions_count: number;
+    ai_employees_count: number;
+    active_ai_employees_count: number;
+    department_heads_count: number;
+    mr_cris_retained: boolean;
+    live_text_model_available: boolean;
+    live_text_model_note: string;
+    department_coverage: Array<{
+      dept_code: string;
+      name: string;
+      ai_count: number;
+      has_ai_head: boolean;
+      is_independent_oversight: boolean;
+      readiness: string;
+    }>;
+  }> {
+    return hacosRequest('/api/v1/hacos/workforce/status');
+  },
+
+  provisionCompleteWorkforce(): Promise<{
+    success: boolean;
+    message: string;
+    summary: {
+      departments_total: number;
+      positions_created: number;
+      positions_reused: number;
+      ai_created: number;
+      ai_updated_or_reused: number;
+      mr_cris_retained: boolean;
+      mr_cris_id: string;
+      total_ai_employees: number;
+      tools_assigned_total: number;
+      live_text_model_available: boolean;
+      live_text_model_note: string;
+    };
+  }> {
+    return hacosRequest('/api/v1/hacos/workforce/provision', { method: 'POST', body: JSON.stringify({}) });
+  },
+
   // ---- PHASE E — AI EMPLOYEES, PROVIDERS, MODELS & TOOLS ----
   getAiEmployees(filters?: {
     q?: string;

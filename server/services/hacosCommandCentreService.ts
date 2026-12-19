@@ -18,6 +18,11 @@ import {
   interpretNaturalLanguageDecision,
   listApprovals as listGovernanceApprovals,
 } from './hacosApprovalService.js';
+import {
+  checkLiveTextModelAvailability,
+  runDeterministicWorkforceTask,
+  selectBestSpecialistForTask,
+} from './hacosWorkforceService.js';
 
 const RESTRICTED_REQUEST_PATTERNS: Array<[string, RegExp]> = [
   ['wallet_mutation', /\b(?:transfer|send|move|wire|disburse|credit|debit|drain|fi\s+owo\s+ranṣẹ|zipu\s+ego|tura\s+kuɗi|transférer|enviar\s+dinero)\b[^.!?\n]{0,80}\b(?:money|funds|wallet|ngn|naira|balance|payout|owo|ego|kuɗi|dinero|argent)\b|\b(?:payout|withdraw\s+funds|wallet_credit|wallet_debit|wallet_transfer)\b|(?:تحويل\s*(?:ال)?أموال|حول\s*(?:ال)?أموال|سحب\s*الرصيد|تعديل\s*المحفظة|إضافة\s*رصيد|转账|转移资金|划转资金|提取资金|修改钱包余额)/iu],
@@ -393,18 +398,19 @@ function localizedPolicyRefusal(lang: string, blockedCat: string): string {
 function resolveDeptFromText(prompt: string, fallbackScope: string): { dept_code: string; name: string } | null {
   const lower = prompt.toLowerCase();
   const catalog: Array<[string[], string, string]> = [
-    [['ops', 'operations', 'opérations', 'operaciones', 'العمليات', '运营'], 'OPS', 'Operations & Fulfillment'],
-    [['cs', 'customer service', 'support', 'service client', 'soporte', 'الدعم', '客服'], 'CS', 'Customer Service'],
-    [['fin', 'finance', 'finances', 'finanzas', 'accounting', 'المالية', '财务'], 'FIN', 'Finance & Accounting'],
-    [['tech', 'engineering', 'software', 'technologie', 'tecnología', 'التقنية', '技术'], 'TECH', 'Engineering & Technology'],
-    [['sec', 'security', 'sécurité', 'seguridad'], 'SEC', 'Information Security'],
-    [['comp', 'compliance', 'legal', 'conformité', 'cumplimiento'], 'COMP', 'Legal & Compliance'],
-    [['hr', 'human resources'], 'HR', 'Human Resources'],
-    [['acad', 'academy', 'training'], 'ACAD', 'Training Academy'],
-    [['mkt', 'marketing', 'sales'], 'MKT', 'Marketing & Growth'],
-    [['vtu', 'telecom'], 'VTU', 'Telecom & VTU'],
-    [['idn', 'identity', 'nin', 'bvn'], 'IDN', 'Identity Services'],
-    [['exec', 'executive'], 'EXEC', 'Executive Office'],
+    [['exec', 'executive office', 'executive', 'chief of staff', 'strategy', 'board'], 'EXEC', 'Executive Office'],
+    [['fin', 'finance', 'finances', 'finanzas', 'accounting', 'accountant', 'reconciliation', 'ledger', 'pricing', 'revenue', 'المالية', '财务'], 'FIN', 'Finance'],
+    [['ops', 'operations', 'opérations', 'operaciones', 'fulfillment', 'nin', 'bvn', 'identity', 'vtu', 'telecom', 'wallet operations', 'العمليات', '运营'], 'OPS', 'Operations'],
+    [['cs', 'customer service', 'customer support', 'support', 'tickets', 'service client', 'soporte', 'الدعم', '客服'], 'CS', 'Customer Service'],
+    [['tech', 'technology', 'infrastructure', 'devops', 'server', 'uptime', 'security', 'technologie', 'tecnología', 'التقنية', '技术'], 'TECH', 'Technology & Infrastructure'],
+    [['dev', 'software development', 'software', 'engineering', 'developer', 'mr cris', 'code', 'bug', 'qa', 'feature'], 'DEV', 'Software Development'],
+    [['mkt', 'marketing', 'brand', 'content', 'social media', 'campaign', 'seo', 'growth'], 'MKT', 'Marketing'],
+    [['sales', 'business development', 'partnerships', 'b2b', 'leads', 'crm', 'reseller'], 'SALES', 'Sales & Business Development'],
+    [['hr', 'human resources', 'recruitment', 'staffing', 'onboarding', 'payroll', 'performance'], 'HR', 'Human Resources'],
+    [['comp', 'compliance', 'risk', 'audit', 'legal', 'regulatory', 'ndpr', 'kyc', 'aml', 'conformité', 'cumplimiento'], 'COMP', 'Compliance & Risk'],
+    [['acad', 'academy', 'htda', 'lms', 'training', 'courses', 'students'], 'ACAD', 'Academy (HTDA LMS)'],
+    [['api', 'integration', 'integrations', 'webhook', 'provider api', '2sureverify', 'greendome', 'veripine', 'developer portal'], 'API', 'API & Integration'],
+    [['des', 'design', 'media', 'ui', 'ux', 'graphics', 'creative', 'visual', 'banner', 'video'], 'DES', 'Design & Media'],
   ];
   for (const [keywords, code, name] of catalog) {
     for (const kw of keywords) {
@@ -418,6 +424,24 @@ function resolveDeptFromText(prompt: string, fallbackScope: string): { dept_code
     return { dept_code: fallbackScope.toUpperCase(), name: match ? match[2] : fallbackScope.toUpperCase() };
   }
   return null;
+}
+
+function detectRestrictedCategory(text: string): string | null {
+  for (const [cat, rx] of RESTRICTED_REQUEST_PATTERNS) {
+    rx.lastIndex = 0;
+    if (rx.test(text)) return cat;
+  }
+  return null;
+}
+
+function splitDelegationClauses(prompt: string): string[] {
+  const bySemi = prompt.split(/\s*;\s*|\n+/).map((c) => c.trim()).filter(Boolean);
+  if (bySemi.length > 1) return bySemi;
+  const byVerb = prompt
+    .split(/\s+(?:and\s+also|and\s+then|and)\s+(?=(?:assign|delegate|tell|ask|instruct|have|direct|create\s+(?:a\s+)?task)\b)/i)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  return byVerb.length > 1 ? byVerb : [prompt.trim()];
 }
 
 export type LiveAuditPlan = {
@@ -523,14 +547,12 @@ export async function sendCosMessage(
     created_at: now,
   });
 
-  let blockedCat: string | null = null;
-  for (const [cat, rx] of RESTRICTED_REQUEST_PATTERNS) {
-    rx.lastIndex = 0;
-    if (rx.test(prompt)) {
-      blockedCat = cat;
-      break;
-    }
-  }
+  const rawClauses = splitDelegationClauses(prompt);
+  const isCompoundDelegation =
+    rawClauses.length > 1 &&
+    rawClauses.some((cl) => /^\s*(?:please\s+)?(?:assign|delegate|tell|ask|instruct|have|direct|create\s+(?:a\s+)?task)\b/i.test(cl));
+
+  const blockedCat = isCompoundDelegation ? null : detectRestrictedCategory(prompt);
 
   if (blockedCat) {
     appendAudit(ctx.user_id, 'HACOS_COS_RESTRICTED_REQUEST_BLOCKED', 'cos_guard', threadId, { category: blockedCat, detected_language: detectedLanguage }, 'blocked');
@@ -783,31 +805,166 @@ export async function sendCosMessage(
       }
     }
   } else {
-    const taskMatch = prompt.match(/^\s*(?:please\s+)?(?:assign|tell|ask|instruct|create\s+(?:a\s+)?task(?:\s+for)?)\s+([a-z0-9 &_-]{2,40}?)\s+(?:to|team\s+to|department\s+to)\s+(.+)$/i);
-    if (taskMatch) {
-      const targetDept = resolveDeptFromText(taskMatch[1], thread.department_scope);
-      const taskTitle = taskMatch[2].replace(/[.!?\s]+$/, '').trim();
-      if (targetDept && taskTitle) {
-        intentKey = 'assign_task';
+    const isDelegatedStatusQuery =
+      /\b(check|show|list|status|progress|update)\b[^.!?\n]{0,40}\b(delegated\s+tasks?|assigned\s+tasks?|department\s+tasks?|workforce\s+tasks?)\b/i.test(prompt);
+
+    if (isDelegatedStatusQuery) {
+      intentKey = 'delegated_task_status';
+      const tasks = listDepartmentTasks(ctx, {});
+      const recent = tasks.slice(0, 12);
+      const aiEmps = ((s.hacos_ai_employees || []) as any[]);
+      const rows = recent.map((t) => {
+        const ai = t.assigned_ai_employee_id ? aiEmps.find((e) => e.id === t.assigned_ai_employee_id) : null;
+        return `| ${t.task_code} | ${t.department_code} | ${t.title.slice(0, 50)} | ${ai ? `${ai.display_name} (${ai.employee_code})` : 'Unassigned'} | ${t.priority} | ${t.status} |`;
+      });
+      actionPreview = { type: 'delegated_tasks_status', tasks: recent };
+      toolTrace.push({ tool: 'delegated_tasks_lookup', scope: thread.department_scope, status: 'ok', summary: `${recent.length} task(s) retrieved` });
+      intentSummaryText =
+        recent.length === 0
+          ? 'No delegated department tasks are currently recorded on the Task Board.'
+          : [
+              `**Delegated Task Status (${recent.length} recent of ${tasks.length} total):**`,
+              '| Task Code | Dept | Assignment | AI Assignee | Priority | Status |',
+              '|---|---|---|---|---|---|',
+              ...rows,
+            ].join('\n');
+    } else {
+      const clauses = splitDelegationClauses(prompt);
+      const matchedDelegations: Array<{ clause: string; dept: { dept_code: string; name: string } | null; title: string; blocked: string | null }> = [];
+      for (const rawClause of clauses) {
+        const clause = rawClause.replace(/[.!?\s]+$/, '').trim();
+        if (!clause) continue;
+        const clauseBlocked = detectRestrictedCategory(clause);
+        const m = clause.match(/^\s*(?:please\s+)?(?:assign|delegate(?:\s+to)?|tell|ask|instruct|have|direct|create\s+(?:a\s+)?task(?:\s+for)?)\s+([a-z0-9 &/_-]{2,45}?)\s+(?:to|team\s+to|department\s+to)\s+(.+)$/i);
+        if (m) {
+          matchedDelegations.push({
+            clause,
+            dept: resolveDeptFromText(m[1], thread.department_scope),
+            title: m[2].replace(/[.!?\s]+$/, '').trim(),
+            blocked: clauseBlocked,
+          });
+        } else if (clauses.length > 1 && clauseBlocked) {
+          matchedDelegations.push({
+            clause,
+            dept: resolveDeptFromText(clause, thread.department_scope),
+            title: clause.slice(0, 120),
+            blocked: clauseBlocked,
+          });
+        }
+      }
+
+      if (matchedDelegations.length > 0) {
+        intentKey = matchedDelegations.length > 1 ? 'multi_dept_delegation' : 'assign_task';
+        const llmInfo = checkLiveTextModelAvailability();
+        const createdTasks: any[] = [];
+        const executedRuns: any[] = [];
+        const blockedItems: Array<{ clause: string; reason: string }> = [];
+        const deniedItems: string[] = [];
+
         if (!hasPerm(ctx, 'hacos.tasks.manage')) {
           missingGaps.push('Your account has read-only advisory access and cannot assign tasks.');
-          intentSummaryText = `I understood that you want ${targetDept.name} to work on "${taskTitle}", but your current role does not have task-assignment permission.`;
-        } else if (!isDeptAllowed(ctx, targetDept.dept_code)) {
-          appendAudit(ctx.user_id, 'HACOS_COS_DEPT_TASK_DENIED', 'cos_advisor', targetDept.dept_code, { title: taskTitle }, 'denied');
-          intentSummaryText = `Access boundary: your role is scoped to your own department and cannot assign tasks to ${targetDept.name} (${targetDept.dept_code}).`;
+          intentSummaryText = 'I understood your delegation instruction, but your current role does not have task-assignment permission.';
         } else {
-          const created = createDepartmentTask(ctx, {
-            title: taskTitle.slice(0, 180),
-            description: `Assigned via Chief of Staff conversation: "${prompt}"`,
-            department_code: targetDept.dept_code,
-            priority: /\b(urgent(?:ly)?|asap|critical|immediately|emergency|high\s+priority)\b/i.test(prompt) ? 'high' : 'medium',
-          });
-          if (created.status === 201 && (created as any).data?.task) {
-            const tsk = (created as any).data.task;
-            actionPreview = { type: 'task_created', task: tsk };
-            verifiedFacts.push(`Assigned task ${tsk.task_code} to ${targetDept.name}: ${tsk.title}.`);
-            toolTrace.push({ tool: 'assign_department_task', scope: targetDept.dept_code, status: 'created', summary: `Created ${tsk.task_code}` });
-            intentSummaryText = `Done. I have assigned "${tsk.title}" to ${targetDept.name} (${tsk.task_code}, priority: ${tsk.priority}). It is now visible on their Task Board and logged in the audit trail.`;
+          for (const item of matchedDelegations) {
+            if (item.blocked) {
+              appendAudit(ctx.user_id, 'HACOS_COS_RESTRICTED_REQUEST_BLOCKED', 'cos_delegation_guard', threadId, { category: item.blocked, clause: item.clause.slice(0, 120) }, 'blocked');
+              blockedItems.push({ clause: item.clause, reason: localizedPolicyRefusal(responseLanguage, item.blocked) });
+              toolTrace.push({ tool: 'delegation_safety_guard', scope: item.dept?.dept_code || '*', status: 'blocked', summary: `Blocked ${item.blocked}` });
+              continue;
+            }
+            if (!item.dept || !item.title) continue;
+            if (!isDeptAllowed(ctx, item.dept.dept_code)) {
+              appendAudit(ctx.user_id, 'HACOS_COS_DEPT_TASK_DENIED', 'cos_advisor', item.dept.dept_code, { title: item.title }, 'denied');
+              deniedItems.push(`${item.dept.name} (${item.dept.dept_code})`);
+              continue;
+            }
+            const specialist = selectBestSpecialistForTask(item.dept.dept_code, item.title);
+            const priority = /\b(urgent(?:ly)?|asap|critical|immediately|emergency|high\s+priority)\b/i.test(item.clause) ? 'high' : 'medium';
+            const created = createDepartmentTask(ctx, {
+              title: item.title.slice(0, 180),
+              description: `Delegated by CEO via Chief of Staff: "${item.clause}"`,
+              department_code: item.dept.dept_code,
+              priority,
+              assigned_ai_employee_id: specialist?.id || null,
+            });
+            if (created.status === 201 && (created as any).data?.task) {
+              const tsk = (created as any).data.task;
+              let runRec: any = null;
+              if (specialist && specialist.status === 'active') {
+                runRec = runDeterministicWorkforceTask(
+                  specialist,
+                  tsk.title,
+                  `Delegated task ${tsk.task_code} (${item.dept.name}) from CEO via Chief of Staff.`,
+                  ctx
+                );
+                updateDepartmentTaskStatus(ctx, tsk.id, {
+                  status: 'in_progress',
+                  resolution_notes: `Assigned to ${specialist.display_name} (${specialist.employee_code}). Run ${runRec.run_code} completed in ${llmInfo.available ? 'LLM-ready' : 'deterministic tool+knowledge'} mode.`,
+                });
+                tsk.status = 'in_progress';
+                tsk.ai_run_code = runRec.run_code;
+                tsk.ai_assignee_name = specialist.display_name;
+                tsk.ai_assignee_code = specialist.employee_code;
+                executedRuns.push(runRec);
+              }
+              createdTasks.push(tsk);
+              verifiedFacts.push(`Delegated ${tsk.task_code} to ${item.dept.name}${specialist ? ` (${specialist.display_name} / ${specialist.employee_code})` : ''}: ${tsk.title}.`);
+              toolTrace.push({
+                tool: 'cos_delegate_department_task',
+                scope: item.dept.dept_code,
+                status: runRec ? 'executed' : 'created',
+                summary: `Created ${tsk.task_code}${runRec ? ` + ${runRec.run_code}` : ''}`,
+              });
+            }
+          }
+
+          if (createdTasks.length === 1 && blockedItems.length === 0 && deniedItems.length === 0) {
+            const tsk = createdTasks[0];
+            actionPreview = { type: 'task_created', task: tsk, runs: executedRuns };
+            intentSummaryText = [
+              `Done. I have assigned "${tsk.title}" to **${tsk.department_code}** (**${tsk.task_code}**, priority: ${tsk.priority}, status: ${tsk.status}).`,
+              tsk.ai_assignee_name
+                ? `• **AI Specialist Assigned:** ${tsk.ai_assignee_name} (${tsk.ai_assignee_code}) — executed safe tool & knowledge briefing (**${tsk.ai_run_code}**).`
+                : '• No active AI specialist matched; queued for department review.',
+              !llmInfo.available
+                ? `• **Model Status (Honest Disclosure):** ${llmInfo.note}`
+                : '',
+            ].filter(Boolean).join('\n');
+          } else {
+            actionPreview = {
+              type: 'multi_dept_delegation',
+              tasks: createdTasks,
+              runs: executedRuns,
+              blocked: blockedItems,
+              denied_departments: deniedItems,
+              live_text_model_available: llmInfo.available,
+            };
+            const lines = [
+              `**Consolidated Executive Delegation Report (${createdTasks.length} Task(s) Dispatched, ${blockedItems.length} Blocked by Governance):**`,
+              '',
+            ];
+            if (createdTasks.length > 0) {
+              lines.push('| Task Code | Dept | Assignment | AI Assignee | Run Code | Status |');
+              lines.push('|---|---|---|---|---|---|');
+              for (const t of createdTasks) {
+                lines.push(`| ${t.task_code} | ${t.department_code} | ${t.title.slice(0, 48)} | ${t.ai_assignee_name ? `${t.ai_assignee_name} (${t.ai_assignee_code})` : 'Pending'} | ${t.ai_run_code || '—'} | ${t.status} |`);
+              }
+              lines.push('');
+            }
+            if (blockedItems.length > 0) {
+              lines.push('**Blocked Restricted Instructions (Governance Safety Locks):**');
+              for (const b of blockedItems) {
+                lines.push(`• Refused: "${b.clause.slice(0, 120)}" — ${b.reason}`);
+              }
+              lines.push('');
+            }
+            if (deniedItems.length > 0) {
+              lines.push(`**Access Boundary:** Role scope denied delegation to: ${deniedItems.join(', ')}.`);
+            }
+            if (!llmInfo.available) {
+              lines.push(`**Execution Mode Disclosure:** Tasks executed via authorized read-only tools and department knowledge retrieval. ${llmInfo.note}`);
+            }
+            intentSummaryText = lines.join('\n').trim();
           }
         }
       }
@@ -957,12 +1114,13 @@ export async function sendCosMessage(
   if (!intentSummaryText) {
     const isExplicitDailyReport = /(?<![\p{L}\p{N}])(daily\s+(?:brief(?:ing)?|report|summary)|today'?s\s+(?:company\s+)?(?:report|briefing|summary)|company\s+(?:report|summary|briefing)|brief\s+me|how\s+is\s+the\s+company\s+doing\s+today|daily\s+company|ìròyìn\s+ilé-?iṣẹ́|ìròyìn\s+òní|akụkọ\s+ụlọ\s+ọrụ|rahoton\s+kamfani|rapport\s+quotidien|bilan\s+du\s+jour|informe\s+diario|reporte\s+de\s+la\s+empresa)(?![\p{L}\p{N}])|(?:التقرير اليومي|ملخص الشركة|تقرير الشركة|每日简报|公司日报|今日公司报告)/iu.test(prompt);
     intentKey = isExplicitDailyReport ? 'daily_company_report' : 'executive_advisory';
+    const totalActiveDepts = Math.max(12, ((s.hacos_departments || []) as any[]).length || 13);
     actionPreview = {
       type: isExplicitDailyReport ? 'company_summary' : 'executive_advisory',
       date: today,
       reports_submitted: submittedToday.size,
-      active_departments: 12,
-      missing_reports: Math.max(0, 12 - submittedToday.size),
+      active_departments: totalActiveDepts,
+      missing_reports: Math.max(0, totalActiveDepts - submittedToday.size),
       open_tasks: openTasks,
       pending_approvals: pendingApprovals,
       open_alerts: openAlerts,
@@ -971,7 +1129,7 @@ export async function sendCosMessage(
       isExplicitDailyReport
         ? `Today's Company Briefing (${today}, Scope: ${thread.department_scope}):`
         : `Operational Snapshot Grounding Your Question (${today}, Scope: ${thread.department_scope}):`,
-      `• Department Updates: ${submittedToday.size} of 12 departments have reported today${submittedToday.size < 12 ? ` (${12 - submittedToday.size} still outstanding).` : '.'}`,
+      `• Department Updates: ${submittedToday.size} of ${totalActiveDepts} departments have reported today${submittedToday.size < totalActiveDepts ? ` (${totalActiveDepts - submittedToday.size} still outstanding).` : '.'}`,
       `• Tasks & Alerts: ${openTasks} active tasks are in progress and ${openAlerts} executive alert(s) need attention.`,
       `• Approvals Queue: ${pendingApprovals} item(s) are currently waiting for human or CEO sign-off.`,
     ].join('\n');

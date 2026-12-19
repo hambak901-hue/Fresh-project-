@@ -237,33 +237,201 @@ class HacosFoundationService
         }
 
         $aiEmployeesCount = 0;
+        $aiDeptHeadsCount = 0;
         $activeAiTasksCount = 0;
+        $totalAiTaskRunsCount = 0;
         $pendingApprovalsCount = 0;
+        $pendingTier4ApprovalsCount = 0;
+        $pendingTier3ApprovalsCount = 0;
         $openCommandTasksCount = 0;
+        $openExecutiveAlertsCount = 0;
         $criticalAlertsCount = 0;
+        $totalKnowledgeDocsCount = 0;
         $knowledgeDocsCount = 0;
+        $knowledgeChunksCount = 0;
+        $positionsCount = 0;
+        $humanEmployeesCount = 0;
+        $aiProvidersCount = 0;
+        $activeAiProvidersCount = 0;
+        $healthyAiProvidersCount = 0;
+        $unhealthyAiProvidersCount = 0;
+        $openCircuitBreakersCount = 0;
+        $modelsCount = 0;
+        $activeModelsCount = 0;
+        $toolsCount = 0;
+        $enabledToolsCount = 0;
+        $hardBlockedToolsCount = 0;
+        $budgetsCount = 0;
+        $budgetLimitUsdTotal = 0.0;
+        $aiSpendUsdTotal = 0.0;
+        $totalProjectsCount = 0;
+        $activeProjectsCount = 0;
+        $openProjectTasksCount = 0;
+        $positionTemplatesCount = 0;
+        $workflowDeptsCoveredCount = 0;
+        $activeWorkflowsCount = 0;
+        $businessAdaptersCount = 0;
+        $enabledBusinessAdaptersCount = 0;
+        $openCsTicketsCount = 0;
+        $pendingCsDraftsCount = 0;
+        $openCsEscalationsCount = 0;
+        $openFinanceDiscrepanciesCount = 0;
+        $pendingCorrectionProposalsCount = 0;
+        $authoritativeWalletLiabilityNgn = null;
+        $devRolesCount = 0;
+        $devOpenTasksCount = 0;
+        $reportDefinitionsCount = 0;
+        $reportsGeneratedCount = 0;
+        $activeSchedulesCount = 0;
+        $openHighCritSecurityEventsCount = 0;
+        $verifiedComplianceControlsCount = 0;
+        $totalComplianceControlsCount = 0;
+        $openDeadLettersCount = 0;
+        $openIncidentsCount = 0;
+        $totalReleasesCount = 0;
+        $tenantsCount = 0;
+        $activeTenantsCount = 0;
+        $expansionCountriesCount = 0;
+        $activeCountriesCount = count(array_filter($countries, static fn(array $c) => ($c['status'] ?? '') === 'active'));
+        $commercialServicesCount = 0;
+        $publicApiEndpointsCount = 0;
+
+        $safeCount = static function (string $sql, array $params = []) use ($db): int {
+            try {
+                $r = $db->fetchOne($sql, $params);
+                return (int)($r['cnt'] ?? 0);
+            } catch (Throwable) {
+                return 0;
+            }
+        };
+
+        $safeFloat = static function (string $sql, array $params = []) use ($db): float {
+            try {
+                $r = $db->fetchOne($sql, $params);
+                return round((float)($r['val'] ?? 0), 2);
+            } catch (Throwable) {
+                return 0.0;
+            }
+        };
+
+        $aiEmployeesCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE status != "archived"');
+        $aiDeptHeadsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE status != "archived" AND is_department_head = 1');
+        $activeAiTasksCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_task_runs WHERE status IN ("queued", "running", "pending_approval")');
+        $totalAiTaskRunsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_task_runs');
+        $pendingApprovalsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status IN ("pending", "clarification_requested")');
+        $pendingTier4ApprovalsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status IN ("pending", "clarification_requested") AND tier = 4');
+        $pendingTier3ApprovalsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status IN ("pending", "clarification_requested") AND tier = 3');
+        $openCommandTasksCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status IN ("open", "in_progress", "blocked", "awaiting_approval", "escalated")');
+        $openExecutiveAlertsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open"');
+        $criticalAlertsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open" AND severity IN ("high", "critical")');
+        $totalKnowledgeDocsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_knowledge_documents WHERE lifecycle_status != "archived"');
+        $knowledgeDocsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_knowledge_documents WHERE lifecycle_status = "published"');
+        $knowledgeChunksCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_knowledge_chunks');
+        $positionsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_positions WHERE status = "active"');
+        $humanEmployeesCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_human_employees WHERE employment_status != "archived"');
+
+        $aiProvidersCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_providers');
+        $activeAiProvidersCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_providers WHERE status = "active"');
+        $healthyAiProvidersCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_providers WHERE status = "active" AND health_status = "healthy"');
+        $unhealthyAiProvidersCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_providers WHERE status = "active" AND health_status = "unhealthy"');
+        $openCircuitBreakersCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_provider_circuits WHERE circuit_state = "open"');
+        $modelsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_models');
+        $activeModelsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_models WHERE status = "active"');
+        $toolsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_tools');
+        $enabledToolsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_tools WHERE is_hard_blocked = 0 AND status IN ("active", "enabled")');
+        $hardBlockedToolsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_tools WHERE is_hard_blocked = 1');
+        $budgetsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_budgets WHERE status = "active"');
+        $budgetLimitUsdTotal = $safeFloat('SELECT COALESCE(SUM(limit_usd), 0) AS val FROM hacos_budgets WHERE status = "active"');
+        $aiSpendUsdTotal = $safeFloat('SELECT COALESCE(SUM(GREATEST(COALESCE(spent_estimated_usd, 0), COALESCE(spent_actual_usd, 0))), 0) AS val FROM hacos_budgets WHERE status = "active"');
+
+        $totalProjectsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_projects WHERE status != "archived"');
+        $activeProjectsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_projects WHERE status IN ("active", "in_progress", "planning")');
+        $openProjectTasksCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_project_tasks WHERE status NOT IN ("verified", "cancelled", "archived")');
+        $positionTemplatesCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_position_templates');
+        $workflowDeptsCoveredCount = $safeCount('SELECT COUNT(DISTINCT department_code) AS cnt FROM hacos_position_templates');
+        $activeWorkflowsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_department_workflows WHERE status = "active"');
+        $businessAdaptersCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_business_integration_adapters');
+        $enabledBusinessAdaptersCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_business_integration_adapters WHERE is_enabled = 1');
+
+        $openCsTicketsCount = $safeCount('SELECT COUNT(*) AS cnt FROM support_tickets WHERE LOWER(status) NOT IN ("closed", "resolved")');
+        $pendingCsDraftsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_cs_reply_drafts WHERE status = "pending_approval"');
+        $openCsEscalationsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_cs_escalations WHERE status = "open"');
+        $openFinanceDiscrepanciesCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_finance_discrepancies WHERE status IN ("open", "investigating")');
+        $pendingCorrectionProposalsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_finance_correction_proposals WHERE status IN ("awaiting_approval", "pending", "pending_approval")');
+
+        if (HacosPermissionService::hasPermissionInContext($ctx, 'hacos.finance.view') || !empty($ctx['is_ceo'])) {
+            try {
+                $wl = $db->fetchOne('SELECT COALESCE(SUM(wallet_balance), 0) AS val FROM users WHERE status = "active"');
+                $authoritativeWalletLiabilityNgn = round((float)($wl['val'] ?? 0), 2);
+            } catch (Throwable) {
+                $authoritativeWalletLiabilityNgn = null;
+            }
+        }
+
+        $devRolesCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_dev_roles');
+        $devOpenTasksCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_developer_tasks WHERE status NOT IN ("completed", "verified", "cancelled", "archived")');
+        $reportDefinitionsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_report_definitions');
+        $reportsGeneratedCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_reports');
+        $activeSchedulesCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_automation_schedules WHERE status = "active"');
+        $openHighCritSecurityEventsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_security_events WHERE status IN ("open", "investigating") AND severity IN ("high", "critical")');
+        $totalComplianceControlsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_compliance_evidence');
+        $verifiedComplianceControlsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_compliance_evidence WHERE verification_status = "verified"');
+        $openDeadLettersCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_job_dead_letters WHERE status = "open"');
+        $openIncidentsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ops_incidents WHERE status NOT IN ("resolved", "closed")');
+        $totalReleasesCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_release_records');
+        $tenantsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_tenants');
+        $activeTenantsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_tenants WHERE status = "active"');
+
         try {
-            $aiRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE status != "archived"');
-            $aiEmployeesCount = (int)($aiRow['cnt'] ?? 0);
-            $taskRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_task_runs WHERE status IN ("queued", "running", "pending_approval")');
-            $activeAiTasksCount = (int)($taskRow['cnt'] ?? 0);
-            $apprRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status = "pending"');
-            $pendingApprovalsCount = (int)($apprRow['cnt'] ?? 0);
-            $cmdTaskRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status IN ("open", "in_progress", "blocked", "awaiting_approval", "escalated")');
-            $openCommandTasksCount = (int)($cmdTaskRow['cnt'] ?? 0);
-            $alertRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open" AND severity IN ("high", "critical")');
-            $criticalAlertsCount = (int)($alertRow['cnt'] ?? 0);
-            $kRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_knowledge_documents WHERE lifecycle_status = "published"');
-            $knowledgeDocsCount = (int)($kRow['cnt'] ?? 0);
+            $platCountries = $db->fetchAll('SELECT country_code, country_name, currency_code, timezone, status FROM hacos_countries ORDER BY CASE WHEN country_code = "NG" THEN 0 ELSE 1 END, country_code ASC');
+            if (!empty($platCountries)) {
+                $expansionCountriesCount = count($platCountries);
+                $activeCountriesCount = count(array_filter($platCountries, static fn(array $c) => ($c['status'] ?? '') === 'active'));
+            }
+        } catch (Throwable) {
+        }
+        $commercialServicesCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_commercial_services WHERE availability_status = "available"');
+        $publicApiEndpointsCount = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_public_api_endpoints WHERE is_enabled = 1 AND is_runware_derived = 0');
+
+        $liveLlmAvailable = $healthyAiProvidersCount > 0 && $activeModelsCount > 0 && $openCircuitBreakersCount < $activeAiProvidersCount;
+        $degradedMessage = $unhealthyAiProvidersCount > 0 || $openCircuitBreakersCount > 0
+            ? sprintf(
+                'Governance, org structure, and safe tools are operational. Live AI text inference is currently degraded (%d active provider(s) unhealthy, %d open circuit breaker(s)); AI employees run in grounded deterministic tool and knowledge mode until a healthy text model provider is funded or connected.',
+                $unhealthyAiProvidersCount,
+                $openCircuitBreakersCount
+            )
+            : ($liveLlmAvailable
+                ? 'Governance, organization structure, live AI text inference, knowledge retrieval, and approval controls are operational. Unattended autonomous loops remain safety-locked.'
+                : 'Governance, org structure, and safe tools are operational. No healthy text-model provider is currently active; AI employees run in grounded deterministic tool and knowledge mode.');
+
+        $providerSummaries = [];
+        try {
+            $providerSummaries = $db->fetchAll(
+                'SELECT p.id, p.provider_code, p.display_name, p.status, p.health_status,
+                        COALESCE(c.circuit_state, "closed") AS circuit_state,
+                        COALESCE(c.consecutive_failures, 0) AS consecutive_failures
+                 FROM hacos_ai_providers p
+                 LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id
+                 ORDER BY p.display_name ASC LIMIT 10'
+            );
         } catch (Throwable) {
         }
 
         return [
             'phase' => [
-                'current' => 'Phases C–I — HACOS Executive Operating System & CEO Command Centre',
-                'status' => 'phase_i_active',
+                'current' => $liveLlmAvailable ? 'HACOS Executive Operating System — Operational' : 'HACOS Executive Operating System — Deterministic AI Mode',
+                'status' => $liveLlmAvailable ? 'operational' : 'degraded',
                 'ai_runtime_available' => !empty($flags['future_phases']['ai_employee_runtime']),
-                'ai_runtime_message' => 'HACOS Foundation, Identity, Org, AI Workforce, Multi-Provider Gateway, Model Catalogue, Commercial Safeguards, Developer Workforce, Corporate Knowledge RAG, and CEO Command Centre are active. Unattended autonomous loops & background cron remain safety-locked.',
+                'live_llm_available' => $liveLlmAvailable,
+                'ai_runtime_message' => $degradedMessage,
+            ],
+            'system_health' => [
+                'live_llm_available' => $liveLlmAvailable,
+                'providers' => $providerSummaries,
+                'open_circuit_breakers_count' => $openCircuitBreakersCount,
+                'open_dead_letters_count' => $openDeadLettersCount,
+                'open_incidents_count' => $openIncidentsCount,
+                'cron_worker_enabled' => !empty($flags['future_phases']['cron_worker']),
             ],
             'summary' => [
                 'visible_departments_count' => count($allDepts),
@@ -272,17 +440,70 @@ class HacosFoundationService
                 'active_console_humans_count' => (int)($consoleUsersRow['cnt'] ?? 0),
                 'active_department_scopes_count' => (int)($scopeBindingsRow['cnt'] ?? 0),
                 'configured_countries_count' => count($countries),
+                'expansion_countries_count' => $expansionCountriesCount > 0 ? $expansionCountriesCount : count($countries),
+                'active_countries_count' => $activeCountriesCount,
                 'audit_events_count' => (int)($auditCountRow['cnt'] ?? 0),
+                'positions_count' => $positionsCount,
+                'human_employees_count' => $humanEmployeesCount,
                 'provisioned_ai_employees_count' => $aiEmployeesCount,
+                'ai_department_heads_count' => $aiDeptHeadsCount,
                 'active_ai_tasks_count' => $activeAiTasksCount,
-                'pending_tier4_approvals_count' => $pendingApprovalsCount,
+                'total_ai_task_runs_count' => $totalAiTaskRunsCount,
+                'pending_approvals_count' => $pendingApprovalsCount,
+                'pending_tier4_approvals_count' => $pendingTier4ApprovalsCount,
+                'pending_tier3_approvals_count' => $pendingTier3ApprovalsCount,
+                'providers_count' => $aiProvidersCount,
+                'active_providers_count' => $activeAiProvidersCount,
+                'healthy_providers_count' => $healthyAiProvidersCount,
+                'unhealthy_providers_count' => $unhealthyAiProvidersCount,
+                'open_circuit_breakers_count' => $openCircuitBreakersCount,
+                'models_count' => $modelsCount,
+                'active_models_count' => $activeModelsCount,
+                'tools_count' => $toolsCount,
+                'enabled_tools_count' => $enabledToolsCount,
+                'hard_blocked_tools_count' => $hardBlockedToolsCount,
+                'budgets_count' => $budgetsCount,
+                'budget_limit_usd_total' => $budgetLimitUsdTotal,
+                'ai_spend_usd_total' => $aiSpendUsdTotal,
                 'open_department_tasks_count' => $openCommandTasksCount,
+                'open_executive_alerts_count' => $openExecutiveAlertsCount,
                 'critical_executive_alerts_count' => $criticalAlertsCount,
+                'total_knowledge_docs_count' => $totalKnowledgeDocsCount,
                 'published_knowledge_docs_count' => $knowledgeDocsCount,
+                'knowledge_chunks_count' => $knowledgeChunksCount,
+                'total_projects_count' => $totalProjectsCount,
+                'active_projects_count' => $activeProjectsCount,
+                'open_project_tasks_count' => $openProjectTasksCount,
+                'position_templates_count' => $positionTemplatesCount,
+                'workflow_departments_covered_count' => $workflowDeptsCoveredCount,
+                'active_workflows_count' => $activeWorkflowsCount,
+                'business_adapters_count' => $businessAdaptersCount,
+                'enabled_business_adapters_count' => $enabledBusinessAdaptersCount,
+                'open_cs_tickets_count' => $openCsTicketsCount,
+                'pending_cs_drafts_count' => $pendingCsDraftsCount,
+                'open_cs_escalations_count' => $openCsEscalationsCount,
+                'open_finance_discrepancies_count' => $openFinanceDiscrepanciesCount,
+                'pending_correction_proposals_count' => $pendingCorrectionProposalsCount,
+                'authoritative_wallet_liability_ngn' => $authoritativeWalletLiabilityNgn,
+                'dev_roles_count' => $devRolesCount,
+                'dev_open_tasks_count' => $devOpenTasksCount,
+                'report_definitions_count' => $reportDefinitionsCount,
+                'reports_generated_count' => $reportsGeneratedCount,
+                'active_schedules_count' => $activeSchedulesCount,
+                'open_security_events_count' => $openHighCritSecurityEventsCount,
+                'verified_compliance_controls_count' => $verifiedComplianceControlsCount,
+                'total_compliance_controls_count' => $totalComplianceControlsCount,
+                'open_dead_letters_count' => $openDeadLettersCount,
+                'open_incidents_count' => $openIncidentsCount,
+                'total_releases_count' => $totalReleasesCount,
+                'tenants_count' => $tenantsCount,
+                'active_tenants_count' => $activeTenantsCount,
+                'commercial_services_count' => $commercialServicesCount,
+                'public_api_endpoints_count' => $publicApiEndpointsCount,
             ],
             'feature_flags' => $flags,
             'countries' => $countries,
-            'departments_snapshot' => array_slice($allDepts, 0, 6),
+            'departments_snapshot' => $allDepts,
             'recent_audit_events' => $recentEvents,
             'governance_posture' => [
                 'ceo_authority_locked_to_superadmin' => true,
@@ -737,6 +958,8 @@ class HacosFoundationService
         $sql .= ' ORDER BY d.display_order ASC, d.dept_code ASC';
         $rows = $db->fetchAll($sql, $params);
         $aiCounts = [];
+        $aiHeads = [];
+        $posCounts = [];
         try {
             $cntRows = $db->fetchAll('SELECT department_code, COUNT(*) AS cnt FROM hacos_ai_employees WHERE status != "archived" GROUP BY department_code');
             foreach ($cntRows as $cr) {
@@ -744,10 +967,37 @@ class HacosFoundationService
             }
         } catch (Throwable) {
         }
+        try {
+            $headRows = $db->fetchAll(
+                'SELECT department_code, employee_code, display_name, job_title
+                 FROM hacos_ai_employees
+                 WHERE status != "archived" AND is_department_head = 1
+                 ORDER BY display_name ASC'
+            );
+            foreach ($headRows as $hr) {
+                $dc = strtoupper((string)$hr['department_code']);
+                if (!isset($aiHeads[$dc])) {
+                    $aiHeads[$dc] = $hr;
+                }
+            }
+        } catch (Throwable) {
+        }
+        try {
+            $pRows = $db->fetchAll('SELECT department_code, COUNT(*) AS cnt FROM hacos_positions WHERE status = "active" GROUP BY department_code');
+            foreach ($pRows as $pr) {
+                $posCounts[strtoupper((string)$pr['department_code'])] = (int)$pr['cnt'];
+            }
+        } catch (Throwable) {
+        }
         foreach ($rows as &$r) {
+            $dc = strtoupper((string)$r['dept_code']);
             $r['kpi_summary'] = json_decode((string)($r['kpi_summary_json'] ?? '[]'), true) ?: [];
             $r['is_independent_oversight'] = (bool)($r['is_independent_oversight'] ?? false);
-            $r['assigned_ai_count'] = $aiCounts[strtoupper((string)$r['dept_code'])] ?? 0;
+            $r['assigned_ai_count'] = $aiCounts[$dc] ?? 0;
+            $r['positions_count'] = $posCounts[$dc] ?? 0;
+            $r['ai_head_name'] = isset($aiHeads[$dc]) ? (string)$aiHeads[$dc]['display_name'] : null;
+            $r['ai_head_code'] = isset($aiHeads[$dc]) ? (string)$aiHeads[$dc]['employee_code'] : null;
+            $r['ai_head_title'] = isset($aiHeads[$dc]) ? (string)$aiHeads[$dc]['job_title'] : null;
             unset($r['kpi_summary_json']);
         }
         unset($r);

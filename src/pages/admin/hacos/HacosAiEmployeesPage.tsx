@@ -41,7 +41,7 @@ interface HacosAiEmployeesPageProps {
   refreshSignal: number;
 }
 
-type InspectorTab = 'lifecycle' | 'permissions' | 'tools' | 'run_task';
+type InspectorTab = 'charter' | 'lifecycle' | 'permissions' | 'tools' | 'run_task';
 
 const SAFE_AI_ASSIGNABLE_PERMS = [
   'hacos.data.read',
@@ -533,7 +533,19 @@ export function HacosAiEmployeesPage({ actor, refreshSignal }: HacosAiEmployeesP
                         <div className="flex items-center gap-2">
                           <Bot className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                           <div>
-                            <p className="font-bold text-slate-900 dark:text-white">{ai.display_name}</p>
+                            <p className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                              <span>{ai.display_name}</span>
+                              {ai.is_department_head && (
+                                <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300">
+                                  Head
+                                </span>
+                              )}
+                              {ai.employee_code === 'AIDEV' && (
+                                <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+                                  Retained
+                                </span>
+                              )}
+                            </p>
                             <p className="text-[10px] font-mono text-slate-500">
                               {ai.employee_code} &bull; {ai.job_title}
                             </p>
@@ -542,13 +554,20 @@ export function HacosAiEmployeesPage({ actor, refreshSignal }: HacosAiEmployeesP
                       </td>
                       <td className="py-3 pr-4">
                         <p className="font-mono font-bold text-indigo-700 dark:text-indigo-400">{ai.department_code}</p>
-                        <p className="text-[11px] text-slate-500">Sup: {ai.supervisor_name || 'Unassigned'}</p>
+                        <p className="text-[11px] text-slate-500 truncate max-w-[190px]">
+                          Reports: {ai.reports_to_label || ai.supervisor_name || 'Unassigned'}
+                        </p>
+                        {ai.assigned_dashboard_label && (
+                          <p className="text-[10px] text-slate-400 truncate max-w-[190px]">{ai.assigned_dashboard_label}</p>
+                        )}
                       </td>
                       <td className="py-3 pr-4">
                         <p className="font-semibold text-slate-800 dark:text-slate-200">
                           {ai.primary_model_name || 'Dept Policy Fallback'}
                         </p>
-                        <p className="text-[10px] font-mono text-slate-500">{ai.provider_code || 'Gateway Default'}</p>
+                        <p className="text-[10px] font-mono text-slate-500">
+                          {ai.provider_code || 'No Live Text Model'} &bull; {ai.assigned_tools_count ?? (ai.assigned_tools?.length || 0)} tools
+                        </p>
                       </td>
                       <td className="py-3 pr-4 font-mono text-[11px]">
                         <p>${Number(ai.budget_daily_usd).toFixed(2)}/d &bull; ${Number(ai.budget_monthly_usd).toFixed(2)}/mo</p>
@@ -567,6 +586,11 @@ export function HacosAiEmployeesPage({ actor, refreshSignal }: HacosAiEmployeesP
                             label={ai.status}
                             tone={ai.status === 'active' ? 'emerald' : ai.status === 'suspended' || ai.status === 'disabled' ? 'red' : 'amber'}
                           />
+                          {ai.operational_readiness && ai.operational_readiness !== 'operational' && (
+                            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200">
+                              Tool+KB (No LLM)
+                            </span>
+                          )}
                           <span className="text-[10px] font-mono text-slate-500 flex items-center gap-1">
                             <Lock className="w-2.5 h-2.5" /> Login Blocked
                           </span>
@@ -618,6 +642,7 @@ export function HacosAiEmployeesPage({ actor, refreshSignal }: HacosAiEmployeesP
             <div className="space-y-4 text-xs">
               <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
                 {[
+                  { id: 'charter' as const, label: 'Workforce Charter', icon: ShieldAlert },
                   { id: 'lifecycle' as const, label: 'Lifecycle & Limits', icon: Activity },
                   { id: 'permissions' as const, label: 'AI Permissions Matrix', icon: KeyRound },
                   { id: 'tools' as const, label: `Assigned Tools (${detailTools.length})`, icon: Wrench },
@@ -641,6 +666,75 @@ export function HacosAiEmployeesPage({ actor, refreshSignal }: HacosAiEmployeesP
                   );
                 })}
               </div>
+
+              {inspectorTab === 'charter' && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                    <div>
+                      <p className="text-[10px] font-mono uppercase text-slate-500">Reporting Manager</p>
+                      <p className="font-bold text-slate-900 dark:text-white mt-0.5">{detailAi.reports_to_label || detailAi.supervisor_name || 'CEO: Bakar Hambak'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-mono uppercase text-slate-500">Working Location (Dashboard)</p>
+                      <p className="font-semibold text-indigo-700 dark:text-indigo-300 mt-0.5">{detailAi.assigned_dashboard_label || detailAi.department_code}</p>
+                      {(detailAi.assigned_modules || []).length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mt-1.5">
+                          {(detailAi.assigned_modules || []).map(mod => (
+                            <span key={mod} className="text-[10px] font-mono px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                              {mod}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-mono uppercase text-slate-500">Honest Operational Readiness</p>
+                      <div className="mt-1 flex items-center gap-2 flex-wrap">
+                        <HacosStatusBadge
+                          label={detailAi.operational_readiness === 'operational' ? 'Full LLM Operational' : 'Tool & KB Ready (No Live Text Model)'}
+                          tone={detailAi.operational_readiness === 'operational' ? 'emerald' : 'amber'}
+                        />
+                        <span className="text-[10px] font-mono text-slate-500">login_blocked = true</span>
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-mono uppercase text-slate-500">Core Responsibilities</p>
+                      <ul className="list-disc pl-4 mt-1 space-y-1 text-slate-700 dark:text-slate-300">
+                        {(detailAi.responsibilities || []).map((r, idx) => <li key={idx}>{r}</li>)}
+                        {(detailAi.responsibilities || []).length === 0 && <li className="italic text-slate-500">Standard department responsibilities.</li>}
+                      </ul>
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                    <div>
+                      <p className="text-[10px] font-mono uppercase text-slate-500">Measurable KPIs</p>
+                      <ul className="list-disc pl-4 mt-1 space-y-1 text-slate-700 dark:text-slate-300">
+                        {(detailAi.measurable_kpis || []).map((k, idx) => <li key={idx}>{k}</li>)}
+                        {(detailAi.measurable_kpis || []).length === 0 && <li className="italic text-slate-500">Defined at department level.</li>}
+                      </ul>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-mono uppercase text-slate-500">Knowledge Domains</p>
+                      <div className="flex flex-wrap gap-1.5 mt-1">
+                        {(detailAi.knowledge_domains || []).map(dom => (
+                          <span key={dom} className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
+                            {dom}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-mono uppercase text-slate-500">Governance &amp; Approval Boundaries</p>
+                      <ul className="list-disc pl-4 mt-1 space-y-1 text-amber-800 dark:text-amber-300">
+                        {(detailAi.approval_boundaries || []).map((b, idx) => <li key={idx}>{b}</li>)}
+                        {(detailAi.approval_boundaries || []).length === 0 && (
+                          <li>No financial, wallet, KYC, security, credential, or production mutations without CEO/Tier 4 approval.</li>
+                        )}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {inspectorTab === 'lifecycle' && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

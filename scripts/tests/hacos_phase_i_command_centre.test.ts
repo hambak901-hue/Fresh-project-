@@ -229,7 +229,7 @@ test('Express Phase I Command Centre E2E: 12 widgets, grounded CoS chat, briefs,
     for (const wk of expectedWidgetKeys) {
       assert.ok(ovJson.widgets && wk in ovJson.widgets, `Missing overview widget: ${wk}`);
     }
-    assert.equal(ovJson.widgets.department_health.total_departments, 12);
+    assert.equal(ovJson.widgets.department_health.total_departments, 13);
     assert.equal(ovJson.widgets.commercial_api.runware_standalone_api_blocked, true);
 
     // 5) Create CoS Thread & send Grounded Query + Restricted Request Refusal
@@ -287,7 +287,7 @@ test('Express Phase I Command Centre E2E: 12 widgets, grounded CoS chat, briefs,
     });
     assert.equal(briefRes.status, 201);
     const briefJson: any = await briefRes.json();
-    assert.equal(briefJson.brief.missing_reports.length, 11, '11 of 12 departments should be reported missing');
+    assert.equal(briefJson.brief.missing_reports.length, 12, '12 of 13 departments should be reported missing');
     assert.ok(!briefJson.brief.missing_reports.some((m: any) => m.dept_code === 'OPS'));
 
     // 7) Task create -> escalate -> auto alert -> alert ACK/resolve
