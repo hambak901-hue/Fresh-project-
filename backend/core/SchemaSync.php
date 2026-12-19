@@ -12453,6 +12453,93 @@ class SchemaSync
     }
 
     /**
+     * Phase AC-2 — CEO–Chief of Staff Chat Privacy, Attachments, Link Metadata & Idempotency.
+     * Strictly additive & idempotent.
+     * @return array{applied: array<int, string>, errors: array<int, string>}
+     */
+    public static function syncHacosPhaseAC2CosChatSchema(Database $db, bool $force = false): array
+    {
+        static $synced = false;
+        if ($synced && !$force) {
+            return ['applied' => [], 'errors' => []];
+        }
+        $synced = true;
+
+        $ddls = [
+            'hacos_cos_attachments' => "CREATE TABLE IF NOT EXISTS `hacos_cos_attachments` (
+                `id` VARCHAR(36) NOT NULL,
+                `thread_id` VARCHAR(36) NOT NULL,
+                `message_id` VARCHAR(36) NULL,
+                `uploaded_by_user_id` VARCHAR(36) NOT NULL,
+                `original_filename` VARCHAR(255) NOT NULL,
+                `storage_root_key` VARCHAR(48) NOT NULL DEFAULT 'private_storage_v1',
+                `relative_path` VARCHAR(255) NOT NULL,
+                `mime_type` VARCHAR(120) NOT NULL,
+                `extension` VARCHAR(24) NOT NULL,
+                `file_category` ENUM('image','pdf','document','spreadsheet','text','audio','video','archive') NOT NULL,
+                `size_bytes` BIGINT UNSIGNED NOT NULL,
+                `sha256_hash` CHAR(64) NOT NULL,
+                `extraction_status` ENUM('processing','ready','partial','unsupported','failed') NOT NULL DEFAULT 'processing',
+                `extracted_text` LONGTEXT NULL,
+                `metadata_json` JSON NULL,
+                `error_message` VARCHAR(500) NULL,
+                `is_deleted` TINYINT(1) NOT NULL DEFAULT 0,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `idx_hca_thread_msg` (`thread_id`, `message_id`, `is_deleted`),
+                KEY `idx_hca_uploader` (`uploaded_by_user_id`, `created_at`),
+                KEY `idx_hca_sha` (`sha256_hash`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+        $res = self::applyHacosDdlMap($db, $ddls);
+
+        $addCols = [
+            ['hacos_cos_threads', 'is_private', 'TINYINT(1) NOT NULL DEFAULT 1 AFTER `brief_mode`'],
+            ['hacos_cos_messages', 'client_message_id', 'VARCHAR(80) NULL AFTER `sender_user_id`'],
+            ['hacos_cos_messages', 'attachments_json', 'JSON NULL AFTER `action_preview_json`'],
+            ['hacos_cos_messages', 'submitted_urls_json', 'JSON NULL AFTER `attachments_json`'],
+        ];
+        foreach ($addCols as [$tbl, $col, $def]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                    [$tbl, $col]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$tbl}` ADD COLUMN `{$col}` {$def}");
+                    $res['applied'][] = "col:{$tbl}.{$col}";
+                }
+            } catch (Throwable $e) {
+                $res['errors'][] = "col:{$tbl}.{$col} => " . $e->getMessage();
+            }
+        }
+
+        $indexes = [
+            ['hacos_cos_threads', 'idx_hct_private_creator', 'ADD KEY `idx_hct_private_creator` (`is_private`, `created_by_user_id`)'],
+            ['hacos_cos_messages', 'uq_hcm_thread_client_msg', 'ADD UNIQUE KEY `uq_hcm_thread_client_msg` (`thread_id`, `client_message_id`)'],
+        ];
+        foreach ($indexes as [$tbl, $idx, $ddl]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.STATISTICS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?',
+                    [$tbl, $idx]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$tbl}` {$ddl}");
+                    $res['applied'][] = "idx:{$tbl}.{$idx}";
+                }
+            } catch (Throwable $e) {
+                $res['errors'][] = "idx:{$tbl}.{$idx} => " . $e->getMessage();
+            }
+        }
+
+        return $res;
+    }
+
+    /**
      * Helper to apply a map of table => DDL idempotently.
      * @param array<string, string> $ddls
      * @return array{applied: array<int, string>, errors: array<int, string>}

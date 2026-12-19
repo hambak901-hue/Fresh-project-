@@ -28,6 +28,8 @@ import type {
   HacosCommercialCustomerOverride,
   HacosCommercialOverviewResponse,
   HacosCommercialService,
+  HacosCosAttachment,
+  HacosCosLinkPreview,
   HacosCosMessage,
   HacosCosThread,
   HacosCustomerApiAccount,
@@ -1699,6 +1701,7 @@ export const hacosApi = {
     department_scope?: string;
     country_code?: string;
     brief_mode?: string;
+    is_private?: boolean;
   }): Promise<{ success: boolean; thread: HacosCosThread }> {
     return hacosRequest('/api/v1/hacos/command-centre/threads', {
       method: 'POST',
@@ -1710,6 +1713,7 @@ export const hacosApi = {
     success: boolean;
     thread: HacosCosThread;
     messages: HacosCosMessage[];
+    draft_attachments?: HacosCosAttachment[];
   }> {
     return hacosRequest(`/api/v1/hacos/command-centre/threads/${encodeURIComponent(threadId)}/messages`);
   },
@@ -1722,6 +1726,9 @@ export const hacosApi = {
       confirm_approval_id?: string;
       confirm?: boolean;
       note?: string;
+      attachment_ids?: string[];
+      submitted_urls?: string[];
+      client_message_id?: string;
     }
   ): Promise<{
     success: boolean;
@@ -1732,6 +1739,338 @@ export const hacosApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  async sendCosMessageStream(
+    threadId: string,
+    payload: {
+      message: string;
+      preferred_language?: string;
+      confirm_approval_id?: string;
+      confirm?: boolean;
+      note?: string;
+      attachment_ids?: string[];
+      submitted_urls?: string[];
+      client_message_id?: string;
+    },
+    handlers: {
+      onStatus?: (message: string, stage?: string) => void;
+      onDelta?: (chunk: string, messageId?: string) => void;
+    },
+    signal?: AbortSignal
+  ): Promise<{
+    success: boolean;
+    thread: HacosCosThread;
+    messages: HacosCosMessage[];
+  }> {
+    const token = getStoredToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream, application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+      'X-Country-Scope': 'NG',
+    };
+    if (token && token !== 'undefined' && token !== 'null') {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
+    const res = await fetch(
+      `/api/v1/hacos/command-centre/threads/${encodeURIComponent(threadId)}/messages/stream`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        credentials: 'same-origin',
+        signal,
+      }
+    );
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+
+    if (!res.ok) {
+      let parsed: any = null;
+      try {
+        parsed = await res.json();
+      } catch {
+        // ignore non-json error body
+      }
+      throw new ApiError(
+        parsed?.message || parsed?.error || `Chief of Staff stream failed with HTTP ${res.status}`,
+        { statusCode: res.status, payload: parsed }
+      );
+    }
+
+    // If proxy/server buffered and returned plain JSON
+    if (!contentType.includes('text/event-stream') || !res.body) {
+      const json = await res.json();
+      if (json?.success === false) {
+        throw new ApiError(json?.message || json?.error || 'Chief of Staff request failed.', {
+          statusCode: res.status,
+          payload: json,
+        });
+      }
+      return json;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalPayload: { success: boolean; thread: HacosCosThread; messages: HacosCosMessage[] } | null = null;
+    let streamError: ApiError | null = null;
+
+    const processEventBlock = (block: string) => {
+      const trimmed = block.trim();
+      if (!trimmed) return;
+      // Handle rare case where PHP emitted a JSON error directly after SSE headers
+      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        try {
+          const obj = JSON.parse(trimmed);
+          if (obj && obj.success === false) {
+            streamError = new ApiError(obj.message || obj.error || 'Chief of Staff request failed.', {
+              payload: obj,
+            });
+          } else if (obj && obj.messages) {
+            finalPayload = obj;
+          }
+          return;
+        } catch {
+          // continue parsing as SSE
+        }
+      }
+      let eventName = 'message';
+      const dataLines: string[] = [];
+      for (const line of trimmed.split(/\r?\n/)) {
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trim());
+        }
+      }
+      if (dataLines.length === 0) return;
+      const dataStr = dataLines.join('\n');
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(dataStr);
+      } catch {
+        return;
+      }
+      if (eventName === 'status') {
+        handlers.onStatus?.(parsed?.message || 'Processing...', parsed?.stage);
+      } else if (eventName === 'delta') {
+        if (typeof parsed?.chunk === 'string') {
+          handlers.onDelta?.(parsed.chunk, parsed?.message_id);
+        }
+      } else if (eventName === 'done') {
+        finalPayload = parsed;
+      } else if (eventName === 'error') {
+        streamError = new ApiError(parsed?.message || parsed?.error || 'Streaming failed.', {
+          payload: parsed,
+        });
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx: number;
+        while ((idx = buffer.indexOf('\n\n')) !== -1) {
+          const chunk = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          processEventBlock(chunk);
+        }
+      }
+      if (buffer.trim()) {
+        processEventBlock(buffer);
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        throw err;
+      }
+      throw new ApiError(err?.message || 'Connection interrupted during streaming.', {
+        isNetworkError: true,
+      });
+    }
+
+    if (streamError) {
+      throw streamError;
+    }
+    if (!finalPayload) {
+      throw new ApiError('Stream closed before a complete Chief of Staff response was confirmed.');
+    }
+    return finalPayload;
+  },
+
+  uploadCosAttachments(
+    threadId: string,
+    files: File[],
+    language = 'auto',
+    onProgress?: (percent: number) => void
+  ): Promise<{
+    success: boolean;
+    attachments: HacosCosAttachment[];
+    errors: Array<{ filename: string; error: string }>;
+  }> {
+    return new Promise((resolve, reject) => {
+      const token = getStoredToken();
+      const formData = new FormData();
+      formData.append('language', language);
+      files.forEach(file => formData.append('files[]', file, file.name));
+
+      const xhr = new XMLHttpRequest();
+      xhr.open(
+        'POST',
+        `/api/v1/hacos/command-centre/threads/${encodeURIComponent(threadId)}/attachments`,
+        true
+      );
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+      xhr.setRequestHeader('X-Country-Scope', 'NG');
+      if (token && token !== 'undefined' && token !== 'null') {
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      }
+
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable && onProgress) {
+          onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        }
+      };
+
+      xhr.onload = () => {
+        let parsed: any = null;
+        try {
+          parsed = JSON.parse(xhr.responseText || '{}');
+        } catch {
+          reject(
+            new ApiError('Unexpected server response during file upload.', {
+              statusCode: xhr.status,
+            })
+          );
+          return;
+        }
+        if (xhr.status < 200 || xhr.status >= 300 || parsed?.success === false) {
+          reject(
+            new ApiError(
+              parsed?.message || parsed?.error || `Upload failed with HTTP ${xhr.status}`,
+              { statusCode: xhr.status, payload: parsed }
+            )
+          );
+          return;
+        }
+        resolve({
+          success: true,
+          attachments: parsed?.attachments || [],
+          errors: parsed?.errors || [],
+        });
+      };
+
+      xhr.onerror = () => {
+        reject(new ApiError('Network error occurred during file upload.', { isNetworkError: true }));
+      };
+
+      xhr.onabort = () => {
+        reject(new ApiError('File upload was cancelled.'));
+      };
+
+      xhr.send(formData);
+    });
+  },
+
+  deleteCosAttachment(attachmentId: string): Promise<{ success: boolean; deleted: boolean; id: string }> {
+    return hacosRequest(`/api/v1/hacos/command-centre/attachments/${encodeURIComponent(attachmentId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async downloadCosAttachmentBlob(attachmentId: string, fallbackName = 'attachment'): Promise<{ blob: Blob; filename: string }> {
+    const token = getStoredToken();
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'XMLHttpRequest',
+      'X-Country-Scope': 'NG',
+    };
+    if (token && token !== 'undefined' && token !== 'null') {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const res = await fetch(
+      `/api/v1/hacos/command-centre/attachments/${encodeURIComponent(attachmentId)}/download`,
+      { method: 'GET', headers, credentials: 'same-origin' }
+    );
+    if (!res.ok) {
+      let msg = `Download failed with HTTP ${res.status}`;
+      try {
+        const j = await res.json();
+        msg = j?.message || j?.error || msg;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(msg, { statusCode: res.status });
+    }
+    const disp = res.headers.get('content-disposition') || '';
+    const m = disp.match(/filename="?([^";]+)"?/i);
+    const filename = m ? m[1] : fallbackName;
+    const blob = await res.blob();
+    return { blob, filename };
+  },
+
+  previewCosLink(
+    threadId: string,
+    url: string
+  ): Promise<HacosCosLinkPreview & { success?: boolean }> {
+    return hacosRequest(`/api/v1/hacos/command-centre/threads/${encodeURIComponent(threadId)}/link-preview`, {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    });
+  },
+
+  async transcribeCosAudio(
+    threadId: string,
+    file: File | Blob,
+    language = 'auto',
+    filename = 'voice-note.webm'
+  ): Promise<{
+    ok: boolean;
+    code?: string;
+    transcript?: string;
+    message?: string;
+    provider_used?: string;
+    language_requested?: string;
+  }> {
+    const token = getStoredToken();
+    const formData = new FormData();
+    formData.append('language', language);
+    formData.append('file', file, file instanceof File ? file.name : filename);
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'XMLHttpRequest',
+      'X-Country-Scope': 'NG',
+    };
+    if (token && token !== 'undefined' && token !== 'null') {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const res = await fetch(
+      `/api/v1/hacos/command-centre/threads/${encodeURIComponent(threadId)}/transcribe`,
+      { method: 'POST', headers, body: formData, credentials: 'same-origin' }
+    );
+    let parsed: any = null;
+    try {
+      parsed = await res.json();
+    } catch {
+      return { ok: false, code: 'INVALID_RESPONSE', message: `Unexpected HTTP ${res.status} response from server transcription endpoint.` };
+    }
+    if (!res.ok || parsed?.success === false || parsed?.ok === false) {
+      return {
+        ok: false,
+        code: parsed?.error_code || parsed?.code || 'STT_UNAVAILABLE',
+        language_requested: parsed?.details?.language_requested || parsed?.language_requested || language,
+        message: parsed?.details?.message || parsed?.message || parsed?.error || 'Server-side speech-to-text is currently unavailable.',
+      };
+    }
+    return {
+      ok: true,
+      transcript: parsed?.transcript || '',
+      provider_used: parsed?.provider_used,
+      language_requested: parsed?.language_requested || language,
+    };
   },
 
   generateExecutiveBrief(payload: {

@@ -2166,6 +2166,64 @@ export interface HacosPublicKnowledgeArticle {
 
 // ---- PHASE I — CHIEF OF STAFF & CEO COMMAND CENTRE ----
 
+export interface HacosCosAttachment {
+  id: string;
+  thread_id: string;
+  message_id?: string | null;
+  original_filename: string;
+  mime_type: string;
+  extension: string;
+  file_category: 'image' | 'pdf' | 'document' | 'spreadsheet' | 'text' | 'audio' | 'video' | 'archive' | string;
+  size_bytes: number;
+  sha256_hash?: string;
+  extraction_status: 'ready' | 'partial' | 'failed' | 'pending' | string;
+  excerpt?: string;
+  extracted_length?: number;
+  metadata?: {
+    width?: number;
+    height?: number;
+    page_count?: number;
+    total_entries?: number;
+    uncompressed_bytes?: number;
+    compression_ratio?: number;
+    safety_flags?: string[];
+    extracted_to_disk?: boolean;
+    ai_analysis_status?: string;
+    transcription_status?: string;
+    analysis_status?: string;
+    vision_model_used?: string;
+    stt_model_used?: string;
+    capability_note?: string;
+    entries_preview?: Array<{
+      name: string;
+      size_bytes: number;
+      compressed_bytes: number;
+      is_dir: boolean;
+      flagged: boolean;
+    }>;
+    [key: string]: any;
+  };
+  error_message?: string | null;
+  download_url: string;
+  created_at: string;
+}
+
+export interface HacosCosLinkPreview {
+  ok: boolean;
+  url: string;
+  original_url?: string;
+  domain?: string;
+  http_status?: number;
+  content_type?: string;
+  title?: string;
+  description?: string;
+  excerpt?: string;
+  fetched_at?: string;
+  truncated?: boolean;
+  error?: string;
+  blocked_reason?: string;
+}
+
 export interface HacosCosThread {
   id: string;
   thread_code: string;
@@ -2173,6 +2231,7 @@ export interface HacosCosThread {
   department_scope: string;
   country_code: string;
   brief_mode: 'interactive' | 'daily_brief' | 'weekly_brief' | 'monthly_brief' | 'risk_review';
+  is_private?: boolean;
   status: 'active' | 'archived';
   created_by_user_id: string;
   created_by_name?: string;
@@ -2183,7 +2242,7 @@ export interface HacosCosThread {
 }
 
 export interface HacosCosMessageCitation {
-  type: 'knowledge' | 'database' | 'governance';
+  type: 'knowledge' | 'database' | 'governance' | 'attachment' | 'external_link';
   ref: string;
   title: string;
   timestamp: string;
@@ -2267,11 +2326,14 @@ export interface HacosCosMessage {
   sender_role: 'executive' | 'chief_of_staff' | 'system';
   sender_user_id?: string | null;
   sender_name?: string | null;
+  client_message_id?: string | null;
   message_text: string;
   detected_language?: string;
   response_language?: string;
   intent_key?: string | null;
   action_preview?: HacosCosActionPreview | null;
+  attachments?: HacosCosAttachment[];
+  submitted_urls?: HacosCosLinkPreview[];
   routing_mode: 'structured_db' | 'knowledge_rag' | 'hybrid' | 'policy_refusal' | 'brief';
   model_used?: string | null;
   model_invocation_status?: 'live_gateway' | 'grounded_synthesis' | 'unavailable_disclosed' | 'refused';

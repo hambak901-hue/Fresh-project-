@@ -2355,6 +2355,42 @@ export const api = {
     });
   },
 
+  async sendSupportAssistantMessage(message: string): Promise<{
+    success: boolean;
+    reply: string;
+    escalation_recommended?: boolean;
+    escalation_reason?: string | null;
+    source_type?: string;
+    sources?: string[];
+    suggested_topics?: string[];
+    is_authenticated?: boolean;
+  }> {
+    return request('/api/support/assistant/message', {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    });
+  },
+
+  async escalateSupportAssistant(data: {
+    subject: string;
+    message: string;
+    reason?: string;
+    name?: string;
+    email?: string;
+    transcript?: Array<{ role: 'user' | 'assistant'; text: string }>;
+  }): Promise<{
+    success: boolean;
+    escalated: boolean;
+    mode: string;
+    ticket_id: string;
+    message: string;
+  }> {
+    return request('/api/support/assistant/escalate', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
   async uploadDocument(file: File, documentType: string = 'kyc_document'): Promise<{
     success: boolean;
     file_url: string;

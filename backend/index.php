@@ -767,6 +767,8 @@ $router->get('/api/kyc/admin/service-rules', [AdminController::class, 'serviceSe
 $router->put('/api/kyc/admin/service-rules/:key', [AdminController::class, 'updateServiceSecurityRule']);
 
 // Support & Help Centre Routes
+$router->post('/api/support/assistant/message', [SupportController::class, 'assistantMessage']);
+$router->post('/api/support/assistant/escalate', [SupportController::class, 'assistantEscalate']);
 $router->get('/api/support/tickets', [SupportController::class, 'customerTickets']);
 $router->post('/api/support/tickets', [SupportController::class, 'createTicket']);
 $router->post('/api/support/upload', [SupportController::class, 'uploadAttachment']);
@@ -1166,6 +1168,12 @@ $router->get('/api/v1/hacos/command-centre/threads', [HacosCommandCentreControll
 $router->post('/api/v1/hacos/command-centre/threads', [HacosCommandCentreController::class, 'createThread']);
 $router->get('/api/v1/hacos/command-centre/threads/:id/messages', [HacosCommandCentreController::class, 'getThreadMessages']);
 $router->post('/api/v1/hacos/command-centre/threads/:id/messages', [HacosCommandCentreController::class, 'sendMessage']);
+$router->post('/api/v1/hacos/command-centre/threads/:id/messages/stream', [HacosCommandCentreController::class, 'sendMessageStream']);
+$router->post('/api/v1/hacos/command-centre/threads/:id/attachments', [HacosCommandCentreController::class, 'uploadAttachments']);
+$router->get('/api/v1/hacos/command-centre/attachments/:id/download', [HacosCommandCentreController::class, 'downloadAttachment']);
+$router->delete('/api/v1/hacos/command-centre/attachments/:id', [HacosCommandCentreController::class, 'deleteAttachment']);
+$router->post('/api/v1/hacos/command-centre/threads/:id/link-preview', [HacosCommandCentreController::class, 'previewLink']);
+$router->post('/api/v1/hacos/command-centre/threads/:id/transcribe', [HacosCommandCentreController::class, 'transcribeAudio']);
 $router->get('/api/v1/hacos/command-centre/briefs', [HacosCommandCentreController::class, 'listBriefs']);
 $router->post('/api/v1/hacos/command-centre/briefs/generate', [HacosCommandCentreController::class, 'generateBrief']);
 $router->get('/api/v1/hacos/command-centre/reports', [HacosCommandCentreController::class, 'listReports']);

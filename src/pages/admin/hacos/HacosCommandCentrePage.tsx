@@ -7,25 +7,31 @@
  * Approval-Bound Executive Decisions & Alert Triage.
  */
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Activity,
   AlertTriangle,
   Bell,
   BookOpen,
   Building2,
+  Check,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Cpu,
   Crown,
+  Download,
+  ExternalLink,
   FileText,
-  Globe,
   HelpCircle,
   ListChecks,
+  Loader2,
+  Lock,
   MessageSquare,
+  Paperclip,
   Plus,
   RefreshCw,
-  Send,
+  RotateCcw,
   ShieldCheck,
   Store,
   Terminal,
@@ -37,6 +43,8 @@ import type {
   HacosActorContext,
   HacosCapabilities,
   HacosCommandCentreOverviewResponse,
+  HacosCosAttachment,
+  HacosCosLinkPreview,
   HacosCosMessage,
   HacosDepartmentTask,
   HacosSectionKey,
@@ -44,6 +52,8 @@ import type {
 import { HacosDataPanel } from '../../../components/hacos/HacosDataPanel';
 import { HacosStatusBadge } from '../../../components/hacos/HacosStatusBadge';
 import { HacosEmptyState, HacosErrorState, HacosLoadingState } from '../../../components/hacos/HacosStateViews';
+import { HacosCosChatComposer } from '../../../components/hacos/HacosCosChatComposer';
+import { SafeExecutiveMarkdown } from '../../../components/hacos/SafeExecutiveMarkdown';
 
 interface HacosCommandCentrePageProps {
   actor: HacosActorContext;
@@ -86,9 +96,26 @@ export function HacosCommandCentrePage({
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [newThreadTitle, setNewThreadTitle] = useState('');
   const [newThreadDept, setNewThreadDept] = useState('*');
+  const [newThreadPrivate, setNewThreadPrivate] = useState(true);
+  const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [preferredLanguage, setPreferredLanguage] = useState<string>('auto');
   const [sendingChat, setSendingChat] = useState(false);
+  const [streamStatusText, setStreamStatusText] = useState('');
+  const [streamPreviewText, setStreamPreviewText] = useState('');
+  const [draftAttachments, setDraftAttachments] = useState<HacosCosAttachment[]>([]);
+  const [attachedLinks, setAttachedLinks] = useState<HacosCosLinkPreview[]>([]);
+  const [failedOutgoing, setFailedOutgoing] = useState<{
+    clientMessageId: string;
+    text: string;
+    attachmentIds: string[];
+    submittedUrls: string[];
+    error: string;
+  } | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [downloadingAttId, setDownloadingAttId] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const [expandedTraceMsgId, setExpandedTraceMsgId] = useState<string | null>(null);
   const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
   const [confirmRejectNote, setConfirmRejectNote] = useState('');
@@ -161,12 +188,14 @@ export function HacosCommandCentrePage({
   const loadThreadMessages = useCallback(async (threadId: string) => {
     if (!threadId) {
       setThreadMessages([]);
+      setDraftAttachments([]);
       return;
     }
     setLoadingMessages(true);
     try {
       const res = await hacosApi.getCosThreadMessages(threadId);
       setThreadMessages(res.messages || []);
+      setDraftAttachments(res.draft_attachments || []);
     } catch (err: any) {
       setFeedback({ type: 'error', text: err?.message || 'Unable to load Chief of Staff thread.' });
     } finally {
@@ -176,9 +205,17 @@ export function HacosCommandCentrePage({
 
   useEffect(() => {
     if (selectedThreadId) {
+      setAttachedLinks([]);
+      setFailedOutgoing(null);
       loadThreadMessages(selectedThreadId);
     }
   }, [selectedThreadId, loadThreadMessages]);
+
+  useEffect(() => {
+    if (tab === 'cos_advisor') {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [threadMessages.length, streamPreviewText, tab]);
 
   const handleCreateThread = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -189,45 +226,173 @@ export function HacosCommandCentrePage({
         title: newThreadTitle.trim(),
         department_scope: newThreadDept,
         brief_mode: 'interactive',
+        is_private: newThreadPrivate,
       });
       setNewThreadTitle('');
       setSelectedThreadId(res.thread.id);
-      setFeedback({ type: 'success', text: `Created thread ${res.thread.thread_code}.` });
+      setMobileThreadsOpen(false);
+      setFeedback({
+        type: 'success',
+        text: `Created ${res.thread.is_private === false ? 'shared' : 'private'} thread ${res.thread.thread_code}.`,
+      });
       await loadOverview();
     } catch (err: any) {
       setFeedback({ type: 'error', text: err?.message || 'Failed to create advisory thread.' });
     }
   };
 
+  const makeClientMessageId = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `cm_${crypto.randomUUID()}`
+      : `cm_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+  const handleStopGenerating = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setSendingChat(false);
+    setStreamStatusText('');
+    setStreamPreviewText('');
+    setFeedback({ type: 'success', text: 'Stopped response streaming.' });
+  };
+
   const sendCosPrompt = async (
     text: string,
-    opts?: { confirm_approval_id?: string; confirm?: boolean; note?: string }
-  ) => {
-    if (!selectedThreadId || !text.trim()) return;
+    opts?: {
+      confirm_approval_id?: string;
+      confirm?: boolean;
+      note?: string;
+      attachment_ids?: string[];
+      submitted_urls?: string[];
+      client_message_id?: string;
+    }
+  ): Promise<boolean> => {
+    const cleanText = text.trim();
+    const attachmentIds = opts?.attachment_ids ?? [];
+    const submittedUrls = opts?.submitted_urls ?? [];
+    if (!selectedThreadId || (!cleanText && attachmentIds.length === 0 && submittedUrls.length === 0)) {
+      return false;
+    }
+
+    const clientMessageId = opts?.client_message_id || makeClientMessageId();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setSendingChat(true);
+    setStreamStatusText('Consulting Chief of Staff...');
+    setStreamPreviewText('');
     setFeedback(null);
+    setFailedOutgoing(null);
+
     try {
-      const res = await hacosApi.sendCosMessage(selectedThreadId, {
-        message: text.trim(),
-        preferred_language: preferredLanguage,
-        confirm_approval_id: opts?.confirm_approval_id,
-        confirm: opts?.confirm,
-        note: opts?.note,
-      });
+      const res = await hacosApi.sendCosMessageStream(
+        selectedThreadId,
+        {
+          message: cleanText || (attachmentIds.length > 0 ? 'Please review the attached file(s).' : 'Please review the attached link(s).'),
+          preferred_language: preferredLanguage,
+          confirm_approval_id: opts?.confirm_approval_id,
+          confirm: opts?.confirm,
+          note: opts?.note,
+          attachment_ids: attachmentIds,
+          submitted_urls: submittedUrls,
+          client_message_id: clientMessageId,
+        },
+        {
+          onStatus: msg => setStreamStatusText(msg),
+          onDelta: chunk => setStreamPreviewText(prev => prev + chunk),
+        },
+        controller.signal
+      );
+
       setThreadMessages(res.messages || []);
-      if (!opts?.confirm) setChatInput('');
+      setStreamStatusText('');
+      setStreamPreviewText('');
+      if (!opts?.confirm) {
+        setChatInput('');
+        if (attachmentIds.length > 0) setDraftAttachments([]);
+        if (submittedUrls.length > 0) setAttachedLinks([]);
+      }
       setConfirmRejectNote('');
       await loadOverview();
+      return true;
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err?.message || 'Chief of Staff request could not be completed.' });
+      setStreamStatusText('');
+      setStreamPreviewText('');
+      if (err?.name === 'AbortError') {
+        return false;
+      }
+      const errMsg = err?.message || 'Chief of Staff request could not be completed.';
+      setFeedback({ type: 'error', text: errMsg });
+      if (!opts?.confirm) {
+        setFailedOutgoing({
+          clientMessageId,
+          text: cleanText,
+          attachmentIds,
+          submittedUrls,
+          error: errMsg,
+        });
+      }
+      return false;
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setSendingChat(false);
     }
   };
 
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await sendCosPrompt(chatInput);
+  const handleCopyMessage = async (msgId: string, content: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(content);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = content;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedMsgId(msgId);
+      window.setTimeout(() => setCopiedMsgId(prev => (prev === msgId ? null : prev)), 2000);
+    } catch {
+      setFeedback({ type: 'error', text: 'Clipboard copy is not permitted in this browser context.' });
+    }
+  };
+
+  const handleDownloadAttachment = async (att: HacosCosAttachment) => {
+    setDownloadingAttId(att.id);
+    setFeedback(null);
+    try {
+      const { blob, filename } = await hacosApi.downloadCosAttachmentBlob(att.id, att.original_filename);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename || att.original_filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: err?.message || 'Unable to download attachment.' });
+    } finally {
+      setDownloadingAttId(null);
+    }
+  };
+
+  const formatTimestamp = (iso?: string | null) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   };
 
   const handleGenerateBrief = async (e: React.FormEvent) => {
@@ -665,424 +830,594 @@ export function HacosCommandCentrePage({
       )}
 
       {/* TAB 2: CHIEF OF STAFF ADVISOR */}
-      {tab === 'cos_advisor' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <HacosDataPanel
-            title="Advisory Threads"
-            description="Select or start a grounded Chief of Staff briefing session."
-          >
-            {canManage && (
-              <form onSubmit={handleCreateThread} className="space-y-2.5 mb-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-                <input
-                  type="text"
-                  value={newThreadTitle}
-                  onChange={e => setNewThreadTitle(e.target.value)}
-                  placeholder="New thread title (e.g. Daily Ops Review)"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs"
-                  required
-                />
-                <div className="flex items-center gap-2">
-                  <select
-                    value={newThreadDept}
-                    onChange={e => setNewThreadDept(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs"
-                  >
-                    {!actor.is_department_scoped && <option value="*">All Departments (*)</option>}
-                    {data.departments.map(d => (
-                      <option key={d.dept_code} value={d.dept_code}>
-                        {d.dept_code} — {d.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="submit"
-                    className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>New</span>
-                  </button>
-                </div>
-              </form>
-            )}
-
-            <div className="space-y-2 max-h-96 overflow-y-auto">
-              {data.threads.length === 0 ? (
-                <HacosEmptyState title="No threads yet" description="Create a Chief of Staff briefing thread to begin." />
-              ) : (
-                data.threads.map(thr => (
-                  <button
-                    key={thr.id}
-                    type="button"
-                    onClick={() => setSelectedThreadId(thr.id)}
-                    className={`w-full text-left p-3 rounded-xl border transition space-y-1 ${
-                      selectedThreadId === thr.id
-                        ? 'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-400 dark:border-indigo-500/40'
-                        : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400">{thr.thread_code}</span>
-                      <HacosStatusBadge label={thr.department_scope} tone="slate" />
-                    </div>
-                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{thr.title}</p>
-                    <p className="text-[11px] text-slate-500 tabular-nums">{thr.message_count ?? 0} messages</p>
-                  </button>
-                ))
-              )}
+      {tab === 'cos_advisor' && (() => {
+        const activeThread = data.threads.find(t => t.id === selectedThreadId) || null;
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {/* Mobile thread switcher toggle */}
+            <div className="lg:hidden flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <div className="min-w-0">
+                <p className="text-[10px] text-slate-500 uppercase font-semibold">Active Thread</p>
+                <p className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1">
+                  {activeThread?.is_private !== false && <Lock className="w-3 h-3 text-amber-500 shrink-0" />}
+                  <span className="truncate">{activeThread?.title || 'Select a thread'}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileThreadsOpen(v => !v)}
+                className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 shrink-0"
+              >
+                {mobileThreadsOpen ? 'Hide Threads' : `Threads (${data.threads.length})`}
+              </button>
             </div>
-          </HacosDataPanel>
 
-          <div className="lg:col-span-2">
-            <HacosDataPanel
-              title="Chief of Staff Dialogue"
-              description="Ask questions, assign department work, or review approvals in ordinary business English or supported languages."
-              actions={
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-                    <Globe className="w-3.5 h-3.5 text-indigo-500" />
-                    <select
-                      value={preferredLanguage}
-                      onChange={e => setPreferredLanguage(e.target.value)}
-                      className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs"
-                    >
-                      <option value="auto">Auto Language</option>
-                      <option value="en">English</option>
-                      <option value="yo">Yoruba (yo)</option>
-                      <option value="ig">Igbo (ig)</option>
-                      <option value="ha">Hausa (ha)</option>
-                      <option value="pcm">Nigerian Pidgin</option>
-                      <option value="fr">French (fr)</option>
-                      <option value="es">Spanish (es)</option>
-                      <option value="ar">Arabic (ar)</option>
-                      <option value="zh">Chinese (zh)</option>
-                    </select>
-                  </label>
-                  {canReadAudit && (
-                    <button
-                      type="button"
-                      onClick={() => setShowTechnicalDetails(v => !v)}
-                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      {showTechnicalDetails ? 'Hide Technical Details' : 'Technical Details'}
-                    </button>
+            <div className={mobileThreadsOpen ? 'block lg:block' : 'hidden lg:block'}>
+              <HacosDataPanel
+                title="Advisory Threads"
+                description="Private CEO-only or scoped Chief of Staff briefing sessions."
+              >
+                {canManage && (
+                  <form onSubmit={handleCreateThread} className="space-y-2.5 mb-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+                    <input
+                      type="text"
+                      value={newThreadTitle}
+                      onChange={e => setNewThreadTitle(e.target.value)}
+                      placeholder="New thread title (e.g. Daily Ops Review)"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs min-h-[40px]"
+                      required
+                    />
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={newThreadDept}
+                        onChange={e => setNewThreadDept(e.target.value)}
+                        className="flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs min-h-[40px]"
+                      >
+                        {!actor.is_department_scoped && <option value="*">All Departments (*)</option>}
+                        {data.departments.map(d => (
+                          <option key={d.dept_code} value={d.dept_code}>
+                            {d.dept_code} — {d.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="submit"
+                        className="min-h-[40px] px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>New</span>
+                      </button>
+                    </div>
+                    <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={newThreadPrivate}
+                        onChange={e => setNewThreadPrivate(e.target.checked)}
+                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <Lock className="w-3 h-3 text-amber-500" />
+                      <span>Private CEO/Owner-only conversation</span>
+                    </label>
+                  </form>
+                )}
+
+                <div className="space-y-2 max-h-[28rem] overflow-y-auto">
+                  {data.threads.length === 0 ? (
+                    <HacosEmptyState title="No threads yet" description="Create a Chief of Staff briefing thread to begin." />
+                  ) : (
+                    data.threads.map(thr => (
+                      <button
+                        key={thr.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedThreadId(thr.id);
+                          setMobileThreadsOpen(false);
+                        }}
+                        className={`w-full text-left p-3 rounded-xl border transition space-y-1 ${
+                          selectedThreadId === thr.id
+                            ? 'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-400 dark:border-indigo-500/40'
+                            : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
+                            {thr.is_private !== false && <Lock className="w-3 h-3 text-amber-500" />}
+                            <span>{thr.thread_code}</span>
+                          </span>
+                          <HacosStatusBadge label={thr.department_scope} tone="slate" />
+                        </div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{thr.title}</p>
+                        <p className="text-[11px] text-slate-500 tabular-nums">
+                          {thr.message_count ?? 0} messages
+                          {thr.last_message_at ? ` • ${formatTimestamp(thr.last_message_at)}` : ''}
+                        </p>
+                      </button>
+                    ))
                   )}
                 </div>
-              }
-            >
-              {!selectedThreadId ? (
-                <HacosEmptyState title="Select a thread" description="Choose or create a thread on the left to consult Chief of Staff." />
-              ) : (
-                <div className="space-y-4">
-                  {canGenerateBriefs && (
-                    <div className="flex flex-wrap gap-1.5 pb-1">
-                      {[
-                        { label: "Today's Company Report", prompt: "Give me today's company report" },
-                        { label: 'Pending Approvals', prompt: 'What pending approvals need my review?' },
-                        { label: 'AI Spend & Deliverables', prompt: 'How much have our AI employees spent and what have they completed?' },
-                        { label: 'Failed Payments', prompt: 'Explain recent failed payments in plain language' },
-                        { label: 'Activation Checklist', prompt: 'What is needed to activate live billing, cron, and customer API access?' },
-                      ].map(q => (
-                        <button
-                          key={q.label}
-                          type="button"
-                          disabled={sendingChat}
-                          onClick={() => sendCosPrompt(q.prompt)}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-500/20 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 transition disabled:opacity-50"
-                        >
-                          {q.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+              </HacosDataPanel>
+            </div>
 
-                  <div className="space-y-3 max-h-[30rem] overflow-y-auto pr-1">
-                    {loadingMessages ? (
-                      <HacosLoadingState label="Loading conversation..." />
-                    ) : threadMessages.length === 0 ? (
-                      <p className="text-xs text-slate-500 py-6 text-center">
-                        No messages yet. Click a quick briefing button above or write a message in plain English.
-                      </p>
-                    ) : (
-                      threadMessages.map(msg => {
-                        const preview = msg.action_preview;
-                        return (
-                          <div
-                            key={msg.id}
-                            className={`p-3.5 rounded-xl border space-y-2.5 text-xs ${
-                              msg.sender_role === 'executive'
-                                ? 'bg-indigo-50/70 dark:bg-indigo-500/10 border-indigo-200 dark:border-indigo-500/30 ml-6'
-                                : msg.routing_mode === 'policy_refusal'
-                                ? 'bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/30 mr-6'
-                                : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 mr-6'
-                            }`}
+            <div className="lg:col-span-2 min-w-0">
+              <HacosDataPanel
+                title="Chief of Staff Dialogue"
+                description="Ask questions, upload files, attach links, dictate or record voice notes, and review approvals."
+                actions={
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeThread && (
+                      <HacosStatusBadge
+                        label={activeThread.is_private !== false ? 'Private (CEO/Owner)' : 'Shared Scoped'}
+                        tone={activeThread.is_private !== false ? 'amber' : 'slate'}
+                      />
+                    )}
+                    {canReadAudit && (
+                      <button
+                        type="button"
+                        onClick={() => setShowTechnicalDetails(v => !v)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        {showTechnicalDetails ? 'Hide Technical' : 'Technical'}
+                      </button>
+                    )}
+                  </div>
+                }
+              >
+                {!selectedThreadId ? (
+                  <HacosEmptyState title="Select a thread" description="Choose or create a thread on the left to consult Chief of Staff." />
+                ) : (
+                  <div className="space-y-4">
+                    {canGenerateBriefs && (
+                      <div className="flex flex-wrap gap-1.5 pb-1">
+                        {[
+                          { label: 'Current Staff', prompt: 'How many staff do we currently have?' },
+                          { label: 'Staffing Gap', prompt: 'How many staff do we need?' },
+                          { label: 'Financial Position', prompt: 'What is our current financial position?' },
+                          { label: 'Pending Approvals', prompt: 'What approvals are waiting for me?' },
+                          { label: 'Overdue Tasks', prompt: 'What tasks are overdue?' },
+                          { label: 'NIN/BVN & Services Audit', prompt: 'Audit our NIN/BVN integration.' },
+                        ].map(q => (
+                          <button
+                            key={q.label}
+                            type="button"
+                            disabled={sendingChat}
+                            onClick={() => sendCosPrompt(q.prompt)}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-500/20 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 transition disabled:opacity-50"
                           >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-bold text-slate-900 dark:text-white">
-                                {msg.sender_role === 'executive' ? msg.sender_name || 'Executive' : 'Chief of Staff'}
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                {msg.response_language && msg.response_language !== 'en' && (
-                                  <HacosStatusBadge label={`Lang: ${msg.response_language.toUpperCase()}`} tone="indigo" />
-                                )}
-                                {msg.sender_role !== 'executive' && msg.model_invocation_status === 'unavailable_disclosed' && (
-                                  <HacosStatusBadge label="Live AI Disclosed Unavailable" tone="amber" />
-                                )}
-                                {showTechnicalDetails && canReadAudit && (
-                                  <>
-                                    <HacosStatusBadge label={msg.routing_mode} tone={msg.routing_mode === 'policy_refusal' ? 'red' : 'indigo'} />
-                                    {msg.model_invocation_status && (
-                                      <HacosStatusBadge label={msg.model_invocation_status} tone="slate" />
-                                    )}
-                                  </>
-                                )}
-                              </div>
-                            </div>
+                            {q.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
-                            <p className="whitespace-pre-line text-slate-800 dark:text-slate-200 leading-relaxed">
-                              {msg.message_text}
-                            </p>
-
-                            {/* Structured Plain-English Action Previews */}
-                            {preview?.type === 'task_created' && preview.task && (
-                              <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 space-y-1">
-                                <p className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
-                                  Task Created: {preview.task.title}
-                                </p>
-                                <p className="text-[11px] text-slate-700 dark:text-slate-300">
-                                  Department: {preview.task.department_code} &bull; Priority: {preview.task.priority} &bull; Reference: {preview.task.task_code}
-                                </p>
-                              </div>
-                            )}
-
-                            {preview?.type === 'ai_report' && preview.report && (
-                              <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                                <div><span className="font-semibold text-slate-500">Requested:</span> <span className="text-slate-800 dark:text-slate-200">{preview.report.requested}</span></div>
-                                <div><span className="font-semibold text-emerald-600">Completed:</span> <span className="text-slate-800 dark:text-slate-200">{preview.report.completed}</span></div>
-                                <div><span className="font-semibold text-amber-600">Unfinished:</span> <span className="text-slate-800 dark:text-slate-200">{preview.report.unfinished}</span></div>
-                                <div><span className="font-semibold text-red-600">Blockers:</span> <span className="text-slate-800 dark:text-slate-200">{preview.report.blockers}</span></div>
-                                <div><span className="font-semibold text-indigo-600">Cost:</span> <span className="text-slate-800 dark:text-slate-200">{preview.report.cost_comparison}</span></div>
-                                <div><span className="font-semibold text-slate-500">Needs Review:</span> <span className="text-slate-800 dark:text-slate-200">{preview.report.needs_human_review}</span></div>
-                              </div>
-                            )}
-
-                            {preview?.type === 'pending_approvals' && preview.approvals?.length > 0 && (
-                              <div className="space-y-2">
-                                {preview.approvals.map(apr => (
-                                  <div key={apr.id} className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
-                                    <div className="space-y-0.5">
-                                      <p className="font-bold text-slate-900 dark:text-white">
-                                        {apr.approval_code} — {apr.plain_summary?.proposed_action || apr.reason}
-                                      </p>
-                                      <p className="text-slate-600 dark:text-slate-400">
-                                        From {apr.plain_summary?.requester || apr.department_code} &bull; {apr.plain_summary?.estimated_cost || 'No cash cost'}
-                                      </p>
-                                    </div>
-                                    {canDecideApprovals && (
-                                      <div className="flex items-center gap-1.5 shrink-0">
-                                        <button
-                                          type="button"
-                                          disabled={sendingChat}
-                                          onClick={() => sendCosPrompt(`Approve ${apr.approval_code}`)}
-                                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
-                                        >
-                                          Approve
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={sendingChat}
-                                          onClick={() => onNavigateSection('approvals')}
-                                          className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold"
-                                        >
-                                          Open Details
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-
-                            {preview?.type === 'approval_decision' && preview.decision?.confirmation_required && (
-                              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/40 space-y-2.5 text-[11px]">
-                                <div className="flex items-center gap-1.5 font-bold text-amber-900 dark:text-amber-200">
-                                  <HelpCircle className="w-4 h-4 shrink-0" />
-                                  <span>Confirmation Required Before Changing Governance State</span>
+                    <div className="space-y-3 max-h-[32rem] overflow-y-auto pr-1">
+                      {loadingMessages ? (
+                        <HacosLoadingState label="Loading conversation..." />
+                      ) : threadMessages.length === 0 && !sendingChat ? (
+                        <p className="text-xs text-slate-500 py-8 text-center">
+                          No messages yet. Click a quick briefing button above, attach a document/link, or message Chief of Staff below.
+                        </p>
+                      ) : (
+                        threadMessages.map(msg => {
+                          const preview = msg.action_preview;
+                          return (
+                            <div
+                              key={msg.id}
+                              className={`p-3 sm:p-3.5 rounded-xl border space-y-2.5 text-xs min-w-0 ${
+                                msg.sender_role === 'executive'
+                                  ? 'bg-indigo-50/70 dark:bg-indigo-500/10 border-indigo-200 dark:border-indigo-500/30 sm:ml-6'
+                                  : msg.routing_mode === 'policy_refusal'
+                                  ? 'bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/30 sm:mr-6'
+                                  : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 sm:mr-6'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                  <span className="font-bold text-slate-900 dark:text-white">
+                                    {msg.sender_role === 'executive' ? msg.sender_name || 'CEO / Executive' : 'Chief of Staff'}
+                                  </span>
+                                  {msg.created_at && (
+                                    <span className="text-[10px] text-slate-500 tabular-nums">
+                                      {formatTimestamp(msg.created_at)}
+                                    </span>
+                                  )}
                                 </div>
-                                {preview.decision.candidates && preview.decision.candidates.length > 0 && canDecideApprovals && (
-                                  <div className="space-y-2">
-                                    {preview.decision.intent === 'rejected' && (
-                                      <input
-                                        type="text"
-                                        value={confirmRejectNote}
-                                        onChange={e => setConfirmRejectNote(e.target.value)}
-                                        placeholder="Optional note or reason for declining..."
-                                        className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30"
-                                      />
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {msg.response_language && msg.response_language !== 'en' && (
+                                    <HacosStatusBadge label={`Lang: ${msg.response_language.toUpperCase()}`} tone="indigo" />
+                                  )}
+                                  {msg.sender_role !== 'executive' && msg.model_invocation_status === 'unavailable_disclosed' && !showTechnicalDetails && (
+                                    <HacosStatusBadge label="Live Records" tone="slate" />
+                                  )}
+                                  {showTechnicalDetails && canReadAudit && (
+                                    <>
+                                      {msg.action_preview && typeof msg.action_preview === 'object' && 'response_mode' in msg.action_preview && (
+                                        <HacosStatusBadge
+                                          label={`Mode: ${String((msg.action_preview as Record<string, unknown>).response_mode)}`}
+                                          tone={String((msg.action_preview as Record<string, unknown>).response_mode) === 'technical' ? 'indigo' : 'emerald'}
+                                        />
+                                      )}
+                                      <HacosStatusBadge label={msg.routing_mode} tone={msg.routing_mode === 'policy_refusal' ? 'red' : 'indigo'} />
+                                      {msg.model_invocation_status && (
+                                        <HacosStatusBadge label={msg.model_invocation_status} tone="slate" />
+                                      )}
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyMessage(msg.id, msg.message_text)}
+                                    className="px-1.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-[10px] text-slate-600 dark:text-slate-300 flex items-center gap-1"
+                                    title="Copy message text"
+                                  >
+                                    {copiedMsgId === msg.id ? (
+                                      <>
+                                        <Check className="w-3 h-3 text-emerald-600" />
+                                        <span>Copied</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="w-3 h-3" />
+                                        <span className="hidden sm:inline">Copy</span>
+                                      </>
                                     )}
-                                    {preview.decision.candidates.map(cand => (
-                                      <div key={cand.id} className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                        <div>
-                                          <p className="font-bold text-slate-900 dark:text-white">
-                                            {cand.approval_code} &bull; {cand.plain_summary?.proposed_action || cand.action_type}
-                                          </p>
-                                          <p className="text-slate-600 dark:text-slate-400">
-                                            {cand.plain_summary?.why_needed || cand.reason}
-                                          </p>
-                                        </div>
+                                  </button>
+                                </div>
+                              </div>
+
+                              {msg.sender_role === 'executive' ? (
+                                <p className="whitespace-pre-line break-words text-slate-800 dark:text-slate-200 leading-relaxed">
+                                  {msg.message_text}
+                                </p>
+                              ) : (
+                                <SafeExecutiveMarkdown text={msg.message_text} />
+                              )}
+
+                              {/* Sent Attachments */}
+                              {msg.attachments && msg.attachments.length > 0 && (
+                                <div className="flex flex-wrap gap-2 pt-1">
+                                  {msg.attachments.map(att => (
+                                    <div
+                                      key={att.id}
+                                      className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] max-w-full"
+                                    >
+                                      <Paperclip className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                                      <div className="min-w-0">
+                                        <p className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[180px] sm:max-w-[240px]">
+                                          {att.original_filename}
+                                        </p>
+                                        <p className="text-[10px] text-slate-500">
+                                          {att.file_category} &bull; {att.extraction_status}
+                                          {att.metadata?.total_entries !== undefined ? ` • ${att.metadata.total_entries} entries` : ''}
+                                          {att.metadata?.page_count !== undefined ? ` • ${att.metadata.page_count}p` : ''}
+                                        </p>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        disabled={downloadingAttId === att.id}
+                                        onClick={() => handleDownloadAttachment(att)}
+                                        className="p-1.5 rounded-md hover:bg-indigo-50 dark:hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 shrink-0"
+                                        title={`Download ${att.original_filename}`}
+                                      >
+                                        {downloadingAttId === att.id ? (
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        ) : (
+                                          <Download className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                              {/* Submitted External Links */}
+                              {msg.submitted_urls && msg.submitted_urls.length > 0 && (
+                                <div className="flex flex-wrap gap-2 pt-1">
+                                  {msg.submitted_urls.map((lnk, idx) => (
+                                    <a
+                                      key={idx}
+                                      href={/^https?:\/\//i.test(lnk.url) ? lnk.url : '#'}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="flex items-start gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-500/30 hover:border-indigo-400 text-[11px] max-w-full"
+                                    >
+                                      <ExternalLink className="w-3.5 h-3.5 text-indigo-500 mt-0.5 shrink-0" />
+                                      <div className="min-w-0">
+                                        <p className="font-semibold text-indigo-700 dark:text-indigo-300 truncate max-w-[220px]">
+                                          {lnk.title || lnk.domain || lnk.url}
+                                        </p>
+                                        <p className="text-[10px] text-slate-500 truncate max-w-[220px]">
+                                          {lnk.ok ? `${lnk.domain || ''} • HTTP ${lnk.http_status || 200}` : lnk.error || 'Blocked/unreachable'}
+                                        </p>
+                                      </div>
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
+
+                              {/* Structured Plain-English Action Previews */}
+                              {preview?.type === 'task_created' && preview.task && (
+                                <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 space-y-1">
+                                  <p className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
+                                    Task Created: {preview.task.title}
+                                  </p>
+                                  <p className="text-[11px] text-slate-700 dark:text-slate-300">
+                                    Department: {preview.task.department_code} &bull; Priority: {preview.task.priority} &bull; Reference: {preview.task.task_code}
+                                  </p>
+                                </div>
+                              )}
+
+                              {preview?.type === 'ai_report' && preview.report && (
+                                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                                  <div><span className="font-semibold text-slate-500">Requested:</span> <span className="text-slate-800 dark:text-slate-200">{preview.report.requested}</span></div>
+                                  <div><span className="font-semibold text-emerald-600">Completed:</span> <span className="text-slate-800 dark:text-slate-200">{preview.report.completed}</span></div>
+                                  <div><span className="font-semibold text-amber-600">Unfinished:</span> <span className="text-slate-800 dark:text-slate-200">{preview.report.unfinished}</span></div>
+                                  <div><span className="font-semibold text-red-600">Blockers:</span> <span className="text-slate-800 dark:text-slate-200">{preview.report.blockers}</span></div>
+                                  <div><span className="font-semibold text-indigo-600">Cost:</span> <span className="text-slate-800 dark:text-slate-200">{preview.report.cost_comparison}</span></div>
+                                  <div><span className="font-semibold text-slate-500">Needs Review:</span> <span className="text-slate-800 dark:text-slate-200">{preview.report.needs_human_review}</span></div>
+                                </div>
+                              )}
+
+                              {preview?.type === 'pending_approvals' && preview.approvals?.length > 0 && (
+                                <div className="space-y-2">
+                                  {preview.approvals.map(apr => (
+                                    <div key={apr.id} className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+                                      <div className="space-y-0.5">
+                                        <p className="font-bold text-slate-900 dark:text-white">
+                                          {apr.approval_code} — {apr.plain_summary?.proposed_action || apr.reason}
+                                        </p>
+                                        <p className="text-slate-600 dark:text-slate-400">
+                                          From {apr.plain_summary?.requester || apr.department_code} &bull; {apr.plain_summary?.estimated_cost || 'No cash cost'}
+                                        </p>
+                                      </div>
+                                      {canDecideApprovals && (
                                         <div className="flex items-center gap-1.5 shrink-0">
                                           <button
                                             type="button"
                                             disabled={sendingChat}
-                                            onClick={() =>
-                                              sendCosPrompt(`Confirm approve ${cand.approval_code}`, {
-                                                confirm_approval_id: cand.id,
-                                                confirm: true,
-                                              })
-                                            }
+                                            onClick={() => sendCosPrompt(`Approve ${apr.approval_code}`)}
                                             className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
                                           >
-                                            Confirm Approve
+                                            Approve
                                           </button>
                                           <button
                                             type="button"
                                             disabled={sendingChat}
-                                            onClick={() =>
-                                              sendCosPrompt(`Confirm decline ${cand.approval_code}`, {
-                                                confirm_approval_id: cand.id,
-                                                confirm: true,
-                                                note: confirmRejectNote.trim() || 'Declined after executive confirmation',
-                                              })
-                                            }
-                                            className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold"
+                                            onClick={() => onNavigateSection('approvals')}
+                                            className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold"
                                           >
-                                            Confirm Decline
+                                            Open Details
                                           </button>
                                         </div>
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-
-                            {preview?.type === 'activation_plan' && preview.safety_locks && (
-                              <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5 text-[11px]">
-                                <p className="font-bold text-slate-900 dark:text-white">Current Safety Lock Status (Read-Only Check)</p>
-                                <div className="flex flex-wrap gap-1.5">
-                                  <HacosStatusBadge
-                                    label={`Customer API: ${preview.safety_locks.customer_api_access_enabled ? 'ON' : 'Locked OFF'}`}
-                                    tone={preview.safety_locks.customer_api_access_enabled ? 'emerald' : 'amber'}
-                                  />
-                                  <HacosStatusBadge
-                                    label={`Live Billing: ${preview.safety_locks.live_wallet_billing_enabled ? 'ON' : 'Locked OFF'}`}
-                                    tone={preview.safety_locks.live_wallet_billing_enabled ? 'emerald' : 'amber'}
-                                  />
-                                  <HacosStatusBadge
-                                    label={`Runware Resale: ${preview.safety_locks.runware_standalone_api_blocked ? 'Locked Blocked' : 'Open'}`}
-                                    tone={preview.safety_locks.runware_standalone_api_blocked ? 'amber' : 'red'}
-                                  />
+                                      )}
+                                    </div>
+                                  ))}
                                 </div>
-                              </div>
-                            )}
+                              )}
 
-                            {preview?.type === 'payment_issues' && preview.issues?.length > 0 && (
-                              <div className="space-y-1.5">
-                                {preview.issues.map((iss, idx) => (
-                                  <div key={idx} className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px]">
-                                    <span className="font-bold text-slate-900 dark:text-white">{iss.customer_ref}</span> &bull; ₦{iss.amount_ngn} ({iss.status}):{' '}
-                                    <span className="text-slate-600 dark:text-slate-300">{iss.plain_explanation}</span>
+                              {preview?.type === 'approval_decision' && preview.decision?.confirmation_required && (
+                                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/40 space-y-2.5 text-[11px]">
+                                  <div className="flex items-center gap-1.5 font-bold text-amber-900 dark:text-amber-200">
+                                    <HelpCircle className="w-4 h-4 shrink-0" />
+                                    <span>Confirmation Required Before Changing Governance State</span>
                                   </div>
-                                ))}
-                              </div>
-                            )}
+                                  {preview.decision.candidates && preview.decision.candidates.length > 0 && canDecideApprovals && (
+                                    <div className="space-y-2">
+                                      {preview.decision.intent === 'rejected' && (
+                                        <input
+                                          type="text"
+                                          value={confirmRejectNote}
+                                          onChange={e => setConfirmRejectNote(e.target.value)}
+                                          placeholder="Optional note or reason for declining..."
+                                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30"
+                                        />
+                                      )}
+                                      {preview.decision.candidates.map(cand => (
+                                        <div key={cand.id} className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                          <div>
+                                            <p className="font-bold text-slate-900 dark:text-white">
+                                              {cand.approval_code} &bull; {cand.plain_summary?.proposed_action || cand.action_type}
+                                            </p>
+                                            <p className="text-slate-600 dark:text-slate-400">
+                                              {cand.plain_summary?.why_needed || cand.reason}
+                                            </p>
+                                          </div>
+                                          <div className="flex items-center gap-1.5 shrink-0">
+                                            <button
+                                              type="button"
+                                              disabled={sendingChat}
+                                              onClick={() =>
+                                                sendCosPrompt(`Confirm approve ${cand.approval_code}`, {
+                                                  confirm_approval_id: cand.id,
+                                                  confirm: true,
+                                                })
+                                              }
+                                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                                            >
+                                              Confirm Approve
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={sendingChat}
+                                              onClick={() =>
+                                                sendCosPrompt(`Confirm decline ${cand.approval_code}`, {
+                                                  confirm_approval_id: cand.id,
+                                                  confirm: true,
+                                                  note: confirmRejectNote.trim() || 'Declined after executive confirmation',
+                                                })
+                                              }
+                                              className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold"
+                                            >
+                                              Confirm Decline
+                                            </button>
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
 
-                            {msg.verified_facts?.length > 0 && (
-                              <div className="p-2.5 rounded-lg bg-emerald-50/60 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 space-y-1">
-                                <p className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">Verified Facts</p>
-                                <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-700 dark:text-slate-300">
-                                  {msg.verified_facts.map((f, idx) => (
-                                    <li key={idx}>{f}</li>
+                              {preview?.type === 'activation_plan' && preview.safety_locks && (
+                                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5 text-[11px]">
+                                  <p className="font-bold text-slate-900 dark:text-white">Current Safety Lock Status (Read-Only Check)</p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    <HacosStatusBadge
+                                      label={`Customer API: ${preview.safety_locks.customer_api_access_enabled ? 'ON' : 'Locked OFF'}`}
+                                      tone={preview.safety_locks.customer_api_access_enabled ? 'emerald' : 'amber'}
+                                    />
+                                    <HacosStatusBadge
+                                      label={`Live Billing: ${preview.safety_locks.live_wallet_billing_enabled ? 'ON' : 'Locked OFF'}`}
+                                      tone={preview.safety_locks.live_wallet_billing_enabled ? 'emerald' : 'amber'}
+                                    />
+                                    <HacosStatusBadge
+                                      label={`Runware Resale: ${preview.safety_locks.runware_standalone_api_blocked ? 'Locked Blocked' : 'Open'}`}
+                                      tone={preview.safety_locks.runware_standalone_api_blocked ? 'amber' : 'red'}
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              {preview?.type === 'payment_issues' && preview.issues?.length > 0 && (
+                                <div className="space-y-1.5">
+                                  {preview.issues.map((iss, idx) => (
+                                    <div key={idx} className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px]">
+                                      <span className="font-bold text-slate-900 dark:text-white">{iss.customer_ref}</span> &bull; ₦{iss.amount_ngn} ({iss.status}):{' '}
+                                      <span className="text-slate-600 dark:text-slate-300">{iss.plain_explanation}</span>
+                                    </div>
                                   ))}
-                                </ul>
-                              </div>
-                            )}
+                                </div>
+                              )}
 
-                            {msg.missing_data_gaps?.length > 0 && (
-                              <div className="p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 space-y-1">
-                                <p className="text-[10px] font-bold uppercase text-amber-800 dark:text-amber-300">Important Notes &amp; Limitations</p>
-                                <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-amber-900 dark:text-amber-200">
-                                  {msg.missing_data_gaps.map((g, idx) => (
-                                    <li key={idx}>{g}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-
-                            {showTechnicalDetails && canReadAudit && msg.citations?.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                                {msg.citations.map((c, idx) => (
-                                  <span
-                                    key={idx}
-                                    className="px-2 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-[10px] font-mono text-slate-700 dark:text-slate-300"
-                                  >
-                                    [{c.type}] {c.ref}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-
-                            {showTechnicalDetails && canReadAudit && msg.tool_trace?.length > 0 && (
-                              <div>
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedTraceMsgId(expandedTraceMsgId === msg.id ? null : msg.id)}
-                                  className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
-                                >
-                                  {expandedTraceMsgId === msg.id ? 'Hide Tool Trace' : `Inspect Tool Trace (${msg.tool_trace.length})`}
-                                </button>
-                                {expandedTraceMsgId === msg.id && (
-                                  <div className="mt-1.5 space-y-1 text-[11px] font-mono bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-200 dark:border-slate-800">
-                                    {msg.tool_trace.map((tt, idx) => (
-                                      <div key={idx} className="text-slate-600 dark:text-slate-400">
-                                        {tt.tool} [{tt.status}] ({tt.scope}): {tt.summary}
-                                      </div>
+                              {msg.verified_facts?.length > 0 && (
+                                <div className="p-2.5 rounded-lg bg-emerald-50/60 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 space-y-1">
+                                  <p className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">Verified Facts</p>
+                                  <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-700 dark:text-slate-300 break-words">
+                                    {msg.verified_facts.map((f, idx) => (
+                                      <li key={idx}>{f}</li>
                                     ))}
-                                  </div>
-                                )}
-                              </div>
-                            )}
+                                  </ul>
+                                </div>
+                              )}
+
+                              {msg.missing_data_gaps?.length > 0 && (
+                                <div className="p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 space-y-1">
+                                  <p className="text-[10px] font-bold uppercase text-amber-800 dark:text-amber-300">Important Notes &amp; Limitations</p>
+                                  <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-amber-900 dark:text-amber-200 break-words">
+                                    {msg.missing_data_gaps.map((g, idx) => (
+                                      <li key={idx}>{g}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+
+                              {showTechnicalDetails && canReadAudit && msg.citations?.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                  {msg.citations.map((c, idx) => (
+                                    <span
+                                      key={idx}
+                                      className="px-2 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-[10px] font-mono text-slate-700 dark:text-slate-300 break-all"
+                                    >
+                                      [{c.type}] {c.ref}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+
+                              {showTechnicalDetails && canReadAudit && msg.tool_trace?.length > 0 && (
+                                <div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedTraceMsgId(expandedTraceMsgId === msg.id ? null : msg.id)}
+                                    className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
+                                  >
+                                    {expandedTraceMsgId === msg.id ? 'Hide Tool Trace' : `Inspect Tool Trace (${msg.tool_trace.length})`}
+                                  </button>
+                                  {expandedTraceMsgId === msg.id && (
+                                    <div className="mt-1.5 space-y-1 text-[11px] font-mono bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-200 dark:border-slate-800 break-words">
+                                      {msg.tool_trace.map((tt, idx) => (
+                                        <div key={idx} className="text-slate-600 dark:text-slate-400">
+                                          {tt.tool} [{tt.status}] ({tt.scope}): {tt.summary}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+
+                      {/* Live Streaming Bubble */}
+                      {sendingChat && (
+                        <div className="p-3.5 rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/40 dark:bg-indigo-500/10 sm:mr-6 space-y-1.5 text-xs">
+                          <div className="flex items-center gap-2 font-bold text-indigo-700 dark:text-indigo-300">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Chief of Staff</span>
+                            <span className="text-[10px] font-normal text-slate-500">
+                              {streamStatusText || 'Responding...'}
+                            </span>
                           </div>
-                        );
-                      })
+                          {streamPreviewText && (
+                            <SafeExecutiveMarkdown text={streamPreviewText} />
+                          )}
+                        </div>
+                      )}
+
+                      {/* Failed Message Retry Card (deduped via client_message_id) */}
+                      {failedOutgoing && !sendingChat && (
+                        <div className="p-3 rounded-xl border border-red-300 dark:border-red-500/40 bg-red-50 dark:bg-red-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                          <div className="space-y-0.5 min-w-0">
+                            <p className="font-bold text-red-800 dark:text-red-300">Message failed to complete</p>
+                            <p className="text-[11px] text-red-700 dark:text-red-200 break-words">{failedOutgoing.error}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              sendCosPrompt(failedOutgoing.text, {
+                                attachment_ids: failedOutgoing.attachmentIds,
+                                submitted_urls: failedOutgoing.submittedUrls,
+                                client_message_id: failedOutgoing.clientMessageId,
+                              })
+                            }
+                            className="min-h-[40px] px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Retry</span>
+                          </button>
+                        </div>
+                      )}
+
+                      <div ref={messagesEndRef} />
+                    </div>
+
+                    {canGenerateBriefs && (
+                      <HacosCosChatComposer
+                        threadId={selectedThreadId}
+                        chatInput={chatInput}
+                        setChatInput={setChatInput}
+                        preferredLanguage={preferredLanguage}
+                        setPreferredLanguage={setPreferredLanguage}
+                        sendingChat={sendingChat}
+                        onStopGenerating={handleStopGenerating}
+                        onSend={opts =>
+                          sendCosPrompt(opts.text, {
+                            attachment_ids: opts.attachmentIds,
+                            submitted_urls: opts.submittedUrls,
+                          })
+                        }
+                        draftAttachments={draftAttachments}
+                        setDraftAttachments={setDraftAttachments}
+                        attachedLinks={attachedLinks}
+                        setAttachedLinks={setAttachedLinks}
+                      />
                     )}
                   </div>
-
-                  {canGenerateBriefs && (
-                    <form onSubmit={handleSendMessage} className="flex gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                      <input
-                        type="text"
-                        value={chatInput}
-                        onChange={e => setChatInput(e.target.value)}
-                        placeholder="Speak naturally, e.g. 'Give me today's company report' or 'Assign Ops team to follow up failed orders'..."
-                        className="flex-1 px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs"
-                        disabled={sendingChat}
-                      />
-                      <button
-                        type="submit"
-                        disabled={sendingChat || !chatInput.trim()}
-                        className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>{sendingChat ? 'Sending...' : 'Send'}</span>
-                      </button>
-                    </form>
-                  )}
-                </div>
-              )}
-            </HacosDataPanel>
+                )}
+              </HacosDataPanel>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* TAB 3: EXECUTIVE BRIEFS & DEPARTMENT REPORTS */}
       {tab === 'briefs_reports' && (

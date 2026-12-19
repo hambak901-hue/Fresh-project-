@@ -48,6 +48,7 @@ const SuperAdminDashboard = lazyRetry(() => import('./components/admin/SuperAdmi
 const NinServicesPage = lazyRetry(() => import('./components/customer/NinServicesPage'), 'NinServicesPage');
 const MandatoryPinSetupModal = lazyRetry(() => import('./components/customer/MandatoryPinSetupModal'), 'MandatoryPinSetupModal');
 const MandatoryPasswordResetModal = lazyRetry(() => import('./components/customer/MandatoryPasswordResetModal'), 'MandatoryPasswordResetModal');
+const SupportChatWidget = lazyRetry(() => import('./components/customer/SupportChatWidget'), 'SupportChatWidget');
 
 function normalizePublicPageKey(raw: string): string {
   const clean = raw.replace(/^#/, '').trim();
@@ -1505,6 +1506,13 @@ function MainAppContent() {
             onCompleted={() => setForcePinSetupOpen(false)}
             onLogout={handleCustomerLogout}
           />
+        </Suspense>
+      )}
+
+      {/* Small Collapsible Customer Support Assistant (Public & Customer Views Only) */}
+      {(activePhase === '02' || activePhase === '03') && !authModalOpen && !walletModalOpen && (
+        <Suspense fallback={null}>
+          <SupportChatWidget user={user} />
         </Suspense>
       )}
     </div>

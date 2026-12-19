@@ -814,4 +814,36 @@ class SupportController
 
         Response::success(['deleted_id' => $ticketId], "Support ticket {$ticketId} removed.");
     }
+
+    /**
+     * 8. POST /api/support/assistant/message (Public-safe customer support assistant)
+     */
+    public function assistantMessage(Request $request): void
+    {
+        $user = Auth::user($request);
+        $res = \HambakTech\Services\CustomerSupportAssistantService::answerMessage($this->db, $user, $request);
+        if (empty($res['ok'])) {
+            Response::error((string)($res['error'] ?? 'Unable to answer right now.'), (int)($res['status'] ?? 400));
+            return;
+        }
+        unset($res['ok']);
+        Response::success($res);
+    }
+
+    /**
+     * 9. POST /api/support/assistant/escalate (Escalate chat to human support ticket / alert)
+     */
+    public function assistantEscalate(Request $request): void
+    {
+        $user = Auth::user($request);
+        $res = \HambakTech\Services\CustomerSupportAssistantService::escalateToHuman($this->db, $user, $request);
+        if (empty($res['ok'])) {
+            Response::error((string)($res['error'] ?? 'Unable to escalate request right now.'), (int)($res['status'] ?? 400));
+            return;
+        }
+        $status = (int)($res['status'] ?? 201);
+        $msg = (string)($res['message'] ?? 'Escalated to human support.');
+        unset($res['ok'], $res['status']);
+        Response::success($res, $msg, $status);
+    }
 }

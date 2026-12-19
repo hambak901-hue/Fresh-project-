@@ -72,6 +72,55 @@ class HacosCommandCentreController
         Response::success($res, 'Chief of Staff response generated');
     }
 
+    public function sendMessageStream(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        HacosCommandCentreService::streamMessage($this->db, $ctx, $id, $request->getBody(), $request);
+    }
+
+    public function uploadAttachments(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $res = HacosCommandCentreService::uploadAttachments($this->db, $ctx, $id, $request);
+        Response::success($res, 'Attachment(s) processed securely', 201);
+    }
+
+    public function downloadAttachment(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        HacosCommandCentreService::downloadAttachment($this->db, $ctx, $id, $request);
+    }
+
+    public function deleteAttachment(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $res = HacosCommandCentreService::deleteAttachment($this->db, $ctx, $id, $request);
+        Response::success($res, 'Draft attachment removed');
+    }
+
+    public function previewLink(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $res = HacosCommandCentreService::previewLink($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success($res, $res['ok'] ? 'Link preview retrieved' : ($res['error'] ?? 'Link preview unavailable'));
+    }
+
+    public function transcribeAudio(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $res = HacosCommandCentreService::transcribeAudio($this->db, $ctx, $id, $request);
+        if (empty($res['ok'])) {
+            Response::error((string)($res['message'] ?? 'Audio transcription unavailable.'), 422, $res, (string)($res['code'] ?? 'STT_UNAVAILABLE'));
+        }
+        Response::success($res, 'Audio transcribed');
+    }
+
     public function listBriefs(Request $request): void
     {
         $ctx = $this->boot($request);
