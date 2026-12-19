@@ -95,4 +95,25 @@ class HacosSecurityComplianceController
         $ev = HacosSecurityComplianceService::resolveSecurityEvent($this->db, $ctx, $id, $request->getBody(), $request);
         Response::success(['security_event' => $ev], 'Security event updated');
     }
+
+    public function verifyAuditLedger(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        $res = HacosSecurityComplianceService::verifyAuditLedgerReport($this->db, $ctx, $request);
+        Response::success($res, 'Audit ledger verification completed (read-only)');
+    }
+
+    public function runAuditSelfTest(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        $res = HacosSecurityComplianceService::runSyntheticAuditSelfTest($this->db, $ctx, $request);
+        Response::success($res, 'Isolated synthetic audit tamper self-test completed');
+    }
+
+    public function verifyControls(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        $res = HacosSecurityComplianceService::runControlVerificationSuite($this->db, $ctx, $request);
+        Response::success($res, 'Evidence-based security control verification completed');
+    }
 }

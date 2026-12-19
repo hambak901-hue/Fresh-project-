@@ -1206,23 +1206,52 @@ $router->post('/api/v1/hacos/command-centre/alerts/:id/ack', [HacosCommandCentre
 $router->get('/api/v1/hacos/projects/overview', [HacosTaskProjectController::class, 'overview']);
 $router->get('/api/v1/hacos/projects', [HacosTaskProjectController::class, 'listProjects']);
 $router->post('/api/v1/hacos/projects', [HacosTaskProjectController::class, 'createProject']);
+$router->get('/api/v1/hacos/projects/:id', [HacosTaskProjectController::class, 'getProject']);
+$router->patch('/api/v1/hacos/projects/:id', [HacosTaskProjectController::class, 'updateProject']);
+$router->post('/api/v1/hacos/projects/:id', [HacosTaskProjectController::class, 'updateProject']);
+$router->post('/api/v1/hacos/projects/:id/archive', [HacosTaskProjectController::class, 'archiveProject']);
+$router->post('/api/v1/hacos/projects/:id/close', [HacosTaskProjectController::class, 'closeProject']);
+$router->post('/api/v1/hacos/projects/:id/milestones', [HacosTaskProjectController::class, 'addProjectMilestone']);
+$router->patch('/api/v1/hacos/project-milestones/:id', [HacosTaskProjectController::class, 'updateProjectMilestone']);
+$router->post('/api/v1/hacos/project-milestones/:id', [HacosTaskProjectController::class, 'updateProjectMilestone']);
+$router->delete('/api/v1/hacos/project-milestones/:id', [HacosTaskProjectController::class, 'deleteProjectMilestone']);
+$router->post('/api/v1/hacos/projects/:id/dependencies', [HacosTaskProjectController::class, 'addProjectDependency']);
+$router->delete('/api/v1/hacos/project-dependencies/:id', [HacosTaskProjectController::class, 'removeProjectDependency']);
 $router->get('/api/v1/hacos/project-tasks', [HacosTaskProjectController::class, 'listTasks']);
 $router->post('/api/v1/hacos/project-tasks', [HacosTaskProjectController::class, 'createTask']);
 $router->post('/api/v1/hacos/project-tasks/orchestrate', [HacosTaskProjectController::class, 'orchestrate']);
+$router->get('/api/v1/hacos/project-tasks/:id', [HacosTaskProjectController::class, 'getTask']);
+$router->patch('/api/v1/hacos/project-tasks/:id', [HacosTaskProjectController::class, 'updateTask']);
+$router->post('/api/v1/hacos/project-tasks/:id', [HacosTaskProjectController::class, 'updateTask']);
+$router->post('/api/v1/hacos/project-tasks/:id/archive', [HacosTaskProjectController::class, 'archiveTask']);
 $router->post('/api/v1/hacos/project-tasks/:id/assign', [HacosTaskProjectController::class, 'assignTask']);
 $router->post('/api/v1/hacos/project-tasks/:id/dependencies', [HacosTaskProjectController::class, 'addDependency']);
+$router->delete('/api/v1/hacos/project-tasks/:id/dependencies/:depId', [HacosTaskProjectController::class, 'removeDependency']);
 $router->patch('/api/v1/hacos/project-tasks/:id/status', [HacosTaskProjectController::class, 'transitionTask']);
 $router->post('/api/v1/hacos/project-tasks/:id/status', [HacosTaskProjectController::class, 'transitionTask']);
 $router->post('/api/v1/hacos/project-tasks/:id/execute', [HacosTaskProjectController::class, 'executeAiRun']);
+$router->get('/api/v1/hacos/project-tasks/:id/comments', [HacosTaskProjectController::class, 'listComments']);
 $router->post('/api/v1/hacos/project-tasks/:id/comments', [HacosTaskProjectController::class, 'addComment']);
+$router->get('/api/v1/hacos/project-tasks/:id/attachments', [HacosTaskProjectController::class, 'listAttachments']);
+$router->post('/api/v1/hacos/project-tasks/:id/attachments', [HacosTaskProjectController::class, 'addAttachment']);
+$router->delete('/api/v1/hacos/project-tasks/:id/attachments/:attId', [HacosTaskProjectController::class, 'deleteAttachment']);
 
 // HACOS Phase K — Department Workflows & 40 Canonical Position Templates
 $router->get('/api/v1/hacos/workflows/overview', [HacosDepartmentWorkflowController::class, 'overview']);
 $router->get('/api/v1/hacos/position-templates', [HacosDepartmentWorkflowController::class, 'listTemplates']);
+$router->patch('/api/v1/hacos/position-templates/:code/status', [HacosDepartmentWorkflowController::class, 'toggleTemplate']);
 $router->post('/api/v1/hacos/position-templates/:code/instantiate', [HacosDepartmentWorkflowController::class, 'instantiateTemplate']);
 $router->post('/api/v1/hacos/workflows', [HacosDepartmentWorkflowController::class, 'createWorkflow']);
+$router->get('/api/v1/hacos/workflows/:id', [HacosDepartmentWorkflowController::class, 'getWorkflow']);
+$router->patch('/api/v1/hacos/workflows/:id', [HacosDepartmentWorkflowController::class, 'updateWorkflow']);
+$router->post('/api/v1/hacos/workflows/:id/status', [HacosDepartmentWorkflowController::class, 'setWorkflowStatus']);
+$router->post('/api/v1/hacos/workflows/:id/version', [HacosDepartmentWorkflowController::class, 'versionWorkflow']);
 $router->post('/api/v1/hacos/workflows/:id/runs', [HacosDepartmentWorkflowController::class, 'startRun']);
+$router->get('/api/v1/hacos/workflow-runs/:id', [HacosDepartmentWorkflowController::class, 'getRun']);
 $router->post('/api/v1/hacos/workflow-runs/:id/advance', [HacosDepartmentWorkflowController::class, 'advanceRun']);
+$router->post('/api/v1/hacos/workflow-runs/:id/fail', [HacosDepartmentWorkflowController::class, 'failRun']);
+$router->post('/api/v1/hacos/workflow-runs/:id/retry', [HacosDepartmentWorkflowController::class, 'retryRun']);
+$router->post('/api/v1/hacos/workflow-runs/:id/cancel', [HacosDepartmentWorkflowController::class, 'cancelRun']);
 
 // HACOS Phase L — Read-Only Business Integration Adapters
 $router->get('/api/v1/hacos/integrations/overview', [HacosIntegrationsController::class, 'overview']);
@@ -1232,10 +1261,13 @@ $router->post('/api/v1/hacos/integrations/proposals', [HacosIntegrationsControll
 
 // HACOS Phase M — Customer Service Intelligence
 $router->get('/api/v1/hacos/customer-service/overview', [HacosCustomerServiceController::class, 'overview']);
+$router->get('/api/v1/hacos/customer-service/tickets/:id/context', [HacosCustomerServiceController::class, 'ticketContext']);
 $router->post('/api/v1/hacos/customer-service/triage', [HacosCustomerServiceController::class, 'triage']);
 $router->post('/api/v1/hacos/customer-service/drafts', [HacosCustomerServiceController::class, 'createDraft']);
+$router->patch('/api/v1/hacos/customer-service/drafts/:id', [HacosCustomerServiceController::class, 'editDraft']);
 $router->post('/api/v1/hacos/customer-service/drafts/:id/approve', [HacosCustomerServiceController::class, 'approveDraft']);
 $router->post('/api/v1/hacos/customer-service/escalations', [HacosCustomerServiceController::class, 'escalate']);
+$router->patch('/api/v1/hacos/customer-service/escalations/:id', [HacosCustomerServiceController::class, 'updateEscalation']);
 
 // HACOS Phase N — Finance & Reconciliation Governance
 $router->get('/api/v1/hacos/finance/overview', [HacosFinanceController::class, 'overview']);
@@ -1319,6 +1351,8 @@ $router->post('/api/v1/hacos/reporting/definitions', [HacosReportingAutomationCo
 $router->put('/api/v1/hacos/reporting/definitions/:id', [HacosReportingAutomationController::class, 'saveDefinition']);
 $router->post('/api/v1/hacos/reporting/reports/generate', [HacosReportingAutomationController::class, 'generateReport']);
 $router->get('/api/v1/hacos/reporting/reports/:id/export', [HacosReportingAutomationController::class, 'exportReport']);
+$router->post('/api/v1/hacos/reporting/reports/:id/confirm-export', [HacosReportingAutomationController::class, 'confirmExport']);
+$router->post('/api/v1/hacos/reporting/reports/:id/deliver-email', [HacosReportingAutomationController::class, 'deliverEmail']);
 $router->post('/api/v1/hacos/reporting/schedules', [HacosReportingAutomationController::class, 'saveSchedule']);
 $router->put('/api/v1/hacos/reporting/schedules/:id', [HacosReportingAutomationController::class, 'saveSchedule']);
 $router->post('/api/v1/hacos/reporting/schedules/:id/run', [HacosReportingAutomationController::class, 'runSchedule']);
@@ -1338,6 +1372,9 @@ $router->post('/api/v1/hacos/security/access-reviews', [HacosSecurityComplianceC
 $router->post('/api/v1/hacos/security/dsar-export', [HacosSecurityComplianceController::class, 'dsarExport']);
 $router->post('/api/v1/hacos/security/retention-requests', [HacosSecurityComplianceController::class, 'createRetentionRequest']);
 $router->post('/api/v1/hacos/security/events/:id/resolve', [HacosSecurityComplianceController::class, 'resolveSecurityEvent']);
+$router->get('/api/v1/hacos/security/audit-ledger/verify', [HacosSecurityComplianceController::class, 'verifyAuditLedger']);
+$router->post('/api/v1/hacos/security/audit-ledger/self-test', [HacosSecurityComplianceController::class, 'runAuditSelfTest']);
+$router->post('/api/v1/hacos/security/controls/verify', [HacosSecurityComplianceController::class, 'verifyControls']);
 
 // HACOS Phase V — Performance, Reliability & Resilience
 $router->get('/api/v1/hacos/resilience/overview', [HacosResilienceController::class, 'overview']);

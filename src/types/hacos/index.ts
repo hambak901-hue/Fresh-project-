@@ -2728,19 +2728,77 @@ export type HacosProjectTaskStatus =
   | 'cancelled'
   | 'archived';
 
+export interface HacosDepartmentOption {
+  dept_code: string;
+  name: string;
+  status: string;
+}
+
 export interface HacosProject {
   id: string;
   project_code: string;
   title: string;
   objective?: string;
+  scope?: string | null;
   description?: string;
   department_code: string;
+  department_name?: string | null;
   country_code: string;
   priority?: 'low' | 'medium' | 'high' | 'critical';
   owner_user_id?: string | null;
+  owner_name?: string | null;
   target_date?: string | null;
+  budget_usd?: number;
+  resource_allocation?: string | null;
+  progress_pct?: number;
   status: 'draft' | 'active' | 'blocked' | 'completed' | 'cancelled' | 'archived';
+  closure_approval_id?: string | null;
+  closed_by_user_id?: string | null;
+  closed_by_name?: string | null;
+  closure_notes?: string | null;
+  completed_at?: string | null;
+  archived_at?: string | null;
   created_by_user_id?: string;
+  updated_by_user_id?: string | null;
+  created_at: string;
+  task_stats?: {
+    total: number;
+    verified: number;
+    pending_verify: number;
+    blocked: number;
+    overdue: number;
+    open: number;
+  };
+  milestone_stats?: {
+    total: number;
+    completed: number;
+  };
+}
+
+export interface HacosProjectMilestone {
+  id: string;
+  project_id: string;
+  title: string;
+  description?: string | null;
+  deliverable_notes?: string | null;
+  due_date?: string | null;
+  status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
+  display_order: number;
+  completed_by_user_id?: string | null;
+  completed_by_name?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosProjectDependency {
+  id: string;
+  project_id: string;
+  depends_on_project_id: string;
+  dependency_type: 'finish_to_start' | 'approval_gate';
+  project_code?: string;
+  depends_on_project_code?: string;
+  depends_on_project_title?: string;
+  depends_on_status?: string;
   created_at: string;
 }
 
@@ -2748,23 +2806,45 @@ export interface HacosProjectTask {
   id: string;
   task_code: string;
   project_id?: string | null;
+  project_code?: string | null;
+  project_title?: string | null;
+  milestone_id?: string | null;
+  milestone_title?: string | null;
   department_code: string;
   country_code: string;
   title: string;
   description: string;
+  acceptance_criteria?: string | null;
   priority: 'low' | 'medium' | 'high' | 'critical';
   status: HacosProjectTaskStatus;
   assignee_type: 'human' | 'ai_employee' | 'unassigned';
   assignee_user_id?: string | null;
+  assignee_name?: string | null;
   assignee_ai_employee_id?: string | null;
+  assignee_ai_name?: string | null;
+  assignee_ai_dept?: string | null;
   requires_approval: boolean | number;
   approval_id?: string | null;
   due_at?: string | null;
+  is_overdue?: boolean;
   deliverable_summary?: string | null;
+  evidence_summary?: string | null;
   verification_notes?: string | null;
+  verification_evidence_json?: string | null;
+  verification_evidence?: Record<string, any> | null;
+  rejection_reason?: string | null;
+  revision_count?: number;
   verified_by_user_id?: string | null;
+  verified_by_name?: string | null;
   verified_at?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  archived_at?: string | null;
+  comments_count?: number;
+  attachments_count?: number;
+  runs_count?: number;
   created_by_user_id?: string;
+  created_by_name?: string | null;
   created_at: string;
 }
 
@@ -2773,13 +2853,70 @@ export interface HacosTaskDependency {
   task_id: string;
   depends_on_task_id: string;
   dependency_type: 'finish_to_start' | 'approval_gate';
+  task_code?: string;
+  depends_on_task_code?: string;
+  depends_on_title?: string;
+  depends_on_status?: string;
   created_at: string;
+}
+
+export interface HacosTaskComment {
+  id: string;
+  task_id: string;
+  author_type: 'human' | 'ai_employee' | 'system';
+  author_user_id?: string | null;
+  author_name?: string | null;
+  author_ai_employee_id?: string | null;
+  author_ai_name?: string | null;
+  comment_text: string;
+  created_at: string;
+}
+
+export interface HacosTaskAttachment {
+  id: string;
+  task_id: string;
+  file_name: string;
+  artifact_type: 'report' | 'evidence' | 'screenshot' | 'specification' | 'document' | 'log' | 'link' | 'other';
+  storage_ref: string;
+  sha256_checksum: string;
+  uploaded_by_user_id?: string | null;
+  uploaded_by_name?: string | null;
+  created_at: string;
+}
+
+export interface HacosAuditActivityItem {
+  id: string;
+  actor_type: string;
+  actor_name?: string | null;
+  action: string;
+  resource_type: string;
+  result_status: string;
+  before_after_diff_json?: string | null;
+  created_at_utc: string;
+}
+
+export interface HacosDepartmentWorkload {
+  department_code: string;
+  department_name: string;
+  active_projects: number;
+  total_tasks: number;
+  in_progress: number;
+  pending_verify: number;
+  blocked: number;
+  overdue: number;
+  verified: number;
+  rejected: number;
+  revision_requested: number;
+  ai_runs: number;
+  ai_cost_usd: number;
 }
 
 export interface HacosTaskExecutionRun {
   id: string;
   task_id: string;
   ai_employee_id?: string | null;
+  ai_employee_name?: string | null;
+  triggered_by_name?: string | null;
   provider_id?: string | null;
   model_id?: string | null;
   model_name?: string | null;
@@ -2802,25 +2939,73 @@ export interface HacosTaskExecutionRun {
   created_at: string;
 }
 
+export interface HacosProjectDetailResponse {
+  success: boolean;
+  project: HacosProject;
+  milestones: HacosProjectMilestone[];
+  tasks: HacosProjectTask[];
+  upstream_dependencies: Array<{ id: string; depends_on_project_id: string; project_code: string; title: string; status: string; dependency_type: string }>;
+  downstream_dependencies: Array<{ id: string; project_id: string; project_code: string; title: string; status: string; dependency_type: string }>;
+  closure_readiness: {
+    ready: boolean;
+    active_task_count: number;
+    verified_task_count: number;
+    unverified_task_count: number;
+  };
+  activity: HacosAuditActivityItem[];
+}
+
+export interface HacosTaskDetailResponse {
+  success: boolean;
+  task: HacosProjectTask;
+  upstream_dependencies: Array<{ id: string; depends_on_task_id: string; task_code: string; title: string; status: string; department_code: string; dependency_type: string }>;
+  downstream_dependencies: Array<{ id: string; task_id: string; task_code: string; title: string; status: string; department_code: string; dependency_type: string }>;
+  comments: HacosTaskComment[];
+  attachments: HacosTaskAttachment[];
+  execution_runs: HacosTaskExecutionRun[];
+  activity: HacosAuditActivityItem[];
+}
+
 export interface HacosTasksProjectsOverviewResponse {
   success: boolean;
   summary: {
     total_projects: number;
     active_projects: number;
+    completed_projects: number;
     total_tasks: number;
+    queued_tasks: number;
+    assigned_tasks: number;
     in_progress_tasks: number;
     pending_verify_tasks: number;
+    revision_requested_tasks: number;
     verified_tasks: number;
+    rejected_tasks: number;
     blocked_tasks: number;
+    overdue_tasks: number;
     execution_runs_count: number;
+    total_ai_tokens: number;
+    total_ai_cost_usd: number;
   };
+  department_workload: HacosDepartmentWorkload[];
+  departments: HacosDepartmentOption[];
   projects: HacosProject[];
+  milestones: HacosProjectMilestone[];
+  project_dependencies: HacosProjectDependency[];
   tasks: HacosProjectTask[];
   dependencies: HacosTaskDependency[];
   execution_runs: HacosTaskExecutionRun[];
 }
 
 // ---- PHASE K — DEPARTMENT WORKFLOWS & 40 CANONICAL POSITION TEMPLATES ----
+
+export interface HacosLiveDepartmentRef {
+  dept_code: string;
+  name: string;
+  country_code?: string;
+  reporting_line?: string;
+  is_independent_oversight?: number | boolean;
+  display_order?: number;
+}
 
 export interface HacosPositionTemplate {
   id: string;
@@ -2836,7 +3021,19 @@ export interface HacosPositionTemplate {
   responsibilities_json?: string;
   restrictions?: string[];
   restrictions_json?: string;
+  qualifications?: string[];
+  qualifications_json?: string;
   is_active?: boolean | number;
+  active_instances_count?: number;
+  parent_position_id?: string | null;
+  instantiated_positions?: Array<{
+    id: string;
+    position_code: string;
+    title: string;
+    reports_to_position_id?: string | null;
+    country_code?: string;
+    status: string;
+  }>;
 }
 
 export interface HacosDepartmentWorkflowStep {
@@ -2844,11 +3041,17 @@ export interface HacosDepartmentWorkflowStep {
   workflow_id: string;
   step_order: number;
   step_title: string;
+  description?: string | null;
   owner_template_code?: string | null;
   actor_type: 'human' | 'ai_employee' | 'human_approval';
   requires_approval: boolean | number;
   approval_tier: number;
   instructions?: string;
+  expected_inputs?: string[];
+  expected_outputs?: string[];
+  sla_hours?: number | null;
+  depends_on_step_order?: number | null;
+  retry_limit?: number;
 }
 
 export interface HacosDepartmentWorkflow {
@@ -2858,22 +3061,69 @@ export interface HacosDepartmentWorkflow {
   country_code: string;
   name: string;
   description: string;
+  objective?: string | null;
   trigger_type: string;
   sla_hours: number;
+  version?: number;
+  parent_workflow_id?: string | null;
+  is_latest_version?: number | boolean;
   status: 'draft' | 'active' | 'paused' | 'archived';
+  runs_count?: number;
+  active_runs_count?: number;
+  completed_runs_count?: number;
   steps: HacosDepartmentWorkflowStep[];
   created_at: string;
+  updated_at?: string;
+}
+
+export interface HacosDepartmentWorkflowRunStep {
+  id: string;
+  run_id: string;
+  workflow_id: string;
+  step_order: number;
+  step_title: string;
+  owner_template_code?: string | null;
+  actor_type: 'human' | 'ai_employee' | 'human_approval';
+  requires_approval: boolean | number;
+  approval_tier: number;
+  depends_on_step_order?: number | null;
+  retry_limit: number;
+  attempt_count: number;
+  sla_hours?: number | null;
+  status: 'pending' | 'running' | 'awaiting_approval' | 'completed' | 'failed' | 'skipped' | 'cancelled';
+  linked_task_id?: string | null;
+  approval_id?: string | null;
+  output_summary?: string | null;
+  error_message?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
 }
 
 export interface HacosDepartmentWorkflowRun {
   id: string;
   run_code: string;
   workflow_id: string;
+  workflow_name?: string;
+  workflow_code?: string;
+  workflow_version?: number;
+  total_steps?: number;
   department_code: string;
   country_code: string;
   current_step_order: number;
   status: 'running' | 'awaiting_approval' | 'completed' | 'failed' | 'cancelled';
   approval_id?: string | null;
+  linked_task_id?: string | null;
+  outcome_summary?: string | null;
+  failure_reason?: string | null;
+  approval?: {
+    id: string;
+    action_type: string;
+    status: string;
+    tier: number;
+    risk_level: string;
+    reason?: string;
+  } | null;
+  steps?: HacosDepartmentWorkflowRunStep[];
   started_by_user_id?: string;
   completed_at?: string | null;
   created_at: string;
@@ -2883,12 +3133,20 @@ export interface HacosDepartmentWorkflowsOverviewResponse {
   success: boolean;
   summary: {
     position_templates_count: number;
+    position_templates_inactive?: number;
+    templates_instantiated_count?: number;
     departments_covered: number;
+    live_departments_count?: number;
     workflows_count: number;
     active_workflows: number;
+    paused_workflows?: number;
     workflow_runs_count: number;
+    running_runs?: number;
     awaiting_approval_runs: number;
+    completed_runs?: number;
+    failed_runs?: number;
   };
+  departments?: HacosLiveDepartmentRef[];
   department_template_counts: Record<string, number>;
   position_templates: HacosPositionTemplate[];
   workflows: HacosDepartmentWorkflow[];
@@ -2963,6 +3221,11 @@ export interface HacosCsTicketAnalysis {
   intent_category: string;
   sentiment: string;
   sla_risk: string;
+  priority_recommendation?: string;
+  recommended_department?: string;
+  suggested_next_action?: string | null;
+  confidence_score?: number | string;
+  uncertainty_note?: string | null;
   masked_customer_label: string;
   grounded_summary: string;
   citations?: Array<{ doc_code?: string; title?: string; citation?: string }>;
@@ -2979,8 +3242,13 @@ export interface HacosCsReplyDraft {
   draft_text: string;
   citations?: Array<{ doc_code?: string; title?: string; citation?: string }>;
   citations_json?: string;
+  generation_mode?: string;
+  model_name?: string | null;
   requires_human_review: boolean | number;
-  status: 'pending_approval' | 'approved_sent' | 'rejected';
+  status: 'pending_approval' | 'approved_sent' | 'rejected' | 'superseded';
+  delivery_status?: 'pending_approval' | 'pending_dispatch' | 'sent' | 'dispatch_failed' | 'rejected';
+  delivery_error?: string | null;
+  dispatch_attempts?: number;
   created_by_user_id?: string | null;
   reviewed_by_user_id?: string | null;
   review_notes?: string | null;
@@ -2997,10 +3265,16 @@ export interface HacosCsEscalation {
   target_department_code: string;
   severity: string;
   reason: string;
+  evidence_summary?: string | null;
+  sla_due_at?: string | null;
+  resolution_notes?: string | null;
+  assigned_to_user_id?: string | null;
   linked_task_id?: string | null;
   linked_alert_id?: string | null;
   status: 'open' | 'acknowledged' | 'resolved';
   escalated_by_user_id?: string;
+  resolved_by_user_id?: string | null;
+  resolved_at?: string | null;
   created_at: string;
 }
 
@@ -3011,10 +3285,14 @@ export interface HacosCustomerServiceOverviewResponse {
     analyses_count: number;
     pending_reply_drafts: number;
     approved_replies_sent: number;
+    failed_dispatches?: number;
     open_escalations: number;
+    resolved_escalations?: number;
+    pii_masking_active?: boolean;
   };
   tickets: Array<{
     id: string;
+    ticket_number?: string;
     subject: string;
     category: string;
     priority: string;
@@ -3027,7 +3305,105 @@ export interface HacosCustomerServiceOverviewResponse {
   escalations: HacosCsEscalation[];
 }
 
+export interface HacosCsTicketContextResponse {
+  success: boolean;
+  ticket: {
+    id: string;
+    ticket_number?: string;
+    subject: string;
+    description: string;
+    category: string;
+    priority: string;
+    status: string;
+    masked_customer: string;
+    pii_revealed: boolean;
+    created_at?: string | null;
+  };
+  replies: Array<{
+    id: string;
+    is_staff: boolean;
+    is_internal_note: boolean;
+    message: string;
+    created_at: string;
+  }>;
+  analyses: HacosCsTicketAnalysis[];
+  drafts: HacosCsReplyDraft[];
+  escalations: HacosCsEscalation[];
+}
+
 // ---- PHASE N — FINANCE & RECONCILIATION GOVERNANCE ----
+
+export interface HacosFinanceAuditEvent {
+  id: string;
+  action: string;
+  entity_type: string;
+  entity_id?: string | null;
+  outcome: string;
+  actor_email?: string | null;
+  actor_role?: string | null;
+  metadata_json?: string | null;
+  created_at: string;
+}
+
+export interface HacosFinanceReconRun {
+  id: string;
+  run_code: string;
+  department_code: string;
+  country_code: string;
+  currency: string;
+  non_destructive: boolean | number;
+  accounts_scanned: number;
+  discrepancy_count: number;
+  new_discrepancy_count: number;
+  updated_discrepancy_count: number;
+  customer_wallet_liability_ngn: number;
+  total_wallet_balance_ngn: number;
+  integrity_passed_count: number;
+  integrity_total_count: number;
+  suite_overview_json?: string | null;
+  run_by_user_id?: string | null;
+  created_at: string;
+}
+
+export interface HacosFinanceSuiteSummary {
+  overview?: Record<string, unknown>;
+  A_wallets_vs_ledger?: {
+    accounts_scanned?: number;
+    discrepancy_count?: number;
+    customer_wallet_liability_ngn?: number;
+    customer_ledger_net_ngn?: number;
+    delta_ngn?: number;
+  };
+  B_deductions_vs_orders?: Record<string, unknown>;
+  C_revenue_vs_charges?: Record<string, unknown>;
+  D_provider_expenditure?: Record<string, unknown>;
+  E_paystack_funding?: Record<string, unknown>;
+  F_refund_reconciliation?: {
+    total_refunds?: number;
+    total_refund_amount?: number;
+    double_reversal_count?: number;
+    unmatched_refund_count?: number;
+    confirmed_provider_loss_total?: number;
+    phantom_loss_distortion_total?: number;
+  };
+  G_commissions?: Record<string, unknown>;
+  H_entries_vs_transactions?: Record<string, unknown>;
+  I_cost_separation_and_manual?: {
+    active_sale_entries?: number;
+    total_recorded_cost?: number;
+    total_external_provider_cost?: number;
+    total_internal_fulfilment_cost?: number;
+    unallocated_cost_difference?: number;
+    incomplete_cost_separation_count?: number;
+    unverified_cost_count?: number;
+  };
+  J_business_expenses?: Record<string, unknown>;
+  integrity_validation?: {
+    passed_count?: number;
+    total_count?: number;
+    all_passed?: boolean;
+  };
+}
 
 export interface HacosFinanceDiscrepancy {
   id: string;
@@ -3035,11 +3411,14 @@ export interface HacosFinanceDiscrepancy {
   source_check: string;
   department_code?: string;
   country_code?: string;
+  currency?: string;
+  recon_run_id?: string | null;
   severity: 'low' | 'medium' | 'high' | 'critical';
   classification: string;
   amount_ngn: number;
   description: string;
   reference_entity: string;
+  metadata_json?: string | null;
   status: 'open' | 'investigating' | 'proposal_submitted' | 'resolved';
   linked_task_id?: string | null;
   created_at: string;
@@ -3050,12 +3429,20 @@ export interface HacosFinanceCorrectionProposal {
   proposal_code: string;
   discrepancy_id?: string | null;
   department_code?: string;
+  country_code?: string;
+  currency?: string;
   adjustment_type: string;
   account_code: string;
   amount_ngn: number;
   rationale: string;
   approval_tier: number;
   approval_id?: string | null;
+  approval_code?: string | null;
+  approval_status?: string | null;
+  payload_sha256?: string | null;
+  decision_note?: string | null;
+  decided_by_user_id?: string | null;
+  decided_at?: string | null;
   status: 'awaiting_approval' | 'approved' | 'rejected' | 'executed' | 'blocked';
   proposed_by_user_id?: string;
   created_at: string;
@@ -3066,10 +3453,16 @@ export interface HacosFinanceAuditBrief {
   brief_code: string;
   period_label: string;
   department_code?: string;
+  country_code?: string;
+  currency?: string;
+  recon_run_id?: string | null;
   summary_text: string;
-  metrics_snapshot?: { calls?: number; total_usd?: number };
+  metrics_snapshot?: Record<string, unknown>;
   metrics_snapshot_json?: string;
+  brief_sha256?: string | null;
   discrepancy_count: number;
+  customer_wallet_liability_ngn?: number;
+  total_wallet_balance_ngn?: number;
   ai_budget_usd_used: number;
   generated_by_user_id?: string;
   created_at: string;
@@ -3079,17 +3472,31 @@ export interface HacosFinanceOverviewResponse {
   success: boolean;
   summary: {
     authoritative_wallet_liability_ngn: number;
+    customer_wallet_liability_ngn?: number;
+    customer_wallet_accounts?: number;
+    total_wallet_balance_ngn?: number;
+    total_active_accounts?: number;
     open_discrepancies: number;
     pending_correction_proposals: number;
     audit_briefs_count: number;
     ai_spend_usd_total: number;
     zero_duplicate_ledgers: boolean;
+    country_code?: string;
+    currency?: string;
+    scan_status?: 'never_scanned' | 'discrepancies_open' | 'clean_verified';
+    last_recon_at?: string | null;
+    last_recon_run_code?: string | null;
+    recon_runs_count?: number;
   };
   allowed_adjustment_types: string[];
   allowed_accounts: string[];
+  last_recon_run?: HacosFinanceReconRun | null;
+  latest_suite_summary?: HacosFinanceSuiteSummary | null;
+  recon_runs?: HacosFinanceReconRun[];
   discrepancies: HacosFinanceDiscrepancy[];
   correction_proposals: HacosFinanceCorrectionProposal[];
   audit_briefs: HacosFinanceAuditBrief[];
+  audit_history?: HacosFinanceAuditEvent[];
 }
 
 // ---- PHASE P — OUTBOUND PROVIDER INTEGRATIONS ----
@@ -3121,7 +3528,16 @@ export interface HacosOutboundProvider {
   retry_max: number;
   retry_backoff_ms?: number;
   rate_limit_rpm: number;
-  health_status: 'unknown' | 'healthy' | 'degraded' | 'unhealthy';
+  health_status:
+    | 'unknown'
+    | 'healthy'
+    | 'sandbox'
+    | 'paused'
+    | 'configuration_missing'
+    | 'authentication_failure'
+    | 'degraded'
+    | 'unavailable'
+    | 'unhealthy';
   availability_status: 'active' | 'paused' | 'degraded' | 'disabled' | 'maintenance';
   environment_assignment: 'sandbox' | 'staging' | 'production';
   pricing_metadata: Record<string, unknown>;
@@ -3130,6 +3546,8 @@ export interface HacosOutboundProvider {
   linked_core_provider_id?: string | null;
   linked_ai_provider_id?: string | null;
   has_credentials: boolean;
+  core_credentials_detected?: boolean;
+  credential_source?: string;
   key_version: number;
   key_fingerprint?: string | null;
   secret_masked?: string | null;
@@ -3205,8 +3623,13 @@ export interface HacosOutboundOverviewResponse {
     providers_count: number;
     active_providers_count: number;
     healthy_providers_count: number;
+    sandbox_providers_count?: number;
+    paused_providers_count?: number;
+    unconfigured_providers_count?: number;
     open_circuits_count: number;
     credentials_configured_count: number;
+    core_credentials_configured_count?: number;
+    total_credentials_detected_count?: number;
     routes_count: number;
     logs_count: number;
     awaiting_approval_proposals: number;
@@ -3482,8 +3905,42 @@ export interface HacosReportSnapshot {
   schedule_id?: string | null;
   generated_by_user_id?: string | null;
   generated_by_name?: string | null;
+  snapshot_sha256?: string | null;
+  linked_finance_brief_id?: string | null;
+  email_delivery_status?: 'not_sent' | 'sent' | 'failed' | 'not_configured' | string | null;
+  last_delivered_at?: string | null;
   export_count: number;
   last_exported_at?: string | null;
+  created_at: string;
+}
+
+export interface HacosReportDelivery {
+  id: string;
+  report_id: string;
+  report_code: string;
+  channel: 'csv_export' | 'pdf_export' | 'json_export' | 'email' | string;
+  recipient?: string | null;
+  status: 'generated' | 'downloaded' | 'sent' | 'failed' | 'not_configured' | string;
+  file_size_bytes: number;
+  sha256_hash?: string | null;
+  smtp_response?: string | null;
+  error_message?: string | null;
+  department_code: string;
+  country_code: string;
+  actor_user_id?: string | null;
+  created_at: string;
+}
+
+export interface HacosSmtpCronLog {
+  id: string | number;
+  report_key: string;
+  report_type: string;
+  lagos_report_date: string;
+  recipients: string;
+  status: string;
+  error_message?: string | null;
+  triggered_by?: string | null;
+  sent_at?: string | null;
   created_at: string;
 }
 
@@ -3592,6 +4049,7 @@ export interface HacosReportingOverviewResponse {
     workflows: number;
     runs: number;
     open_dead_letters: number;
+    deliveries?: number;
   };
   cron_worker_enabled?: boolean;
   definitions: HacosReportDefinition[];
@@ -3600,10 +4058,16 @@ export interface HacosReportingOverviewResponse {
   workflows: HacosAutomationWorkflow[];
   runs: HacosAutomationRun[];
   dead_letters: HacosJobDeadLetter[];
+  deliveries?: HacosReportDelivery[];
+  audit_history?: HacosFinanceAuditEvent[];
+  smtp_cron_logs?: HacosSmtpCronLog[];
+  finance_briefs?: HacosFinanceAuditBrief[];
   live_snapshot: {
     department_code: string;
     country_code: string;
+    currency?: string;
     collected_at_utc: string;
+    linked_finance_brief?: Partial<HacosFinanceAuditBrief> | null;
     metrics: Record<string, HacosCollectedMetricCell>;
     citations: string[];
     missing_data_flags: string[];
@@ -3616,6 +4080,7 @@ export interface HacosSecurityEvent {
   category: string;
   severity: 'low' | 'medium' | 'high' | 'critical';
   action_taken: string;
+  source_channel?: string | null;
   department_code: string;
   country_code: string;
   summary: string;
@@ -3655,6 +4120,8 @@ export interface HacosComplianceEvidence {
   verification_status: 'verified' | 'in_review' | 'gap_flagged' | 'expired';
   evidence_summary: string;
   artifact_ref?: string | null;
+  last_test_result_json?: string | Record<string, unknown> | null;
+  last_tested_at?: string | null;
   verified_at?: string | null;
   updated_at?: string;
 }
@@ -3680,15 +4147,72 @@ export interface HacosRetentionRequest {
   request_type: string;
   subject_user_id?: string | null;
   subject_email_masked: string;
+  identity_verified_at?: string | null;
+  identity_verified_by?: string | null;
   department_code: string;
   lawful_basis: string;
   status: string;
   approval_id?: string | null;
   approval_status?: string | null;
+  decided_at?: string | null;
+  decision_note?: string | null;
   redacted_export?: Record<string, unknown>;
   redacted_export_json?: string;
+  data_discovery_json?: string | Record<string, number> | null;
+  retention_exceptions_json?: string | Array<Record<string, unknown>> | null;
   notes?: string | null;
   created_at: string;
+}
+
+export interface HacosAuditChainStatus {
+  verified: boolean;
+  linkage_verified?: boolean;
+  strict_payload_verified?: boolean;
+  checked_events: number;
+  total_events?: number;
+  first_seq?: number | null;
+  last_seq?: number | null;
+  tip_hash?: string;
+  seq_gaps?: number;
+  broken_seq?: number | null;
+  tampered_seq?: number | null;
+  mismatch_count: number;
+  v2_canon_events_count?: number;
+  v2_payload_verified_count?: number;
+  v2_payload_tampered_count?: number;
+  legacy_events_count?: number;
+  legacy_payload_exact_match_count?: number;
+  legacy_json_reordered_count?: number;
+  note?: string;
+  verified_at_utc?: string;
+}
+
+export interface HacosRoleInventoryItem {
+  role: string;
+  active: number;
+  suspended: number;
+  other: number;
+  total: number;
+  privileged: boolean;
+}
+
+export interface HacosSyntheticAuditTestResult {
+  success?: boolean;
+  isolated_in_memory: boolean;
+  production_rows_touched: number;
+  all_passed: boolean;
+  cases: Array<{ name: string; passed: boolean; detail: Record<string, unknown> }>;
+  executed_at_utc: string;
+}
+
+export interface HacosControlTestSuiteResult {
+  success?: boolean;
+  executed_at_utc: string;
+  checks_total: number;
+  checks_passed: number;
+  checks_with_gaps: number;
+  results: Array<{ control_id: string | null; check: string; passed: boolean; detail: unknown }>;
+  legal_disclaimer: string;
 }
 
 export interface HacosSecurityOverviewResponse {
@@ -3704,9 +4228,13 @@ export interface HacosSecurityOverviewResponse {
     retention_requests_count: number;
     audit_ledger_events_count: number;
     pending_governance_approvals: number;
+    phase_n_open_discrepancies_count?: number;
     encryption_posture: string;
     hash_chain_posture: string;
   };
+  audit_chain_status?: HacosAuditChainStatus;
+  role_inventory?: HacosRoleInventoryItem[];
+  legal_disclaimer?: string;
   security_events: HacosSecurityEvent[];
   privacy_data_flows: HacosPrivacyDataFlow[];
   compliance_evidence: HacosComplianceEvidence[];

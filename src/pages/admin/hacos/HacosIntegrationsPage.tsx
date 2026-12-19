@@ -366,7 +366,7 @@ export function HacosIntegrationsPage({
       id: 'outbound_providers',
       label: 'Outbound Providers',
       value: `${outSum.active_providers_count} / ${outSum.providers_count}`,
-      helper: `${outSum.healthy_providers_count} healthy · ${outSum.credentials_configured_count} encrypted`,
+      helper: `${outSum.healthy_providers_count} healthy · ${outSum.credentials_configured_count} vault · ${outSum.core_credentials_configured_count ?? 0} core`,
       icon: Plug,
       tone: 'indigo',
     },
@@ -655,10 +655,15 @@ export function HacosIntegrationsPage({
                     <div className="truncate text-slate-600 dark:text-slate-400">URL: {p.base_url}</div>
                     <div className="text-slate-600 dark:text-slate-400">Adapter: {p.adapter_class}</div>
                     <div className="text-slate-700 dark:text-slate-300">
-                      Vault: {p.has_credentials ? `${p.secret_masked || 'Encrypted'} (v${p.key_version})` : 'Not set'}
+                      Creds:{' '}
+                      {p.has_credentials
+                        ? `Vault ${p.secret_masked || 'Encrypted'} (v${p.key_version})`
+                        : p.core_credentials_detected
+                        ? `Core (${p.credential_source || 'platform'})`
+                        : 'Missing'}
                     </div>
                     <div className="text-slate-700 dark:text-slate-300">
-                      Health: {p.health_status} ({p.last_latency_ms}ms)
+                      Health: {p.health_status.replace(/_/g, ' ')} ({p.last_latency_ms}ms)
                     </div>
                   </div>
 

@@ -78,7 +78,7 @@ class AccountingBiService
     public static function escapeCsvCell(mixed $value): string
     {
         $str = (string)($value ?? '');
-        if ($str !== '' && preg_match('/^[=+\-@\t\r]/', $str) === 1) {
+        if ($str !== '' && preg_match('/^[\s]*[=+\-@\t\r]/', $str) === 1) {
             $str = "'" . $str;
         }
         $escaped = str_replace('"', '""', $str);

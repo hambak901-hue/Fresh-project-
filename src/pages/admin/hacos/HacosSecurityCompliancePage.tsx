@@ -14,6 +14,9 @@ import {
   Database,
   CheckCircle2,
   Download,
+  AlertTriangle,
+  Play,
+  Users,
 } from 'lucide-react';
 import { hacosApi } from '../../../lib/hacos/api';
 import { hasHacosPermission } from '../../../lib/hacos/permissions';
@@ -21,6 +24,9 @@ import type {
   HacosActorContext,
   HacosCapabilities,
   HacosSecurityOverviewResponse,
+  HacosAuditChainStatus,
+  HacosSyntheticAuditTestResult,
+  HacosControlTestSuiteResult,
 } from '../../../types/hacos';
 import { HacosSummaryCards, type HacosSummaryCardItem } from '../../../components/hacos/HacosSummaryCards';
 import { HacosDataPanel } from '../../../components/hacos/HacosDataPanel';
@@ -60,14 +66,25 @@ export function HacosSecurityCompliancePage({
   // DLP & Injection Scan state
   const [scanText, setScanText] = useState('');
   const [scanDest, setScanDest] = useState('ai_vendor');
+  const [scanChannel, setScanChannel] = useState('customer_message');
   const [lastScanResult, setLastScanResult] = useState<{
     blocked: boolean;
     code?: string | null;
+    source_channel?: string;
     redacted_text: string;
     pii_matches_count: number;
     secret_matches_count: number;
     injection_matches: string[];
   } | null>(null);
+
+  // Audit Ledger Verify & Synthetic Self-Test state
+  const [liveAuditReport, setLiveAuditReport] = useState<{
+    audit_chain_status: HacosAuditChainStatus;
+    evidence_digest_sha256: string;
+    generated_at_utc: string;
+  } | null>(null);
+  const [syntheticTestResult, setSyntheticTestResult] = useState<HacosSyntheticAuditTestResult | null>(null);
+  const [controlTestResult, setControlTestResult] = useState<HacosControlTestSuiteResult | null>(null);
 
   // Privacy Flow form
   const [flowName, setFlowName] = useState('');
@@ -75,11 +92,13 @@ export function HacosSecurityCompliancePage({
   const [flowDest, setFlowDest] = useState('ai_vendor');
   const [flowMode, setFlowMode] = useState('strict_redact');
 
-  // Compliance Evidence form
+  // Compliance Evidence form (defaults honestly to in_review, requires artifact_ref for verified)
   const [evFramework, setEvFramework] = useState('NDPA_NG');
   const [evControlRef, setEvControlRef] = useState('');
   const [evTitle, setEvTitle] = useState('');
   const [evSummary, setEvSummary] = useState('');
+  const [evArtifactRef, setEvArtifactRef] = useState('');
+  const [evStatus, setEvStatus] = useState<'in_review' | 'verified' | 'gap_flagged' | 'expired'>('in_review');
 
   // Access Review form
   const [revTargetType, setRevTargetType] = useState<'human_user' | 'ai_employee' | 'api_account' | 'service_role'>('human_user');
@@ -177,10 +196,12 @@ export function HacosSecurityCompliancePage({
       const res = await hacosApi.runSecuritySanitizeScan({
         payload_text: scanText,
         destination_type: scanDest,
+        source_channel: scanChannel,
       });
       setLastScanResult({
         blocked: res.scan.blocked,
         code: res.scan.block_reason_code,
+        source_channel: res.scan.source_channel,
         redacted_text: res.scan.redacted_text,
         pii_matches_count: res.scan.pii_matches_count,
         secret_matches_count: res.scan.secret_matches_count,
@@ -193,6 +214,7 @@ export function HacosSecurityCompliancePage({
         setLastScanResult({
           blocked: true,
           code: err.code || err.details.scan.block_reason_code,
+          source_channel: err.details.scan.source_channel,
           redacted_text: err.details.scan.redacted_text,
           pii_matches_count: err.details.scan.pii_matches_count,
           secret_matches_count: err.details.scan.secret_matches_count,
@@ -201,6 +223,78 @@ export function HacosSecurityCompliancePage({
       }
       setActionError(err?.message || 'Payload blocked by DLP/security scanner.');
       await loadOverview();
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleVerifyLedger = async () => {
+    setNotice(null);
+    setActionError(null);
+    setBusyKey('verify-ledger');
+    try {
+      const res = await hacosApi.verifyAuditLedger();
+      setLiveAuditReport({
+        audit_chain_status: res.audit_chain_status,
+        evidence_digest_sha256: res.evidence_digest_sha256,
+        generated_at_utc: res.generated_at_utc,
+      });
+      setNotice(
+        `Read-only audit verification complete: ${res.audit_chain_status.checked_events} checked, ${res.audit_chain_status.seq_gaps ?? 0} gaps, linkage ${res.audit_chain_status.linkage_verified ? 'intact' : 'BROKEN'}.`
+      );
+      await loadOverview();
+    } catch (err: any) {
+      setActionError(err?.message || 'Audit ledger verification failed.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRunSyntheticTest = async () => {
+    setNotice(null);
+    setActionError(null);
+    setBusyKey('synthetic-test');
+    try {
+      const res = await hacosApi.runAuditSelfTest();
+      setSyntheticTestResult(res);
+      setNotice(
+        res.all_passed
+          ? 'Isolated synthetic tamper test passed (modification, link break, and deletion all detected; 0 production rows touched).'
+          : 'Synthetic tamper test reported a failure — inspect details below.'
+      );
+    } catch (err: any) {
+      setActionError(err?.message || 'Synthetic audit tamper test failed.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDownloadAuditEvidence = () => {
+    const payload = liveAuditReport || {
+      audit_chain_status: data.audit_chain_status,
+      synthetic_tamper_test: syntheticTestResult,
+      exported_at_utc: new Date().toISOString(),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `hacos-audit-verification-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleRunControlSuite = async () => {
+    setNotice(null);
+    setActionError(null);
+    setBusyKey('control-suite');
+    try {
+      const res = await hacosApi.verifySecurityControls();
+      setControlTestResult(res);
+      setNotice(`Control verification suite finished: ${res.checks_passed}/${res.checks_total} checks passed (${res.checks_with_gaps} gaps flagged).`);
+      await loadOverview();
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to execute control verification suite.');
     } finally {
       setBusyKey(null);
     }
@@ -240,12 +334,15 @@ export function HacosSecurityCompliancePage({
         control_ref: evControlRef,
         title: evTitle,
         evidence_summary: evSummary,
-        verification_status: 'verified',
+        verification_status: evStatus,
+        artifact_ref: evArtifactRef.trim() || undefined,
       });
       setEvControlRef('');
       setEvTitle('');
       setEvSummary('');
-      setNotice('Compliance evidence recorded and verified.');
+      setEvArtifactRef('');
+      setEvStatus('in_review');
+      setNotice(`Compliance evidence recorded with status "${evStatus}".`);
       await loadOverview();
     } catch (err: any) {
       setActionError(err?.message || 'Failed to record compliance evidence.');
@@ -339,15 +436,84 @@ export function HacosSecurityCompliancePage({
     <div className="space-y-6">
       <HacosSummaryCards items={summaryCards} />
 
-      <div className="bg-slate-900/5 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700/60 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
-          <Lock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          <span>{data.summary.encryption_posture}</span>
+      <div className="bg-slate-900/5 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700/60 rounded-2xl p-4 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+            <Lock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>{data.summary.encryption_posture}</span>
+          </div>
+          <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+            <ShieldCheck className={`w-4 h-4 shrink-0 ${data.audit_chain_status?.verified === false ? 'text-rose-500' : 'text-indigo-600 dark:text-indigo-400'}`} />
+            <span>{data.summary.hash_chain_posture}</span>
+          </div>
         </div>
-        <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
-          <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-          <span>{data.summary.hash_chain_posture}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/60">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleVerifyLedger}
+              disabled={busyKey === 'verify-ledger'}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold disabled:opacity-50"
+            >
+              {busyKey === 'verify-ledger' ? 'Verifying...' : 'Verify Ledger Integrity'}
+            </button>
+            <button
+              type="button"
+              onClick={handleRunSyntheticTest}
+              disabled={busyKey === 'synthetic-test'}
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold disabled:opacity-50"
+            >
+              {busyKey === 'synthetic-test' ? 'Testing...' : 'Run Synthetic Tamper Test'}
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadAuditEvidence}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Evidence JSON
+            </button>
+          </div>
+          {(data.summary.phase_n_open_discrepancies_count ?? 0) > 0 && (
+            <div className="flex items-center gap-1.5 text-amber-700 dark:text-amber-300 font-semibold">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>Phase N: {data.summary.phase_n_open_discrepancies_count} financial discrepancies open / investigating</span>
+            </div>
+          )}
         </div>
+        {(liveAuditReport || syntheticTestResult) && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2">
+            {liveAuditReport && (
+              <div className="p-3 rounded-xl bg-white dark:bg-slate-950/70 border border-slate-200 dark:border-slate-700 space-y-1">
+                <p className="font-semibold">Live Read-Only Chain Check ({liveAuditReport.audit_chain_status.first_seq}–{liveAuditReport.audit_chain_status.last_seq})</p>
+                <p className="font-mono text-[11px] break-all text-slate-500">Tip: {liveAuditReport.audit_chain_status.tip_hash?.slice(0, 32)}...</p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Linkage: {liveAuditReport.audit_chain_status.linkage_verified ? 'INTACT' : 'BROKEN'} &bull; Gaps: {liveAuditReport.audit_chain_status.seq_gaps ?? 0} &bull; V2 Strict Verified: {liveAuditReport.audit_chain_status.v2_payload_verified_count ?? 0} &bull; Legacy JSON-reordered: {liveAuditReport.audit_chain_status.legacy_json_reordered_count ?? 0}
+                </p>
+                {liveAuditReport.audit_chain_status.note && (
+                  <p className="text-[11px] text-slate-500">{liveAuditReport.audit_chain_status.note}</p>
+                )}
+              </div>
+            )}
+            {syntheticTestResult && (
+              <div className="p-3 rounded-xl bg-white dark:bg-slate-950/70 border border-slate-200 dark:border-slate-700 space-y-1">
+                <p className="font-semibold">
+                  Isolated Synthetic Tamper Test: {syntheticTestResult.all_passed ? 'ALL 4 CASES PASSED' : 'FAILED'} (0 prod rows touched)
+                </p>
+                <div className="space-y-0.5 text-[11px]">
+                  {syntheticTestResult.cases.map((tc) => (
+                    <div key={tc.name} className="flex items-center justify-between">
+                      <span className="font-mono">{tc.name}</span>
+                      <span className={tc.passed ? 'text-emerald-600 font-semibold' : 'text-rose-600 font-semibold'}>
+                        {tc.passed ? 'PASS' : 'FAIL'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {notice && (
@@ -397,19 +563,38 @@ export function HacosSecurityCompliancePage({
           >
             {canManageSec ? (
               <form onSubmit={handleRunScan} className="space-y-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Destination Boundary
-                  </label>
-                  <select
-                    value={scanDest}
-                    onChange={(e) => setScanDest(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
-                  >
-                    <option value="ai_vendor">External AI Vendor (Fail-Closed on PII/Secrets)</option>
-                    <option value="export_bundle">Export Bundle</option>
-                    <option value="internal_console">Internal Console</option>
-                  </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Destination Boundary
+                    </label>
+                    <select
+                      value={scanDest}
+                      onChange={(e) => setScanDest(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                    >
+                      <option value="ai_vendor">External AI Vendor (Fail-Closed on PII/Secrets)</option>
+                      <option value="export_bundle">Export Bundle (Fail-Closed on PII/Secrets)</option>
+                      <option value="internal_console">Internal Console (Redact & Warn)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Untrusted Source Channel
+                    </label>
+                    <select
+                      value={scanChannel}
+                      onChange={(e) => setScanChannel(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                    >
+                      <option value="customer_message">Customer Message</option>
+                      <option value="uploaded_document">Uploaded Document</option>
+                      <option value="knowledge_base">Knowledge Base</option>
+                      <option value="provider_response">Provider Response</option>
+                      <option value="ai_tool_output">AI Tool Output</option>
+                      <option value="api">Direct API Payload</option>
+                    </select>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -494,6 +679,7 @@ export function HacosSecurityCompliancePage({
               </div>
             )}
           </HacosDataPanel>
+          </div>
         </div>
       )}
 
@@ -581,85 +767,183 @@ export function HacosSecurityCompliancePage({
       )}
 
       {tab === 'compliance' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2">
-            <HacosDataPanel
-              title="Compliance Control & Evidence Register"
-              description="Verified security and regulatory controls across NDPA, CBN Financial rules, ISO-27001, and OWASP ASVS."
-            >
-              {data.compliance_evidence.length === 0 ? (
-                <HacosEmptyState title="No Compliance Evidence" description="Record control verification evidence." />
-              ) : (
-                <div className="space-y-2.5">
-                  {data.compliance_evidence.map((c) => (
-                    <div key={c.id} className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs space-y-1">
-                      <div className="flex items-center justify-between gap-2 font-semibold">
-                        <span className="flex items-center gap-1.5">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                          [{c.framework}] {c.control_ref} — {c.title}
-                        </span>
-                        <span className="font-mono text-[10px] uppercase px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-300">
-                          {c.verification_status}
+        <div className="space-y-4">
+          <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-700/40 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              {data.legal_disclaimer ||
+                'Technical control checks and evidence records reflect automated engineering readiness only and do NOT constitute formal legal, NDPA, CBN, or ISO 27001 certification.'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 space-y-4">
+              <HacosDataPanel
+                title="Compliance Control & Evidence Register"
+                description="Evidence-backed checks across NDPA, CBN Financial rules, ISO-27001, and OWASP ASVS."
+              >
+                {canManageComp && (
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={handleRunControlSuite}
+                      disabled={busyKey === 'control-suite'}
+                      className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      {busyKey === 'control-suite' ? 'Running Tests...' : 'Run Evidence-Based Control Tests'}
+                    </button>
+                    {controlTestResult && (
+                      <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                        Last Run: {controlTestResult.checks_passed}/{controlTestResult.checks_total} passed ({controlTestResult.checks_with_gaps} gaps)
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {controlTestResult && (
+                  <div className="mb-4 p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
+                    <p className="font-semibold">Latest Live Test Evidence ({controlTestResult.executed_at_utc})</p>
+                    {controlTestResult.results.map((r) => (
+                      <div key={r.check} className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[11px]">{r.check}</span>
+                        <span className={`font-semibold ${r.passed ? 'text-emerald-600' : 'text-amber-600'}`}>
+                          {r.passed ? 'PASS' : 'GAP'}
                         </span>
                       </div>
-                      <p className="text-slate-600 dark:text-slate-300">{c.evidence_summary}</p>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
+
+                {data.compliance_evidence.length === 0 ? (
+                  <HacosEmptyState title="No Compliance Evidence" description="Record control verification evidence." />
+                ) : (
+                  <div className="space-y-2.5">
+                    {data.compliance_evidence.map((c) => (
+                      <div key={c.id} className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2 font-semibold">
+                          <span className="flex items-center gap-1.5">
+                            <CheckCircle2 className={`w-3.5 h-3.5 ${c.verification_status === 'gap_flagged' ? 'text-amber-500' : 'text-emerald-500'}`} />
+                            [{c.framework}] {c.control_ref} — {c.title}
+                          </span>
+                          <span className="font-mono text-[10px] uppercase px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-300">
+                            {c.verification_status}
+                          </span>
+                        </div>
+                        <p className="text-slate-600 dark:text-slate-300">{c.evidence_summary}</p>
+                        <p className="text-[11px] text-slate-500 font-mono">
+                          Artifact: {c.artifact_ref || 'MISSING'} {c.last_tested_at ? `• Tested: ${c.last_tested_at}` : '• Not yet live-tested'}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </HacosDataPanel>
+            </div>
+            <HacosDataPanel title="Add Control Evidence" description="Verified status requires a supporting artifact reference.">
+              {canManageComp ? (
+                <form onSubmit={handleSaveEvidence} className="space-y-3 text-xs">
+                  <select
+                    value={evFramework}
+                    onChange={(e) => setEvFramework(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    <option value="NDPA_NG">NDPA_NG</option>
+                    <option value="CBN_FIN">CBN_FIN</option>
+                    <option value="ISO_27001">ISO_27001</option>
+                    <option value="OWASP_ASVS">OWASP_ASVS</option>
+                    <option value="INTERNAL_GOV">INTERNAL_GOV</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={evControlRef}
+                    onChange={(e) => setEvControlRef(e.target.value)}
+                    placeholder="Control Ref (e.g. NDPA-31)"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    required
+                  />
+                  <input
+                    type="text"
+                    value={evTitle}
+                    onChange={(e) => setEvTitle(e.target.value)}
+                    placeholder="Control title"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    required
+                  />
+                  <input
+                    type="text"
+                    value={evArtifactRef}
+                    onChange={(e) => setEvArtifactRef(e.target.value)}
+                    placeholder="Artifact Ref (required for verified)"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                    required={evStatus === 'verified'}
+                  />
+                  <select
+                    value={evStatus}
+                    onChange={(e) => setEvStatus(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    <option value="in_review">In Review (Default)</option>
+                    <option value="verified">Verified (Requires Artifact Ref)</option>
+                    <option value="gap_flagged">Gap Flagged</option>
+                    <option value="expired">Expired</option>
+                  </select>
+                  <textarea
+                    rows={3}
+                    value={evSummary}
+                    onChange={(e) => setEvSummary(e.target.value)}
+                    placeholder="Verification summary"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    required
+                  />
+                  <button type="submit" disabled={busyKey === 'evidence'} className="w-full px-4 py-2 rounded-xl bg-indigo-600 text-white font-semibold">
+                    Save Control Evidence
+                  </button>
+                </form>
+              ) : (
+                <p className="text-xs text-slate-500">Requires hacos.compliance.manage permission.</p>
               )}
             </HacosDataPanel>
           </div>
-          <HacosDataPanel title="Add Control Evidence" description="Record regulatory or security attestation.">
-            {canManageComp ? (
-              <form onSubmit={handleSaveEvidence} className="space-y-3 text-xs">
-                <select
-                  value={evFramework}
-                  onChange={(e) => setEvFramework(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                >
-                  <option value="NDPA_NG">NDPA_NG</option>
-                  <option value="CBN_FIN">CBN_FIN</option>
-                  <option value="ISO_27001">ISO_27001</option>
-                  <option value="OWASP_ASVS">OWASP_ASVS</option>
-                  <option value="INTERNAL_GOV">INTERNAL_GOV</option>
-                </select>
-                <input
-                  type="text"
-                  value={evControlRef}
-                  onChange={(e) => setEvControlRef(e.target.value)}
-                  placeholder="Control Ref (e.g. NDPA-31)"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  required
-                />
-                <input
-                  type="text"
-                  value={evTitle}
-                  onChange={(e) => setEvTitle(e.target.value)}
-                  placeholder="Control title"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  required
-                />
-                <textarea
-                  rows={3}
-                  value={evSummary}
-                  onChange={(e) => setEvSummary(e.target.value)}
-                  placeholder="Verification summary"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  required
-                />
-                <button type="submit" disabled={busyKey === 'evidence'} className="w-full px-4 py-2 rounded-xl bg-indigo-600 text-white font-semibold">
-                  Verify & Save Evidence
-                </button>
-              </form>
-            ) : (
-              <p className="text-xs text-slate-500">Requires hacos.compliance.manage permission.</p>
-            )}
-          </HacosDataPanel>
         </div>
       )}
 
       {tab === 'access_reviews' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="space-y-6">
+          {Array.isArray(data.role_inventory) && data.role_inventory.length > 0 && (
+            <HacosDataPanel
+              title="Role & Least-Privilege Account Inventory"
+              description="Live account counts across all 8 established platform roles. Privileged accounts require periodic independent review."
+            >
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                {data.role_inventory.map((ri) => (
+                  <div
+                    key={ri.role}
+                    className={`p-3 rounded-xl border ${
+                      ri.privileged
+                        ? 'border-amber-200 dark:border-amber-800/60 bg-amber-50/40 dark:bg-amber-950/20'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between font-semibold">
+                      <span className="flex items-center gap-1 capitalize">
+                        <Users className="w-3.5 h-3.5 text-slate-500" />
+                        {ri.role}
+                      </span>
+                      {ri.privileged && (
+                        <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                          priv
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-slate-600 dark:text-slate-300">
+                      Active: <strong>{ri.active}</strong> &bull; Susp: {ri.suspended}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </HacosDataPanel>
+          )}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2">
             <HacosDataPanel
               title="Periodic Privilege & Access Certifications"
@@ -822,6 +1106,14 @@ export function HacosSecurityCompliancePage({
                     </div>
                     <p className="text-slate-600 dark:text-slate-300">Subject: {req.subject_email_masked}</p>
                     <p className="text-slate-500 dark:text-slate-400">{req.lawful_basis}</p>
+                    {req.identity_verified_at && (
+                      <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                        Identity verified at {req.identity_verified_at}
+                      </p>
+                    )}
+                    {req.decision_note && (
+                      <p className="text-[11px] text-slate-500">Approval note: {req.decision_note}</p>
+                    )}
                   </div>
                 ))}
               </div>

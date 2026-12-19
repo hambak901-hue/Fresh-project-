@@ -59,16 +59,26 @@ class HacosOutboundProviderService
 
         $activeCnt = count(array_filter($providers, fn($p) => ($p['availability_status'] ?? '') === 'active'));
         $healthyCnt = count(array_filter($providers, fn($p) => ($p['health_status'] ?? '') === 'healthy'));
+        $sandboxCnt = count(array_filter($providers, fn($p) => ($p['health_status'] ?? '') === 'sandbox'));
+        $pausedCnt = count(array_filter($providers, fn($p) => in_array(($p['availability_status'] ?? ''), ['paused', 'disabled', 'maintenance'], true) || ($p['health_status'] ?? '') === 'paused'));
+        $unconfiguredCnt = count(array_filter($providers, fn($p) => empty($p['has_credentials']) && empty($p['core_credentials_detected'])));
         $openCircuits = count(array_filter($providers, fn($p) => ($p['circuit_state'] ?? '') === 'open'));
-        $credConfigured = count(array_filter($providers, fn($p) => !empty($p['has_credentials'])));
+        $vaultCredConfigured = count(array_filter($providers, fn($p) => !empty($p['has_credentials'])));
+        $coreCredConfigured = count(array_filter($providers, fn($p) => !empty($p['core_credentials_detected'])));
+        $anyCredConfigured = count(array_filter($providers, fn($p) => !empty($p['has_credentials']) || !empty($p['core_credentials_detected'])));
 
         return [
             'summary' => [
                 'providers_count' => count($providers),
                 'active_providers_count' => $activeCnt,
                 'healthy_providers_count' => $healthyCnt,
+                'sandbox_providers_count' => $sandboxCnt,
+                'paused_providers_count' => $pausedCnt,
+                'unconfigured_providers_count' => $unconfiguredCnt,
                 'open_circuits_count' => $openCircuits,
-                'credentials_configured_count' => $credConfigured,
+                'credentials_configured_count' => $vaultCredConfigured,
+                'core_credentials_configured_count' => $coreCredConfigured,
+                'total_credentials_detected_count' => $anyCredConfigured,
                 'routes_count' => count($routes),
                 'logs_count' => count($logs),
                 'awaiting_approval_proposals' => count(array_filter($proposals, fn($p) => ($p['status'] ?? '') === 'awaiting_approval')),
@@ -454,11 +464,63 @@ class HacosOutboundProviderService
             Response::error('business_service_key and provider_key are required.', 422);
         }
 
-        $prov = $db->fetchOne('SELECT id, provider_key, department_code, environment_assignment FROM hacos_outbound_providers WHERE provider_key = :pk LIMIT 1', ['pk' => $providerKey]);
+        $prov = $db->fetchOne('SELECT id, provider_key, category, department_code, environment_assignment, supported_operations_json, capabilities_json FROM hacos_outbound_providers WHERE provider_key = :pk LIMIT 1', ['pk' => $providerKey]);
         if (!$prov) {
             Response::notFound("Provider '{$providerKey}' does not exist.");
         }
         HacosPermissionService::assertDepartmentScope($ctx, (string)$prov['department_code'], $db, $request);
+
+        // Enforce active business safeguards: Paystack remains active customer wallet funding gateway
+        $fundingServiceKeys = ['wallet_funding', 'dva_funding', 'customer_funding', 'funding', 'deposit'];
+        if (str_contains($providerKey, 'flutterwave') && in_array($serviceKey, $fundingServiceKeys, true) && $isEnabled === 1) {
+            Response::error(
+                'Flutterwave customer wallet funding is disabled. Paystack remains the active customer wallet funding gateway.',
+                403,
+                ['provider_key' => $providerKey, 'business_service_key' => $serviceKey],
+                'FLUTTERWAVE_FUNDING_DISABLED'
+            );
+        }
+
+        // Block unauthorized public exposure of Runware / internal-only AI providers
+        $provCaps = json_decode((string)($prov['capabilities_json'] ?? '{}'), true) ?: [];
+        if (str_contains($providerKey, 'runware') || !empty($provCaps['standalone_customer_resale_blocked'])) {
+            if (str_starts_with($serviceKey, 'public_') || str_starts_with($serviceKey, 'resale_') || str_contains($serviceKey, 'customer_api')) {
+                Response::error(
+                    "Provider '{$providerKey}' is restricted to internal use and cannot be routed to public customer APIs.",
+                    403,
+                    ['provider_key' => $providerKey, 'business_service_key' => $serviceKey],
+                    'INTERNAL_PROVIDER_PUBLIC_ROUTE_BLOCKED'
+                );
+            }
+        }
+
+        // Validate category compatibility when provider has an explicit domain category
+        $categoryServiceMap = [
+            'telecom' => ['airtime', 'data', 'cable', 'electricity', 'telecom', 'vtu', 'bills', 'exam'],
+            'payment' => ['payment', 'wallet', 'funding', 'dva', 'transfer', 'payout', 'verify_payment'],
+            'identity' => ['nin', 'bvn', 'identity', 'kyc', 'verification'],
+            'messaging_sms' => ['sms', 'otp', 'notification', 'termii'],
+            'messaging_email' => ['email', 'smtp', 'mail', 'notification'],
+            'education' => ['neco', 'ncee', 'exam', 'education', 'pin'],
+        ];
+        $pCat = strtolower((string)($prov['category'] ?? 'custom_http'));
+        if (isset($categoryServiceMap[$pCat])) {
+            $compatible = false;
+            foreach ($categoryServiceMap[$pCat] as $token) {
+                if (str_contains($serviceKey, $token)) {
+                    $compatible = true;
+                    break;
+                }
+            }
+            if (!$compatible) {
+                Response::error(
+                    "Provider '{$providerKey}' (category: {$pCat}) is incompatible with service route '{$serviceKey}'.",
+                    422,
+                    ['provider_key' => $providerKey, 'category' => $pCat, 'business_service_key' => $serviceKey],
+                    'INCOMPATIBLE_PROVIDER_ROUTE'
+                );
+            }
+        }
 
         $existing = $db->fetchOne(
             'SELECT * FROM hacos_service_provider_routes WHERE business_service_key = :bsk AND provider_key = :pk AND country_code = :cc LIMIT 1',
@@ -649,9 +711,12 @@ class HacosOutboundProviderService
             }
         }
 
-        // 2. Resolve enabled routes ordered by primary & priority
+        // 2. Resolve enabled routes ordered by primary & priority (explicit aliases prevent r.*/p.* column collisions)
         $routes = $db->fetchAll(
-            'SELECT r.*, p.*
+            'SELECT r.id AS route_id, r.route_code, r.business_service_key, r.linked_adapter_key,
+                    r.country_code AS route_country_code, r.priority_order, r.is_primary, r.is_enabled,
+                    r.failover_enabled, r.operational_limits_json AS route_limits_json,
+                    p.*
              FROM hacos_service_provider_routes r
              INNER JOIN hacos_outbound_providers p ON p.provider_key = r.provider_key
              WHERE r.business_service_key = :bsk AND r.country_code = :cc AND r.is_enabled = 1
@@ -675,6 +740,9 @@ class HacosOutboundProviderService
             $pk = (string)$routeRow['provider_key'];
             $avail = strtolower((string)($routeRow['availability_status'] ?? 'paused'));
             if ($avail === 'disabled') {
+                continue;
+            }
+            if ($mode === 'live' && in_array($avail, ['paused', 'maintenance'], true)) {
                 continue;
             }
             if ($mode === 'live' && strtolower((string)($routeRow['environment_assignment'] ?? 'sandbox')) !== 'production') {
@@ -727,10 +795,19 @@ class HacosOutboundProviderService
 
             $lastOutcome = $attemptRes;
             if ($attemptRes && !empty($attemptRes['ok'])) {
-                $db->execute(
-                    'UPDATE hacos_outbound_providers SET circuit_state = "closed", consecutive_failures = 0, circuit_opened_at = NULL, health_status = "healthy", last_latency_ms = :lat WHERE provider_key = :pk',
-                    ['lat' => (int)$attemptRes['latency_ms'], 'pk' => $pk]
-                );
+                $isLiveExec = ($attemptRes['execution_mode'] ?? '') === 'live_provider';
+                if ($isLiveExec) {
+                    $db->execute(
+                        'UPDATE hacos_outbound_providers SET circuit_state = "closed", consecutive_failures = 0, circuit_opened_at = NULL, health_status = "healthy", last_latency_ms = :lat WHERE provider_key = :pk',
+                        ['lat' => (int)$attemptRes['latency_ms'], 'pk' => $pk]
+                    );
+                } else {
+                    // Never allow sandbox/dry-run tests to falsely mark a provider healthy in production
+                    $db->execute(
+                        'UPDATE hacos_outbound_providers SET circuit_state = "closed", consecutive_failures = 0, circuit_opened_at = NULL, health_status = IF(health_status = "unknown", "sandbox", health_status), last_latency_ms = :lat WHERE provider_key = :pk',
+                        ['lat' => (int)$attemptRes['latency_ms'], 'pk' => $pk]
+                    );
+                }
 
                 self::insertLog($db, [
                     'request_id' => $reqId,
@@ -932,10 +1009,48 @@ class HacosOutboundProviderService
         return array_map([self::class, 'hydrateSafeProvider'], $rows);
     }
 
+    private static function detectCoreCredentials(array $row): array
+    {
+        $coreLinked = trim((string)($row['linked_core_provider_id'] ?? ''));
+        $pk = strtolower(trim((string)($row['provider_key'] ?? '')));
+        try {
+            if ($coreLinked !== '') {
+                $c = Database::getInstance()->fetchOne(
+                    'SELECT api_key, secret_key, public_key, is_active FROM providers WHERE id = :id LIMIT 1',
+                    ['id' => $coreLinked]
+                );
+                if (!empty($c) && (!empty($c['api_key']) || !empty($c['secret_key']))) {
+                    return [true, 'core_providers_table'];
+                }
+            } elseif ($pk === 'termii_sms') {
+                $sms = (new \HambakTech\Services\SmsService())->getDiagnosticsSummary();
+                if (!empty($sms['configured'])) {
+                    return [true, 'env_sms_service'];
+                }
+            } elseif ($pk === 'hambak_smtp') {
+                $s = Database::getInstance()->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "smtp_config" LIMIT 1');
+                $cfg = $s ? (json_decode((string)$s['setting_value'], true) ?: []) : [];
+                if (!empty($cfg['host']) && !empty($cfg['username'])) {
+                    return [true, 'system_settings_smtp'];
+                }
+            } elseif (str_contains($pk, 'runware')) {
+                $rwKey = trim((string)($_ENV['RUNWARE_API_KEY'] ?? getenv('RUNWARE_API_KEY') ?: ''));
+                if ($rwKey !== '') {
+                    return [true, 'env_runware'];
+                }
+            }
+        } catch (Throwable) {
+        }
+        return [false, null];
+    }
+
     private static function hydrateSafeProvider(array $row): array
     {
         unset($row['credentials_encrypted']);
+        [$coreDetected, $coreSource] = self::detectCoreCredentials($row);
         $row['has_credentials'] = !empty($row['has_credentials']);
+        $row['core_credentials_detected'] = $coreDetected;
+        $row['credential_source'] = $row['has_credentials'] ? 'encrypted_vault' : ($coreSource ?? 'none');
         $row['supported_operations'] = json_decode((string)($row['supported_operations_json'] ?? '[]'), true) ?: [];
         $row['supported_countries'] = json_decode((string)($row['supported_countries_json'] ?? '[]'), true) ?: [];
         $row['capabilities'] = json_decode((string)($row['capabilities_json'] ?? '{}'), true) ?: [];
@@ -1040,15 +1155,23 @@ class HacosOutboundProviderService
 
     private static function scrubSensitive(mixed $data): mixed
     {
+        if (is_string($data)) {
+            $s = preg_replace('/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/', '[EMAIL]', $data) ?? $data;
+            $s = preg_replace('/(?:\+?234|0)[789][01]\d{8}\b/', '[PHONE]', $s) ?? $s;
+            $s = preg_replace('/\b\d{11}\b/', '[ID_11]', $s) ?? $s;
+            return $s;
+        }
         if (!is_array($data)) {
             return $data;
         }
-        $secretKeys = ['api_key', 'secret_key', 'public_key', 'password', 'webhook_secret', 'token', 'authorization', 'credentials', 'credentials_encrypted'];
+        $secretKeys = ['api_key', 'secret_key', 'public_key', 'password', 'webhook_secret', 'token', 'authorization', 'credentials', 'credentials_encrypted', 'nin', 'bvn', 'pin', 'account_number'];
         $out = [];
         foreach ($data as $k => $v) {
             if (in_array(strtolower((string)$k), $secretKeys, true)) {
                 $out[$k] = '[REDACTED]';
             } elseif (is_array($v)) {
+                $out[$k] = self::scrubSensitive($v);
+            } elseif (is_string($v)) {
                 $out[$k] = self::scrubSensitive($v);
             } else {
                 $out[$k] = $v;

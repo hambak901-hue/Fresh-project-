@@ -10293,53 +10293,105 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
-        return self::applyHacosDdlMap($db, [
+        $ddlRes = self::applyHacosDdlMap($db, [
             'hacos_projects' => "CREATE TABLE IF NOT EXISTS `hacos_projects` (
                 `id` VARCHAR(36) NOT NULL,
                 `project_code` VARCHAR(64) NOT NULL,
                 `title` VARCHAR(200) NOT NULL,
                 `objective` TEXT NULL,
+                `scope` TEXT NULL,
                 `department_code` VARCHAR(24) NOT NULL DEFAULT 'EXEC',
                 `country_code` VARCHAR(8) NOT NULL DEFAULT 'NG',
                 `priority` ENUM('low', 'medium', 'high', 'critical') NOT NULL DEFAULT 'medium',
                 `status` ENUM('draft', 'active', 'blocked', 'completed', 'cancelled', 'archived') NOT NULL DEFAULT 'active',
                 `owner_user_id` VARCHAR(36) NULL,
                 `target_date` DATETIME NULL,
+                `budget_usd` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+                `resource_allocation` VARCHAR(500) NULL,
+                `progress_pct` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+                `closure_approval_id` VARCHAR(36) NULL,
+                `closed_by_user_id` VARCHAR(36) NULL,
+                `closure_notes` TEXT NULL,
+                `completed_at` DATETIME NULL,
+                `archived_at` DATETIME NULL,
+                `created_by_user_id` VARCHAR(36) NOT NULL,
+                `updated_by_user_id` VARCHAR(36) NULL,
+                `idempotency_key` VARCHAR(128) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hp_project_code` (`project_code`),
+                UNIQUE KEY `uq_hp_idem_key` (`idempotency_key`),
+                KEY `idx_hp_dept_status` (`department_code`, `country_code`, `status`),
+                KEY `idx_hp_owner` (`owner_user_id`, `status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'hacos_project_milestones' => "CREATE TABLE IF NOT EXISTS `hacos_project_milestones` (
+                `id` VARCHAR(36) NOT NULL,
+                `project_id` VARCHAR(36) NOT NULL,
+                `title` VARCHAR(200) NOT NULL,
+                `description` TEXT NULL,
+                `deliverable_notes` TEXT NULL,
+                `due_date` DATETIME NULL,
+                `status` ENUM('pending', 'in_progress', 'completed', 'cancelled') NOT NULL DEFAULT 'pending',
+                `display_order` INT UNSIGNED NOT NULL DEFAULT 0,
+                `completed_by_user_id` VARCHAR(36) NULL,
                 `completed_at` DATETIME NULL,
                 `created_by_user_id` VARCHAR(36) NOT NULL,
                 `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 PRIMARY KEY (`id`),
-                UNIQUE KEY `uq_hp_project_code` (`project_code`),
-                KEY `idx_hp_dept_status` (`department_code`, `country_code`, `status`),
-                KEY `idx_hp_owner` (`owner_user_id`, `status`)
+                KEY `idx_hpm_project_status` (`project_id`, `status`, `display_order`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'hacos_project_dependencies' => "CREATE TABLE IF NOT EXISTS `hacos_project_dependencies` (
+                `id` VARCHAR(36) NOT NULL,
+                `project_id` VARCHAR(36) NOT NULL,
+                `depends_on_project_id` VARCHAR(36) NOT NULL,
+                `dependency_type` ENUM('finish_to_start', 'approval_gate') NOT NULL DEFAULT 'finish_to_start',
+                `created_by_user_id` VARCHAR(36) NOT NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hpd_edge` (`project_id`, `depends_on_project_id`),
+                KEY `idx_hpd_upstream` (`depends_on_project_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             'hacos_project_tasks' => "CREATE TABLE IF NOT EXISTS `hacos_project_tasks` (
                 `id` VARCHAR(36) NOT NULL,
                 `project_id` VARCHAR(36) NULL,
+                `milestone_id` VARCHAR(36) NULL,
                 `task_code` VARCHAR(64) NOT NULL,
                 `title` VARCHAR(200) NOT NULL,
                 `description` TEXT NULL,
+                `acceptance_criteria` TEXT NULL,
                 `department_code` VARCHAR(24) NOT NULL DEFAULT 'EXEC',
                 `country_code` VARCHAR(8) NOT NULL DEFAULT 'NG',
                 `priority` ENUM('low', 'medium', 'high', 'critical') NOT NULL DEFAULT 'medium',
-                `status` ENUM('draft', 'queued', 'blocked', 'assigned', 'in_progress', 'awaiting_approval', 'completed_pending_verify', 'verified', 'failed', 'cancelled', 'archived') NOT NULL DEFAULT 'draft',
+                `status` ENUM('draft', 'queued', 'blocked', 'assigned', 'in_progress', 'awaiting_approval', 'completed_pending_verify', 'revision_requested', 'verified', 'rejected', 'failed', 'cancelled', 'archived') NOT NULL DEFAULT 'draft',
                 `assignee_type` ENUM('unassigned', 'human', 'ai_employee') NOT NULL DEFAULT 'unassigned',
                 `assignee_user_id` VARCHAR(36) NULL,
                 `assignee_ai_employee_id` VARCHAR(36) NULL,
                 `requires_approval` TINYINT(1) NOT NULL DEFAULT 0,
                 `approval_id` VARCHAR(36) NULL,
                 `deliverable_summary` TEXT NULL,
+                `evidence_summary` TEXT NULL,
                 `verification_notes` TEXT NULL,
+                `verification_evidence_json` JSON NULL,
+                `rejection_reason` TEXT NULL,
+                `revision_count` INT UNSIGNED NOT NULL DEFAULT 0,
                 `verified_by_user_id` VARCHAR(36) NULL,
                 `verified_at` DATETIME NULL,
                 `due_at` DATETIME NULL,
+                `started_at` DATETIME NULL,
+                `completed_at` DATETIME NULL,
+                `archived_at` DATETIME NULL,
                 `created_by_user_id` VARCHAR(36) NOT NULL,
+                `updated_by_user_id` VARCHAR(36) NULL,
+                `idempotency_key` VARCHAR(128) NULL,
                 `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 PRIMARY KEY (`id`),
                 UNIQUE KEY `uq_hpt_task_code` (`task_code`),
+                UNIQUE KEY `uq_hpt_idem_key` (`idempotency_key`),
                 KEY `idx_hpt_project_status` (`project_id`, `status`, `priority`),
+                KEY `idx_hpt_milestone` (`milestone_id`),
                 KEY `idx_hpt_dept_status` (`department_code`, `country_code`, `status`),
                 KEY `idx_hpt_assignee` (`assignee_type`, `assignee_user_id`, `assignee_ai_employee_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
@@ -10381,20 +10433,121 @@ class SchemaSync
                 `id` VARCHAR(36) NOT NULL,
                 `task_id` VARCHAR(36) NOT NULL,
                 `ai_employee_id` VARCHAR(36) NULL,
+                `provider_id` VARCHAR(36) NULL,
                 `model_id` VARCHAR(36) NULL,
                 `model_name` VARCHAR(160) NULL,
+                `request_id` VARCHAR(80) NULL,
+                `idempotency_key` VARCHAR(128) NULL,
                 `prompt_summary` TEXT NULL,
                 `output_summary` LONGTEXT NULL,
                 `citations_json` JSON NULL,
+                `input_tokens` INT UNSIGNED NOT NULL DEFAULT 0,
+                `output_tokens` INT UNSIGNED NOT NULL DEFAULT 0,
+                `tokens_used` INT UNSIGNED NOT NULL DEFAULT 0,
                 `estimated_cost_usd` DECIMAL(12, 6) NOT NULL DEFAULT 0.000000,
+                `actual_cost_usd` DECIMAL(12, 6) NULL,
+                `cost_basis` VARCHAR(32) NOT NULL DEFAULT 'estimated',
+                `latency_ms` INT UNSIGNED NOT NULL DEFAULT 0,
                 `status` ENUM('queued', 'running', 'completed', 'failed', 'blocked') NOT NULL DEFAULT 'completed',
+                `error_code` VARCHAR(80) NULL,
+                `error_message` VARCHAR(500) NULL,
                 `triggered_by_user_id` VARCHAR(36) NOT NULL,
                 `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hter_idem_key` (`idempotency_key`),
                 KEY `idx_hter_task_time` (`task_id`, `created_at`),
+                KEY `idx_hter_req` (`request_id`),
                 KEY `idx_hter_ai_emp` (`ai_employee_id`, `status`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ]);
+
+        $applied = $ddlRes['applied'];
+        $errors = $ddlRes['errors'];
+
+        // Additive column guards for existing live Phase J installations
+        $addCols = [
+            ['hacos_projects', 'scope', 'TEXT NULL AFTER `objective`'],
+            ['hacos_projects', 'budget_usd', 'DECIMAL(12, 2) NOT NULL DEFAULT 0.00 AFTER `target_date`'],
+            ['hacos_projects', 'resource_allocation', 'VARCHAR(500) NULL AFTER `budget_usd`'],
+            ['hacos_projects', 'progress_pct', 'TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER `resource_allocation`'],
+            ['hacos_projects', 'closure_approval_id', 'VARCHAR(36) NULL AFTER `progress_pct`'],
+            ['hacos_projects', 'closed_by_user_id', 'VARCHAR(36) NULL AFTER `closure_approval_id`'],
+            ['hacos_projects', 'closure_notes', 'TEXT NULL AFTER `closed_by_user_id`'],
+            ['hacos_projects', 'completed_at', 'DATETIME NULL AFTER `closure_notes`'],
+            ['hacos_projects', 'archived_at', 'DATETIME NULL AFTER `completed_at`'],
+            ['hacos_projects', 'updated_by_user_id', 'VARCHAR(36) NULL AFTER `created_by_user_id`'],
+            ['hacos_projects', 'idempotency_key', 'VARCHAR(128) NULL AFTER `updated_by_user_id`'],
+            ['hacos_project_tasks', 'milestone_id', 'VARCHAR(36) NULL AFTER `project_id`'],
+            ['hacos_project_tasks', 'acceptance_criteria', 'TEXT NULL AFTER `description`'],
+            ['hacos_project_tasks', 'evidence_summary', 'TEXT NULL AFTER `deliverable_summary`'],
+            ['hacos_project_tasks', 'verification_evidence_json', 'JSON NULL AFTER `verification_notes`'],
+            ['hacos_project_tasks', 'rejection_reason', 'TEXT NULL AFTER `verification_evidence_json`'],
+            ['hacos_project_tasks', 'revision_count', 'INT UNSIGNED NOT NULL DEFAULT 0 AFTER `rejection_reason`'],
+            ['hacos_project_tasks', 'started_at', 'DATETIME NULL AFTER `due_at`'],
+            ['hacos_project_tasks', 'completed_at', 'DATETIME NULL AFTER `started_at`'],
+            ['hacos_project_tasks', 'archived_at', 'DATETIME NULL AFTER `completed_at`'],
+            ['hacos_project_tasks', 'updated_by_user_id', 'VARCHAR(36) NULL AFTER `created_by_user_id`'],
+            ['hacos_project_tasks', 'idempotency_key', 'VARCHAR(128) NULL AFTER `updated_by_user_id`'],
+        ];
+        foreach ($addCols as [$tbl, $col, $def]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                    [$tbl, $col]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$tbl}` ADD COLUMN `{$col}` {$def}");
+                    $applied[] = "col:{$tbl}.{$col}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "col:{$tbl}.{$col} => " . $e->getMessage();
+            }
+        }
+
+        // Ensure status ENUM supports revision_requested and rejected on older installations
+        try {
+            $colMeta = $db->fetchOne(
+                'SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "hacos_project_tasks" AND COLUMN_NAME = "status" LIMIT 1'
+            );
+            $colType = (string)($colMeta['COLUMN_TYPE'] ?? '');
+            if ($colType !== '' && (!str_contains($colType, 'revision_requested') || !str_contains($colType, 'rejected'))) {
+                $db->execute(
+                    "ALTER TABLE `hacos_project_tasks` MODIFY COLUMN `status` ENUM(
+                        'draft','queued','blocked','assigned','in_progress','awaiting_approval',
+                        'completed_pending_verify','revision_requested','verified','rejected',
+                        'failed','cancelled','archived'
+                    ) NOT NULL DEFAULT 'draft'"
+                );
+                $applied[] = 'enum:hacos_project_tasks.status';
+            }
+        } catch (Throwable $e) {
+            $errors[] = 'enum:hacos_project_tasks.status => ' . $e->getMessage();
+        }
+
+        $addIdx = [
+            ['hacos_projects', 'uq_hp_idem_key', 'ADD UNIQUE KEY `uq_hp_idem_key` (`idempotency_key`)'],
+            ['hacos_project_tasks', 'uq_hpt_idem_key', 'ADD UNIQUE KEY `uq_hpt_idem_key` (`idempotency_key`)'],
+            ['hacos_project_tasks', 'idx_hpt_milestone', 'ADD KEY `idx_hpt_milestone` (`milestone_id`)'],
+        ];
+        foreach ($addIdx as [$tbl, $idxName, $sql]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.STATISTICS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?',
+                    [$tbl, $idxName]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$tbl}` {$sql}");
+                    $applied[] = "idx:{$tbl}.{$idxName}";
+                }
+            } catch (Throwable $e) {
+                $errors[] = "idx:{$tbl}.{$idxName} => " . $e->getMessage();
+            }
+        }
+
+        return ['applied' => $applied, 'errors' => $errors];
     }
 
     public static function syncHacosPhaseKWorkflowsSchema(Database $db, bool $force = false): array
@@ -10474,7 +10627,85 @@ class SchemaSync
                 KEY `idx_hdwr_dept_status` (`department_code`, `status`),
                 KEY `idx_hdwr_workflow` (`workflow_id`, `status`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'hacos_department_workflow_run_steps' => "CREATE TABLE IF NOT EXISTS `hacos_department_workflow_run_steps` (
+                `id` VARCHAR(36) NOT NULL,
+                `run_id` VARCHAR(36) NOT NULL,
+                `workflow_id` VARCHAR(36) NOT NULL,
+                `step_order` INT NOT NULL,
+                `step_title` VARCHAR(160) NOT NULL,
+                `owner_template_code` VARCHAR(64) NULL,
+                `actor_type` ENUM('human', 'ai_employee', 'human_approval') NOT NULL DEFAULT 'human',
+                `requires_approval` TINYINT(1) NOT NULL DEFAULT 0,
+                `approval_tier` TINYINT UNSIGNED NOT NULL DEFAULT 2,
+                `depends_on_step_order` INT NULL,
+                `retry_limit` TINYINT UNSIGNED NOT NULL DEFAULT 2,
+                `attempt_count` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+                `sla_hours` INT NULL,
+                `status` ENUM('pending', 'running', 'awaiting_approval', 'completed', 'failed', 'skipped', 'cancelled') NOT NULL DEFAULT 'pending',
+                `linked_task_id` VARCHAR(36) NULL,
+                `approval_id` VARCHAR(36) NULL,
+                `input_json` JSON NULL,
+                `output_summary` TEXT NULL,
+                `error_message` TEXT NULL,
+                `started_at` DATETIME NULL,
+                `completed_at` DATETIME NULL,
+                `completed_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hdwrs_run_step` (`run_id`, `step_order`),
+                KEY `idx_hdwrs_run_status` (`run_id`, `status`),
+                KEY `idx_hdwrs_workflow` (`workflow_id`),
+                KEY `idx_hdwrs_task` (`linked_task_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ]);
+        // Additive column guards for existing live Phase K installations
+        $addCols = [
+            ['hacos_position_templates', 'qualifications_json', 'JSON NULL AFTER `restrictions_json`'],
+            ['hacos_positions', 'template_code', 'VARCHAR(64) NULL AFTER `position_code`'],
+            ['hacos_department_workflows', 'objective', 'TEXT NULL AFTER `description`'],
+            ['hacos_department_workflows', 'version', 'INT UNSIGNED NOT NULL DEFAULT 1 AFTER `sla_hours`'],
+            ['hacos_department_workflows', 'parent_workflow_id', 'VARCHAR(36) NULL AFTER `version`'],
+            ['hacos_department_workflows', 'is_latest_version', 'TINYINT(1) NOT NULL DEFAULT 1 AFTER `parent_workflow_id`'],
+            ['hacos_department_workflows', 'updated_by_user_id', 'VARCHAR(36) NULL AFTER `created_by_user_id`'],
+            ['hacos_department_workflows', 'archived_at', 'DATETIME NULL AFTER `updated_by_user_id`'],
+            ['hacos_department_workflow_steps', 'description', 'TEXT NULL AFTER `step_title`'],
+            ['hacos_department_workflow_steps', 'expected_inputs_json', 'JSON NULL AFTER `instructions`'],
+            ['hacos_department_workflow_steps', 'expected_outputs_json', 'JSON NULL AFTER `expected_inputs_json`'],
+            ['hacos_department_workflow_steps', 'sla_hours', 'INT NULL AFTER `expected_outputs_json`'],
+            ['hacos_department_workflow_steps', 'depends_on_step_order', 'INT NULL AFTER `sla_hours`'],
+            ['hacos_department_workflow_steps', 'retry_limit', 'TINYINT UNSIGNED NOT NULL DEFAULT 2 AFTER `depends_on_step_order`'],
+            ['hacos_department_workflow_runs', 'linked_task_id', 'VARCHAR(36) NULL AFTER `approval_id`'],
+            ['hacos_department_workflow_runs', 'outcome_summary', 'TEXT NULL AFTER `context_payload_json`'],
+            ['hacos_department_workflow_runs', 'failure_reason', 'TEXT NULL AFTER `outcome_summary`'],
+        ];
+        foreach ($addCols as [$tbl, $col, $def]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                    [$tbl, $col]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$tbl}` ADD COLUMN `{$col}` {$def}");
+                    $res['applied'][] = "col:{$tbl}.{$col}";
+                }
+            } catch (Throwable $e) {
+                $res['errors'][] = "col:{$tbl}.{$col} => " . $e->getMessage();
+            }
+        }
+        try {
+            $idx = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.STATISTICS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "hacos_positions" AND INDEX_NAME = "idx_hp_template_status"'
+            );
+            if ((int)($idx['cnt'] ?? 0) === 0) {
+                $db->execute('ALTER TABLE `hacos_positions` ADD KEY `idx_hp_template_status` (`template_code`, `country_code`, `status`)');
+                $res['applied'][] = 'idx:hacos_positions.idx_hp_template_status';
+            }
+        } catch (Throwable $e) {
+            $res['errors'][] = 'idx:hacos_positions.idx_hp_template_status => ' . $e->getMessage();
+        }
         try {
             $sqlPath = __DIR__ . '/../database/migrations/2026_12_hacos_phase_k_departments_workflows_upgrade.sql';
             if (is_file($sqlPath)) {
@@ -10491,6 +10722,35 @@ class SchemaSync
         } catch (Throwable $e) {
             $res['errors'][] = 'seed:hacos_position_templates_40 => ' . $e->getMessage();
         }
+        $addCols = [
+            ['hacos_security_events', 'source_channel', "VARCHAR(48) NOT NULL DEFAULT 'api' AFTER `action_taken`"],
+            ['hacos_audit_events', 'payload_canonical_sha256', 'CHAR(64) NULL AFTER `event_hash`'],
+            ['hacos_audit_events', 'hash_version', 'VARCHAR(16) NULL AFTER `payload_canonical_sha256`'],
+            ['hacos_compliance_evidence', 'last_test_result_json', 'JSON NULL AFTER `artifact_ref`'],
+            ['hacos_compliance_evidence', 'last_tested_at', 'DATETIME NULL AFTER `last_test_result_json`'],
+            ['hacos_retention_requests', 'identity_verified_at', 'DATETIME NULL AFTER `subject_email_masked`'],
+            ['hacos_retention_requests', 'identity_verified_by', 'VARCHAR(36) NULL AFTER `identity_verified_at`'],
+            ['hacos_retention_requests', 'data_discovery_json', 'JSON NULL AFTER `redacted_export_json`'],
+            ['hacos_retention_requests', 'retention_exceptions_json', 'JSON NULL AFTER `data_discovery_json`'],
+            ['hacos_retention_requests', 'decided_at', 'DATETIME NULL AFTER `completed_by_user_id`'],
+            ['hacos_retention_requests', 'decision_note', 'VARCHAR(500) NULL AFTER `decided_at`'],
+        ];
+        foreach ($addCols as [$tbl, $col, $def]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                    [$tbl, $col]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$tbl}` ADD COLUMN `{$col}` {$def}");
+                    $res['applied'][] = "col:{$tbl}.{$col}";
+                }
+            } catch (Throwable $e) {
+                $res['errors'][] = "col:{$tbl}.{$col} => " . $e->getMessage();
+            }
+        }
+
         return $res;
     }
 
@@ -10579,7 +10839,7 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
-        return self::applyHacosDdlMap($db, [
+        $res = self::applyHacosDdlMap($db, [
             'hacos_cs_ticket_analyses' => "CREATE TABLE IF NOT EXISTS `hacos_cs_ticket_analyses` (
                 `id` VARCHAR(36) NOT NULL,
                 `ticket_id` VARCHAR(64) NOT NULL,
@@ -10640,6 +10900,42 @@ class SchemaSync
                 KEY `idx_hcse_target_status` (`target_department_code`, `status`, `severity`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ]);
+        $addCols = [
+            ['hacos_cs_ticket_analyses', 'priority_recommendation', "VARCHAR(24) NOT NULL DEFAULT 'medium' AFTER `sla_risk`"],
+            ['hacos_cs_ticket_analyses', 'recommended_department', "VARCHAR(24) NOT NULL DEFAULT 'CS' AFTER `priority_recommendation`"],
+            ['hacos_cs_ticket_analyses', 'suggested_next_action', 'VARCHAR(500) NULL AFTER `recommended_department`'],
+            ['hacos_cs_ticket_analyses', 'confidence_score', 'DECIMAL(4,2) NOT NULL DEFAULT 0.70 AFTER `suggested_next_action`'],
+            ['hacos_cs_ticket_analyses', 'uncertainty_note', 'VARCHAR(400) NULL AFTER `confidence_score`'],
+            ['hacos_cs_reply_drafts', 'delivery_status', "ENUM('pending_approval','pending_dispatch','sent','dispatch_failed','rejected') NOT NULL DEFAULT 'pending_approval' AFTER `status`"],
+            ['hacos_cs_reply_drafts', 'delivery_error', 'VARCHAR(500) NULL AFTER `delivery_status`'],
+            ['hacos_cs_reply_drafts', 'dispatch_attempts', 'TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER `delivery_error`'],
+            ['hacos_cs_reply_drafts', 'model_id', 'VARCHAR(64) NULL AFTER `citations_json`'],
+            ['hacos_cs_reply_drafts', 'model_name', 'VARCHAR(160) NULL AFTER `model_id`'],
+            ['hacos_cs_reply_drafts', 'request_id', 'VARCHAR(80) NULL AFTER `model_name`'],
+            ['hacos_cs_reply_drafts', 'generation_mode', "VARCHAR(40) NOT NULL DEFAULT 'grounded_template' AFTER `request_id`"],
+            ['hacos_cs_reply_drafts', 'estimated_cost_usd', 'DECIMAL(12,6) NOT NULL DEFAULT 0.000000 AFTER `generation_mode`'],
+            ['hacos_cs_escalations', 'assigned_to_user_id', 'VARCHAR(36) NULL AFTER `linked_task_id`'],
+            ['hacos_cs_escalations', 'evidence_summary', 'TEXT NULL AFTER `reason`'],
+            ['hacos_cs_escalations', 'sla_due_at', 'DATETIME NULL AFTER `evidence_summary`'],
+            ['hacos_cs_escalations', 'resolution_notes', 'TEXT NULL AFTER `sla_due_at`'],
+            ['hacos_cs_escalations', 'resolved_by_user_id', 'VARCHAR(36) NULL AFTER `escalated_by_user_id`'],
+        ];
+        foreach ($addCols as [$tbl, $col, $def]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                    [$tbl, $col]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$tbl}` ADD COLUMN `{$col}` {$def}");
+                    $res['applied'][] = "col:{$tbl}.{$col}";
+                }
+            } catch (Throwable $e) {
+                $res['errors'][] = "col:{$tbl}.{$col} => " . $e->getMessage();
+            }
+        }
+        return $res;
     }
 
     public static function syncHacosPhaseNFinanceReconSchema(Database $db, bool $force = false): array
@@ -10649,7 +10945,7 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
-        return self::applyHacosDdlMap($db, [
+        $res = self::applyHacosDdlMap($db, [
             'hacos_finance_discrepancies' => "CREATE TABLE IF NOT EXISTS `hacos_finance_discrepancies` (
                 `id` VARCHAR(36) NOT NULL,
                 `discrepancy_code` VARCHAR(64) NOT NULL,
@@ -10711,7 +11007,60 @@ class SchemaSync
                 UNIQUE KEY `uq_hfab_code` (`brief_code`),
                 KEY `idx_hfab_period` (`period_label`, `created_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'hacos_finance_recon_runs' => "CREATE TABLE IF NOT EXISTS `hacos_finance_recon_runs` (
+                `id` VARCHAR(36) NOT NULL,
+                `run_code` VARCHAR(64) NOT NULL,
+                `department_code` VARCHAR(24) NOT NULL DEFAULT 'FIN',
+                `country_code` VARCHAR(8) NOT NULL DEFAULT 'NG',
+                `currency` CHAR(3) NOT NULL DEFAULT 'NGN',
+                `non_destructive` TINYINT(1) NOT NULL DEFAULT 1,
+                `accounts_scanned` INT NOT NULL DEFAULT 0,
+                `discrepancy_count` INT NOT NULL DEFAULT 0,
+                `new_discrepancy_count` INT NOT NULL DEFAULT 0,
+                `updated_discrepancy_count` INT NOT NULL DEFAULT 0,
+                `customer_wallet_liability_ngn` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+                `total_wallet_balance_ngn` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+                `integrity_passed_count` INT NOT NULL DEFAULT 0,
+                `integrity_total_count` INT NOT NULL DEFAULT 0,
+                `suite_overview_json` JSON NULL,
+                `run_by_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_hfrr_code` (`run_code`),
+                KEY `idx_hfrr_created` (`created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ]);
+        $addCols = [
+            ['hacos_finance_discrepancies', 'currency', "CHAR(3) NOT NULL DEFAULT 'NGN' AFTER `country_code`"],
+            ['hacos_finance_discrepancies', 'recon_run_id', 'VARCHAR(36) NULL AFTER `currency`'],
+            ['hacos_finance_discrepancies', 'metadata_json', 'JSON NULL AFTER `reference_entity`'],
+            ['hacos_finance_correction_proposals', 'currency', "CHAR(3) NOT NULL DEFAULT 'NGN' AFTER `country_code`"],
+            ['hacos_finance_correction_proposals', 'payload_sha256', 'CHAR(64) NULL AFTER `payload_snapshot_json`'],
+            ['hacos_finance_correction_proposals', 'decided_by_user_id', 'VARCHAR(36) NULL AFTER `proposed_by_user_id`'],
+            ['hacos_finance_correction_proposals', 'decided_at', 'DATETIME NULL AFTER `decided_by_user_id`'],
+            ['hacos_finance_correction_proposals', 'decision_note', 'VARCHAR(500) NULL AFTER `decided_at`'],
+            ['hacos_finance_audit_briefs', 'currency', "CHAR(3) NOT NULL DEFAULT 'NGN' AFTER `country_code`"],
+            ['hacos_finance_audit_briefs', 'recon_run_id', 'VARCHAR(36) NULL AFTER `currency`'],
+            ['hacos_finance_audit_briefs', 'brief_sha256', 'CHAR(64) NULL AFTER `metrics_snapshot_json`'],
+            ['hacos_finance_audit_briefs', 'customer_wallet_liability_ngn', 'DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER `discrepancy_count`'],
+            ['hacos_finance_audit_briefs', 'total_wallet_balance_ngn', 'DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER `customer_wallet_liability_ngn`'],
+        ];
+        foreach ($addCols as [$tbl, $col, $def]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                    [$tbl, $col]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$tbl}` ADD COLUMN `{$col}` {$def}");
+                    $res['applied'][] = "col:{$tbl}.{$col}";
+                }
+            } catch (Throwable $e) {
+                $res['errors'][] = "col:{$tbl}.{$col} => " . $e->getMessage();
+            }
+        }
+        return $res;
     }
 
     /**
@@ -11068,6 +11417,26 @@ class SchemaSync
             }
         } catch (Throwable $e) {
             $res['errors'][] = 'seed:hacos_outbound_providers => ' . $e->getMessage();
+        }
+
+        // Safely widen health_status ENUM for honest operational health states
+        try {
+            $colMeta = $db->fetchOne(
+                'SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "hacos_outbound_providers" AND COLUMN_NAME = "health_status" LIMIT 1'
+            );
+            $colType = (string)($colMeta['COLUMN_TYPE'] ?? '');
+            if ($colType !== '' && !str_contains($colType, 'configuration_missing')) {
+                $db->execute(
+                    "ALTER TABLE `hacos_outbound_providers` MODIFY COLUMN `health_status` ENUM(
+                        'unknown','healthy','sandbox','paused','configuration_missing',
+                        'authentication_failure','degraded','unavailable','unhealthy'
+                    ) NOT NULL DEFAULT 'unknown'"
+                );
+                $res['applied'][] = 'enum:hacos_outbound_providers.health_status';
+            }
+        } catch (Throwable $e) {
+            $res['errors'][] = 'enum:hacos_outbound_providers.health_status => ' . $e->getMessage();
         }
 
         return $res;
@@ -11794,9 +12163,51 @@ class SchemaSync
                 KEY `idx_hjdl_dept` (`department_code`),
                 KEY `idx_hjdl_run` (`source_run_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'hacos_report_deliveries' => "CREATE TABLE IF NOT EXISTS `hacos_report_deliveries` (
+                `id` VARCHAR(36) NOT NULL,
+                `report_id` VARCHAR(36) NOT NULL,
+                `report_code` VARCHAR(64) NOT NULL,
+                `channel` ENUM('csv_export','pdf_export','json_export','email') NOT NULL,
+                `recipient` VARCHAR(255) NULL,
+                `status` ENUM('generated','downloaded','sent','failed','not_configured') NOT NULL,
+                `file_size_bytes` INT UNSIGNED NOT NULL DEFAULT 0,
+                `sha256_hash` CHAR(64) NULL,
+                `smtp_response` VARCHAR(500) NULL,
+                `error_message` VARCHAR(500) NULL,
+                `department_code` VARCHAR(24) NOT NULL DEFAULT 'EXEC',
+                `country_code` VARCHAR(8) NOT NULL DEFAULT 'NG',
+                `actor_user_id` VARCHAR(36) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `idx_hrdel_report` (`report_id`, `created_at`),
+                KEY `idx_hrdel_channel_status` (`channel`, `status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ];
 
         $res = self::applyHacosDdlMap($db, $ddls);
+        $addCols = [
+            ['hacos_report_definitions', 'currency', "CHAR(3) NOT NULL DEFAULT 'NGN' AFTER `country_code`"],
+            ['hacos_reports', 'currency', "CHAR(3) NOT NULL DEFAULT 'NGN' AFTER `country_code`"],
+            ['hacos_reports', 'snapshot_sha256', 'CHAR(64) NULL AFTER `metrics_snapshot_json`'],
+            ['hacos_reports', 'linked_finance_brief_id', 'VARCHAR(36) NULL AFTER `schedule_id`'],
+            ['hacos_reports', 'email_delivery_status', "VARCHAR(32) NOT NULL DEFAULT 'not_sent' AFTER `last_exported_at`"],
+            ['hacos_reports', 'last_delivered_at', 'DATETIME NULL AFTER `email_delivery_status`'],
+        ];
+        foreach ($addCols as [$tbl, $col, $def]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                    [$tbl, $col]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$tbl}` ADD COLUMN `{$col}` {$def}");
+                    $res['applied'][] = "col:{$tbl}.{$col}";
+                }
+            } catch (Throwable $e) {
+                $res['errors'][] = "col:{$tbl}.{$col} => " . $e->getMessage();
+            }
+        }
 
         try {
             $cntRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM `hacos_report_definitions`');

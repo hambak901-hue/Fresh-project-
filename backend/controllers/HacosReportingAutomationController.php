@@ -78,6 +78,22 @@ class HacosReportingAutomationController
         Response::success($exported, 'Report export generated');
     }
 
+    public function confirmExport(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $res = HacosReportingAutomationService::confirmExport($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success($res, 'Report export confirmed');
+    }
+
+    public function deliverEmail(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $res = HacosReportingAutomationService::deliverReportEmail($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success($res, $res['delivered'] ? 'Report email delivered via SMTP' : 'Report email delivery recorded as not delivered');
+    }
+
     public function saveSchedule(Request $request, array $params = []): void
     {
         $ctx = $this->boot($request);

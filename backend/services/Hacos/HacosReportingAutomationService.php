@@ -21,9 +21,11 @@ use DateTimeZone;
 use HambakTech\Core\Database;
 use HambakTech\Core\Request;
 use HambakTech\Core\Response;
+use HambakTech\Core\SchemaSync;
 use HambakTech\Core\Security;
 use HambakTech\Services\AccountingBiService;
 use HambakTech\Services\AdminAuditService;
+use HambakTech\Services\MailService;
 use Throwable;
 
 class HacosReportingAutomationService
@@ -78,13 +80,21 @@ class HacosReportingAutomationService
         $projectTasks = $deptCode
             ? $safeCount('SELECT COUNT(*) AS cnt FROM hacos_project_tasks WHERE department_code = :dc', ['dc' => $deptCode])
             : $safeCount('SELECT COUNT(*) AS cnt FROM hacos_project_tasks');
-        $openDiscrepancies = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_finance_discrepancies WHERE status = "open"');
+        $openDiscrepancies = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_finance_discrepancies WHERE status IN ("open", "investigating", "proposal_submitted")');
         $commercialInvoices = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_commercial_invoices');
         $publishedKnowledge = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_knowledge_documents WHERE lifecycle_status = "published"');
+        $overdueTasks = $deptCode
+            ? $safeCount('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE department_code = :dc AND status NOT IN ("completed", "cancelled") AND due_at IS NOT NULL AND due_at < NOW()', ['dc' => $deptCode])
+            : $safeCount('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status NOT IN ("completed", "cancelled") AND due_at IS NOT NULL AND due_at < NOW()');
         $aiBudgetUsed = $safeSum('SELECT COALESCE(SUM(GREATEST(spent_estimated_usd, COALESCE(spent_actual_usd, 0))), 0) AS total_val FROM hacos_budgets');
+        $aiBudgetLimit = $safeSum('SELECT COALESCE(SUM(limit_usd), 0) AS total_val FROM hacos_budgets WHERE status = "active"');
+        $knowledgeRecent = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_knowledge_documents WHERE lifecycle_status = "published" AND updated_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)');
 
         $outboundHealthy = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_outbound_providers WHERE health_status = "healthy"');
         $outboundTotal = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_outbound_providers');
+
+        // Authoritative Phase N Finance & Reconciliation metrics (read-only)
+        $finSummary = HacosFinanceService::getAuthoritativeSummaryForReporting($db, $countryCode);
 
         $metrics = [];
         $assignMetric = static function (string $key, mixed $val, string $source) use (&$metrics, &$missingFlags, &$citations): void {
@@ -107,15 +117,37 @@ class HacosReportingAutomationService
 
         $assignMetric('active_users', $activeUsers, 'table:users');
         $assignMetric('settled_revenue_ngn', $settledRevenue, 'table:transactions');
+        $assignMetric('customer_wallet_liability_ngn', $finSummary['customer_wallet_liability_ngn'], 'table:users(role=customer)');
+        $assignMetric('total_wallet_balance_ngn', $finSummary['total_wallet_balance_ngn'], 'table:users(status=active)');
+        $assignMetric('accounting_net_revenue_ngn', $finSummary['accounting_net_revenue_ngn'], 'table:accounting_entries');
+        $assignMetric('paystack_funding_total_ngn', $finSummary['paystack_funding_total_ngn'], 'table:transactions(gateway=paystack)');
         $assignMetric('pending_funding_requests', $pendingFunding, 'table:manual_funding_requests');
         $assignMetric('open_alerts', $openAlerts, 'table:hacos_executive_alerts');
         $assignMetric('pending_approvals', $pendingApprovals, 'table:hacos_approvals');
         $assignMetric('department_tasks', $deptTasks, 'table:hacos_department_tasks');
+        $assignMetric('overdue_tasks', $overdueTasks, 'table:hacos_department_tasks');
         $assignMetric('project_tasks', $projectTasks, 'table:hacos_project_tasks');
-        $assignMetric('open_finance_discrepancies', $openDiscrepancies, 'table:hacos_finance_discrepancies');
+        $assignMetric('open_finance_discrepancies', $finSummary['open_finance_discrepancies'] ?? $openDiscrepancies, 'table:hacos_finance_discrepancies');
+        $assignMetric('pending_correction_proposals', $finSummary['pending_correction_proposals'], 'table:hacos_finance_correction_proposals');
+        $assignMetric('last_finance_recon_at', $finSummary['last_finance_recon_at'], 'table:hacos_finance_recon_runs');
+        $assignMetric('latest_finance_brief_code', $finSummary['latest_finance_brief']['brief_code'] ?? null, 'table:hacos_finance_audit_briefs');
         $assignMetric('commercial_invoices', $commercialInvoices, 'table:hacos_commercial_invoices');
         $assignMetric('published_knowledge_docs', $publishedKnowledge, 'table:hacos_knowledge_documents');
+        $assignMetric(
+            'knowledge_freshness',
+            ($publishedKnowledge !== null && $publishedKnowledge > 0 && $knowledgeRecent !== null)
+                ? round(($knowledgeRecent / $publishedKnowledge) * 100, 1) . '% updated (30d)'
+                : ($publishedKnowledge === 0 ? '0% (no published docs)' : null),
+            'table:hacos_knowledge_documents'
+        );
         $assignMetric('ai_budget_spent_usd', $aiBudgetUsed, 'table:hacos_budgets');
+        $assignMetric(
+            'ai_budget_utilization',
+            ($aiBudgetUsed !== null && $aiBudgetLimit !== null && $aiBudgetLimit > 0)
+                ? round(($aiBudgetUsed / $aiBudgetLimit) * 100, 2) . '% ($' . number_format($aiBudgetUsed, 4) . ' / $' . number_format($aiBudgetLimit, 2) . ')'
+                : ($aiBudgetUsed !== null ? '$' . number_format($aiBudgetUsed, 4) . ' used (no cap set)' : null),
+            'table:hacos_budgets'
+        );
         if ($outboundTotal === null || $outboundTotal === 0) {
             $assignMetric('outbound_provider_health', null, 'table:hacos_outbound_providers');
         } else {
@@ -133,7 +165,9 @@ class HacosReportingAutomationService
         return [
             'department_code' => $deptCode ?: 'ALL',
             'country_code' => $countryCode,
+            'currency' => 'NGN',
             'collected_at_utc' => gmdate('c'),
+            'linked_finance_brief' => $finSummary['latest_finance_brief'] ?? null,
             'metrics' => $metrics,
             'citations' => array_values(array_unique($citations)),
             'missing_data_flags' => $missingFlags,
@@ -250,12 +284,56 @@ class HacosReportingAutomationService
             $scopeClause = ' WHERE department_code IN (' . implode(', ', $ph) . ')';
         }
 
+        SchemaSync::syncHacosPhaseTReportingAutomationSchema($db);
         $definitions = $db->fetchAll("SELECT * FROM hacos_report_definitions{$scopeClause} ORDER BY updated_at DESC LIMIT 100", $params);
         $reports = $db->fetchAll("SELECT * FROM hacos_reports{$scopeClause} ORDER BY created_at DESC LIMIT 100", $params);
         $schedules = $db->fetchAll("SELECT * FROM hacos_automation_schedules{$scopeClause} ORDER BY created_at DESC LIMIT 100", $params);
         $workflows = $db->fetchAll("SELECT * FROM hacos_automation_workflows{$scopeClause} ORDER BY created_at DESC LIMIT 100", $params);
         $runs = $db->fetchAll("SELECT * FROM hacos_automation_runs{$scopeClause} ORDER BY created_at DESC LIMIT 100", $params);
         $deadLetters = $db->fetchAll("SELECT * FROM hacos_job_dead_letters{$scopeClause} ORDER BY created_at DESC LIMIT 100", $params);
+
+        $deliveries = [];
+        try {
+            $deliveries = $db->fetchAll("SELECT * FROM hacos_report_deliveries{$scopeClause} ORDER BY created_at DESC LIMIT 60", $params);
+        } catch (Throwable) {
+        }
+
+        $auditHistory = [];
+        try {
+            $auditHistory = $db->fetchAll(
+                'SELECT e.id, e.action, e.resource_type AS entity_type, e.resource_id AS entity_id,
+                        e.result_status AS outcome, COALESCE(u.email, e.actor_type) AS actor_email,
+                        COALESCE(u.role, e.actor_type) AS actor_role, e.before_after_diff_json AS metadata_json,
+                        e.created_at_utc AS created_at
+                 FROM hacos_audit_events e
+                 LEFT JOIN users u ON u.id = e.human_user_id
+                 WHERE e.action LIKE "HACOS_REPORT_%" OR e.action LIKE "HACOS_SCHEDULE_%"
+                    OR e.action LIKE "HACOS_WORKFLOW_%" OR e.action LIKE "HACOS_DLQ_%"
+                    OR e.action LIKE "HACOS_AUTOMATION_%"
+                 ORDER BY e.created_at_utc DESC LIMIT 40'
+            );
+        } catch (Throwable) {
+        }
+
+        $smtpCronLogs = [];
+        try {
+            $smtpCronLogs = $db->fetchAll(
+                'SELECT id, report_key, report_type, lagos_report_date, recipients, status, error_message, triggered_by, sent_at, created_at
+                 FROM accounting_report_logs ORDER BY created_at DESC LIMIT 10'
+            );
+        } catch (Throwable) {
+        }
+
+        $financeBriefs = [];
+        if (empty($ctx['is_department_scoped']) || in_array('FIN', array_map('strtoupper', $ctx['scoped_departments'] ?? []), true) || in_array('EXEC', array_map('strtoupper', $ctx['scoped_departments'] ?? []), true)) {
+            try {
+                $financeBriefs = $db->fetchAll(
+                    'SELECT id, brief_code, period_label, country_code, currency, discrepancy_count, customer_wallet_liability_ngn, total_wallet_balance_ngn, brief_sha256, summary_text, created_at
+                     FROM hacos_finance_audit_briefs ORDER BY created_at DESC LIMIT 10'
+                );
+            } catch (Throwable) {
+            }
+        }
 
         $deptSample = !empty($ctx['is_department_scoped']) ? strtoupper((string)($ctx['scoped_departments'][0] ?? 'EXEC')) : null;
         $snapshot = self::collectSourceMetrics($db, $deptSample, (string)($ctx['country_scope'] ?? 'NG'));
@@ -269,6 +347,7 @@ class HacosReportingAutomationService
                 'workflows' => count($workflows),
                 'runs' => count($runs),
                 'open_dead_letters' => count(array_filter($deadLetters, static fn ($d) => ($d['status'] ?? '') === 'open')),
+                'deliveries' => count($deliveries),
             ],
             'cron_worker_enabled' => !empty($flags['future_phases']['cron_worker']),
             'definitions' => $definitions,
@@ -277,6 +356,10 @@ class HacosReportingAutomationService
             'workflows' => $workflows,
             'runs' => $runs,
             'dead_letters' => $deadLetters,
+            'deliveries' => $deliveries,
+            'audit_history' => $auditHistory,
+            'smtp_cron_logs' => $smtpCronLogs,
+            'finance_briefs' => $financeBriefs,
             'live_snapshot' => $snapshot,
         ];
     }
@@ -441,15 +524,21 @@ class HacosReportingAutomationService
             }
         }
 
+        SchemaSync::syncHacosPhaseTReportingAutomationSchema($db);
         $reportId = Security::generateUuid();
         $reportCode = 'REP-' . gmdate('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
+        $metricsJson = json_encode($filteredMetrics, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}';
+        $snapshotSha = hash('sha256', $reportCode . '|' . $deptCode . '|' . $countryCode . '|' . $periodKey . '|' . $metricsJson);
+        $linkedBriefId = in_array($audience, ['finance', 'executive'], true)
+            ? ($collected['linked_finance_brief']['id'] ?? null)
+            : null;
 
         $db->execute(
             'INSERT INTO hacos_reports
-             (id, report_code, definition_id, title, report_type, audience, department_code, country_code,
-              period_key, timezone, summary_markdown, metrics_snapshot_json, citations_json, missing_data_flags_json,
-              schedule_id, generated_by_user_id, generated_by_name)
-             VALUES (:id, :code, :def, :title, :rtype, :aud, :dc, :cc, :pk, :tz, :md, :ms, :cit, :mf, :sid, :uid, :uname)',
+             (id, report_code, definition_id, title, report_type, audience, department_code, country_code, currency,
+              period_key, timezone, summary_markdown, metrics_snapshot_json, snapshot_sha256, citations_json, missing_data_flags_json,
+              schedule_id, linked_finance_brief_id, generated_by_user_id, generated_by_name)
+             VALUES (:id, :code, :def, :title, :rtype, :aud, :dc, :cc, "NGN", :pk, :tz, :md, :ms, :sha, :cit, :mf, :sid, :lbid, :uid, :uname)',
             [
                 'id' => $reportId,
                 'code' => $reportCode,
@@ -462,10 +551,12 @@ class HacosReportingAutomationService
                 'pk' => substr($periodKey, 0, 32),
                 'tz' => substr($tzName, 0, 64),
                 'md' => implode("\n", $lines),
-                'ms' => json_encode($filteredMetrics, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}',
+                'ms' => $metricsJson,
+                'sha' => $snapshotSha,
                 'cit' => json_encode($collected['citations'], JSON_UNESCAPED_SLASHES) ?: '[]',
                 'mf' => json_encode(array_values(array_unique($collected['missing_data_flags'])), JSON_UNESCAPED_SLASHES) ?: '[]',
                 'sid' => $scheduleId,
+                'lbid' => $linkedBriefId,
                 'uid' => $ctx['user_id'] ?? null,
                 'uname' => (string)($ctx['user']['full_name'] ?? $ctx['user']['email'] ?? 'HACOS Operator'),
             ]
@@ -477,7 +568,14 @@ class HacosReportingAutomationService
             'HACOS_REPORT_GENERATED',
             'report',
             $reportId,
-            ['report_code' => $reportCode, 'department_code' => $deptCode, 'period_key' => $periodKey],
+            [
+                'report_code' => $reportCode,
+                'department_code' => $deptCode,
+                'country_code' => substr($countryCode, 0, 2),
+                'period_key' => $periodKey,
+                'snapshot_sha256' => $snapshotSha,
+                'linked_finance_brief_id' => $linkedBriefId,
+            ],
             'success',
             $request
         );
@@ -502,28 +600,14 @@ class HacosReportingAutomationService
         }
         HacosPermissionService::assertDepartmentScope($ctx, (string)($report['department_code'] ?? 'EXEC'), $db, $request);
 
-        $db->execute(
-            'UPDATE hacos_reports SET export_count = export_count + 1, last_exported_at = NOW() WHERE id = :id',
-            ['id' => $report['id']]
-        );
-
-        HacosFoundationService::appendAuditEvent(
-            $db,
-            $ctx['user'],
-            'HACOS_REPORT_EXPORTED',
-            'report',
-            (string)$report['id'],
-            ['report_code' => $report['report_code'], 'format' => $format],
-            'success',
-            $request
-        );
-
+        SchemaSync::syncHacosPhaseTReportingAutomationSchema($db);
         $metrics = json_decode((string)($report['metrics_snapshot_json'] ?? '{}'), true) ?: [];
         $csvRows = [];
         $csvRows[] = implode(',', [
             AccountingBiService::escapeCsvCell('Report Code'),
             AccountingBiService::escapeCsvCell('Title'),
             AccountingBiService::escapeCsvCell('Department'),
+            AccountingBiService::escapeCsvCell('Country'),
             AccountingBiService::escapeCsvCell('Period'),
             AccountingBiService::escapeCsvCell('Metric Key'),
             AccountingBiService::escapeCsvCell('Metric Value'),
@@ -535,6 +619,7 @@ class HacosReportingAutomationService
                 AccountingBiService::escapeCsvCell($report['report_code']),
                 AccountingBiService::escapeCsvCell($report['title']),
                 AccountingBiService::escapeCsvCell($report['department_code']),
+                AccountingBiService::escapeCsvCell($report['country_code'] ?? 'NG'),
                 AccountingBiService::escapeCsvCell($report['period_key']),
                 AccountingBiService::escapeCsvCell($mKey),
                 AccountingBiService::escapeCsvCell($mData['value'] ?? 'N/A (not collected)'),
@@ -542,12 +627,227 @@ class HacosReportingAutomationService
                 AccountingBiService::escapeCsvCell($mData['source'] ?? 'unknown'),
             ]);
         }
+        $csvContent = implode("\r\n", $csvRows);
+        $csvBytes = strlen($csvContent);
+        $csvHash = hash('sha256', $csvContent);
+        $fmtLower = strtolower(trim($format));
+
+        // pdf_prepare prepares the immutable snapshot WITHOUT falsely incrementing export_count
+        // until the client confirms the PDF file was actually rendered via confirmExport().
+        if ($fmtLower !== 'pdf_prepare') {
+            $db->execute(
+                'UPDATE hacos_reports SET export_count = export_count + 1, last_exported_at = NOW() WHERE id = :id',
+                ['id' => $report['id']]
+            );
+            $channel = ($fmtLower === 'pdf') ? 'pdf_export' : (($fmtLower === 'json') ? 'json_export' : 'csv_export');
+            try {
+                $db->execute(
+                    'INSERT INTO hacos_report_deliveries
+                     (id, report_id, report_code, channel, status, file_size_bytes, sha256_hash, department_code, country_code, actor_user_id)
+                     VALUES (:id, :rid, :rc, :ch, "generated", :sz, :sha, :dc, :cc, :uid)',
+                    [
+                        'id' => Security::generateUuid(),
+                        'rid' => $report['id'],
+                        'rc' => $report['report_code'],
+                        'ch' => $channel,
+                        'sz' => $csvBytes,
+                        'sha' => $csvHash,
+                        'dc' => $report['department_code'] ?? 'EXEC',
+                        'cc' => $report['country_code'] ?? 'NG',
+                        'uid' => $ctx['user_id'] ?? null,
+                    ]
+                );
+            } catch (Throwable) {
+            }
+            HacosFoundationService::appendAuditEvent(
+                $db,
+                $ctx['user'],
+                'HACOS_REPORT_EXPORTED',
+                'report',
+                (string)$report['id'],
+                ['report_code' => $report['report_code'], 'format' => $fmtLower, 'bytes' => $csvBytes, 'sha256' => $csvHash],
+                'success',
+                $request
+            );
+            $report = $db->fetchOne('SELECT * FROM hacos_reports WHERE id = :id LIMIT 1', ['id' => $report['id']]) ?: $report;
+        }
 
         return [
             'report' => $report,
-            'format' => strtolower($format),
-            'csv_content' => implode("\r\n", $csvRows),
+            'format' => $fmtLower,
+            'csv_content' => $csvContent,
+            'file_size_bytes' => $csvBytes,
+            'sha256_hash' => $csvHash,
             'filename' => strtolower(preg_replace('/[^a-zA-Z0-9_-]+/', '-', (string)$report['report_code']) ?: 'hacos-report') . '.csv',
+        ];
+    }
+
+    /**
+     * POST /api/v1/hacos/reporting/reports/:id/confirm-export
+     * Honestly records a completed client-generated export (e.g. jsPDF blob size) before incrementing export_count.
+     */
+    public static function confirmExport(Database $db, array $ctx, string $reportId, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        SchemaSync::syncHacosPhaseTReportingAutomationSchema($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.reports.export', $db, $request);
+
+        $report = $db->fetchOne('SELECT * FROM hacos_reports WHERE id = :id OR report_code = :code LIMIT 1', [
+            'id' => $reportId,
+            'code' => $reportId,
+        ]);
+        if (!$report) {
+            Response::error('Saved report not found.', 404);
+        }
+        HacosPermissionService::assertDepartmentScope($ctx, (string)($report['department_code'] ?? 'EXEC'), $db, $request);
+
+        $format = strtolower(trim((string)($payload['format'] ?? 'pdf')));
+        $bytes = max(0, (int)($payload['file_size_bytes'] ?? 0));
+        if ($bytes <= 0) {
+            Response::error('file_size_bytes must be greater than zero to confirm a generated export.', 422);
+        }
+        $channel = $format === 'pdf' ? 'pdf_export' : ($format === 'json' ? 'json_export' : 'csv_export');
+
+        $db->execute(
+            'UPDATE hacos_reports SET export_count = export_count + 1, last_exported_at = NOW() WHERE id = :id',
+            ['id' => $report['id']]
+        );
+        $delivId = Security::generateUuid();
+        $db->execute(
+            'INSERT INTO hacos_report_deliveries
+             (id, report_id, report_code, channel, status, file_size_bytes, sha256_hash, department_code, country_code, actor_user_id)
+             VALUES (:id, :rid, :rc, :ch, "downloaded", :sz, :sha, :dc, :cc, :uid)',
+            [
+                'id' => $delivId,
+                'rid' => $report['id'],
+                'rc' => $report['report_code'],
+                'ch' => $channel,
+                'sz' => $bytes,
+                'sha' => !empty($payload['sha256_hash']) ? substr(trim((string)$payload['sha256_hash']), 0, 64) : null,
+                'dc' => $report['department_code'] ?? 'EXEC',
+                'cc' => $report['country_code'] ?? 'NG',
+                'uid' => $ctx['user_id'] ?? null,
+            ]
+        );
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_REPORT_EXPORTED',
+            'report',
+            (string)$report['id'],
+            ['report_code' => $report['report_code'], 'format' => $format, 'bytes' => $bytes, 'verified' => true],
+            'success',
+            $request
+        );
+
+        return [
+            'delivery' => $db->fetchOne('SELECT * FROM hacos_report_deliveries WHERE id = :id LIMIT 1', ['id' => $delivId]),
+            'report' => $db->fetchOne('SELECT * FROM hacos_reports WHERE id = :id LIMIT 1', ['id' => $report['id']]),
+        ];
+    }
+
+    /**
+     * POST /api/v1/hacos/reporting/reports/:id/deliver-email
+     * Sends an immutable report summary via real MailService SMTP and honestly tracks sent / failed / not_configured.
+     */
+    public static function deliverReportEmail(Database $db, array $ctx, string $reportId, array $payload, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        SchemaSync::syncHacosPhaseTReportingAutomationSchema($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.reports.export', $db, $request);
+
+        $report = $db->fetchOne('SELECT * FROM hacos_reports WHERE id = :id OR report_code = :code LIMIT 1', [
+            'id' => $reportId,
+            'code' => $reportId,
+        ]);
+        if (!$report) {
+            Response::error('Saved report not found.', 404);
+        }
+        HacosPermissionService::assertDepartmentScope($ctx, (string)($report['department_code'] ?? 'EXEC'), $db, $request);
+
+        $recipient = strtolower(trim((string)($payload['recipient_email'] ?? '')));
+        if (!filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
+            Response::error('A valid recipient_email is required.', 422);
+        }
+
+        $metrics = json_decode((string)($report['metrics_snapshot_json'] ?? '{}'), true) ?: [];
+        $rowsHtml = '';
+        foreach ($metrics as $k => $cell) {
+            $safeK = htmlspecialchars((string)$k, ENT_QUOTES, 'UTF-8');
+            $safeV = htmlspecialchars((string)($cell['value'] ?? 'N/A (not collected)'), ENT_QUOTES, 'UTF-8');
+            $safeS = htmlspecialchars((string)($cell['source'] ?? 'unknown'), ENT_QUOTES, 'UTF-8');
+            $rowsHtml .= "<tr><td style='padding:6px 10px;border-bottom:1px solid #e2e8f0'>{$safeK}</td><td style='padding:6px 10px;border-bottom:1px solid #e2e8f0;font-weight:bold'>{$safeV}</td><td style='padding:6px 10px;border-bottom:1px solid #e2e8f0;color:#64748b'>{$safeS}</td></tr>";
+        }
+        $safeTitle = htmlspecialchars((string)$report['title'], ENT_QUOTES, 'UTF-8');
+        $safeCode = htmlspecialchars((string)$report['report_code'], ENT_QUOTES, 'UTF-8');
+        $html = "<h2>HAMBAKTECH HACOS Report — {$safeCode}</h2><p><strong>{$safeTitle}</strong><br/>Period: {$report['period_key']} ({$report['timezone']}) | Dept: {$report['department_code']} | Country: {$report['country_code']}</p><table style='border-collapse:collapse;width:100%;font-size:13px'><thead><tr><th align='left'>Metric</th><th align='left'>Value</th><th align='left'>Source</th></tr></thead><tbody>{$rowsHtml}</tbody></table>";
+
+        $status = 'failed';
+        $smtpResp = null;
+        $errMsg = null;
+        try {
+            $mail = new MailService();
+            $sendRes = $mail->send(
+                $recipient,
+                'HACOS Authorized Recipient',
+                "[HACOS Report] {$report['report_code']} — {$report['title']}",
+                $html,
+                null,
+                ['audit_action' => 'HACOS_REPORT_EMAIL_SENT']
+            );
+            $smtpResp = mb_substr((string)($sendRes['smtp_response'] ?? ''), 0, 500) ?: null;
+            if (!empty($sendRes['success'])) {
+                $status = 'sent';
+            } else {
+                $rawMsg = (string)($sendRes['message'] ?? 'SMTP transport did not accept message.');
+                $status = stripos($rawMsg, 'not configured') !== false ? 'not_configured' : 'failed';
+                $errMsg = mb_substr($rawMsg, 0, 500);
+            }
+        } catch (Throwable $e) {
+            $errMsg = mb_substr($e->getMessage(), 0, 500);
+            $status = stripos($errMsg, 'not configured') !== false ? 'not_configured' : 'failed';
+        }
+
+        $delivId = Security::generateUuid();
+        $db->execute(
+            'INSERT INTO hacos_report_deliveries
+             (id, report_id, report_code, channel, recipient, status, file_size_bytes, sha256_hash, smtp_response, error_message, department_code, country_code, actor_user_id)
+             VALUES (:id, :rid, :rc, "email", :rec, :st, :sz, :sha, :sr, :err, :dc, :cc, :uid)',
+            [
+                'id' => $delivId,
+                'rid' => $report['id'],
+                'rc' => $report['report_code'],
+                'rec' => $recipient,
+                'st' => $status,
+                'sz' => strlen($html),
+                'sha' => hash('sha256', $html),
+                'sr' => $smtpResp,
+                'err' => $errMsg,
+                'dc' => $report['department_code'] ?? 'EXEC',
+                'cc' => $report['country_code'] ?? 'NG',
+                'uid' => $ctx['user_id'] ?? null,
+            ]
+        );
+        $db->execute(
+            'UPDATE hacos_reports SET email_delivery_status = :st, last_delivered_at = CASE WHEN :st2 = "sent" THEN NOW() ELSE last_delivered_at END WHERE id = :id',
+            ['st' => $status, 'st2' => $status, 'id' => $report['id']]
+        );
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            $status === 'sent' ? 'HACOS_REPORT_EMAIL_DELIVERED' : 'HACOS_REPORT_EMAIL_FAILED',
+            'report',
+            (string)$report['id'],
+            ['report_code' => $report['report_code'], 'recipient' => $recipient, 'status' => $status, 'error' => $errMsg],
+            $status === 'sent' ? 'success' : 'failure',
+            $request
+        );
+
+        return [
+            'status' => $status,
+            'delivered' => $status === 'sent',
+            'delivery' => $db->fetchOne('SELECT * FROM hacos_report_deliveries WHERE id = :id LIMIT 1', ['id' => $delivId]),
+            'report' => $db->fetchOne('SELECT * FROM hacos_reports WHERE id = :id LIMIT 1', ['id' => $report['id']]),
         ];
     }
 

@@ -213,8 +213,8 @@ class HacosBusinessIntegrationService
                 $row = $db->fetchOne('SELECT COUNT(*) AS cnt FROM service_availability_incidents');
                 $metrics['incidents_count'] = (int)($row['cnt'] ?? 0);
             }
-        } catch (Throwable $e) {
-            $metrics['source_notice'] = 'Authoritative source table unavailable in current schema: ' . $e->getMessage();
+        } catch (Throwable) {
+            $metrics['source_notice'] = 'Authoritative source table unavailable in current schema.';
         }
         return [$metrics, $samples];
     }

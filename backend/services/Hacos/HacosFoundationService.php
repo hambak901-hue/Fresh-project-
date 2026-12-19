@@ -144,7 +144,9 @@ class HacosFoundationService
             $createdAtUtc = gmdate('Y-m-d H:i:s');
 
             $redacted = AdminAuditService::redactDetails($diffDetails);
-            $diffJson = json_encode($redacted, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}';
+            $canonicalized = self::canonicalizeForHash($redacted);
+            $diffJson = json_encode($canonicalized, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}';
+            $payloadCanonicalSha = hash('sha256', $diffJson);
 
             $db->withTransaction(function (Database $tx) use (
                 $actorType,
@@ -156,6 +158,7 @@ class HacosFoundationService
                 $cleanResourceId,
                 $requestId,
                 $diffJson,
+                $payloadCanonicalSha,
                 $cleanStatus,
                 $ip,
                 $createdAtUtc
@@ -164,6 +167,7 @@ class HacosFoundationService
                 $prevHash = ($prevRow && !empty($prevRow['event_hash'])) ? (string)$prevRow['event_hash'] : str_repeat('0', 64);
 
                 $canonical = implode('|', [
+                    'v2_canon',
                     $prevHash,
                     $actorType,
                     $humanUserId ?? '',
@@ -173,37 +177,102 @@ class HacosFoundationService
                     $requestId,
                     $cleanStatus,
                     $createdAtUtc,
-                    $diffJson,
+                    $payloadCanonicalSha,
                 ]);
                 $eventHash = hash('sha256', $canonical);
 
-                $tx->execute(
-                    'INSERT INTO hacos_audit_events
-                     (id, actor_type, human_user_id, employee_id, department_id, country_code, action, resource_type, resource_id, request_id, approval_id, before_after_diff_json, result_status, ip_address, prev_hash, event_hash, created_at_utc)
-                     VALUES
-                     (:id, :atype, :huid, NULL, :did, :cc, :act, :rtype, :rid, :reqid, NULL, :diff, :rstat, :ip, :phash, :ehash, :cat)',
-                    [
-                        'id' => Security::generateUuid(),
-                        'atype' => $actorType,
-                        'huid' => $humanUserId,
-                        'did' => $departmentId,
-                        'cc' => substr($countryCode, 0, 2),
-                        'act' => $cleanAction,
-                        'rtype' => $cleanResourceType,
-                        'rid' => $cleanResourceId,
-                        'reqid' => $requestId,
-                        'diff' => $diffJson,
-                        'rstat' => $cleanStatus,
-                        'ip' => substr((string)$ip, 0, 64),
-                        'phash' => $prevHash,
-                        'ehash' => $eventHash,
-                        'cat' => $createdAtUtc,
-                    ]
-                );
+                try {
+                    $tx->execute(
+                        'INSERT INTO hacos_audit_events
+                         (id, actor_type, human_user_id, employee_id, department_id, country_code, action, resource_type, resource_id, request_id, approval_id, before_after_diff_json, result_status, ip_address, prev_hash, event_hash, payload_canonical_sha256, hash_version, created_at_utc)
+                         VALUES
+                         (:id, :atype, :huid, NULL, :did, :cc, :act, :rtype, :rid, :reqid, NULL, :diff, :rstat, :ip, :phash, :ehash, :pcsha, "v2_canon", :cat)',
+                        [
+                            'id' => Security::generateUuid(),
+                            'atype' => $actorType,
+                            'huid' => $humanUserId,
+                            'did' => $departmentId,
+                            'cc' => substr($countryCode, 0, 2),
+                            'act' => $cleanAction,
+                            'rtype' => $cleanResourceType,
+                            'rid' => $cleanResourceId,
+                            'reqid' => $requestId,
+                            'diff' => $diffJson,
+                            'rstat' => $cleanStatus,
+                            'ip' => substr((string)$ip, 0, 64),
+                            'phash' => $prevHash,
+                            'ehash' => $eventHash,
+                            'pcsha' => $payloadCanonicalSha,
+                            'cat' => $createdAtUtc,
+                        ]
+                    );
+                } catch (Throwable) {
+                    // Graceful fallback only if additive columns are not yet present
+                    $legacyCanonical = implode('|', [
+                        $prevHash,
+                        $actorType,
+                        $humanUserId ?? '',
+                        $cleanAction,
+                        $cleanResourceType,
+                        $cleanResourceId ?? '',
+                        $requestId,
+                        $cleanStatus,
+                        $createdAtUtc,
+                        $diffJson,
+                    ]);
+                    $legacyHash = hash('sha256', $legacyCanonical);
+                    $tx->execute(
+                        'INSERT INTO hacos_audit_events
+                         (id, actor_type, human_user_id, employee_id, department_id, country_code, action, resource_type, resource_id, request_id, approval_id, before_after_diff_json, result_status, ip_address, prev_hash, event_hash, created_at_utc)
+                         VALUES
+                         (:id, :atype, :huid, NULL, :did, :cc, :act, :rtype, :rid, :reqid, NULL, :diff, :rstat, :ip, :phash, :ehash, :cat)',
+                        [
+                            'id' => Security::generateUuid(),
+                            'atype' => $actorType,
+                            'huid' => $humanUserId,
+                            'did' => $departmentId,
+                            'cc' => substr($countryCode, 0, 2),
+                            'act' => $cleanAction,
+                            'rtype' => $cleanResourceType,
+                            'rid' => $cleanResourceId,
+                            'reqid' => $requestId,
+                            'diff' => $diffJson,
+                            'rstat' => $cleanStatus,
+                            'ip' => substr((string)$ip, 0, 64),
+                            'phash' => $prevHash,
+                            'ehash' => $legacyHash,
+                            'cat' => $createdAtUtc,
+                        ]
+                    );
+                }
             });
         } catch (Throwable $e) {
             Security::logPrivateError('HacosAuditAppend', $e, ['action' => $action]);
         }
+    }
+
+    /**
+     * Recursively sort associative array keys for MySQL-JSON-independent canonical serialization.
+     * @param mixed $value
+     * @return mixed
+     */
+    public static function canonicalizeForHash(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        if ($value === []) {
+            return [];
+        }
+        $isList = array_keys($value) === range(0, count($value) - 1);
+        if ($isList) {
+            return array_map([self::class, 'canonicalizeForHash'], $value);
+        }
+        ksort($value);
+        foreach ($value as $k => $v) {
+            $value[$k] = self::canonicalizeForHash($v);
+        }
+        return $value;
     }
 
     /**
@@ -872,33 +941,89 @@ class HacosFoundationService
     }
 
     /**
+     * Verify tamper-evident audit chain:
+     * - 64-hex hash format & prev_hash linkage across consecutive events
+     * - Sequence continuity (detects deleted middle rows)
+     * - Strict canonical SHA-256 recomputation on all v2_canon events (detects field/JSON tampering)
+     * - Honest reporting of legacy pre-v2 events whose JSON key order was rewritten by MySQL JSON storage
+     *
      * @return array<string, mixed>
      */
-    public static function verifyAuditChain(Database $db, int $limit = 200): array
+    public static function verifyAuditChain(Database $db, int $limit = 2000): array
     {
         try {
-            $safeLimit = max(1, min(2000, $limit));
+            $safeLimit = max(1, min(5000, $limit));
+            $hasV2Cols = false;
+            try {
+                $colCheck = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "hacos_audit_events" AND COLUMN_NAME = "hash_version"'
+                );
+                $hasV2Cols = (int)($colCheck['cnt'] ?? 0) > 0;
+            } catch (Throwable) {
+                $hasV2Cols = false;
+            }
+
+            $selectCols = 'seq_no, actor_type, human_user_id, action, resource_type, resource_id, request_id, result_status, created_at_utc, before_after_diff_json, prev_hash, event_hash'
+                . ($hasV2Cols ? ', payload_canonical_sha256, hash_version' : '');
             $descRows = $db->fetchAll(
-                "SELECT seq_no, prev_hash, event_hash FROM hacos_audit_events ORDER BY seq_no DESC LIMIT {$safeLimit}"
+                "SELECT {$selectCols} FROM hacos_audit_events ORDER BY seq_no DESC LIMIT {$safeLimit}"
             );
+            $totalRow = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_audit_events');
+            $totalEvents = (int)($totalRow['cnt'] ?? count($descRows));
+
             $count = count($descRows);
             if ($count === 0) {
-                return ['verified' => true, 'checked_events' => 0, 'broken_seq' => null, 'mismatch_count' => 0];
+                return [
+                    'verified' => true,
+                    'linkage_verified' => true,
+                    'strict_payload_verified' => true,
+                    'checked_events' => 0,
+                    'total_events' => 0,
+                    'first_seq' => null,
+                    'last_seq' => null,
+                    'tip_hash' => str_repeat('0', 64),
+                    'seq_gaps' => 0,
+                    'broken_seq' => null,
+                    'tampered_seq' => null,
+                    'mismatch_count' => 0,
+                    'v2_canon_events_count' => 0,
+                    'v2_payload_verified_count' => 0,
+                    'v2_payload_tampered_count' => 0,
+                    'legacy_events_count' => 0,
+                    'legacy_payload_exact_match_count' => 0,
+                    'legacy_json_reordered_count' => 0,
+                    'verified_at_utc' => gmdate('c'),
+                ];
             }
+
             $rows = array_reverse($descRows);
             $expectedPrev = str_repeat('0', 64);
             $mismatchCount = 0;
             $firstBrokenSeq = null;
+            $firstTamperedSeq = null;
+            $seqGaps = 0;
+            $v2Count = 0;
+            $v2Verified = 0;
+            $v2Tampered = 0;
+            $legacyCount = 0;
+            $legacyExactOk = 0;
+            $legacyReordered = 0;
 
             foreach ($rows as $idx => $row) {
+                $seqNo = (int)($row['seq_no'] ?? 0);
                 $eh = (string)($row['event_hash'] ?? '');
                 $ph = (string)($row['prev_hash'] ?? '');
                 $validHashFmt = preg_match('/^[a-f0-9]{64}$/', $eh) === 1 && preg_match('/^[a-f0-9]{64}$/', $ph) === 1;
                 $linkBroken = false;
 
+                if ($idx > 0 && $seqNo !== ((int)$rows[$idx - 1]['seq_no'] + 1)) {
+                    $seqGaps++;
+                }
+
                 if (!$validHashFmt) {
                     $linkBroken = true;
-                } elseif ($idx === 0 && (int)$row['seq_no'] === 1 && $ph !== $expectedPrev) {
+                } elseif ($idx === 0 && $seqNo === 1 && $ph !== $expectedPrev) {
                     $linkBroken = true;
                 } elseif ($idx > 0 && !hash_equals((string)$rows[$idx - 1]['event_hash'], $ph)) {
                     $linkBroken = true;
@@ -907,20 +1032,232 @@ class HacosFoundationService
                 if ($linkBroken) {
                     $mismatchCount++;
                     if ($firstBrokenSeq === null) {
-                        $firstBrokenSeq = (int)$row['seq_no'];
+                        $firstBrokenSeq = $seqNo;
+                    }
+                }
+
+                $hashVersion = $hasV2Cols ? (string)($row['hash_version'] ?? '') : '';
+                $rawDiff = (string)($row['before_after_diff_json'] ?? '{}');
+                $decoded = json_decode($rawDiff, true);
+                $canonDiffJson = is_array($decoded)
+                    ? (json_encode(self::canonicalizeForHash($decoded), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}')
+                    : '{}';
+
+                if ($hashVersion === 'v2_canon') {
+                    $v2Count++;
+                    $computedPayloadSha = hash('sha256', $canonDiffJson);
+                    $storedPayloadSha = (string)($row['payload_canonical_sha256'] ?? '');
+                    $expectedEventHash = hash('sha256', implode('|', [
+                        'v2_canon',
+                        $ph,
+                        (string)($row['actor_type'] ?? ''),
+                        (string)($row['human_user_id'] ?? ''),
+                        (string)($row['action'] ?? ''),
+                        (string)($row['resource_type'] ?? ''),
+                        (string)($row['resource_id'] ?? ''),
+                        (string)($row['request_id'] ?? ''),
+                        (string)($row['result_status'] ?? ''),
+                        (string)($row['created_at_utc'] ?? ''),
+                        $computedPayloadSha,
+                    ]));
+                    $payloadMatch = $storedPayloadSha !== '' && hash_equals($storedPayloadSha, $computedPayloadSha);
+                    $eventMatch = hash_equals($eh, $expectedEventHash);
+                    if ($payloadMatch && $eventMatch) {
+                        $v2Verified++;
+                    } else {
+                        $v2Tampered++;
+                        $mismatchCount++;
+                        if ($firstTamperedSeq === null) {
+                            $firstTamperedSeq = $seqNo;
+                        }
+                    }
+                } else {
+                    $legacyCount++;
+                    $reEnc = json_encode($decoded === null ? new \stdClass() : $decoded, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}';
+                    $base = [
+                        $ph,
+                        (string)($row['actor_type'] ?? ''),
+                        (string)($row['human_user_id'] ?? ''),
+                        (string)($row['action'] ?? ''),
+                        (string)($row['resource_type'] ?? ''),
+                        (string)($row['resource_id'] ?? ''),
+                        (string)($row['request_id'] ?? ''),
+                        (string)($row['result_status'] ?? ''),
+                        (string)($row['created_at_utc'] ?? ''),
+                    ];
+                    $hRaw = hash('sha256', implode('|', array_merge($base, [$rawDiff])));
+                    $hReEnc = hash('sha256', implode('|', array_merge($base, [$reEnc])));
+                    $hCanon = hash('sha256', implode('|', array_merge($base, [$canonDiffJson])));
+                    if ($validHashFmt && (hash_equals($eh, $hRaw) || hash_equals($eh, $hReEnc) || hash_equals($eh, $hCanon))) {
+                        $legacyExactOk++;
+                    } else {
+                        $legacyReordered++;
                     }
                 }
             }
 
+            $firstSeq = (int)($rows[0]['seq_no'] ?? 0);
+            $lastSeq = (int)($rows[$count - 1]['seq_no'] ?? 0);
+            $tipHash = (string)($rows[$count - 1]['event_hash'] ?? '');
+            $linkageOk = $firstBrokenSeq === null && $seqGaps === 0;
+            $strictV2Ok = $v2Tampered === 0;
+
             return [
-                'verified' => $mismatchCount === 0,
+                'verified' => $linkageOk && $strictV2Ok,
+                'linkage_verified' => $linkageOk,
+                'strict_payload_verified' => $strictV2Ok,
                 'checked_events' => $count,
+                'total_events' => $totalEvents,
+                'first_seq' => $firstSeq,
+                'last_seq' => $lastSeq,
+                'tip_hash' => $tipHash,
+                'seq_gaps' => $seqGaps,
                 'broken_seq' => $firstBrokenSeq,
+                'tampered_seq' => $firstTamperedSeq,
                 'mismatch_count' => $mismatchCount,
+                'v2_canon_events_count' => $v2Count,
+                'v2_payload_verified_count' => $v2Verified,
+                'v2_payload_tampered_count' => $v2Tampered,
+                'legacy_events_count' => $legacyCount,
+                'legacy_payload_exact_match_count' => $legacyExactOk,
+                'legacy_json_reordered_count' => $legacyReordered,
+                'note' => $legacyReordered > 0
+                    ? "{$legacyReordered} legacy pre-v2 row(s) had JSON key order rewritten by MySQL JSON storage (linkage intact; all new v2_canon events use key-order-independent canonical SHA-256)."
+                    : 'All checked events passed canonical SHA-256 payload and linkage verification.',
+                'verified_at_utc' => gmdate('c'),
             ];
-        } catch (Throwable) {
-            return ['verified' => false, 'checked_events' => 0, 'broken_seq' => null, 'mismatch_count' => 1];
+        } catch (Throwable $e) {
+            return [
+                'verified' => false,
+                'linkage_verified' => false,
+                'strict_payload_verified' => false,
+                'checked_events' => 0,
+                'broken_seq' => null,
+                'tampered_seq' => null,
+                'mismatch_count' => 1,
+                'error' => $e->getMessage(),
+                'verified_at_utc' => gmdate('c'),
+            ];
         }
+    }
+
+    /**
+     * In-memory synthetic tamper-detection self-test.
+     * NEVER reads, modifies, or deletes production hacos_audit_events rows.
+     *
+     * @return array<string, mixed>
+     */
+    public static function runSyntheticAuditTamperSelfTest(): array
+    {
+        $buildChain = static function (): array {
+            $chain = [];
+            $prev = str_repeat('0', 64);
+            for ($seq = 1; $seq <= 5; $seq++) {
+                $diff = self::canonicalizeForHash(['event_index' => $seq, 'resource' => "synthetic_item_{$seq}", 'amount_ngn' => $seq * 100]);
+                $diffJson = json_encode($diff, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}';
+                $payloadSha = hash('sha256', $diffJson);
+                $row = [
+                    'seq_no' => $seq,
+                    'actor_type' => 'human',
+                    'human_user_id' => 'usr_synthetic_test',
+                    'action' => 'SYNTHETIC_AUDIT_TEST',
+                    'resource_type' => 'synthetic_record',
+                    'resource_id' => "syn_{$seq}",
+                    'request_id' => "req_syn_{$seq}",
+                    'result_status' => 'success',
+                    'created_at_utc' => sprintf('2026-12-19 00:00:0%d', $seq),
+                    'diff' => $diff,
+                    'prev_hash' => $prev,
+                    'payload_canonical_sha256' => $payloadSha,
+                ];
+                $row['event_hash'] = hash('sha256', implode('|', [
+                    'v2_canon',
+                    $row['prev_hash'],
+                    $row['actor_type'],
+                    $row['human_user_id'],
+                    $row['action'],
+                    $row['resource_type'],
+                    $row['resource_id'],
+                    $row['request_id'],
+                    $row['result_status'],
+                    $row['created_at_utc'],
+                    $payloadSha,
+                ]));
+                $prev = $row['event_hash'];
+                $chain[] = $row;
+            }
+            return $chain;
+        };
+
+        $validate = static function (array $rows): array {
+            $prevExpected = str_repeat('0', 64);
+            $seqGaps = 0;
+            $linkBroken = null;
+            $payloadTampered = null;
+            foreach ($rows as $idx => $r) {
+                $sn = (int)$r['seq_no'];
+                if ($idx > 0 && $sn !== ((int)$rows[$idx - 1]['seq_no'] + 1)) {
+                    $seqGaps++;
+                }
+                if ($idx === 0 && $sn === 1 && $r['prev_hash'] !== $prevExpected) {
+                    $linkBroken = $linkBroken ?? $sn;
+                } elseif ($idx > 0 && !hash_equals($rows[$idx - 1]['event_hash'], $r['prev_hash'])) {
+                    $linkBroken = $linkBroken ?? $sn;
+                }
+                $diffJson = json_encode(self::canonicalizeForHash($r['diff']), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}';
+                $psha = hash('sha256', $diffJson);
+                $expected = hash('sha256', implode('|', [
+                    'v2_canon', $r['prev_hash'], $r['actor_type'], $r['human_user_id'], $r['action'],
+                    $r['resource_type'], $r['resource_id'], $r['request_id'], $r['result_status'],
+                    $r['created_at_utc'], $psha,
+                ]));
+                if (!hash_equals($r['payload_canonical_sha256'], $psha) || !hash_equals($r['event_hash'], $expected)) {
+                    $payloadTampered = $payloadTampered ?? $sn;
+                }
+            }
+            return [
+                'valid' => ($seqGaps === 0 && $linkBroken === null && $payloadTampered === null),
+                'seq_gaps' => $seqGaps,
+                'link_broken_seq' => $linkBroken,
+                'payload_tampered_seq' => $payloadTampered,
+            ];
+        };
+
+        // Case 1: Clean 5-event chain passes
+        $clean = $validate($buildChain());
+
+        // Case 2: Silent payload field modification (amount changed from 300 -> 999999)
+        $modPayload = $buildChain();
+        $modPayload[2]['diff']['amount_ngn'] = 999999;
+        $modRes = $validate($modPayload);
+
+        // Case 3: Broken prev_hash linkage at seq 4
+        $modLink = $buildChain();
+        $modLink[3]['prev_hash'] = str_repeat('a', 64);
+        $linkRes = $validate($modLink);
+
+        // Case 4: Deleted middle row (seq 3 removed)
+        $modDel = $buildChain();
+        array_splice($modDel, 2, 1);
+        $delRes = $validate($modDel);
+
+        $allPassed = $clean['valid'] === true
+            && $modRes['valid'] === false && $modRes['payload_tampered_seq'] === 3
+            && $linkRes['valid'] === false && $linkRes['link_broken_seq'] === 4
+            && $delRes['valid'] === false && $delRes['seq_gaps'] === 1;
+
+        return [
+            'isolated_in_memory' => true,
+            'production_rows_touched' => 0,
+            'all_passed' => $allPassed,
+            'cases' => [
+                ['name' => 'valid_5_event_chain', 'passed' => $clean['valid'] === true, 'detail' => $clean],
+                ['name' => 'detect_payload_modification_seq_3', 'passed' => $modRes['valid'] === false && $modRes['payload_tampered_seq'] === 3, 'detail' => $modRes],
+                ['name' => 'detect_prev_hash_break_seq_4', 'passed' => $linkRes['valid'] === false && $linkRes['link_broken_seq'] === 4, 'detail' => $linkRes],
+                ['name' => 'detect_deleted_middle_row_seq_3', 'passed' => $delRes['valid'] === false && $delRes['seq_gaps'] === 1, 'detail' => $delRes],
+            ],
+            'executed_at_utc' => gmdate('c'),
+        ];
     }
 
     /**

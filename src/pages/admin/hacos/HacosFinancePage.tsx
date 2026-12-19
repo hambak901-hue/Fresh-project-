@@ -13,6 +13,9 @@ import {
   Link2,
   FileText,
   RefreshCw,
+  AlertTriangle,
+  History,
+  CheckCircle2,
 } from 'lucide-react';
 import { hacosApi } from '../../../lib/hacos/api';
 import { hasHacosPermission } from '../../../lib/hacos/permissions';
@@ -49,6 +52,7 @@ export function HacosFinancePage({
   const [amountNgn, setAmountNgn] = useState('0');
   const [rationale, setRationale] = useState('');
   const [periodLabel, setPeriodLabel] = useState(new Date().toISOString().slice(0, 7));
+  const [countryCode, setCountryCode] = useState((actor.country_scope || 'NG').toUpperCase());
 
   const canReconcileFinance = Boolean(
     capabilities.can_reconcile_finance ?? hasHacosPermission(actor, 'hacos.finance.reconcile')
@@ -61,7 +65,7 @@ export function HacosFinancePage({
     setLoading(true);
     setError(null);
     try {
-      const res = await hacosApi.getFinanceOverview();
+      const res = await hacosApi.getFinanceOverview(countryCode);
       setData(res);
       if (res.allowed_adjustment_types?.[0]) {
         setAdjType(prev => (res.allowed_adjustment_types.includes(prev) ? prev : res.allowed_adjustment_types[0]));
@@ -74,7 +78,7 @@ export function HacosFinancePage({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [countryCode]);
 
   useEffect(() => {
     loadOverview();
@@ -84,10 +88,12 @@ export function HacosFinancePage({
     setBusyId('reconcile');
     setFeedback(null);
     try {
-      const res = await hacosApi.runFinanceReconciliation();
+      const res = await hacosApi.runFinanceReconciliation(countryCode);
+      const updatedCount = res.updated_discrepancies?.length ?? 0;
+      const runCode = res.recon_run?.run_code ? ` (${res.recon_run.run_code})` : '';
       setFeedback({
         type: 'success',
-        text: `Non-destructive reconciliation completed: ${res.newly_recorded_discrepancies.length} new discrepancy item(s) recorded.`,
+        text: `Non-destructive A–J reconciliation completed${runCode}: ${res.newly_recorded_discrepancies.length} new, ${updatedCount} refreshed open discrepancy item(s).`,
       });
       await loadOverview();
     } catch (err: any) {
@@ -123,6 +129,7 @@ export function HacosFinancePage({
         account_code: accountCode,
         amount_ngn: Number(amountNgn || 0),
         rationale: rationale.trim(),
+        country_code: countryCode,
       });
       setRationale('');
       setAmountNgn('0');
@@ -142,7 +149,7 @@ export function HacosFinancePage({
     setBusyId('brief');
     setFeedback(null);
     try {
-      const res = await hacosApi.generateFinanceAuditBrief({ period_label: periodLabel });
+      const res = await hacosApi.generateFinanceAuditBrief({ period_label: periodLabel, country_code: countryCode });
       setFeedback({ type: 'success', text: `Generated Finance Audit Brief ${res.brief.brief_code}.` });
       await loadOverview();
     } catch (err: any) {
@@ -156,44 +163,168 @@ export function HacosFinancePage({
   if (error || !data) return <HacosErrorState message={error || 'Finance overview unavailable.'} onRetry={loadOverview} />;
 
   const summary = data.summary;
+  const currency = summary.currency || 'NGN';
+  const customerLiab = summary.customer_wallet_liability_ngn ?? summary.authoritative_wallet_liability_ngn;
+  const totalActiveWallets = summary.total_wallet_balance_ngn ?? customerLiab;
+  const scanStatus = summary.scan_status ?? (data.recon_runs && data.recon_runs.length > 0 ? (summary.open_discrepancies > 0 ? 'discrepancies_open' : 'clean_verified') : 'never_scanned');
+
+  const formatMoney = (v: unknown) => {
+    const n = Number(v ?? 0);
+    return `${currency} ${Number.isFinite(n) ? n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}`;
+  };
 
   const cards: HacosSummaryCardItem[] = [
     {
-      id: 'liability',
-      label: 'Wallet Liability (Authoritative)',
-      value: `NGN ${summary.authoritative_wallet_liability_ngn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-      helper: 'Single authoritative wallet ledger',
+      id: 'customer_liability',
+      label: 'Customer Wallet Liability',
+      value: formatMoney(customerLiab),
+      helper: `${summary.customer_wallet_accounts ?? 0} customer account(s) · ${summary.country_code || countryCode}`,
       icon: Wallet,
       tone: 'indigo',
     },
     {
+      id: 'total_active_wallets',
+      label: 'Total Active Wallets',
+      value: formatMoney(totalActiveWallets),
+      helper: `${summary.total_active_accounts ?? 0} active incl. admin/internal`,
+      icon: ShieldCheck,
+      tone: 'default',
+    },
+    {
       id: 'discrepancies',
       label: 'Open Discrepancies',
-      value: summary.open_discrepancies,
+      value: scanStatus === 'never_scanned' ? 'Not Scanned' : summary.open_discrepancies,
       helper: `${summary.pending_correction_proposals} awaiting Tier 3/4 sign-off`,
       icon: Scale,
-      tone: summary.open_discrepancies > 0 ? 'amber' : 'emerald',
+      tone: scanStatus === 'clean_verified' ? 'emerald' : 'amber',
     },
     {
       id: 'ai_spend',
       label: 'AI Workforce Spend',
       value: `$${summary.ai_spend_usd_total.toFixed(4)}`,
-      helper: `${summary.audit_briefs_count} finance audit brief(s)`,
+      helper: `${summary.audit_briefs_count} brief(s) · Zero 2nd ledger: ${summary.zero_duplicate_ledgers ? 'OK' : 'ALERT'}`,
       icon: FileSpreadsheet,
       tone: 'default',
     },
-    {
-      id: 'guard',
-      label: 'Zero Second Ledger',
-      value: summary.zero_duplicate_ledgers ? 'Enforced' : 'Alert',
-      helper: 'AI direct wallet writes blocked',
-      icon: ShieldCheck,
-      tone: summary.zero_duplicate_ledgers ? 'emerald' : 'amber',
-    },
   ];
+
+  const suite = data.latest_suite_summary;
+  const sectionRows: Array<{ code: string; label: string; metric: string; detail: string; flagged: boolean }> = suite
+    ? [
+        {
+          code: 'A',
+          label: 'Wallets vs Ledger',
+          metric: `${suite.A_wallets_vs_ledger?.discrepancy_count ?? 0} drift acct(s)`,
+          detail: `Delta ${formatMoney(suite.A_wallets_vs_ledger?.delta_ngn ?? 0)} (${suite.A_wallets_vs_ledger?.accounts_scanned ?? 0} scanned)`,
+          flagged: Number(suite.A_wallets_vs_ledger?.discrepancy_count ?? 0) > 0,
+        },
+        {
+          code: 'B',
+          label: 'Deductions vs Orders',
+          metric: formatMoney(suite.B_deductions_vs_orders?.difference_vs_all_orders ?? 0),
+          detail: `Debits ${formatMoney(suite.B_deductions_vs_orders?.successful_service_debits ?? 0)}`,
+          flagged: Math.abs(Number(suite.B_deductions_vs_orders?.difference_vs_all_orders ?? 0)) > 0.01,
+        },
+        {
+          code: 'C',
+          label: 'Revenue vs Charges',
+          metric: formatMoney(suite.C_revenue_vs_charges?.gross_charge_gap ?? 0),
+          detail: `Net rev ${formatMoney(suite.C_revenue_vs_charges?.net_website_revenue ?? 0)}`,
+          flagged: Math.abs(Number(suite.C_revenue_vs_charges?.gross_charge_gap ?? 0)) > 0.01,
+        },
+        {
+          code: 'D',
+          label: 'Provider Expenditure',
+          metric: formatMoney(suite.D_provider_expenditure?.difference ?? 0),
+          detail: `Recorded ${formatMoney(suite.D_provider_expenditure?.accounting_recorded_costs_total ?? 0)}`,
+          flagged: Math.abs(Number(suite.D_provider_expenditure?.difference ?? 0)) > 0.01,
+        },
+        {
+          code: 'E',
+          label: 'Paystack Funding',
+          metric: formatMoney(suite.E_paystack_funding?.difference ?? 0),
+          detail: `${suite.E_paystack_funding?.paystack_tx_count ?? 0} tx · ${formatMoney(suite.E_paystack_funding?.paystack_tx_total ?? 0)}`,
+          flagged: Math.abs(Number(suite.E_paystack_funding?.difference ?? 0)) > 0.01 || Math.abs(Number(suite.E_paystack_funding?.funding_wrongly_booked_as_revenue ?? 0)) > 0.01,
+        },
+        {
+          code: 'F',
+          label: 'Refund Reconciliation',
+          metric: `${suite.F_refund_reconciliation?.unmatched_refund_count ?? 0} unmatched`,
+          detail: `${suite.F_refund_reconciliation?.total_refunds ?? 0} refunds · ${suite.F_refund_reconciliation?.double_reversal_count ?? 0} double`,
+          flagged: Number(suite.F_refund_reconciliation?.double_reversal_count ?? 0) > 0 || Number(suite.F_refund_reconciliation?.unmatched_refund_count ?? 0) > 0 || Number(suite.F_refund_reconciliation?.confirmed_provider_loss_total ?? 0) > 0.01,
+        },
+        {
+          code: 'G',
+          label: 'Commissions',
+          metric: formatMoney(suite.G_commissions?.difference ?? 0),
+          detail: `Total ${formatMoney(suite.G_commissions?.transactions_commission_total ?? 0)}`,
+          flagged: Math.abs(Number(suite.G_commissions?.difference ?? 0)) > 0.01,
+        },
+        {
+          code: 'H',
+          label: 'Entries vs Transactions',
+          metric: `${suite.H_entries_vs_transactions?.successful_tx_missing_entry_count ?? 0} missing`,
+          detail: `${suite.H_entries_vs_transactions?.duplicate_active_entries_per_tx_count ?? 0} duplicate`,
+          flagged: Number(suite.H_entries_vs_transactions?.successful_tx_missing_entry_count ?? 0) > 0 || Number(suite.H_entries_vs_transactions?.duplicate_active_entries_per_tx_count ?? 0) > 0,
+        },
+        {
+          code: 'I',
+          label: 'Cost Separation',
+          metric: formatMoney(suite.I_cost_separation_and_manual?.unallocated_cost_difference ?? 0),
+          detail: `${suite.I_cost_separation_and_manual?.incomplete_cost_separation_count ?? 0} incomplete · ${suite.I_cost_separation_and_manual?.unverified_cost_count ?? 0} unverified`,
+          flagged: Number(suite.I_cost_separation_and_manual?.incomplete_cost_separation_count ?? 0) > 0 || Number(suite.I_cost_separation_and_manual?.unverified_cost_count ?? 0) > 0 || Math.abs(Number(suite.I_cost_separation_and_manual?.unallocated_cost_difference ?? 0)) > 0.01,
+        },
+        {
+          code: 'J',
+          label: 'Business Expenses',
+          metric: formatMoney(suite.J_business_expenses?.difference ?? 0),
+          detail: `Records ${formatMoney(suite.J_business_expenses?.expense_records_total ?? 0)}`,
+          flagged: Math.abs(Number(suite.J_business_expenses?.difference ?? 0)) > 0.01,
+        },
+      ]
+    : [];
 
   return (
     <div className="space-y-5">
+      {/* Honest Scan Status Banner */}
+      <div
+        className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
+          scanStatus === 'clean_verified'
+            ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+            : scanStatus === 'never_scanned'
+            ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+            : 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'
+        }`}
+      >
+        <div className="flex items-center gap-2 font-medium">
+          {scanStatus === 'clean_verified' ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+          )}
+          <span>
+            {scanStatus === 'never_scanned'
+              ? 'NO RECONCILIATION SCAN RECORDED YET — Zero discrepancies does not mean books are clean. Run an A–J scan below.'
+              : scanStatus === 'clean_verified'
+              ? `Verified clean on last scan (${summary.last_recon_run_code || 'run'} · ${summary.last_recon_at || 'recent'}).`
+              : `${summary.open_discrepancies} open discrepancy item(s) detected on ${summary.last_recon_run_code || 'latest scan'} (${summary.last_recon_at || ''}).`}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 font-mono text-[11px]">
+          <label htmlFor="fin-country-scope" className="opacity-75">SCOPE:</label>
+          <select
+            id="fin-country-scope"
+            value={countryCode}
+            onChange={e => setCountryCode(e.target.value)}
+            className="px-2 py-1 rounded-lg border border-current/20 bg-white/80 dark:bg-slate-900/80 text-slate-900 dark:text-white font-mono text-[11px]"
+          >
+            <option value="NG">NG · NGN</option>
+            <option value="GH">GH · GHS</option>
+            <option value="KE">KE · KES</option>
+          </select>
+        </div>
+      </div>
+
       <HacosSummaryCards items={cards} />
 
       {feedback && (
@@ -211,14 +342,14 @@ export function HacosFinancePage({
       {canReconcileFinance && (
         <HacosDataPanel
           title="Authoritative Reconciliation & Audit Brief Controls"
-          description="Non-destructive parity verification across customer wallets, Paystack settlements, and cost separation."
+          description="Non-destructive A–J parity verification across customer wallets, Paystack settlements, refunds, and cost separation."
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={busyId === 'reconcile'}
                 onClick={handleRunReconcile}
-                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Run Non-Destructive Reconciliation</span>
@@ -234,7 +365,7 @@ export function HacosFinancePage({
                 type="button"
                 disabled={busyId === 'brief'}
                 onClick={handleGenerateBrief}
-                className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
                 <FileText className="w-3.5 h-3.5" />
                 <span>Generate Audit Brief</span>
@@ -243,8 +374,36 @@ export function HacosFinancePage({
           }
         >
           <p className="text-xs text-slate-600 dark:text-slate-400">
-            Reconciliation scans read live balances and ledger entries without modifying customer wallets. Any proposed adjustment routes to SHA-256 governance approvals.
+            Reconciliation scans read live balances and ledger entries without modifying customer wallets. Open discrepancies deduplicate across reruns. All proposed adjustments route to Tier 3/4 SHA-256 governance approvals.
           </p>
+        </HacosDataPanel>
+      )}
+
+      {suite && (
+        <HacosDataPanel
+          title="A–J Reconciliation Suite Breakdown"
+          description={`Run ${data.last_recon_run?.run_code || 'latest'} · Integrity Suite: ${suite.integrity_validation?.passed_count ?? 0}/${suite.integrity_validation?.total_count ?? 0} passed · Currency: ${currency}`}
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            {sectionRows.map(row => (
+              <div
+                key={row.code}
+                className={`p-3 rounded-xl border space-y-1 ${
+                  row.flagged
+                    ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800/60'
+                    : 'bg-emerald-50/50 dark:bg-emerald-950/15 border-emerald-200 dark:border-emerald-800/40'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] font-bold text-slate-900 dark:text-white">
+                    {row.code} · {row.label}
+                  </span>
+                </div>
+                <p className="text-xs font-bold font-mono tabular-nums text-slate-900 dark:text-white">{row.metric}</p>
+                <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400">{row.detail}</p>
+              </div>
+            ))}
+          </div>
         </HacosDataPanel>
       )}
 
@@ -331,7 +490,7 @@ export function HacosFinancePage({
                   </div>
                   <p className="text-xs text-slate-700 dark:text-slate-300">{d.description}</p>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-500 tabular-nums">
-                    <span>NGN {Number(d.amount_ngn || 0).toLocaleString()}</span>
+                    <span>{d.currency || currency} {Number(d.amount_ngn || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · {d.classification}</span>
                     {canReconcileFinance && !d.linked_task_id && (
                       <button
                         type="button"
@@ -359,11 +518,19 @@ export function HacosFinancePage({
                 <div key={p.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-mono font-bold text-slate-900 dark:text-white">{p.proposal_code} · {p.account_code}</span>
-                    <HacosStatusBadge label={`Tier ${p.approval_tier} · ${p.status}`} tone={p.status === 'approved' ? 'emerald' : 'amber'} />
+                    <HacosStatusBadge
+                      label={`Tier ${p.approval_tier} · ${p.status}`}
+                      tone={p.status === 'approved' || p.status === 'executed' ? 'emerald' : p.status === 'rejected' || p.status === 'blocked' ? 'red' : 'amber'}
+                    />
                   </div>
                   <p className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
-                    {p.adjustment_type} · NGN {Number(p.amount_ngn || 0).toLocaleString()} — {p.rationale}
+                    {p.adjustment_type} · {p.currency || currency} {Number(p.amount_ngn || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} — {p.rationale}
                   </p>
+                  <div className="flex flex-wrap gap-3 text-[10px] font-mono text-slate-500">
+                    {p.approval_code && <span>Approval: {p.approval_code} ({p.approval_status || p.status})</span>}
+                    {p.payload_sha256 && <span>SHA-256: {p.payload_sha256.slice(0, 14)}…</span>}
+                    {p.decision_note && <span>Note: {p.decision_note}</span>}
+                  </div>
                 </div>
               ))}
               {data.audit_briefs.map(b => (
@@ -373,6 +540,72 @@ export function HacosFinancePage({
                     <span className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400 tabular-nums">AI ${Number(b.ai_budget_usd_used || 0).toFixed(4)}</span>
                   </div>
                   <p className="text-[11px] text-indigo-900 dark:text-indigo-200">{b.summary_text}</p>
+                  {b.brief_sha256 && (
+                    <p className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400">
+                      SHA-256: {b.brief_sha256.slice(0, 20)}… · {b.country_code || countryCode} · {b.currency || currency}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </HacosDataPanel>
+      </div>
+
+      {/* Reconciliation Run History & Audit Trail */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <HacosDataPanel title="Reconciliation Scan History" description="Persistent non-destructive scan ledger with integrity check ratios.">
+          {!data.recon_runs || data.recon_runs.length === 0 ? (
+            <HacosEmptyState title="No scan runs recorded" description="Click 'Run Non-Destructive Reconciliation' above to persist the first A–J scan." />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-mono uppercase text-slate-500">
+                    <th className="py-2 pr-2">Run</th>
+                    <th className="py-2 pr-2">Accounts</th>
+                    <th className="py-2 pr-2">Detected</th>
+                    <th className="py-2 pr-2">Integrity</th>
+                    <th className="py-2">Timestamp</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {data.recon_runs.map(r => (
+                    <tr key={r.id}>
+                      <td className="py-2 pr-2 font-mono font-semibold text-slate-900 dark:text-white">{r.run_code}</td>
+                      <td className="py-2 pr-2 font-mono tabular-nums">{r.accounts_scanned}</td>
+                      <td className="py-2 pr-2 font-mono tabular-nums">
+                        {r.discrepancy_count} ({r.new_discrepancy_count} new / {r.updated_discrepancy_count} upd)
+                      </td>
+                      <td className="py-2 pr-2 font-mono tabular-nums">{r.integrity_passed_count}/{r.integrity_total_count}</td>
+                      <td className="py-2 font-mono text-[11px] text-slate-500">{String(r.created_at || '').slice(0, 19).replace('T', ' ')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </HacosDataPanel>
+
+        <HacosDataPanel
+          title="Finance Governance Audit History"
+          description="Immutable SHA-256-linked event ledger for scans, tasks, proposals, and briefs."
+          actions={<History className="w-4 h-4 text-slate-400" />}
+        >
+          {!data.audit_history || data.audit_history.length === 0 ? (
+            <HacosEmptyState title="No finance audit events yet" description="Actions taken in this module will appear in the governance ledger." />
+          ) : (
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              {data.audit_history.map(ev => (
+                <div key={ev.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+                  <div className="min-w-0">
+                    <p className="font-mono font-bold text-slate-900 dark:text-white truncate">{ev.action}</p>
+                    <p className="font-mono text-slate-500 truncate">{ev.actor_email || ev.actor_role || 'system'} · {ev.entity_type}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <HacosStatusBadge label={ev.outcome} tone={ev.outcome === 'success' ? 'emerald' : 'amber'} />
+                    <p className="font-mono text-[10px] text-slate-400 mt-0.5">{String(ev.created_at || '').slice(0, 19).replace('T', ' ')}</p>
+                  </div>
                 </div>
               ))}
             </div>

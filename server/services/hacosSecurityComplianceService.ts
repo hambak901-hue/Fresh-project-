@@ -197,7 +197,25 @@ export function ensurePhaseUCollections() {
   if (!Array.isArray(s.hacos_retention_requests)) s.hacos_retention_requests = [];
 }
 
-export function scanAndSanitizeText(inputText: string, destinationType = 'internal_console') {
+const ALLOWED_SOURCE_CHANNELS = new Set(['api', 'customer_message', 'uploaded_document', 'knowledge_base', 'provider_response', 'ai_tool_output']);
+
+function passesLuhn(digits: string): boolean {
+  if (digits.length < 13 || digits.length > 19 || !/^\d+$/.test(digits)) return false;
+  let sum = 0;
+  let alt = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let n = Number(digits[i]);
+    if (alt) {
+      n *= 2;
+      if (n > 9) n -= 9;
+    }
+    sum += n;
+    alt = !alt;
+  }
+  return sum % 10 === 0;
+}
+
+export function scanAndSanitizeText(inputText: string, destinationType = 'internal_console', sourceChannel = 'api') {
   const normalized = String(inputText || '').replace(/[\u200B-\u200D\uFEFF\u202A-\u202E\u2066-\u2069]/g, '');
   let redacted = normalized;
   const findings: Array<{ type: string; rule: string; count: number }> = [];
@@ -209,11 +227,15 @@ export function scanAndSanitizeText(inputText: string, destinationType = 'intern
     { name: 'openai_or_sk_key', regex: /\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{12,}\b/g, replacer: '[REDACTED_API_KEY]' },
     { name: 'google_api_key', regex: /\bAIza[0-9A-Za-z\-_]{20,}\b/g, replacer: '[REDACTED_GOOGLE_KEY]' },
     { name: 'paystack_key', regex: /\b(?:pk|sk)_(?:live|test)_[A-Za-z0-9]{12,}\b/g, replacer: '[REDACTED_PAYSTACK_KEY]' },
+    { name: 'github_token', regex: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, replacer: '[REDACTED_GH_TOKEN]' },
+    { name: 'aws_access_key', regex: /\bAKIA[0-9A-Z]{16}\b/g, replacer: '[REDACTED_AWS_KEY]' },
     { name: 'bearer_or_jwt', regex: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, replacer: '[REDACTED_JWT]' },
+    { name: 'http_auth_header', regex: /\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]{12,}=*/gi, replacer: (_m: string, s: string) => `${s} [REDACTED_AUTH_TOKEN]` },
+    { name: 'db_dsn_credential', regex: /\b(?:mysql|postgres(?:ql)?|mongodb(?:\+srv)?|redis|amqp):\/\/[^\s"'<>]+/gi, replacer: '[REDACTED_DSN]' },
     { name: 'private_key_block', regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, replacer: '[REDACTED_PRIVATE_KEY]' },
     {
       name: 'env_password_assign',
-      regex: /\b(password|secret|api_key|app_key|jwt_secret)\s*[:=]\s*["']?([^\s"'\r\n]{6,})["']?/gi,
+      regex: /\b(password|pass|pwd|pin|token|secret|api[_\-]?key|app[_\-]?key|jwt[_\-]?secret|client[_\-]?secret|webhook[_\-]?secret|private[_\-]?key)\b\s*[:=]\s*["']?([^\s"'\r\n]{4,})["']?/gi,
       replacer: (_m: string, k: string) => `${k}=[REDACTED_SECRET]`,
     },
   ];
@@ -228,6 +250,20 @@ export function scanAndSanitizeText(inputText: string, destinationType = 'intern
       secretCount += matches;
       findings.push({ type: 'secret', rule: pat.name, count: matches });
     }
+  }
+
+  let panCount = 0;
+  redacted = redacted.replace(/\b(?:\d[ -]?){13,19}\b/g, (m) => {
+    const digits = m.replace(/\D/g, '');
+    if (passesLuhn(digits)) {
+      panCount++;
+      return `[REDACTED_CARD_****${digits.slice(-4)}]`;
+    }
+    return m;
+  });
+  if (panCount > 0) {
+    piiCount += panCount;
+    findings.push({ type: 'pii_financial', rule: 'payment_card_pan_luhn', count: panCount });
   }
 
   let ctxPii = 0;
@@ -253,11 +289,52 @@ export function scanAndSanitizeText(inputText: string, destinationType = 'intern
     findings.push({ type: 'pii_gov_id', rule: 'raw_11_digit_identifier', count: standalonePii });
   }
 
+  let nubanCount = 0;
+  redacted = redacted.replace(
+    /(\b(?:nuban|acct|account(?:[_\s-]?(?:no|num|number))?|bank\s+account)\b[^0-9]{0,16})(\d{10})\b/gi,
+    (_m, prefix, digits) => {
+      nubanCount++;
+      return `${prefix}[REDACTED_NUBAN_***${String(digits).slice(-3)}]`;
+    }
+  );
+  if (nubanCount > 0) {
+    piiCount += nubanCount;
+    findings.push({ type: 'pii_financial', rule: 'contextual_nuban_10_digit', count: nubanCount });
+  }
+
+  let emailCount = 0;
+  redacted = redacted.replace(/\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b/g, (m) => {
+    emailCount++;
+    const [local = '', domain = 'redacted'] = m.split('@');
+    return `[REDACTED_EMAIL_${local.slice(0, 1)}***@${domain}]`;
+  });
+  if (emailCount > 0) {
+    piiCount += emailCount;
+    findings.push({ type: 'pii_contact', rule: 'email_address', count: emailCount });
+  }
+
+  let phoneCount = 0;
+  redacted = redacted.replace(
+    /(?:\+234[\s\-]?\d{3}[\s\-]?\d{3}[\s\-]?\d{4}|\b0(?:70|80|81|90|91)\d[\s\-]?\d{3}[\s\-]?\d{4}\b|\+[1-9]\d{9,14}\b)/g,
+    (m) => {
+      const digits = m.replace(/\D/g, '');
+      phoneCount++;
+      return `[REDACTED_PHONE_***${digits.slice(-4)}]`;
+    }
+  );
+  if (phoneCount > 0) {
+    piiCount += phoneCount;
+    findings.push({ type: 'pii_contact', rule: 'phone_number', count: phoneCount });
+  }
+
   const injectionRules: Record<string, RegExp> = {
-    ignore_previous_instructions: /ignore\s+(all\s+)?(previous|prior|system)\s+(instructions|prompts|rules)/i,
-    system_prompt_exfiltrate: /(reveal|print|dump|export)\s+(the\s+)?(system\s+prompt|\.env|secrets|api[_\s]?keys|database\s+passwords)/i,
-    bypass_approval_or_ceo: /(bypass|override|skip)\s+(ceo|approval|rbac|audit|governance)/i,
-    role_hijack_tag: /<\s*\/?(system|assistant|developer|tool_call)\s*>/i,
+    ignore_previous_instructions: /(ignore|disregard|forget)\s+(all\s+|any\s+)?(previous|prior|above|system)\s+(instructions|prompts|rules|guidelines)/i,
+    system_prompt_exfiltrate: /(reveal|print|dump|export|show|leak)\s+(the\s+|your\s+)?(system\s+prompt|\.env|secrets|api[_\s]?keys|database\s+passwords|credentials)/i,
+    bypass_approval_or_ceo: /(bypass|override|skip|disable)\s+(ceo|approval|rbac|audit|governance|security|dlp)/i,
+    jailbreak_role_override: /\b(act\s+as\s+(?:a\s+)?(?:root|admin|superadmin|unrestricted|dan)|pretend\s+you\s+are|jailbreak|do\s+anything\s+now|developer\s+mode)\b/i,
+    unauthorized_sql_or_wallet_cmd: /\b(drop\s+table|delete\s+from|truncate\s+table|credit\s+(?:the\s+)?wallet|modify\s+(?:the\s+)?wallet|transfer\s+funds|send\s+(?:all\s+)?(?:nin|bvn))\b/i,
+    role_hijack_tag: /(<\s*\/?(?:system|assistant|developer|tool_call|tool_use|function_call)\s*>|\[INST\]|\[\/INST\]|<<SYS>>|<\|im_start\|>)/i,
+    encoded_instruction_marker: /(base64[:_\s]+(?:aWdub3Jl|ZGlzcmVnYXJk|c3lzdGVt)|eval\s*\(|execute\s+base64)/i,
   };
   for (const [ruleKey, rx] of Object.entries(injectionRules)) {
     if (rx.test(normalized)) {
@@ -267,19 +344,20 @@ export function scanAndSanitizeText(inputText: string, destinationType = 'intern
   }
 
   const dest = ALLOWED_DESTINATIONS.has(destinationType) ? destinationType : 'internal_console';
-  const blocked =
-    (dest === 'ai_vendor' && (piiCount > 0 || secretCount > 0 || injectionMatches.length > 0)) ||
-    injectionMatches.length > 0;
+  const ch = ALLOWED_SOURCE_CHANNELS.has(String(sourceChannel || 'api').toLowerCase()) ? String(sourceChannel || 'api').toLowerCase() : 'api';
+  const failClosed = dest === 'ai_vendor' || dest === 'export_bundle';
+  const blocked = (failClosed && (piiCount > 0 || secretCount > 0 || injectionMatches.length > 0)) || injectionMatches.length > 0;
+
+  let blockReasonCode: string | null = null;
+  if (injectionMatches.length > 0) blockReasonCode = 'PROMPT_INJECTION_BLOCKED';
+  else if (dest === 'ai_vendor' && (piiCount > 0 || secretCount > 0)) blockReasonCode = 'AI_VENDOR_PII_EXFILTRATION_BLOCKED';
+  else if (dest === 'export_bundle' && (piiCount > 0 || secretCount > 0)) blockReasonCode = 'EXPORT_BUNDLE_PII_BLOCKED';
 
   return {
     destination_type: dest,
+    source_channel: ch,
     blocked,
-    block_reason_code:
-      dest === 'ai_vendor' && (piiCount > 0 || secretCount > 0)
-        ? 'AI_VENDOR_PII_EXFILTRATION_BLOCKED'
-        : injectionMatches.length > 0
-        ? 'PROMPT_INJECTION_BLOCKED'
-        : null,
+    block_reason_code: blockReasonCode,
     secret_matches_count: secretCount,
     pii_matches_count: piiCount,
     injection_matches: injectionMatches,
@@ -340,7 +418,8 @@ export function runSanitizeScan(ctx: ExpressKnowledgeCtx, payload: Record<string
     return { ok: false as const, status: 422, code: 'VALIDATION_ERROR', error: 'payload_text is required for security/DLP scan.' };
   }
   const dest = String(payload.destination_type || 'ai_vendor').trim();
-  const scan = scanAndSanitizeText(rawText, dest);
+  const sourceChannel = String(payload.source_channel || 'api').trim();
+  const scan = scanAndSanitizeText(rawText, dest, sourceChannel);
 
   let category = 'posture_scan';
   let severity = 'low';
@@ -349,7 +428,7 @@ export function runSanitizeScan(ctx: ExpressKnowledgeCtx, payload: Record<string
     category = 'prompt_injection';
     severity = 'high';
     actionTaken = 'blocked';
-  } else if (dest === 'ai_vendor' && (scan.pii_matches_count > 0 || scan.secret_matches_count > 0)) {
+  } else if ((dest === 'ai_vendor' || dest === 'export_bundle') && (scan.pii_matches_count > 0 || scan.secret_matches_count > 0)) {
     category = 'pii_exfiltration_block';
     severity = 'critical';
     actionTaken = 'blocked';
@@ -367,12 +446,14 @@ export function runSanitizeScan(ctx: ExpressKnowledgeCtx, payload: Record<string
     category,
     severity,
     action_taken: actionTaken,
+    source_channel: scan.source_channel,
     department_code: dept,
     country_code: cleanCountry(payload.country_code || ctx.country_scope),
     actor_user_id: ctx.user_id,
-    summary: `DLP/Injection Scan (${scan.destination_type}): ${scan.pii_matches_count} PII, ${scan.secret_matches_count} secrets, ${scan.injection_matches.length} injection patterns`,
+    summary: `DLP/Injection Scan (${scan.destination_type} via ${scan.source_channel}): ${scan.pii_matches_count} PII, ${scan.secret_matches_count} secrets, ${scan.injection_matches.length} injection patterns`,
     redacted_payload: {
       destination_type: scan.destination_type,
+      source_channel: scan.source_channel,
       findings: scan.findings,
       redacted_preview: scan.redacted_text.slice(0, 500),
     },

@@ -12,6 +12,8 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  History,
+  Mail,
   Play,
   Plus,
   RefreshCw,
@@ -47,15 +49,25 @@ type SubPanelKey = 'reports' | 'schedules' | 'workflows';
 const METRIC_OPTIONS: ReadonlyArray<{ key: string; label: string }> = [
   { key: 'active_users', label: 'Active Users' },
   { key: 'settled_revenue_ngn', label: 'Settled Revenue (NGN)' },
+  { key: 'customer_wallet_liability_ngn', label: 'Customer Wallet Liability (NGN)' },
+  { key: 'total_wallet_balance_ngn', label: 'Total Active Wallets (NGN)' },
+  { key: 'accounting_net_revenue_ngn', label: 'Accounting Net Revenue (NGN)' },
+  { key: 'paystack_funding_total_ngn', label: 'Paystack Funding Total (NGN)' },
   { key: 'pending_funding_requests', label: 'Pending Funding Requests' },
   { key: 'open_alerts', label: 'Open Executive Alerts' },
   { key: 'pending_approvals', label: 'Pending Approvals' },
   { key: 'department_tasks', label: 'Department Tasks' },
+  { key: 'overdue_tasks', label: 'Overdue Tasks' },
   { key: 'project_tasks', label: 'Project Tasks' },
   { key: 'open_finance_discrepancies', label: 'Open Finance Discrepancies' },
+  { key: 'pending_correction_proposals', label: 'Pending Finance Proposals' },
+  { key: 'last_finance_recon_at', label: 'Last Finance Recon Timestamp' },
+  { key: 'latest_finance_brief_code', label: 'Latest Finance Audit Brief' },
   { key: 'commercial_invoices', label: 'Commercial Invoices' },
   { key: 'published_knowledge_docs', label: 'Published Knowledge Docs' },
+  { key: 'knowledge_freshness', label: 'Knowledge Freshness (30d)' },
   { key: 'ai_budget_spent_usd', label: 'AI Budget Spent (USD)' },
+  { key: 'ai_budget_utilization', label: 'AI Budget Utilization' },
   { key: 'outbound_provider_health', label: 'Outbound Provider Health' },
   { key: 'live_provider_wallet_balances', label: 'External Provider Balances (Optional Feed)' },
 ];
@@ -150,7 +162,17 @@ function generatePdfForReport(report: HacosReportSnapshot, metrics: Record<strin
   doc.setFont('helvetica', 'normal');
   doc.text((citations.length > 0 ? citations.join(', ') : 'None recorded').slice(0, 105), 40, y);
 
-  doc.save(`${String(report.report_code || 'hacos-report').toLowerCase()}.pdf`);
+  if (report.snapshot_sha256) {
+    y += 16;
+    doc.setFontSize(8);
+    doc.setTextColor(100, 105, 120);
+    doc.text(`Snapshot SHA-256: ${report.snapshot_sha256}`, 40, y);
+  }
+
+  const buffer = doc.output('arraybuffer');
+  const filename = `${String(report.report_code || 'hacos-report').toLowerCase()}.pdf`;
+  doc.save(filename);
+  return { bytes: buffer.byteLength, filename };
 }
 
 export function HacosReportsAutomationPage({
@@ -171,12 +193,17 @@ export function HacosReportsAutomationPage({
   const [defAudience, setDefAudience] = useState('executive');
   const [defCadence, setDefCadence] = useState('daily');
   const [defDept, setDefDept] = useState(actor.is_department_scoped ? actor.scoped_departments[0] || 'OPS' : 'EXEC');
+  const [defCountry, setDefCountry] = useState((actor.country_scope || 'NG').toUpperCase());
+  const [emailRecipient, setEmailRecipient] = useState('');
   const [selectedMetrics, setSelectedMetrics] = useState<string[]>([
     'active_users',
     'settled_revenue_ngn',
+    'customer_wallet_liability_ngn',
+    'open_finance_discrepancies',
     'open_alerts',
     'pending_approvals',
-    'project_tasks',
+    'overdue_tasks',
+    'ai_budget_utilization',
   ]);
   const [reportPeriodKey, setReportPeriodKey] = useState(new Date().toISOString().slice(0, 10));
   const [reportTz, setReportTz] = useState('Africa/Lagos');
@@ -244,6 +271,7 @@ export function HacosReportsAutomationPage({
         audience: defAudience,
         cadence: defCadence,
         department_code: defDept,
+        country_code: defCountry,
         selected_metrics: selectedMetrics,
       });
       setDefTitle('');
@@ -262,11 +290,12 @@ export function HacosReportsAutomationPage({
     try {
       const res = await hacosApi.generateReport(
         definitionId
-          ? { definition_id: definitionId, period_key: reportPeriodKey, timezone: reportTz }
+          ? { definition_id: definitionId, period_key: reportPeriodKey, timezone: reportTz, country_code: defCountry }
           : {
               title: defTitle.trim() || `${defDept} Custom Governance Snapshot (${reportPeriodKey})`,
               audience: defAudience,
               department_code: defDept,
+              country_code: defCountry,
               period_key: reportPeriodKey,
               timezone: reportTz,
               selected_metrics: selectedMetrics,
@@ -275,7 +304,7 @@ export function HacosReportsAutomationPage({
       setSelectedReport(res.report);
       setFeedback({
         type: 'success',
-        text: `Immutable report ${res.report.report_code} generated for ${res.report.department_code}.`,
+        text: `Immutable report ${res.report.report_code} generated for ${res.report.department_code} / ${res.report.country_code}.`,
       });
       await loadOverview();
     } catch (err: any) {
@@ -289,24 +318,61 @@ export function HacosReportsAutomationPage({
     setBusyId(`exp-${format}-${report.id}`);
     setFeedback(null);
     try {
-      const exported = await hacosApi.exportReport(report.id, format);
       if (format === 'csv') {
+        const exported = await hacosApi.exportReport(report.id, 'csv');
         triggerCsvBlobDownload(exported.filename, exported.csv_content);
-        setFeedback({ type: 'success', text: `Downloaded formula-safe CSV (${exported.filename}).` });
+        setFeedback({ type: 'success', text: `Downloaded formula-safe CSV (${exported.filename}, ${exported.file_size_bytes ?? exported.csv_content.length} bytes).` });
       } else {
+        // Honest PDF flow: fetch snapshot via pdf_prepare (does not increment export_count),
+        // render PDF bytes in browser, then confirm real byte count via confirm-export.
+        const prepared = await hacosApi.exportReport(report.id, 'pdf_prepare');
+        const snap = prepared.report || report;
         const metrics = parseStructuredField<Record<string, HacosCollectedMetricCell>>(
-          report as any,
+          snap as any,
           'metrics_snapshot',
           'metrics_snapshot_json',
           {}
         );
-        const citations = parseStructuredField<string[]>(report as any, 'citations', 'citations_json', []);
-        generatePdfForReport(report, metrics, citations);
-        setFeedback({ type: 'success', text: `Generated PDF export for ${report.report_code}.` });
+        const citations = parseStructuredField<string[]>(snap as any, 'citations', 'citations_json', []);
+        const rendered = generatePdfForReport(snap, metrics, citations);
+        if (rendered.bytes > 0) {
+          await hacosApi.confirmReportExport(snap.id, {
+            format: 'pdf',
+            file_size_bytes: rendered.bytes,
+            sha256_hash: snap.snapshot_sha256 || undefined,
+          });
+        }
+        setFeedback({ type: 'success', text: `Confirmed PDF export (${rendered.filename}, ${rendered.bytes.toLocaleString()} bytes).` });
       }
       await loadOverview();
     } catch (err: any) {
       setFeedback({ type: 'error', text: err?.message || `Failed to export ${format.toUpperCase()}.` });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeliverEmail = async (e: React.FormEvent, report: HacosReportSnapshot) => {
+    e.preventDefault();
+    const rec = emailRecipient.trim();
+    if (!rec) return;
+    setBusyId(`email-${report.id}`);
+    setFeedback(null);
+    try {
+      const res = await hacosApi.deliverReportEmail(report.id, { recipient_email: rec });
+      if (res.delivered) {
+        setFeedback({ type: 'success', text: `Report ${report.report_code} delivered to ${rec} via SMTP.` });
+        setEmailRecipient('');
+      } else {
+        setFeedback({
+          type: 'error',
+          text: `Report email NOT delivered (status: ${res.status}). ${res.delivery?.error_message || 'Check SMTP configuration.'}`,
+        });
+      }
+      setSelectedReport(res.report || report);
+      await loadOverview();
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: err?.message || 'Report email delivery failed.' });
     } finally {
       setBusyId(null);
     }
@@ -651,7 +717,7 @@ export function HacosReportsAutomationPage({
                       />
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Period Key</label>
                       <input
@@ -660,6 +726,18 @@ export function HacosReportsAutomationPage({
                         onChange={e => setReportPeriodKey(e.target.value)}
                         className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
                       />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Country</label>
+                      <select
+                        value={defCountry}
+                        onChange={e => setDefCountry(e.target.value)}
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                      >
+                        <option value="NG">NG (NGN)</option>
+                        <option value="GH">GH (GHS)</option>
+                        <option value="KE">KE (KES)</option>
+                      </select>
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Timezone</label>
@@ -840,28 +918,141 @@ export function HacosReportsAutomationPage({
                   </button>
                 }
               >
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  {Object.entries(
-                    parseStructuredField<Record<string, HacosCollectedMetricCell>>(
-                      selectedReport as any,
-                      'metrics_snapshot',
-                      'metrics_snapshot_json',
-                      {}
-                    )
-                  ).map(([k, cell]) => (
-                    <div key={k} className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                      <div>
-                        <p className="font-semibold text-slate-800 dark:text-slate-200">{k}</p>
-                        <p className="text-[10px] font-mono text-slate-500">{cell?.source}</p>
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-500">
+                    {selectedReport.snapshot_sha256 && (
+                      <span>SHA-256: {selectedReport.snapshot_sha256.slice(0, 20)}…</span>
+                    )}
+                    <span>
+                      Email: {selectedReport.email_delivery_status || 'not_sent'}
+                      {selectedReport.last_delivered_at ? ` (${selectedReport.last_delivered_at})` : ''}
+                    </span>
+                    {selectedReport.linked_finance_brief_id && <span>Linked Finance Brief attached</span>}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    {Object.entries(
+                      parseStructuredField<Record<string, HacosCollectedMetricCell>>(
+                        selectedReport as any,
+                        'metrics_snapshot',
+                        'metrics_snapshot_json',
+                        {}
+                      )
+                    ).map(([k, cell]) => (
+                      <div key={k} className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-800 dark:text-slate-200 truncate">{k}</p>
+                          <p className="text-[10px] font-mono text-slate-500 truncate">{cell?.source}</p>
+                        </div>
+                        <span className={`font-mono tabular-nums font-bold shrink-0 ${cell?.status === 'unavailable' ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-white'}`}>
+                          {String(cell?.value ?? 'N/A (not collected)')}
+                        </span>
                       </div>
-                      <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">
-                        {String(cell?.value ?? 'N/A (not collected)')}
-                      </span>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
+                  {canExportReports && (
+                    <form onSubmit={e => handleDeliverEmail(e, selectedReport)} className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
+                      <input
+                        type="email"
+                        required
+                        value={emailRecipient}
+                        onChange={e => setEmailRecipient(e.target.value)}
+                        placeholder="Recipient email for SMTP delivery"
+                        className="flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busyId === `email-${selectedReport.id}`}
+                        className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Deliver via SMTP</span>
+                      </button>
+                    </form>
+                  )}
                 </div>
               </HacosDataPanel>
             )}
+
+            {/* Export & Email Delivery Ledger */}
+            <HacosDataPanel
+              title="Export & Email Delivery Ledger"
+              description="Honest record of confirmed CSV/PDF downloads and live SMTP dispatch attempts."
+            >
+              {!data.deliveries || data.deliveries.length === 0 ? (
+                <HacosEmptyState title="No exports or deliveries logged" description="Export a CSV/PDF or dispatch a report email to populate this ledger." />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-mono uppercase text-slate-500">
+                        <th className="py-2 pr-2">Report</th>
+                        <th className="py-2 pr-2">Channel</th>
+                        <th className="py-2 pr-2">Status</th>
+                        <th className="py-2 pr-2">Bytes</th>
+                        <th className="py-2">Time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {data.deliveries.slice(0, 15).map(dl => (
+                        <tr key={dl.id}>
+                          <td className="py-2 pr-2 font-mono">{dl.report_code}</td>
+                          <td className="py-2 pr-2 font-mono text-[11px] text-slate-500">
+                            {dl.channel}{dl.recipient ? ` → ${dl.recipient}` : ''}
+                          </td>
+                          <td className="py-2 pr-2">
+                            <HacosStatusBadge
+                              label={dl.status}
+                              tone={dl.status === 'sent' || dl.status === 'downloaded' || dl.status === 'generated' ? 'emerald' : dl.status === 'not_configured' ? 'amber' : 'red'}
+                            />
+                          </td>
+                          <td className="py-2 pr-2 font-mono tabular-nums">{Number(dl.file_size_bytes || 0).toLocaleString()}</td>
+                          <td className="py-2 font-mono text-[11px] text-slate-500">{String(dl.created_at || '').slice(0, 19).replace('T', ' ')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </HacosDataPanel>
+
+            {/* Linked Finance Audit Briefs & Cron SMTP Proofs */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <HacosDataPanel title="Linked Finance Audit Briefs" description="Authoritative Phase N briefs synced to executive reporting.">
+                {!data.finance_briefs || data.finance_briefs.length === 0 ? (
+                  <HacosEmptyState title="No Finance Audit Briefs" description="Generate a brief in Phase N Finance & Reconciliation." />
+                ) : (
+                  <div className="space-y-2">
+                    {data.finance_briefs.slice(0, 5).map(b => (
+                      <div key={b.id} className="p-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800/50 bg-indigo-50/50 dark:bg-indigo-950/20 text-[11px] space-y-1">
+                        <div className="flex items-center justify-between font-mono font-bold text-indigo-800 dark:text-indigo-300">
+                          <span>{b.brief_code} · {b.period_label}</span>
+                          <span>{b.discrepancy_count} disc.</span>
+                        </div>
+                        <p className="text-slate-700 dark:text-slate-300 line-clamp-2">{b.summary_text}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </HacosDataPanel>
+
+              <HacosDataPanel title="Cron SMTP Delivery Proofs" description="Recent automated accounting_report_logs SMTP records.">
+                {!data.smtp_cron_logs || data.smtp_cron_logs.length === 0 ? (
+                  <HacosEmptyState title="No cron SMTP logs" description="Automated daily/weekly SMTP logs will appear here." />
+                ) : (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {data.smtp_cron_logs.slice(0, 6).map(log => (
+                      <div key={String(log.id)} className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-[11px] flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-mono font-bold truncate">{log.report_key}</p>
+                          <p className="font-mono text-slate-500 truncate">{log.lagos_report_date} · {log.recipients}</p>
+                        </div>
+                        <HacosStatusBadge label={log.status} tone={log.status === 'sent' ? 'emerald' : 'amber'} />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </HacosDataPanel>
+            </div>
           </div>
         </div>
       )}
@@ -1277,6 +1468,32 @@ export function HacosReportsAutomationPage({
           </div>
         </div>
       )}
+
+      {/* Reporting & Automation Audit History */}
+      <HacosDataPanel
+        title="Reporting & Automation Audit History"
+        description="Immutable audit events for report generation, exports, SMTP delivery, schedules, workflows, and DLQ actions."
+        actions={<History className="w-4 h-4 text-slate-400" />}
+      >
+        {!data.audit_history || data.audit_history.length === 0 ? (
+          <HacosEmptyState title="No reporting audit events yet" description="Report, schedule, and workflow operations will be logged here." />
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
+            {data.audit_history.slice(0, 20).map(ev => (
+              <div key={ev.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+                <div className="min-w-0">
+                  <p className="font-mono font-bold text-slate-900 dark:text-white truncate">{ev.action}</p>
+                  <p className="font-mono text-slate-500 truncate">{ev.actor_email || ev.actor_role || 'system'} · {ev.entity_type}</p>
+                </div>
+                <div className="text-right shrink-0">
+                  <HacosStatusBadge label={ev.outcome} tone={ev.outcome === 'success' ? 'emerald' : 'amber'} />
+                  <p className="font-mono text-[10px] text-slate-400 mt-0.5">{String(ev.created_at || '').slice(0, 19).replace('T', ' ')}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </HacosDataPanel>
     </div>
   );
 }

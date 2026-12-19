@@ -45,7 +45,16 @@ class HacosDepartmentWorkflowController
     {
         $ctx = $this->boot($request);
         $dept = (string)$request->query('department', '');
-        Response::success(['position_templates' => HacosDepartmentWorkflowService::listPositionTemplates($this->db, $ctx, $request, $dept)], 'Position templates loaded');
+        $includeInactive = in_array(strtolower((string)$request->query('include_inactive', '1')), ['1', 'true', 'yes'], true);
+        Response::success(['position_templates' => HacosDepartmentWorkflowService::listPositionTemplates($this->db, $ctx, $request, $dept, $includeInactive)], 'Position templates loaded');
+    }
+
+    public function toggleTemplate(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $code = trim((string)($params['code'] ?? ''));
+        $tpl = HacosDepartmentWorkflowService::toggleTemplateStatus($this->db, $ctx, $code, $request->getBody(), $request);
+        Response::success(['position_template' => $tpl], 'Position template status updated');
     }
 
     public function instantiateTemplate(Request $request, array $params): void
@@ -63,6 +72,38 @@ class HacosDepartmentWorkflowController
         Response::success(['workflow' => $wf], 'Department workflow created', 201);
     }
 
+    public function getWorkflow(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $wf = HacosDepartmentWorkflowService::getWorkflowDetail($this->db, $ctx, $id, $request);
+        Response::success(['workflow' => $wf], 'Department workflow loaded');
+    }
+
+    public function updateWorkflow(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $wf = HacosDepartmentWorkflowService::updateWorkflow($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success(['workflow' => $wf], 'Department workflow updated');
+    }
+
+    public function setWorkflowStatus(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $wf = HacosDepartmentWorkflowService::setWorkflowStatus($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success(['workflow' => $wf], 'Department workflow status updated');
+    }
+
+    public function versionWorkflow(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $wf = HacosDepartmentWorkflowService::versionWorkflow($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success(['workflow' => $wf], 'Department workflow version created', 201);
+    }
+
     public function startRun(Request $request, array $params): void
     {
         $ctx = $this->boot($request);
@@ -71,11 +112,43 @@ class HacosDepartmentWorkflowController
         Response::success(['run' => $run], 'Workflow run launched', 201);
     }
 
+    public function getRun(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $run = HacosDepartmentWorkflowService::getWorkflowRunDetail($this->db, $ctx, $id, $request);
+        Response::success(['run' => $run], 'Workflow run loaded');
+    }
+
     public function advanceRun(Request $request, array $params): void
     {
         $ctx = $this->boot($request);
         $id = trim((string)($params['id'] ?? ''));
-        $run = HacosDepartmentWorkflowService::advanceWorkflowRun($this->db, $ctx, $id, $request);
+        $run = HacosDepartmentWorkflowService::advanceWorkflowRun($this->db, $ctx, $id, $request, $request->getBody());
         Response::success(['run' => $run], 'Workflow run advanced');
+    }
+
+    public function failRun(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $run = HacosDepartmentWorkflowService::failWorkflowStep($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success(['run' => $run], 'Workflow step marked failed');
+    }
+
+    public function retryRun(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $run = HacosDepartmentWorkflowService::retryWorkflowStep($this->db, $ctx, $id, $request);
+        Response::success(['run' => $run], 'Workflow step retry started');
+    }
+
+    public function cancelRun(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $run = HacosDepartmentWorkflowService::cancelWorkflowRun($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success(['run' => $run], 'Workflow run cancelled');
     }
 }

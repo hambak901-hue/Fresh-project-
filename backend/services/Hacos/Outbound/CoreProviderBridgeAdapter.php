@@ -24,9 +24,23 @@ class CoreProviderBridgeAdapter extends AbstractOutboundAdapter
 
     public function healthCheck(array $provider, array $credentials): array
     {
+        $availability = strtolower(trim((string)($provider['availability_status'] ?? 'paused')));
+        if (in_array($availability, ['paused', 'disabled', 'maintenance'], true)) {
+            return [
+                'ok' => false,
+                'health_status' => 'paused',
+                'execution_mode' => 'paused',
+                'latency_ms' => 0,
+                'http_status' => null,
+                'message' => "Provider is currently {$availability}; health check skipped without sending outbound traffic.",
+                'normalized_error_code' => 'PROVIDER_' . strtoupper($availability),
+            ];
+        }
+
         $hasVaultCreds = !empty($credentials['api_key']) || !empty($credentials['secret_key']) || !empty($credentials['password']);
         $envAssign = strtolower((string)($provider['environment_assignment'] ?? 'sandbox'));
         $coreLinked = trim((string)($provider['linked_core_provider_id'] ?? ''));
+        $provKey = strtolower(trim((string)($provider['provider_key'] ?? '')));
 
         $coreConfigured = false;
         if ($coreLinked !== '') {
@@ -38,30 +52,33 @@ class CoreProviderBridgeAdapter extends AbstractOutboundAdapter
                 $coreConfigured = !empty($row) && (!empty($row['api_key']) || !empty($row['secret_key']));
             } catch (Throwable) {
             }
-        } elseif (($provider['provider_key'] ?? '') === 'termii_sms') {
+        } elseif ($provKey === 'termii_sms') {
             try {
                 $sms = (new SmsService())->getDiagnosticsSummary();
                 $coreConfigured = !empty($sms['configured']);
             } catch (Throwable) {
             }
-        } elseif (($provider['provider_key'] ?? '') === 'hambak_smtp') {
+        } elseif ($provKey === 'hambak_smtp') {
             try {
                 $row = Database::getInstance()->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "smtp_config" LIMIT 1');
                 $cfg = $row ? (json_decode((string)$row['setting_value'], true) ?: []) : [];
                 $coreConfigured = !empty($cfg['host']) && !empty($cfg['username']);
             } catch (Throwable) {
             }
+        } elseif (str_contains($provKey, 'runware')) {
+            $rwKey = trim((string)($_ENV['RUNWARE_API_KEY'] ?? getenv('RUNWARE_API_KEY') ?: ''));
+            $coreConfigured = $rwKey !== '';
         }
 
         $configured = $hasVaultCreds || $coreConfigured;
         if (!$configured) {
             return [
                 'ok' => false,
-                'health_status' => 'degraded',
+                'health_status' => 'configuration_missing',
                 'execution_mode' => 'unconfigured',
                 'latency_ms' => 1,
                 'http_status' => null,
-                'message' => 'No active encrypted vault or core environment credentials configured; live upstream call blocked.',
+                'message' => 'No active encrypted vault or core platform credentials configured; live upstream call blocked.',
                 'normalized_error_code' => 'CREDENTIALS_NOT_CONFIGURED',
             ];
         }
@@ -69,16 +86,40 @@ class CoreProviderBridgeAdapter extends AbstractOutboundAdapter
         if ($envAssign !== 'production') {
             return [
                 'ok' => true,
-                'health_status' => 'healthy',
+                'health_status' => 'sandbox',
                 'execution_mode' => 'simulated_sandbox',
                 'latency_ms' => 12,
                 'http_status' => 200,
-                'message' => 'Provider adapter validated in non-production sandbox posture with encrypted credential presence.',
+                'message' => 'Configured in non-production sandbox posture (no live billable upstream call sent).',
                 'normalized_error_code' => null,
             ];
         }
 
+        // Only perform non-billable GET probes against configured health_probe_path
         $probePath = (string)($provider['health_probe_path'] ?? '/');
+        if ($provKey === 'hambak_smtp') {
+            return [
+                'ok' => true,
+                'health_status' => 'healthy',
+                'execution_mode' => 'config_verified',
+                'latency_ms' => 2,
+                'http_status' => null,
+                'message' => 'SMTP host and credentials verified in platform configuration (no email sent).',
+                'normalized_error_code' => null,
+            ];
+        }
+        if (!$hasVaultCreds && $coreConfigured) {
+            return [
+                'ok' => true,
+                'health_status' => 'healthy',
+                'execution_mode' => 'core_config_verified',
+                'latency_ms' => 3,
+                'http_status' => null,
+                'message' => 'Active credentials detected in core platform configuration (no billable call made).',
+                'normalized_error_code' => null,
+            ];
+        }
+
         $res = $this->sendHttpRequest($provider, $credentials, 'GET', $probePath);
         if ($res['ok']) {
             return [
@@ -87,14 +128,21 @@ class CoreProviderBridgeAdapter extends AbstractOutboundAdapter
                 'execution_mode' => 'live_provider',
                 'latency_ms' => $res['latency_ms'],
                 'http_status' => $res['http_status'],
-                'message' => 'Live outbound HTTPS health probe succeeded.',
+                'message' => 'Non-billable live outbound HTTPS health probe succeeded.',
                 'normalized_error_code' => null,
             ];
         }
 
+        $httpStatus = (int)($res['http_status'] ?? 0);
+        $classifiedStatus = match (true) {
+            in_array($httpStatus, [401, 403], true) => 'authentication_failure',
+            $httpStatus === 0 || $httpStatus >= 500 => 'unavailable',
+            default => 'degraded',
+        };
+
         return [
             'ok' => false,
-            'health_status' => 'unhealthy',
+            'health_status' => $classifiedStatus,
             'execution_mode' => 'live_provider',
             'latency_ms' => $res['latency_ms'],
             'http_status' => $res['http_status'],

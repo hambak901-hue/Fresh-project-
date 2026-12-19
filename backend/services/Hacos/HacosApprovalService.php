@@ -381,6 +381,26 @@ class HacosApprovalService
                     'aref' => $auditRef,
                 ]
             );
+
+            if ((string)($row['resource_type'] ?? '') === 'finance_correction_proposal' && !empty($row['resource_id'])) {
+                HacosFinanceService::syncApprovalDecision(
+                    $tx,
+                    (string)$row['resource_id'],
+                    $decision,
+                    (string)$ctx['user_id'],
+                    $note ?: ($decision === 'approved' ? 'Approved by authorized reviewer' : 'Rejected')
+                );
+            }
+
+            if ((string)($row['resource_type'] ?? '') === 'user_privacy_retention' && !empty($approvalId)) {
+                HacosSecurityComplianceService::syncApprovalDecision(
+                    $tx,
+                    $approvalId,
+                    $decision,
+                    (string)$ctx['user_id'],
+                    $note ?: ($decision === 'approved' ? 'Approved by authorized reviewer' : 'Rejected')
+                );
+            }
         });
 
         HacosFoundationService::appendAuditEvent(
