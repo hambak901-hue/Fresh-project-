@@ -41,6 +41,7 @@ use HambakTech\Controllers\HambakManualController;
 use HambakTech\Controllers\NecoNceeController;
 use HambakTech\Controllers\HacosController;
 use HambakTech\Controllers\HacosIdentityController;
+use HambakTech\Controllers\HacosCredentialAccessController;
 use HambakTech\Controllers\HacosOrgController;
 use HambakTech\Controllers\HacosAiController;
 use HambakTech\Controllers\HacosGovernanceController;
@@ -1024,6 +1025,16 @@ $router->delete('/api/v1/hacos/identity/sessions/:id', [HacosIdentityController:
 $router->post('/api/v1/hacos/identity/users/:id/revoke-sessions', [HacosIdentityController::class, 'revokeUserSessions']);
 $router->put('/api/v1/hacos/identity/session-policy', [HacosIdentityController::class, 'updateSessionPolicy']);
 $router->get('/api/v1/hacos/identity/history', [HacosIdentityController::class, 'history']);
+
+// HACOS Phase AC-3 — CEO-Controlled Credential Access, Temporary Grants & MR CRIS Authority
+$router->get('/api/v1/hacos/identity/credentials/overview', [HacosCredentialAccessController::class, 'overview']);
+$router->get('/api/v1/hacos/identity/credentials/references', [HacosCredentialAccessController::class, 'references']);
+$router->post('/api/v1/hacos/identity/credentials/requests', [HacosCredentialAccessController::class, 'createRequest']);
+$router->post('/api/v1/hacos/identity/credentials/requests/:id/decide', [HacosCredentialAccessController::class, 'decideRequest']);
+$router->post('/api/v1/hacos/identity/credentials/grants', [HacosCredentialAccessController::class, 'assignGrant']);
+$router->post('/api/v1/hacos/identity/credentials/grants/:id/revoke', [HacosCredentialAccessController::class, 'revokeGrant']);
+$router->post('/api/v1/hacos/identity/credentials/execute', [HacosCredentialAccessController::class, 'execute']);
+$router->get('/api/v1/hacos/identity/credentials/history', [HacosCredentialAccessController::class, 'history']);
 
 // HACOS Phase E — Organisation, Positions, Human Employees, Transfers & Org Chart
 $router->post('/api/v1/hacos/org/departments', [HacosOrgController::class, 'createDepartment']);

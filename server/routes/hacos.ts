@@ -11,6 +11,17 @@ import path from 'path';
 import { db } from '../db/database.js';
 import { parseToken } from './auth.js';
 import {
+  Ac3Error,
+  assignCredentialGrant,
+  createCredentialAccessRequest,
+  decideCredentialAccessRequest,
+  executeApprovedCredentialOperation,
+  getCredentialAccessOverview,
+  getSecretReferences,
+  listCredentialUsageHistory,
+  revokeCredentialGrant,
+} from '../services/hacosCredentialAccessService.js';
+import {
   assertSafeProviderUrl,
   encryptProviderSecret,
   fingerprintSecret,
@@ -1251,6 +1262,129 @@ hacosRouter.get('/identity/history', (req, res) => {
   const limit = Math.max(1, Math.min(200, Number(req.query.limit || 80)));
   const history = (((db.data as any).hacos_permission_history || []) as any[]).slice(0, limit);
   return res.json({ success: true, history });
+});
+
+// ---- HACOS PHASE AC-3: CEO-CONTROLLED CREDENTIAL ACCESS & MR CRIS AUTHORITY ----
+function handleAc3Error(res: any, err: any) {
+  if (err instanceof Ac3Error) {
+    return res.status(err.status).json({
+      success: false,
+      error: err.message,
+      code: err.code,
+      ...(err.extra || {}),
+    });
+  }
+  return res.status(500).json({ success: false, error: err?.message || 'Credential access error.' });
+}
+
+hacosRouter.get('/identity/credentials/overview', (req, res) => {
+  if (!requireHacosConsole(req, res)) return;
+  return res.json({ success: true, ...getCredentialAccessOverview() });
+});
+
+hacosRouter.get('/identity/credentials/references', (req, res) => {
+  if (!requireHacosConsole(req, res)) return;
+  const category = typeof req.query.category === 'string' ? req.query.category : undefined;
+  return res.json({ success: true, references: getSecretReferences(category) });
+});
+
+hacosRouter.post('/identity/credentials/requests', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  try {
+    const request = createCredentialAccessRequest(
+      { id: String(auth.user.id), full_name: String(auth.user.full_name || auth.user.email), is_ceo: ctx.is_ceo },
+      req.body || {}
+    );
+    return res.status(201).json({
+      success: true,
+      request,
+      message: 'Credential access request submitted for CEO review',
+    });
+  } catch (err) {
+    return handleAc3Error(res, err);
+  }
+});
+
+hacosRouter.post('/identity/credentials/requests/:id/decide', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  try {
+    const result = decideCredentialAccessRequest(
+      { id: String(auth.user.id), full_name: String(auth.user.full_name || auth.user.email), is_ceo: ctx.is_ceo },
+      String(req.params.id),
+      req.body || {}
+    );
+    return res.json({
+      success: true,
+      ...result,
+      message: 'CEO decision recorded for credential access request',
+    });
+  } catch (err) {
+    return handleAc3Error(res, err);
+  }
+});
+
+hacosRouter.post('/identity/credentials/grants', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  try {
+    const grant = assignCredentialGrant(
+      { id: String(auth.user.id), full_name: String(auth.user.full_name || auth.user.email), is_ceo: ctx.is_ceo },
+      req.body || {}
+    );
+    return res.status(201).json({
+      success: true,
+      grant,
+      message: 'Temporary scoped credential grant assigned',
+    });
+  } catch (err) {
+    return handleAc3Error(res, err);
+  }
+});
+
+hacosRouter.post('/identity/credentials/grants/:id/revoke', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  try {
+    const grant = revokeCredentialGrant(
+      { id: String(auth.user.id), full_name: String(auth.user.full_name || auth.user.email), is_ceo: ctx.is_ceo },
+      String(req.params.id),
+      req.body || {}
+    );
+    return res.json({
+      success: true,
+      grant,
+      message: 'Credential grant revoked immediately',
+    });
+  } catch (err) {
+    return handleAc3Error(res, err);
+  }
+});
+
+hacosRouter.post('/identity/credentials/execute', (req, res) => {
+  const auth = requireHacosConsole(req, res);
+  if (!auth) return;
+  const ctx = buildExpressCtx(auth.user);
+  try {
+    const result = executeApprovedCredentialOperation(
+      { id: String(auth.user.id), full_name: String(auth.user.full_name || auth.user.email), is_ceo: ctx.is_ceo },
+      req.body || {}
+    );
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    return handleAc3Error(res, err);
+  }
+});
+
+hacosRouter.get('/identity/credentials/history', (req, res) => {
+  if (!requireHacosConsole(req, res)) return;
+  const limit = Math.max(1, Math.min(300, Number(req.query.limit || 120)));
+  return res.json({ success: true, history: listCredentialUsageHistory(limit) });
 });
 
 hacosRouter.get('/identity/users/:id', (req, res) => {
@@ -3974,6 +4108,83 @@ hacosRouter.post('/command-centre/threads/:id/messages', async (req, res) => {
   const out = await sendCosMessage(auth.ctx, req.params.id, req.body || {}, Boolean(auth.flags.future_phases.knowledge_rag));
   if (out.status !== 200) return res.status(out.status).json({ success: false, code: (out as any).code, error: (out as any).error });
   return res.json({ success: true, ...(out as any).data });
+});
+
+hacosRouter.post('/command-centre/threads/:id/messages/stream', async (req, res) => {
+  const auth = requireCommandCentrePermission(req, res, 'briefs');
+  if (!auth) return;
+  if (!auth.flags.future_phases.ceo_command_centre) {
+    return res.status(422).json({ success: false, code: 'FUTURE_PHASE_UNAVAILABLE', field: 'future_phases.ceo_command_centre', error: 'CEO Command Centre advisor runtime is paused.' });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let closed = false;
+  req.on('close', () => {
+    closed = true;
+  });
+
+  const emit = (event: string, data: Record<string, unknown>) => {
+    if (closed) return;
+    res.write(`event: ${event}\n`);
+    res.write(`data: ${JSON.stringify(data)}\n\n`);
+  };
+
+  const collectedStages: Array<{ stage: string; message: string; status: string; timestamp: string }> = [];
+  const onStage = (stage: string, message: string, status: 'active' | 'done' | 'skipped' | 'error' = 'active') => {
+    const existing = collectedStages.find((st) => st.stage === stage);
+    const ts = new Date().toISOString();
+    if (existing) {
+      existing.message = message;
+      existing.status = status;
+      existing.timestamp = ts;
+    } else {
+      collectedStages.push({ stage, message, status, timestamp: ts });
+    }
+    emit('status', { stage, message, status });
+  };
+
+  try {
+    const out = await sendCosMessage(auth.ctx, req.params.id, req.body || {}, Boolean(auth.flags.future_phases.knowledge_rag), { onStage });
+    if (out.status !== 200) {
+      emit('error', { success: false, code: (out as any).code, message: (out as any).error || 'Chief of Staff request failed.' });
+      res.end();
+      return;
+    }
+    const payload = { ...(out as any).data };
+    const messages = Array.isArray(payload.messages) ? [...payload.messages] : [];
+    let lastCosIdx = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i]?.sender_role === 'chief_of_staff') {
+        lastCosIdx = i;
+        break;
+      }
+    }
+    if (lastCosIdx >= 0) {
+      messages[lastCosIdx] = { ...messages[lastCosIdx], processing_stages: collectedStages };
+      const text = String(messages[lastCosIdx].message_text || '');
+      const parts = text.split(/(\s+)/);
+      let buf = '';
+      for (let i = 0; i < parts.length; i++) {
+        buf += parts[i];
+        if ((i + 1) % 10 === 0) {
+          emit('delta', { chunk: buf, message_id: messages[lastCosIdx].id });
+          buf = '';
+        }
+      }
+      if (buf) emit('delta', { chunk: buf, message_id: messages[lastCosIdx].id });
+    }
+    payload.messages = messages;
+    emit('done', { success: true, ...payload });
+  } catch (err: any) {
+    emit('error', { success: false, message: err?.message || 'Streaming error.' });
+  } finally {
+    if (!closed) res.end();
+  }
 });
 
 hacosRouter.get('/command-centre/briefs', (req, res) => {

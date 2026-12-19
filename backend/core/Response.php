@@ -114,7 +114,7 @@ class Response
             echo json_encode([
                 'success' => false,
                 'status' => 'error',
-                'message' => 'Failed to encode server response.',
+                'message' => 'Something went wrong while processing your request. Please try again shortly.',
             ]);
         }
         exit;
@@ -142,12 +142,36 @@ class Response
         self::json($payload, $status);
     }
 
+    private static function isAdminDiagnosticRoute(): bool
+    {
+        $uri = (string)($_SERVER['REQUEST_URI'] ?? '');
+        $path = (string)(parse_url($uri, PHP_URL_PATH) ?: $uri);
+        $normalized = preg_replace('#^/(?:backend|api)/#', '/api/', $path) ?? $path;
+        return str_starts_with($normalized, '/api/admin/')
+            || str_starts_with($normalized, '/api/v1/hacos/')
+            || str_starts_with($normalized, '/api/system/admin')
+            || str_contains($normalized, '/webhooks/')
+            || str_contains($normalized, '/webhook');
+    }
+
     public static function error(string $message, int $status = 400, mixed $errors = null, ?string $code = null): void
     {
+        $safeMessage = $message;
+        if (!self::isAdminDiagnosticRoute()) {
+            $sanitized = Security::sanitizeCustomerError(
+                $message,
+                $status >= 500 ? Security::ERR_GENERIC : Security::ERR_PROVIDER_UNAVAILABLE
+            );
+            if ($sanitized !== trim($message)) {
+                error_log("[Response::error sanitized status={$status} code=" . ($code ?? 'NONE') . "]: {$message}");
+            }
+            $safeMessage = $sanitized;
+        }
+
         $payload = [
             'success' => false,
             'status' => 'error',
-            'message' => $message,
+            'message' => $safeMessage,
             'timestamp' => date('c'),
         ];
 
@@ -162,17 +186,17 @@ class Response
         self::json($payload, $status);
     }
 
-    public static function unauthorized(string $message = 'Unauthorized. Valid authentication token required.'): void
+    public static function unauthorized(string $message = 'Your session has expired. Please sign in again.'): void
     {
         self::error($message, 401, null, 'UNAUTHORIZED');
     }
 
-    public static function forbidden(string $message = 'Forbidden. Insufficient permissions.'): void
+    public static function forbidden(string $message = "You don't have permission to access this feature."): void
     {
         self::error($message, 403, null, 'FORBIDDEN');
     }
 
-    public static function notFound(string $message = 'Resource not found.'): void
+    public static function notFound(string $message = "We couldn't find what you were looking for."): void
     {
         self::error($message, 404, null, 'NOT_FOUND');
     }

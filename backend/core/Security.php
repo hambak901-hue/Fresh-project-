@@ -283,10 +283,18 @@ class Security
 
     public const ERR_PROVIDER_WALLET = 'This service is temporarily unavailable. Please try again later, or contact support on WhatsApp for faster assistance.';
     public const ERR_PROVIDER_UNAVAILABLE = 'We could not process your request at this time. Please try again later, or contact support on WhatsApp for faster assistance.';
-    public const ERR_PROVIDER_AUTH = 'Service temporarily unavailable. Please contact support if the issue persists.';
+    public const ERR_PROVIDER_AUTH = 'This service is temporarily unavailable. Please contact support if the issue persists.';
     public const ERR_CUSTOMER_WALLET = 'Your wallet balance is insufficient to complete this transaction. Please fund your wallet and try again.';
     public const ERR_TXN_REFUNDED = 'Your transaction could not be completed. Your wallet has been refunded.';
     public const ERR_TXN_REFUND_PENDING = 'Your transaction could not be completed. Your refund is being processed. Please check your transaction history.';
+    public const ERR_TXN_PENDING = 'Your transaction is being processed. Please check your transaction history shortly.';
+    public const ERR_TIMEOUT = 'The request is taking longer than expected. Please check your transaction status before trying again.';
+    public const ERR_DATA_UNAVAILABLE = "We couldn't retrieve this information right now. Please try again shortly.";
+    public const ERR_INVALID_INPUT = 'Please check the information you entered and try again.';
+    public const ERR_SESSION_EXPIRED = 'Your session has expired. Please sign in again.';
+    public const ERR_FORBIDDEN = "You don't have permission to access this feature.";
+    public const ERR_NOT_FOUND = "We couldn't find what you were looking for.";
+    public const ERR_GENERIC = 'Something went wrong while processing your request. Please try again shortly.';
 
     public static function logPrivateError(string $scope, \Throwable|string $error, array $context = []): void
     {
@@ -431,6 +439,31 @@ class Security
             return self::ERR_CUSTOMER_WALLET;
         }
 
+        // Normalize session/auth token expiry wording
+        if (preg_match('/\b(?:authentication\s+token|jwt|bearer\s+token|session\s+token|access\s+token)\b.*\b(?:expired|invalid|missing|required)\b|\btoken\s+(?:expired|invalid)\b/i', $msg) === 1) {
+            return self::ERR_SESSION_EXPIRED;
+        }
+
+        // Normalize timeout messages cleanly (never say "failed" when outcome is unknown)
+        if (preg_match('/\b(?:gateway\s+timeout|connection\s+timed\s+out|timed?\s*out|request\s+timeout|read\s+timeout)\b/i', $msg) === 1) {
+            return self::ERR_TIMEOUT;
+        }
+
+        // Normalize database / SQL failures cleanly
+        if (preg_match('/\b(?:pdoexception|sqlstate|mariadb|mysql|database\s+error|sql\s+error|syntax\s+error|unknown\s+column|doesn\'t\s+have\s+a\s+default\s+value|duplicate\s+entry|foreign\s+key\s+constraint|integrity\s+constraint|table\s+[\'"]?[a-z0-9_]+[\'"]?\s+doesn\'t\s+exist)\b/i', $msg) === 1) {
+            return self::ERR_DATA_UNAVAILABLE;
+        }
+
+        // Normalize invalid payload / validation exception wording
+        if (preg_match('/\b(?:invalid\s+payload|malformed\s+json|json\s+decode|validation\s+exception)\b/i', $msg) === 1) {
+            return self::ERR_INVALID_INPUT;
+        }
+
+        // Normalize generic backend / server / internal errors
+        if (preg_match('/\b(?:internal\s+server\s+error|server\s+error|backend\s+error|production\s+backend|uncaught\s+(?:exception|error|throwable)|fatal\s+error|stack\s+trace|exception\s+thrown)\b/i', $msg) === 1) {
+            return self::ERR_GENERIC;
+        }
+
         // Mask upstream/merchant insufficient balance/wallet/credit errors
         if (
             preg_match('/(?:insufficient|low|empty|exhausted|depleted).{0,45}(?:balance|wallet|fund|credit|unit|float|account)/i', $msg) === 1
@@ -447,14 +480,14 @@ class Security
             return self::ERR_PROVIDER_AUTH;
         }
 
-        // Mask URLs, endpoints, provider names, keys, HTTP/cURL/PDO/path internals
+        // Mask URLs, endpoints, provider names, keys, HTTP/cURL/PDO/path internals, and internal jargon
         $patterns = [
             '/https?:\/\/\S+/i',
-            '/\b(?:ulamadata|olamiconnect|vtpass|2sureverify|twosureverify|2sure|veripine|thegreendome|greendome|randa|flutterwave|rave|paystack|monnify)\b/i',
+            '/\b(?:ulamadata|olamiconnect|vtpass|2sureverify|twosureverify|2sure|veripine|thegreendome|greendome|randa|flutterwave|rave|monnify|runware|termii)\b/i',
             '/\bbs_(?:live|test)_[a-z0-9]+/i',
             '/\b(?:api[_\s-]?key|secret[_\s-]?key|public[_\s-]?key|client[_\s-]?secret|client[_\s-]?id|bearer|authorization|webhook[_\s-]?hash|encryption[_\s-]?key|smtp|phpmailer)\b/i',
             '/\b(?:curl|guzzle|pdoexception|sqlstate|mariadb|mysql|syntax\s+error|stack\s+trace|uncaught|ssl|tls|socket|connection\s+(?:timed\s+out|refused|reset|failed)|could\s+not\s+resolve\s+host|empty\s+reply|failed\s+to\s+open\s+stream|errno\s*=?\s*\d+)\b/i',
-            '/\b(?:upstream|merchant\s+wallet|provider\s+(?:error|timeout|balance|wallet|rejected|failed|unavailable|status)|gateway\s+(?:credentials|error|timeout))\b/i',
+            '/\b(?:upstream|merchant\s+wallet|provider\s+(?:error|timeout|balance|wallet|rejected|failed|unavailable|status|api|route|cost|endpoint)|selected\s+provider|active\s+provider|api\s+(?:error|provider|route|cost|endpoint|key|credentials)|backend|fulfillment\s+endpoint|payment\s+gateway|gateway\s+(?:credentials|error|timeout|returned|rejection)|endpoint\s+(?:not\s+found|is\s+not)|internal_manual|webhook)\b/i',
             '/(?:\/home\/|\/var\/|\/app\/|\/usr\/|C:\\\\|\.php(?::\d+)?)/i',
             '/\b(?:table|column|duplicate\s+entry|foreign\s+key\s+constraint|integrity\s+constraint)\b/i',
             '/\bhttp\s*(?:4\d\d|5\d\d|status\s*\d+)\b/i',

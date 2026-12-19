@@ -1,6 +1,6 @@
 # 09 — Wallet, Payment & Accounting Architecture
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Financial Integrity Safeguards `[CODE-VERIFIED]`
 1. **ACID Transactions & Row Locking:** `Database::withTransaction()` + `Database::lockWalletForUpdate($userId)` (`SELECT ... FOR UPDATE` on `wallets`) prevents race-condition double spending.

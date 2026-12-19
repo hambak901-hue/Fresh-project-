@@ -1754,7 +1754,7 @@ export const hacosApi = {
       client_message_id?: string;
     },
     handlers: {
-      onStatus?: (message: string, stage?: string) => void;
+      onStatus?: (message: string, stage?: string, status?: 'active' | 'done' | 'skipped' | 'error') => void;
       onDelta?: (chunk: string, messageId?: string) => void;
     },
     signal?: AbortSignal
@@ -1855,7 +1855,7 @@ export const hacosApi = {
         return;
       }
       if (eventName === 'status') {
-        handlers.onStatus?.(parsed?.message || 'Processing...', parsed?.stage);
+        handlers.onStatus?.(parsed?.message || 'Processing...', parsed?.stage, parsed?.status);
       } else if (eventName === 'delta') {
         if (typeof parsed?.chunk === 'string') {
           handlers.onDelta?.(parsed.chunk, parsed?.message_id);
@@ -3344,6 +3344,131 @@ export const hacosApi = {
       method: 'POST',
       body: JSON.stringify({}),
     });
+  },
+
+  // ---- PHASE AC-3 — CEO-CONTROLLED CREDENTIAL ACCESS & MR CRIS AUTHORITY ----
+  getCredentialAccessOverview(): Promise<import('../../types/hacos').HacosCredentialAccessOverviewResponse> {
+    return hacosRequest('/api/v1/hacos/identity/credentials/overview');
+  },
+
+  getCredentialSecretReferences(category?: string): Promise<{
+    success: boolean;
+    references: import('../../types/hacos').HacosSecretReference[];
+  }> {
+    const qs = category ? `?category=${encodeURIComponent(category)}` : '';
+    return hacosRequest(`/api/v1/hacos/identity/credentials/references${qs}`);
+  },
+
+  createCredentialAccessRequest(payload: {
+    requester_identity_type: import('../../types/hacos').HacosCredentialIdentityType;
+    requester_identity_id: string;
+    requester_label?: string;
+    task_reference: string;
+    category_key: string;
+    secret_ref_ids: string[];
+    justification: string;
+    affected_system: string;
+    environment: import('../../types/hacos').HacosCredentialEnvironment;
+    requested_access_level: import('../../types/hacos').HacosCredentialAccessLevel;
+    requested_duration_minutes: number;
+  }): Promise<{
+    success: boolean;
+    request: import('../../types/hacos').HacosCredentialAccessRequest;
+    message?: string;
+  }> {
+    return hacosRequest('/api/v1/hacos/identity/credentials/requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  decideCredentialAccessRequest(
+    requestId: string,
+    payload: {
+      decision: 'approve' | 'restrict_approve' | 'reject';
+      approved_access_level?: import('../../types/hacos').HacosCredentialAccessLevel;
+      approved_duration_minutes?: number;
+      approved_secret_ref_ids?: string[];
+      decision_note?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    request: import('../../types/hacos').HacosCredentialAccessRequest;
+    grant: import('../../types/hacos').HacosCredentialGrant | null;
+    message?: string;
+  }> {
+    return hacosRequest(`/api/v1/hacos/identity/credentials/requests/${encodeURIComponent(requestId)}/decide`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  assignCredentialGrant(payload: {
+    identity_type: import('../../types/hacos').HacosCredentialIdentityType;
+    identity_id: string;
+    identity_label: string;
+    department_code?: string;
+    category_key: string;
+    secret_ref_ids: string[];
+    environment: import('../../types/hacos').HacosCredentialEnvironment;
+    access_level: import('../../types/hacos').HacosCredentialAccessLevel;
+    task_reference?: string;
+    reason: string;
+    duration_minutes: number;
+  }): Promise<{
+    success: boolean;
+    grant: import('../../types/hacos').HacosCredentialGrant;
+    message?: string;
+  }> {
+    return hacosRequest('/api/v1/hacos/identity/credentials/grants', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  revokeCredentialGrant(
+    grantId: string,
+    reason?: string
+  ): Promise<{
+    success: boolean;
+    grant: import('../../types/hacos').HacosCredentialGrant;
+    message?: string;
+  }> {
+    return hacosRequest(`/api/v1/hacos/identity/credentials/grants/${encodeURIComponent(grantId)}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || 'Revoked by CEO' }),
+    });
+  },
+
+  executeCredentialOperation(payload: {
+    identity_type: import('../../types/hacos').HacosCredentialIdentityType;
+    identity_id: string;
+    identity_label?: string;
+    category_key: string;
+    secret_ref_id?: string;
+    environment: import('../../types/hacos').HacosCredentialEnvironment;
+    operation: string;
+    task_reference?: string;
+  }): Promise<{
+    success: boolean;
+    allowed: boolean;
+    outcome: string;
+    grant_code?: string;
+    raw_secret_exposed: boolean;
+    secret_status?: string;
+    message?: string;
+  }> {
+    return hacosRequest('/api/v1/hacos/identity/credentials/execute', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getCredentialUsageHistory(limit = 120): Promise<{
+    success: boolean;
+    history: import('../../types/hacos').HacosCredentialUsageLog[];
+  }> {
+    return hacosRequest(`/api/v1/hacos/identity/credentials/history?limit=${limit}`);
   },
 };
 

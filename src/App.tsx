@@ -681,7 +681,7 @@ function MainAppContent() {
       } else {
         setPaymentReturnState({
           status: 'pending',
-          message: res.message || 'Payment is still awaiting gateway confirmation. Tap Check Again shortly.',
+          message: res.message || 'Your payment is still awaiting confirmation. Tap Check Again shortly.',
           reference,
           gateway,
           transactionId,
@@ -823,20 +823,24 @@ function MainAppContent() {
     setAuthModalOpen(true);
   };
 
-  const handleNavigate = (page: string) => {
-    if (page === 'register') {
+  const handleNavigate = (page?: string) => {
+    const safePage = typeof page === 'string' ? page.trim() : '';
+    if (!safePage) {
+      return;
+    }
+    if (safePage === 'register') {
       handleOpenAuth('register');
       return;
     }
-    if (page === 'login') {
+    if (safePage === 'login') {
       handleOpenAuth('login');
       return;
     }
 
     manualPublicBrowseRef.current = true;
 
-    if (page.startsWith('verify-student')) {
-      const parts = page.split('/');
+    if (safePage.startsWith('verify-student')) {
+      const parts = safePage.split('/');
       const sid = parts[1] ? decodeURIComponent(parts[1]) : '';
       const targetUrl = sid ? `/#verify-student/${encodeURIComponent(sid)}` : '/#verify-student';
       setVerifyStudentId(sid);
@@ -847,7 +851,7 @@ function MainAppContent() {
       return;
     }
 
-    const normalized = normalizePublicPageKey(page);
+    const normalized = normalizePublicPageKey(safePage);
     setActivePublicPage(normalized);
     setActivePhase('02');
 
@@ -1003,7 +1007,7 @@ function MainAppContent() {
                 : paymentReturnState.status === 'success'
                 ? 'Wallet Deposit Confirmed'
                 : paymentReturnState.status === 'pending'
-                ? 'Awaiting Gateway Confirmation'
+                ? 'Awaiting Payment Confirmation'
                 : 'Payment Verification Notice'}
             </div>
             <p className="text-[11px] opacity-90 leading-snug">{paymentReturnState.message}</p>

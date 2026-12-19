@@ -1921,8 +1921,8 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
                           }`}
                         >
                           {detailOrder.result_document.is_provider_issued
-                            ? 'Provider-Issued Official Document'
-                            : 'Admin-Uploaded Official Document'}
+                            ? 'Official Result Document'
+                            : 'Verified Result Document'}
                         </span>
                       )}
                     </div>
@@ -2019,7 +2019,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
                   ) : String(detailOrder.status).toLowerCase() === 'completed' ? (
                     <p className="text-[11px] text-slate-600 dark:text-slate-300">
                       {detailOrder.result_availability_message ||
-                        'This enrolment order is marked Completed. No downloadable provider PDF document is available for this order.'}
+                        'This enrolment order is marked Completed. No downloadable PDF document is available for this order.'}
                     </p>
                   ) : null}
                 </div>
@@ -2326,7 +2326,7 @@ export const EnrolmentSection: React.FC<EnrolmentSectionProps> = ({
                   className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold inline-flex items-center gap-1.5 transition"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${pollingId === detailOrder.id ? 'animate-spin' : ''}`} />
-                  <span>{pollingId === detailOrder.id ? 'Checking Provider...' : 'Check Live Status'}</span>
+                  <span>{pollingId === detailOrder.id ? 'Checking Status...' : 'Check Live Status'}</span>
                 </button>
               ) : detailOrder.fulfilment_mode === 'internal_manual' || detailOrder.provider_id === 'hambak_manual' ? (
                 <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">

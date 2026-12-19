@@ -4,6 +4,7 @@
  */
 
 import { User, Transaction, VerificationRecord, TelecomOrder, SystemStatusResponse, KycSubmission, ServiceSecurityRule, VirtualAccountItem, VirtualAccountStateResponse, PaystackDvaAdminStatusResponse, ActivityFootprint, FootprintStats, AdminCreateCustomerPayload, SessionPolicy } from '../types';
+import { isAdminOrDiagnosticPath, sanitizeCustomerMessage, CUSTOMER_MESSAGES } from './customerMessages';
 
 const TOKEN_KEY = 'hambaktech_auth_token';
 const LAST_ACTIVITY_KEY = 'hambaktech_last_activity_at';
@@ -144,15 +145,15 @@ export class ApiError extends Error {
   }
 }
 
-const GENERIC_SERVICE_UNAVAILABLE =
-  'This service is temporarily unavailable. Please try again later or contact support.';
+const GENERIC_SERVICE_UNAVAILABLE = CUSTOMER_MESSAGES.unavailable;
 
 function sanitizeClientFacingError(rawMessage: string, endpoint: string, payload?: any): string {
   const msg = String(rawMessage || '').trim();
   if (!msg) return GENERIC_SERVICE_UNAVAILABLE;
 
-  // Never sanitize internal administrative/system diagnostic endpoints used by authorized console staff
+  // Never sanitize internal administrative/system/HACOS diagnostic endpoints used by authorized console staff
   if (
+    isAdminOrDiagnosticPath(endpoint) ||
     endpoint.startsWith('/api/admin') ||
     endpoint.startsWith('/api/system') ||
     endpoint.startsWith('/api/kyc/admin')
@@ -179,16 +180,7 @@ function sanitizeClientFacingError(rawMessage: string, endpoint: string, payload
     return msg;
   }
 
-  // Strip/mask upstream provider names, merchant balances, SQL/stack traces, URLs, or secret key leaks
-  if (
-    /ulamadata|vtpass|2sureverify|sureverify|veripine|thegreendome|greendome|randa|flutterwave|monnify|merchant\s+(wallet|balance)|provider\s+(balance|wallet|api|error)|sqlstate|pdoexception|uncaught\s+(error|exception)|stack\s+trace|curl\s+error|econnrefused|enotfound|https?:\/\/[^\s]+|flwseck|sk_live_|sk_test_|bs_(?:live|test)_[a-z0-9]+/i.test(
-      msg
-    )
-  ) {
-    return GENERIC_SERVICE_UNAVAILABLE;
-  }
-
-  return msg;
+  return sanitizeCustomerMessage(msg, GENERIC_SERVICE_UNAVAILABLE);
 }
 
 export type ApiExecutionContext = 'CUSTOMER' | 'ADMIN_INTERNAL';

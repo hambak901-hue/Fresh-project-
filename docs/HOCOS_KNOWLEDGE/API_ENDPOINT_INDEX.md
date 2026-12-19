@@ -1,6 +1,6 @@
-# API Endpoint Index (1,067 Routes)
+# API Endpoint Index (1,083 Routes)
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 
 ## `AcademyController` (33 routes)
@@ -522,7 +522,7 @@
 | `POST` | `/api/v1/hacos/commercial-billing/invoices` | `generateInvoice()` |
 | `GET` | `/api/developer-portal/billing` | `customerBillingSummary()` |
 
-## `HacosCommandCentreController` (18 routes)
+## `HacosCommandCentreController` (24 routes)
 | Method | Path | Action |
 |---|---|---|
 | `GET` | `/api/v1/hacos/command-centre/overview` | `overview()` |
@@ -530,6 +530,12 @@
 | `POST` | `/api/v1/hacos/command-centre/threads` | `createThread()` |
 | `GET` | `/api/v1/hacos/command-centre/threads/:id/messages` | `getThreadMessages()` |
 | `POST` | `/api/v1/hacos/command-centre/threads/:id/messages` | `sendMessage()` |
+| `POST` | `/api/v1/hacos/command-centre/threads/:id/messages/stream` | `sendMessageStream()` |
+| `POST` | `/api/v1/hacos/command-centre/threads/:id/attachments` | `uploadAttachments()` |
+| `GET` | `/api/v1/hacos/command-centre/attachments/:id/download` | `downloadAttachment()` |
+| `DELETE` | `/api/v1/hacos/command-centre/attachments/:id` | `deleteAttachment()` |
+| `POST` | `/api/v1/hacos/command-centre/threads/:id/link-preview` | `previewLink()` |
+| `POST` | `/api/v1/hacos/command-centre/threads/:id/transcribe` | `transcribeAudio()` |
 | `GET` | `/api/v1/hacos/command-centre/briefs` | `listBriefs()` |
 | `POST` | `/api/v1/hacos/command-centre/briefs/generate` | `generateBrief()` |
 | `GET` | `/api/v1/hacos/command-centre/reports` | `listReports()` |
@@ -577,6 +583,18 @@
 | `GET` | `/api/v1/hacos/settings` | `settings()` |
 | `PUT` | `/api/v1/hacos/settings/flags` | `updateFlags()` |
 | `GET` | `/api/v1/hacos/audit` | `audit()` |
+
+## `HacosCredentialAccessController` (8 routes)
+| Method | Path | Action |
+|---|---|---|
+| `GET` | `/api/v1/hacos/identity/credentials/overview` | `overview()` |
+| `GET` | `/api/v1/hacos/identity/credentials/references` | `references()` |
+| `POST` | `/api/v1/hacos/identity/credentials/requests` | `createRequest()` |
+| `POST` | `/api/v1/hacos/identity/credentials/requests/:id/decide` | `decideRequest()` |
+| `POST` | `/api/v1/hacos/identity/credentials/grants` | `assignGrant()` |
+| `POST` | `/api/v1/hacos/identity/credentials/grants/:id/revoke` | `revokeGrant()` |
+| `POST` | `/api/v1/hacos/identity/credentials/execute` | `execute()` |
+| `GET` | `/api/v1/hacos/identity/credentials/history` | `history()` |
 
 ## `HacosCustomerServiceController` (5 routes)
 | Method | Path | Action |
@@ -1086,9 +1104,11 @@
 | `GET` | `/api/admin/settings/all` | `getAllSettings()` |
 | `POST` | `/api/admin/settings/update` | `updateSettings()` |
 
-## `SupportController` (12 routes)
+## `SupportController` (14 routes)
 | Method | Path | Action |
 |---|---|---|
+| `POST` | `/api/support/assistant/message` | `assistantMessage()` |
+| `POST` | `/api/support/assistant/escalate` | `assistantEscalate()` |
 | `GET` | `/api/support/tickets` | `customerTickets()` |
 | `POST` | `/api/support/tickets` | `createTicket()` |
 | `POST` | `/api/support/upload` | `uploadAttachment()` |

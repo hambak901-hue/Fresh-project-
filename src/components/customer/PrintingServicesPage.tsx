@@ -2261,7 +2261,7 @@ export const PrintingServicesPage: React.FC<PrintingServicesPageProps> = ({
                             className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold flex items-center gap-1.5"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
-                            <span>Open Gateway Checkout</span>
+                            <span>Open Secure Checkout</span>
                           </a>
                         )}
 

@@ -99,7 +99,7 @@ class Router
             }
         }
 
-        Response::notFound("Endpoint {$requestMethod} {$requestPath} not found on HambakTech production backend.");
+        Response::notFound(Security::ERR_NOT_FOUND);
     }
 
     private function compilePattern(string $pattern): string

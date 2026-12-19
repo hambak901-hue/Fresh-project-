@@ -1,133 +1,133 @@
 {
-  "generated_at": "2026-12-18T22:50:34Z",
-  "environment": "production+workspace",
+  "generated_at": "2026-12-19T01:32:07Z",
+  "environment": "workspace+ac3-pending-deploy",
   "counts": {
-    "workspace_files": 851,
-    "routes": 1067,
-    "controllers": 44,
-    "core_services": 57,
-    "hacos_services": 32,
+    "workspace_files": 864,
+    "routes": 1083,
+    "controllers": 45,
+    "core_services": 58,
+    "hacos_services": 35,
     "adapters": 27,
-    "migrations_sql": 130,
+    "migrations_sql": 134,
     "env_refs": 81,
-    "live_tables": 355,
-    "live_fks": 98,
-    "live_providers": 8
+    "live_tables": 0,
+    "live_fks": 0,
+    "live_providers": 0
   },
   "documents": [
     {
       "file": "01_MASTER_SYSTEM_KNOWLEDGE.md",
-      "bytes": 5846,
+      "bytes": 5824,
       "lines": 62
     },
     {
       "file": "02_COMPLETE_PROJECT_DIRECTORY.md",
-      "bytes": 57073,
-      "lines": 984
+      "bytes": 57644,
+      "lines": 987
     },
     {
       "file": "03_BACKEND_ARCHITECTURE.md",
-      "bytes": 37710,
-      "lines": 192
+      "bytes": 38977,
+      "lines": 197
     },
     {
       "file": "04_FRONTEND_ARCHITECTURE.md",
-      "bytes": 8977,
+      "bytes": 9061,
       "lines": 65
     },
     {
       "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "bytes": 452907,
-      "lines": 9037
+      "bytes": 373,
+      "lines": 6
     },
     {
       "file": "06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md",
-      "bytes": 4365,
-      "lines": 82
+      "bytes": 2975,
+      "lines": 51
     },
     {
       "file": "07_DOMAINS_AND_SUBDOMAINS.md",
-      "bytes": 3283,
+      "bytes": 3262,
       "lines": 27
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
-      "bytes": 18495,
-      "lines": 218
+      "bytes": 17574,
+      "lines": 211
     },
     {
       "file": "09_WALLET_PAYMENT_AND_ACCOUNTING.md",
-      "bytes": 2536,
+      "bytes": 2529,
       "lines": 27
     },
     {
       "file": "10_BUSINESS_SERVICES_AND_OPERATIONS.md",
-      "bytes": 3565,
+      "bytes": 3558,
       "lines": 26
     },
     {
       "file": "11_AI_STAFF_RESPONSIBILITIES.md",
-      "bytes": 5264,
-      "lines": 70
+      "bytes": 6168,
+      "lines": 79
     },
     {
       "file": "12_CEO_APPROVAL_AND_SECURITY_POLICY.md",
-      "bytes": 2602,
-      "lines": 48
+      "bytes": 4507,
+      "lines": 70
     },
     {
       "file": "13_DEPLOYMENT_BACKUP_AND_RECOVERY.md",
-      "bytes": 2627,
-      "lines": 33
+      "bytes": 2200,
+      "lines": 28
     },
     {
       "file": "14_TROUBLESHOOTING_AND_ERROR_REFERENCE.md",
-      "bytes": 3351,
+      "bytes": 3344,
       "lines": 39
     },
     {
       "file": "15_SECRET_CONFIGURATION_INVENTORY.md",
-      "bytes": 19126,
-      "lines": 108
+      "bytes": 18370,
+      "lines": 109
     },
     {
       "file": "16_FUTURE_DEVELOPMENT_GUIDELINES.md",
-      "bytes": 2395,
+      "bytes": 2388,
       "lines": 26
     },
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
-      "bytes": 692,
-      "lines": 14
+      "bytes": 1062,
+      "lines": 22
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
-      "bytes": 78877,
-      "lines": 1248
+      "bytes": 80265,
+      "lines": 1268
     },
     {
       "file": "DATABASE_RELATIONSHIP_DIAGRAM.md",
-      "bytes": 8359,
-      "lines": 127
+      "bytes": 1084,
+      "lines": 30
     },
     {
       "file": "ENVIRONMENT_COMPARISON.md",
-      "bytes": 1207,
+      "bytes": 1200,
       "lines": 13
     },
     {
       "file": "PROVIDER_CAPABILITY_MATRIX.md",
-      "bytes": 1744,
+      "bytes": 1737,
       "lines": 21
     },
     {
       "file": "README.md",
-      "bytes": 2654,
+      "bytes": 2647,
       "lines": 32
     },
     {
       "file": "SYSTEM_ARCHITECTURE.md",
-      "bytes": 2211,
+      "bytes": 2204,
       "lines": 57
     }
   ],
@@ -214,13 +214,13 @@
       "file": "02_COMPLETE_PROJECT_DIRECTORY.md",
       "level": 2,
       "heading": "Top-Level Directory Responsibilities",
-      "line": 30
+      "line": 29
     },
     {
       "file": "02_COMPLETE_PROJECT_DIRECTORY.md",
       "level": 2,
       "heading": "Complete Project Directory Tree",
-      "line": 40
+      "line": 39
     },
     {
       "file": "03_BACKEND_ARCHITECTURE.md",
@@ -255,26 +255,26 @@
     {
       "file": "03_BACKEND_ARCHITECTURE.md",
       "level": 2,
-      "heading": "Controllers (44 files in `backend/controllers/`)",
+      "heading": "Controllers (45 files in `backend/controllers/`)",
       "line": 43
     },
     {
       "file": "03_BACKEND_ARCHITECTURE.md",
       "level": 2,
-      "heading": "Core Business Services (57 files in `backend/services/`)",
-      "line": 91
+      "heading": "Core Business Services (58 files in `backend/services/`)",
+      "line": 92
     },
     {
       "file": "03_BACKEND_ARCHITECTURE.md",
       "level": 2,
-      "heading": "HOCOS AI Operating System Services (32 files in `backend/services/Hacos/`)",
-      "line": 152
+      "heading": "HOCOS AI Operating System Services (35 files in `backend/services/Hacos/`)",
+      "line": 154
     },
     {
       "file": "03_BACKEND_ARCHITECTURE.md",
       "level": 2,
       "heading": "Error Handling & Logging Conventions",
-      "line": 188
+      "line": 193
     },
     {
       "file": "04_FRONTEND_ARCHITECTURE.md",
@@ -305,2232 +305,6 @@
       "level": 1,
       "heading": "05 \u2014 Production Database Schema",
       "line": 1
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Database Summary `[LIVE-VERIFIED]`",
-      "line": 5
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Tables by Module Domain",
-      "line": 16
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: Academy (HTDA LMS) (21 objects)",
-      "line": 37
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_account_invitations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 40
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_announcements` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 61
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_application_events` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 84
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_applications` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 80 KB idx)",
-      "line": 104
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_assessments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 158
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_attendance` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 185
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_certificates` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 205
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_cohorts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 236
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_courses` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 261
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_instructors` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 294
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_labs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 317
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_lesson_progress` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 335
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_lessons` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 355
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_modules` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 380
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_payments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 96 KB idx)",
-      "line": 398
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_practical_bookings` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 427
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_students` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 80 KB idx)",
-      "line": 451
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_submissions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 488
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_timetable_sessions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 516
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_tuition_invoices` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 538
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`academy_workstations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 563
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: Accounting & Finance (11 objects)",
-      "line": 583
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`accounting_accounts` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 586
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`accounting_adjustment_audit_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 607
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`accounting_adjustments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 96 KB idx)",
-      "line": 628
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`accounting_entries` (InnoDB \u00b7 ~155 rows \u00b7 192 KB data / 224 KB idx)",
-      "line": 665
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`accounting_expenses_income` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 710
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`accounting_inventory_items` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 742
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`accounting_inventory_movements` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 765
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`accounting_periodic_report_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 793
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`accounting_physical_sales` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 814
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`accounting_reconciliations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 855
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`accounting_report_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 885
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: CMS, Website & System Settings (4 objects)",
-      "line": 910
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`cms_pages` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 913
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`cms_sections` (InnoDB \u00b7 ~14 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 931
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`system_settings` (InnoDB \u00b7 ~30 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 944
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`website_branding` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 959
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: HOCOS AI & Governance (122 objects)",
-      "line": 995
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_access_reviews` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 998
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ai_employee_permissions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 1021
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ai_employee_tools` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 1039
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ai_employees` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 1059
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ai_gateway_jobs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 1101
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ai_identity_registry` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 1140
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ai_models` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 1161
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ai_provider_circuits` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 1222
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ai_providers` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 1244
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ai_routing_rules` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 1276
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ai_task_runs` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 1309
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ai_tool_execution_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 1342
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ai_tools` (InnoDB \u00b7 ~8 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 1367
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ai_usage_logs` (InnoDB \u00b7 ~11 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 1394
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_approval_history` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 1434
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_approvals` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 1452
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_audit_events` (InnoDB \u00b7 ~47 rows \u00b7 48 KB data / 80 KB idx)",
-      "line": 1495
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_automation_runs` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 96 KB idx)",
-      "line": 1522
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_automation_schedules` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 1553
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_automation_workflows` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 1586
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_billing_usage_records` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 1618
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_budget_alerts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 1646
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_budget_reservations` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 1671
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_budgets` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 1693
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_business_action_proposals` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 1720
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_business_integration_adapters` (InnoDB \u00b7 ~8 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 1744
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_business_integration_snapshots` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 1764
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ceo_appointments` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 1781
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_change_records` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 1806
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_commercial_authorizations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 1832
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_commercial_customer_overrides` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 1852
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_commercial_invoice_items` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 1877
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_commercial_invoices` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 1895
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_commercial_plans` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 1925
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_commercial_pricing_versions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 1948
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_commercial_services` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 1971
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_commercial_subscriptions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2003
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_compliance_evidence` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2027
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_cos_messages` (InnoDB \u00b7 ~18 rows \u00b7 64 KB data / 48 KB idx)",
-      "line": 2052
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_cos_threads` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2080
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_countries` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 2101
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_country_configs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 2127
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_cs_escalations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 2146
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_cs_reply_drafts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2168
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_cs_ticket_analyses` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 2198
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_customer_api_accounts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2221
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_customer_api_keys` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2244
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_customer_api_usage_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 2274
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_department_model_policies` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2304
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_department_reports` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2328
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_department_tasks` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2349
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_department_workflow_runs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2376
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_department_workflow_steps` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 2398
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_department_workflows` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 2417
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_departments` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2438
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_dev_change_requests` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 2462
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_dev_change_reviews` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 2500
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_dev_repositories` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 2518
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_dev_roles` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 2545
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_dev_test_runs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2573
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_developer_audit_snapshots` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 2601
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_developer_doc_feedback` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2621
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_developer_escalations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2639
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_developer_portal_profiles` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2662
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_developer_tasks` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 2685
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_employee_roles` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 2722
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_employee_transfers` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 2742
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_executive_alerts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2767
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_executive_briefs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2789
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_executive_decisions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2814
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_finance_audit_briefs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 2837
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_finance_correction_proposals` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2857
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_finance_discrepancies` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 2883
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_human_employees` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 2908
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_integration_contracts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 2936
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_job_dead_letters` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 2963
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_knowledge_chunks` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 2990
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_knowledge_conflicts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 3014
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_knowledge_documents` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 3034
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_knowledge_ingestion_jobs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 3077
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_knowledge_retrieval_logs` (InnoDB \u00b7 ~10 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 3098
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_knowledge_versions` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 3121
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_learning_lessons` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 3142
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_mobile_devices` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 3175
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_notification_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3201
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ops_incidents` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3223
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_ops_postmortems` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3247
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_outbound_provider_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 3270
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_outbound_provider_proposals` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3300
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_outbound_providers` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3323
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_performance_benchmarks` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3373
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_periodic_reviews` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3398
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_permission_history` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 3421
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_position_templates` (InnoDB \u00b7 ~40 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 3445
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_positions` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3467
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_privacy_data_flows` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3491
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_project_tasks` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 3516
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_projects` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3547
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_provider_cost_snapshots` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 3570
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_public_api_abuse_counters` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 3596
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_public_api_apps` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3612
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_public_api_endpoints` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3640
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_public_api_requests` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 80 KB idx)",
-      "line": 3672
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_release_records` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3706
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_report_definitions` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3730
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_reports` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 3753
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_resilience_drills` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 3782
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_retention_requests` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 3805
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_security_events` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 3831
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_service_provider_routes` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 3854
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_session_policies` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 3878
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_staff_model_assignments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 3899
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_task_attachments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 3937
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_task_comments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 3954
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_task_dependencies` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 3970
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_task_execution_runs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 3985
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_tenant_country_pricing` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 4017
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_tenant_memberships` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 4045
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_tenants` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 4065
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_user_department_scopes` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 4089
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_user_permission_overrides` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 4109
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`hacos_user_role_assignments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 4131
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: Identity, NIN/BVN, KYC & Manual Desk (23 objects)",
-      "line": 4155
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`NINRequest` (VIEW \u00b7 ~0 rows \u00b7 0 KB data / 0 KB idx)",
-      "line": 4158
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`NINRequestStatusHistory` (InnoDB \u00b7 ~29 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 4191
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`NINServiceRequest` (InnoDB \u00b7 ~23 rows \u00b7 16 KB data / 96 KB idx)",
-      "line": 4207
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`NinSlipConfig` (InnoDB \u00b7 ~7 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 4244
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`NinSlipOrder` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 4267
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`VerificationRecord` (InnoDB \u00b7 ~38 rows \u00b7 2576 KB data / 64 KB idx)",
-      "line": 4289
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`bvn_modification_banks` (InnoDB \u00b7 ~15 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 4309
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`enrolment_orders` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 208 KB idx)",
-      "line": 4325
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`enrolment_sample_documents` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 4406
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`enrolment_status_history` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 4427
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`identity_result_documents` (InnoDB \u00b7 ~13 rows \u00b7 16 KB data / 112 KB idx)",
-      "line": 4445
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`identity_webhook_deliveries` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 4486
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`kyc_submissions` (InnoDB \u00b7 ~11 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 4506
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`manual_cost_audit_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 4551
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`manual_fulfilment_assignment_history` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 4582
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`manual_fulfilment_notes` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 4602
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`modification_bvn_types` (InnoDB \u00b7 ~14 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 4620
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`modification_requests` (InnoDB \u00b7 ~65 rows \u00b7 1536 KB data / 240 KB idx)",
-      "line": 4638
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`modification_status_history` (InnoDB \u00b7 ~156 rows \u00b7 48 KB data / 16 KB idx)",
-      "line": 4720
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`nin_over_age_tiers` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 4738
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`slip_templates` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 4754
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`verification_records` (InnoDB \u00b7 ~29 rows \u00b7 3088 KB data / 192 KB idx)",
-      "line": 4778
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`verification_status_history` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 4852
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: NECO / NCEE Exam Portal (9 objects)",
-      "line": 4873
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`neco_batch_payment_items` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 4876
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`neco_batch_payments` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 4896
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`neco_candidates` (InnoDB \u00b7 ~25 rows \u00b7 64 KB data / 208 KB idx)",
-      "line": 4925
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`neco_document_downloads` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 5009
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`neco_exam_centres` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 5032
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`neco_exam_sessions` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 5054
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`neco_registration_batches` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 128 KB idx)",
-      "line": 5083
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`neco_status_history` (InnoDB \u00b7 ~23 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 5144
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`neco_unity_colleges` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 5165
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: Notifications, Comms & Support (20 objects)",
-      "line": 5186
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Announcement` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 5189
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Notification` (InnoDB \u00b7 ~251 rows \u00b7 96 KB data / 96 KB idx)",
-      "line": 5210
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`NotificationPreference` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 5237
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`SmtpConfig` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 5267
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`SupportMessage` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 5292
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`SupportTicket` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 112 KB idx)",
-      "line": 5309
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`announcement_email_deliveries` (InnoDB \u00b7 ~62 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 5331
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`announcements` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 5353
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`email_logs` (InnoDB \u00b7 ~286 rows \u00b7 80 KB data / 16 KB idx)",
-      "line": 5377
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`email_templates` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 5393
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`email_verifications` (InnoDB \u00b7 ~17 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 5412
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`notifications` (InnoDB \u00b7 ~240 rows \u00b7 176 KB data / 96 KB idx)",
-      "line": 5432
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`push_delivery_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 5451
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`push_subscriptions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 5475
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`sms_configs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 5500
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`sms_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 5519
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`sms_templates` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 5537
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`smtp_configs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 5553
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`support_replies` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 5576
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`support_tickets` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 5593
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: Other / Shared (47 objects)",
-      "line": 5618
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`AcademyAdmissionApplication` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 80 KB idx)",
-      "line": 5621
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`AdmissionApplication` (VIEW \u00b7 ~0 rows \u00b7 0 KB data / 0 KB idx)",
-      "line": 5663
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Attachment` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 5701
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`CMSPage` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 5722
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Cohort` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 5743
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`CommunicationDelivery` (InnoDB \u00b7 ~272 rows \u00b7 96 KB data / 64 KB idx)",
-      "line": 5761
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`CompanySettings` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 5781
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`ContentBlock` (InnoDB \u00b7 ~7 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 5823
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Course` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 5846
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`DashboardConfig` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 5870
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`DashboardQuickAction` (InnoDB \u00b7 ~15 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 5897
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`DashboardWidget` (InnoDB \u00b7 ~17 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 5917
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`EmailTemplate` (InnoDB \u00b7 ~12 rows \u00b7 416 KB data / 16 KB idx)",
-      "line": 5938
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`EmailVerification` (InnoDB \u00b7 ~100 rows \u00b7 48 KB data / 32 KB idx)",
-      "line": 5957
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Enrollment` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 112 KB idx)",
-      "line": 5972
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`FAQ` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 5992
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`FailedLoginAttempt` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 6012
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`HomepageFeature` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 6025
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`HomepageTestimonial` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 6042
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`IntegrationProvider` (InnoDB \u00b7 ~8 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 6061
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`LedgerEntry` (InnoDB \u00b7 ~96 rows \u00b7 48 KB data / 96 KB idx)",
-      "line": 6090
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`LegalDocument` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 6112
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`LegalDocumentHistory` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 6131
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`MediaAsset` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 6148
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`PlatformSettings` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 6167
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`PromotionalBanner` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 6188
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Refund` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 6209
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`SeoMetadata` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 6226
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Service` (InnoDB \u00b7 ~61 rows \u00b7 48 KB data / 112 KB idx)",
-      "line": 6247
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`ServiceAssignment` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 6284
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`ServiceCategory` (InnoDB \u00b7 ~5 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 6298
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`ServicePricingTier` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 6316
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`ServiceRequirement` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 6331
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`ServiceTariff` (InnoDB \u00b7 ~61 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 6350
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Student` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 80 KB idx)",
-      "line": 6373
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`StudentCard` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 6389
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`WebsiteNavigation` (InnoDB \u00b7 ~22 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 6404
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`activity_footprints` (InnoDB \u00b7 ~362 rows \u00b7 176 KB data / 240 KB idx)",
-      "line": 6424
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`broadcasts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 6451
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`bulk_sms_records` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 6472
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`dashboard_modules` (InnoDB \u00b7 ~10 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 6492
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`faqs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 6510
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`financial_alerts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 6526
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`navigation_menus` (InnoDB \u00b7 ~7 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 6562
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`school_profiles` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 6577
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`uploaded_documents` (InnoDB \u00b7 ~83 rows \u00b7 64 KB data / 48 KB idx)",
-      "line": 6602
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`webhook_deliveries` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 6627
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: Printing & Orders (12 objects)",
-      "line": 6648
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Order` (InnoDB \u00b7 ~80 rows \u00b7 16 KB data / 80 KB idx)",
-      "line": 6651
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`OrderItem` (InnoDB \u00b7 ~58 rows \u00b7 48 KB data / 48 KB idx)",
-      "line": 6675
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`OrderStatusHistory` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 6695
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Product` (InnoDB \u00b7 ~8 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 6711
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`ProductOrder` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 6732
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`printing_delivery_zones` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 6755
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`printing_order_messages` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 6778
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`printing_order_status_history` (InnoDB \u00b7 ~3 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 6796
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`printing_orders` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 96 KB idx)",
-      "line": 6815
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`printing_payments` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 6890
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`printing_service_categories` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 6915
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`store_items` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 6949
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: Providers, Catalogue & Routing (21 objects)",
-      "line": 6971
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`ProviderPriceHistory` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 80 KB idx)",
-      "line": 6974
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`ProviderProduct` (InnoDB \u00b7 ~198 rows \u00b7 80 KB data / 64 KB idx)",
-      "line": 6997
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`ProviderTransaction` (InnoDB \u00b7 ~82 rows \u00b7 12816 KB data / 96 KB idx)",
-      "line": 7025
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`ProviderWebhookConfig` (InnoDB \u00b7 ~5 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 7054
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`ProviderWebhookLog` (InnoDB \u00b7 ~20 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 7084
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`pricing_cost_verifications` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 7118
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`pricing_exception_usage_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 7138
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`pricing_subsidy_exceptions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 7162
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`provider_logs` (InnoDB \u00b7 ~633 rows \u00b7 1280 KB data / 208 KB idx)",
-      "line": 7189
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`provider_price_audit_snapshots` (InnoDB \u00b7 ~68 rows \u00b7 48 KB data / 32 KB idx)",
-      "line": 7208
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`provider_service_mappings` (InnoDB \u00b7 ~51 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 7232
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`providers` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 7253
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`service_availability_events` (InnoDB \u00b7 ~2 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 7278
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`service_availability_incidents` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 7300
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`service_availability_states` (InnoDB \u00b7 ~14 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 7339
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`service_catalogue` (InnoDB \u00b7 ~42 rows \u00b7 144 KB data / 96 KB idx)",
-      "line": 7371
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`service_categories` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 7416
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`service_manual_cost_tiers` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 7433
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`service_notification_deliveries` (InnoDB \u00b7 ~49 rows \u00b7 64 KB data / 80 KB idx)",
-      "line": 7458
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`service_routing_audit_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 7489
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`service_security_rules` (InnoDB \u00b7 ~13 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 7522
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: Referrals & Rewards (8 objects)",
-      "line": 7550
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`referral_audit_logs` (InnoDB \u00b7 ~95 rows \u00b7 48 KB data / 32 KB idx)",
-      "line": 7553
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`referral_balances` (InnoDB \u00b7 ~20 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 7572
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`referral_campaigns` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 7591
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`referral_points_ledger` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 7616
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`referral_rewards` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 7636
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`referral_tiers` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 7667
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`referral_withdrawals` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 7689
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`referrals` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 7719
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: Telecom & VTU (9 objects)",
-      "line": 7747
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`airtime_pin_denominations` (InnoDB \u00b7 ~16 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 7750
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`airtime_swap_configs` (InnoDB \u00b7 ~4 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 7779
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`cable_packages` (InnoDB \u00b7 ~106 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 7794
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`data_pin_denominations` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 7820
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`electricity_discos` (InnoDB \u00b7 ~12 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 7851
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`exam_packages` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 7875
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`telecom_orders` (InnoDB \u00b7 ~42 rows \u00b7 64 KB data / 64 KB idx)",
-      "line": 7900
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`telecom_plans` (InnoDB \u00b7 ~179 rows \u00b7 48 KB data / 16 KB idx)",
-      "line": 7929
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`telecom_vouchers` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 7959
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: Users, Auth, Security & Audit (37 objects)",
-      "line": 7986
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`AuditLog` (InnoDB \u00b7 ~106 rows \u00b7 48 KB data / 64 KB idx)",
-      "line": 7989
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`CustomerProfile` (InnoDB \u00b7 ~116 rows \u00b7 48 KB data / 32 KB idx)",
-      "line": 8008
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`MFAFactor` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 8043
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`PasswordReset` (InnoDB \u00b7 ~16 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 8058
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Permission` (InnoDB \u00b7 ~41 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 8073
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Role` (InnoDB \u00b7 ~6 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 8086
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`RolePermission` (InnoDB \u00b7 ~94 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 8100
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`SecurityEvent` (InnoDB \u00b7 ~306 rows \u00b7 144 KB data / 112 KB idx)",
-      "line": 8112
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Session` (InnoDB \u00b7 ~266 rows \u00b7 112 KB data / 144 KB idx)",
-      "line": 8129
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`User` (InnoDB \u00b7 ~87 rows \u00b7 48 KB data / 64 KB idx)",
-      "line": 8147
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`UserActivity` (InnoDB \u00b7 ~18 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 8172
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`UserRole` (InnoDB \u00b7 ~85 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 8206
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`admin_ops_daily_report_logs` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 8220
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`admin_ops_funding_requests` (InnoDB \u00b7 ~10 rows \u00b7 16 KB data / 96 KB idx)",
-      "line": 8240
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`admin_ops_markup_settings` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 8267
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`admin_ops_service_markups` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 8289
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`admin_ops_transactions` (InnoDB \u00b7 ~28 rows \u00b7 48 KB data / 144 KB idx)",
-      "line": 8306
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`admin_ops_wallet_ledger` (InnoDB \u00b7 ~37 rows \u00b7 48 KB data / 128 KB idx)",
-      "line": 8348
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`admin_ops_wallets` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 8376
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`audit_logs` (InnoDB \u00b7 ~746 rows \u00b7 320 KB data / 192 KB idx)",
-      "line": 8397
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`customer_feature_subscriptions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 8419
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`customer_messages` (InnoDB \u00b7 ~19 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 8435
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`customer_virtual_accounts` (InnoDB \u00b7 ~15 rows \u00b7 16 KB data / 96 KB idx)",
-      "line": 8455
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`login_attempts` (InnoDB \u00b7 ~36 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 8493
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`mfa_challenges` (InnoDB \u00b7 ~9 rows \u00b7 16 KB data / 48 KB idx)",
-      "line": 8509
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`password_reset_cooldowns` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 8530
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`password_resets` (InnoDB \u00b7 ~5 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 8543
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`permissions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 8571
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`pin_reset_requests` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 8586
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`role_dashboard_configs` (InnoDB \u00b7 ~7 rows \u00b7 128 KB data / 0 KB idx)",
-      "line": 8604
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`role_permissions` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 8623
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`roles` (InnoDB \u00b7 ~8 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 8634
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`staff_accounts` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 8649
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`user_mfa_configs` (InnoDB \u00b7 ~1 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 8667
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`user_profiles` (InnoDB \u00b7 ~40 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 8683
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`user_sessions` (InnoDB \u00b7 ~413 rows \u00b7 208 KB data / 144 KB idx)",
-      "line": 8709
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`users` (InnoDB \u00b7 ~56 rows \u00b7 48 KB data / 80 KB idx)",
-      "line": 8731
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 2,
-      "heading": "Domain: Wallets, Payments & Ledger (11 objects)",
-      "line": 8782
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Payment` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 160 KB idx)",
-      "line": 8785
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`PaymentAttempt` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 8811
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`PaymentTransaction` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 0 KB idx)",
-      "line": 8831
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`PaymentWebhook` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 16 KB idx)",
-      "line": 8851
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`Wallet` (InnoDB \u00b7 ~85 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 8867
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`manual_funding_requests` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 8887
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`payment_records` (InnoDB \u00b7 ~70 rows \u00b7 144 KB data / 64 KB idx)",
-      "line": 8913
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`paystack_dva_settlements` (InnoDB \u00b7 ~0 rows \u00b7 16 KB data / 64 KB idx)",
-      "line": 8932
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`transactions` (InnoDB \u00b7 ~130 rows \u00b7 160 KB data / 96 KB idx)",
-      "line": 8977
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`wallet_ledger` (InnoDB \u00b7 ~114 rows \u00b7 48 KB data / 64 KB idx)",
-      "line": 9001
-    },
-    {
-      "file": "05_PRODUCTION_DATABASE_SCHEMA.md",
-      "level": 3,
-      "heading": "`wallets` (InnoDB \u00b7 ~56 rows \u00b7 16 KB data / 32 KB idx)",
-      "line": 9021
     },
     {
       "file": "06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md",
@@ -2564,21 +338,33 @@
     },
     {
       "file": "06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md",
+      "level": 1,
+      "heading": "Not available",
+      "line": 35
+    },
+    {
+      "file": "06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md",
       "level": 3,
       "heading": "`hambak_private_storage/.htaccess`",
-      "line": 62
+      "line": 38
+    },
+    {
+      "file": "06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md",
+      "level": 1,
+      "heading": "Not available",
+      "line": 40
     },
     {
       "file": "06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md",
       "level": 2,
       "heading": "Cron Scripts & Background Processing",
-      "line": 74
+      "line": 43
     },
     {
       "file": "06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md",
       "level": 2,
       "heading": "DNS, SSL & cPanel Account Metadata",
-      "line": 78
+      "line": 47
     },
     {
       "file": "07_DOMAINS_AND_SUBDOMAINS.md",
@@ -2614,229 +400,229 @@
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 2,
       "heading": "Detailed Integration Notes (Verified Live & From Code)",
-      "line": 19
+      "line": 12
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "1. 2SureVerify (`2sureverify`) \u2014 Primary Identity & Additional NIN Services `[LIVE-VERIFIED]`",
-      "line": 21
+      "line": 14
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "2. TheGreenDome (`thegreendome`) \u2014 Secondary Additional NIN Services `[LIVE-VERIFIED]`",
-      "line": 34
+      "line": 27
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "3. Veripine (`veripine`) \u2014 Secondary Identity Failover `[LIVE-VERIFIED]`",
-      "line": 41
+      "line": 34
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "4. UlamaData (`ulamadata`) \u2014 Primary Telecom / VTU `[LIVE-VERIFIED]`",
-      "line": 47
+      "line": 40
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "5. VTpass (`vtpass`) \u2014 Secondary Telecom / Bills / Exam PINs `[LIVE-VERIFIED]`",
-      "line": 54
+      "line": 47
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "6. Paystack (`paystack`) \u2014 Primary Payment Gateway & DVA `[LIVE-VERIFIED]`",
-      "line": 60
+      "line": 53
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "7. Flutterwave (`flutterwave`) \u2014 Inactive Payment Gateway `[LIVE-VERIFIED]`",
-      "line": 65
+      "line": 58
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "8. HAMBAK Internal Fulfilment Desk (`hambak_manual`) `[LIVE-VERIFIED]`",
-      "line": 70
+      "line": 63
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "9. Legacy / Optional / Messaging / AI Providers `[CODE-VERIFIED]`",
-      "line": 74
+      "line": 67
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 2,
       "heading": "Complete Adapter File Inventory (27 files)",
-      "line": 82
+      "line": 75
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`FlutterwaveAdapter` \u2014 `backend/adapters/payment/FlutterwaveAdapter.php` (33,284 B)",
-      "line": 83
+      "line": 76
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`PaymentGatewayInterface` \u2014 `backend/adapters/payment/PaymentGatewayInterface.php` (698 B)",
-      "line": 88
+      "line": 81
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`PaystackAdapter` \u2014 `backend/adapters/payment/PaystackAdapter.php` (26,726 B)",
-      "line": 93
+      "line": 86
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`TelecomAdapterInterface` \u2014 `backend/adapters/telecom/TelecomAdapterInterface.php` (1,697 B)",
-      "line": 98
+      "line": 91
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`UlamaDataAdapter` \u2014 `backend/adapters/telecom/UlamaDataAdapter.php` (102,597 B)",
-      "line": 103
+      "line": 96
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`VtpassAdapter` \u2014 `backend/adapters/telecom/VtpassAdapter.php` (28,801 B)",
-      "line": 108
+      "line": 101
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`TheGreenDomeAdapter` \u2014 `backend/adapters/verification/TheGreenDomeAdapter.php` (64,202 B)",
-      "line": 113
+      "line": 106
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`TwoSureVerifyAdapter` \u2014 `backend/adapters/verification/TwoSureVerifyAdapter.php` (124,646 B)",
-      "line": 118
+      "line": 111
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`VerificationAdapterInterface` \u2014 `backend/adapters/verification/VerificationAdapterInterface.php` (371 B)",
-      "line": 123
+      "line": 116
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`VeripineAdapter` \u2014 `backend/adapters/verification/VeripineAdapter.php` (27,378 B)",
-      "line": 128
+      "line": 121
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`BaseProviderAdapter` \u2014 `backend/services/BaseProviderAdapter.php` (11,268 B)",
-      "line": 133
+      "line": 126
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`AiAdapterRegistry` \u2014 `backend/services/Hacos/Adapters/AiAdapterRegistry.php` (1,138 B)",
-      "line": 138
+      "line": 131
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`AiProviderAdapterInterface` \u2014 `backend/services/Hacos/Adapters/AiProviderAdapterInterface.php` (2,309 B)",
-      "line": 143
+      "line": 136
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`AnthropicAiAdapter` \u2014 `backend/services/Hacos/Adapters/AnthropicAiAdapter.php` (9,568 B)",
-      "line": 148
+      "line": 141
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`BaseHttpAiAdapter` \u2014 `backend/services/Hacos/Adapters/BaseHttpAiAdapter.php` (8,061 B)",
-      "line": 153
+      "line": 146
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`GeminiAiAdapter` \u2014 `backend/services/Hacos/Adapters/GeminiAiAdapter.php` (12,667 B)",
-      "line": 158
+      "line": 151
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`MockAiAdapter` \u2014 `backend/services/Hacos/Adapters/MockAiAdapter.php` (7,019 B)",
-      "line": 163
+      "line": 156
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`OpenAiCompatibleAdapter` \u2014 `backend/services/Hacos/Adapters/OpenAiCompatibleAdapter.php` (10,212 B)",
-      "line": 168
+      "line": 161
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`RunwareAiAdapter` \u2014 `backend/services/Hacos/Adapters/RunwareAiAdapter.php` (23,696 B)",
-      "line": 173
+      "line": 166
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`NimcPartnerAdapter` \u2014 `backend/services/NimcPartnerAdapter.php` (10,053 B)",
-      "line": 178
+      "line": 171
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`RandaAdapter` \u2014 `backend/services/RandaAdapter.php` (26,859 B)",
-      "line": 183
+      "line": 176
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`ServiceProviderAdapterInterface` \u2014 `backend/services/ServiceProviderAdapterInterface.php` (3,570 B)",
-      "line": 188
+      "line": 181
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`TwoSureVerifyAdapter` \u2014 `backend/services/TwoSureVerifyAdapter.php` (45,124 B)",
-      "line": 193
+      "line": 186
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`UlamadataAdapter` \u2014 `backend/services/UlamadataAdapter.php` (18,035 B)",
-      "line": 198
+      "line": 191
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`VeripineAdapter` \u2014 `backend/services/VeripineAdapter.php` (35,628 B)",
-      "line": 203
+      "line": 196
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`VtpassAdapter` \u2014 `backend/services/VtpassAdapter.php` (3,843 B)",
-      "line": 208
+      "line": 201
     },
     {
       "file": "08_API_AND_PROVIDER_INTEGRATIONS.md",
       "level": 3,
       "heading": "`VtuProviderAdapter` \u2014 `backend/services/VtuProviderAdapter.php` (14,348 B)",
-      "line": 213
+      "line": 206
     },
     {
       "file": "09_WALLET_PAYMENT_AND_ACCOUNTING.md",
@@ -2895,62 +681,68 @@
     {
       "file": "11_AI_STAFF_RESPONSIBILITIES.md",
       "level": 3,
-      "heading": "Active Departments in `hacos_departments` (13)",
+      "heading": "Active Departments in `hacos_departments` (0)",
       "line": 6
     },
     {
       "file": "11_AI_STAFF_RESPONSIBILITIES.md",
       "level": 3,
-      "heading": "Active AI Employees in `hacos_ai_employees` (1)",
-      "line": 23
+      "heading": "Active AI Employees in `hacos_ai_employees` (0)",
+      "line": 11
     },
     {
       "file": "11_AI_STAFF_RESPONSIBILITIES.md",
       "level": 2,
       "heading": "Operational Knowledge & Authority Profiles",
-      "line": 30
+      "line": 18
     },
     {
       "file": "11_AI_STAFF_RESPONSIBILITIES.md",
       "level": 3,
       "heading": "1. Chief of Staff (Executive Office \u2014 `dept_exec`)",
-      "line": 32
+      "line": 20
     },
     {
       "file": "11_AI_STAFF_RESPONSIBILITIES.md",
       "level": 3,
       "heading": "2. Technical / Development Staff (`dept_dev`, `dept_tech`, `dept_api`)",
-      "line": 37
+      "line": 25
     },
     {
       "file": "11_AI_STAFF_RESPONSIBILITIES.md",
       "level": 3,
       "heading": "3. Finance & Accounting Staff (`dept_fin`)",
-      "line": 43
+      "line": 31
     },
     {
       "file": "11_AI_STAFF_RESPONSIBILITIES.md",
       "level": 3,
       "heading": "4. Operations Staff (`dept_ops`)",
-      "line": 49
+      "line": 37
     },
     {
       "file": "11_AI_STAFF_RESPONSIBILITIES.md",
       "level": 3,
       "heading": "5. Customer Support Staff (`dept_cs`)",
-      "line": 54
+      "line": 42
     },
     {
       "file": "11_AI_STAFF_RESPONSIBILITIES.md",
       "level": 3,
       "heading": "6. Security & Compliance Staff (`dept_comp`)",
-      "line": 59
+      "line": 47
     },
     {
       "file": "11_AI_STAFF_RESPONSIBILITIES.md",
       "level": 3,
       "heading": "7. Business Intelligence Staff (`dept_sales`, `dept_mkt`, `dept_exec`)",
-      "line": 64
+      "line": 52
+    },
+    {
+      "file": "11_AI_STAFF_RESPONSIBILITIES.md",
+      "level": 2,
+      "heading": "Phase AC-3 \u2014 MR CRIS Internal AI Developer Exception (`AIDEV` / `DEV`)",
+      "line": 61
     },
     {
       "file": "12_CEO_APPROVAL_AND_SECURITY_POLICY.md",
@@ -2979,7 +771,7 @@
     {
       "file": "12_CEO_APPROVAL_AND_SECURITY_POLICY.md",
       "level": 2,
-      "heading": "Scoped Credential Access Rule",
+      "heading": "Scoped Credential Access Rule (Phase AC-3 Upgraded)",
       "line": 44
     },
     {
@@ -3004,7 +796,7 @@
       "file": "13_DEPLOYMENT_BACKUP_AND_RECOVERY.md",
       "level": 2,
       "heading": "Rollback Procedure",
-      "line": 28
+      "line": 23
     },
     {
       "file": "14_TROUBLESHOOTING_AND_ERROR_REFERENCE.md",
@@ -3069,14 +861,14 @@
     {
       "file": "15_SECRET_CONFIGURATION_INVENTORY.md",
       "level": 2,
-      "heading": "Complete Environment & Secret Reference Table (84 entries)",
+      "heading": "Complete Environment & Secret Reference Table (81 entries)",
       "line": 15
     },
     {
       "file": "15_SECRET_CONFIGURATION_INVENTORY.md",
       "level": 2,
       "heading": "Secure Secret-Reference Architecture for AI Staff",
-      "line": 103
+      "line": 100
     },
     {
       "file": "16_FUTURE_DEVELOPMENT_GUIDELINES.md",
@@ -3111,14 +903,26 @@
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
       "level": 3,
-      "heading": "`2026-12-18T22:50:34Z` \u2014 `production+workspace`",
+      "heading": "`2026-12-19T01:32:07Z` \u2014 `workspace+ac3-pending-deploy`",
       "line": 7
     },
     {
       "file": "17_KNOWLEDGE_CHANGELOG.md",
       "level": 3,
-      "heading": "`2026-12-18T22:50:05Z` \u2014 `production+workspace`",
+      "heading": "`2026-12-19T01:31:40Z` \u2014 `workspace+ac3-pending-deploy`",
       "line": 11
+    },
+    {
+      "file": "17_KNOWLEDGE_CHANGELOG.md",
+      "level": 3,
+      "heading": "`2026-12-18T22:50:34Z` \u2014 `production+workspace`",
+      "line": 15
+    },
+    {
+      "file": "17_KNOWLEDGE_CHANGELOG.md",
+      "level": 3,
+      "heading": "`2026-12-18T22:50:05Z` \u2014 `production+workspace`",
+      "line": 19
     },
     {
       "file": "SYSTEM_ARCHITECTURE.md",
@@ -3141,7 +945,7 @@
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 1,
-      "heading": "API Endpoint Index (1,067 Routes)",
+      "heading": "API Endpoint Index (1,083 Routes)",
       "line": 1
     },
     {
@@ -3219,194 +1023,200 @@
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
-      "heading": "`HacosCommandCentreController` (18 routes)",
+      "heading": "`HacosCommandCentreController` (24 routes)",
       "line": 525
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosCommercialController` (16 routes)",
-      "line": 547
+      "line": 553
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosController` (10 routes)",
-      "line": 567
+      "line": 573
+    },
+    {
+      "file": "API_ENDPOINT_INDEX.md",
+      "level": 2,
+      "heading": "`HacosCredentialAccessController` (8 routes)",
+      "line": 587
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosCustomerServiceController` (5 routes)",
-      "line": 581
+      "line": 599
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosDepartmentWorkflowController` (6 routes)",
-      "line": 590
+      "line": 608
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosDevPortalController` (7 routes)",
-      "line": 600
+      "line": 618
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosDeveloperController` (21 routes)",
-      "line": 611
+      "line": 629
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosFinanceController` (5 routes)",
-      "line": 636
+      "line": 654
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosGovernanceController` (18 routes)",
-      "line": 645
+      "line": 663
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosIdentityController` (14 routes)",
-      "line": 667
-    },
-    {
-      "file": "API_ENDPOINT_INDEX.md",
-      "level": 2,
-      "heading": "`HacosIntegrationsController` (13 routes)",
       "line": 685
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
+      "heading": "`HacosIntegrationsController` (13 routes)",
+      "line": 703
+    },
+    {
+      "file": "API_ENDPOINT_INDEX.md",
+      "level": 2,
       "heading": "`HacosKnowledgeController` (19 routes)",
-      "line": 702
+      "line": 720
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosOperationsController` (9 routes)",
-      "line": 725
+      "line": 743
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosOrgController` (12 routes)",
-      "line": 738
+      "line": 756
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosReportingAutomationController` (12 routes)",
-      "line": 754
+      "line": 772
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosResilienceController` (5 routes)",
-      "line": 770
+      "line": 788
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosScaleMultiTenantController` (13 routes)",
-      "line": 779
+      "line": 797
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosSecurityComplianceController` (10 routes)",
-      "line": 796
+      "line": 814
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HacosTaskProjectController` (12 routes)",
-      "line": 810
+      "line": 828
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`HambakManualController` (29 routes)",
-      "line": 826
+      "line": 844
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`ModificationController` (27 routes)",
-      "line": 859
+      "line": 877
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`NecoNceeController` (61 routes)",
-      "line": 890
+      "line": 908
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`NotificationController` (11 routes)",
-      "line": 955
+      "line": 973
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`PrintingController` (33 routes)",
-      "line": 970
+      "line": 988
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`PublicApiGatewayController` (16 routes)",
-      "line": 1007
+      "line": 1025
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`ReferralController` (49 routes)",
-      "line": 1027
+      "line": 1045
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`SettingsController` (5 routes)",
-      "line": 1080
+      "line": 1098
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
-      "heading": "`SupportController` (12 routes)",
-      "line": 1089
+      "heading": "`SupportController` (14 routes)",
+      "line": 1107
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`SystemController` (12 routes)",
-      "line": 1105
+      "line": 1125
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`TelecomController` (70 routes)",
-      "line": 1121
+      "line": 1141
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`VerificationController` (16 routes)",
-      "line": 1195
+      "line": 1215
     },
     {
       "file": "API_ENDPOINT_INDEX.md",
       "level": 2,
       "heading": "`WalletController` (30 routes)",
-      "line": 1215
+      "line": 1235
     },
     {
       "file": "DATABASE_RELATIONSHIP_DIAGRAM.md",
@@ -3429,7 +1239,7 @@
     {
       "file": "DATABASE_RELATIONSHIP_DIAGRAM.md",
       "level": 2,
-      "heading": "All Live Production Foreign Keys (98 verified) `[LIVE-VERIFIED]`",
+      "heading": "All Live Production Foreign Keys (0 verified) `[LIVE-VERIFIED]`",
       "line": 26
     },
     {
@@ -3445,2149 +1255,9 @@
       "line": 1
     }
   ],
-  "routes_count": 1067,
-  "tables": [
-    {
-      "name": "AcademyAdmissionApplication",
-      "domain": "Other / Shared",
-      "est_rows": 4,
-      "cols": 33
-    },
-    {
-      "name": "AdmissionApplication",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 33
-    },
-    {
-      "name": "Announcement",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "Attachment",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "AuditLog",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 106,
-      "cols": 10
-    },
-    {
-      "name": "CMSPage",
-      "domain": "Other / Shared",
-      "est_rows": 3,
-      "cols": 12
-    },
-    {
-      "name": "Cohort",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "CommunicationDelivery",
-      "domain": "Other / Shared",
-      "est_rows": 272,
-      "cols": 11
-    },
-    {
-      "name": "CompanySettings",
-      "domain": "Other / Shared",
-      "est_rows": 1,
-      "cols": 33
-    },
-    {
-      "name": "ContentBlock",
-      "domain": "Other / Shared",
-      "est_rows": 7,
-      "cols": 14
-    },
-    {
-      "name": "Course",
-      "domain": "Other / Shared",
-      "est_rows": 12,
-      "cols": 15
-    },
-    {
-      "name": "CustomerProfile",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 116,
-      "cols": 26
-    },
-    {
-      "name": "DashboardConfig",
-      "domain": "Other / Shared",
-      "est_rows": 3,
-      "cols": 18
-    },
-    {
-      "name": "DashboardQuickAction",
-      "domain": "Other / Shared",
-      "est_rows": 15,
-      "cols": 11
-    },
-    {
-      "name": "DashboardWidget",
-      "domain": "Other / Shared",
-      "est_rows": 17,
-      "cols": 12
-    },
-    {
-      "name": "EmailTemplate",
-      "domain": "Other / Shared",
-      "est_rows": 12,
-      "cols": 10
-    },
-    {
-      "name": "EmailVerification",
-      "domain": "Other / Shared",
-      "est_rows": 100,
-      "cols": 6
-    },
-    {
-      "name": "Enrollment",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "FAQ",
-      "domain": "Other / Shared",
-      "est_rows": 6,
-      "cols": 11
-    },
-    {
-      "name": "FailedLoginAttempt",
-      "domain": "Other / Shared",
-      "est_rows": 6,
-      "cols": 4
-    },
-    {
-      "name": "HomepageFeature",
-      "domain": "Other / Shared",
-      "est_rows": 4,
-      "cols": 8
-    },
-    {
-      "name": "HomepageTestimonial",
-      "domain": "Other / Shared",
-      "est_rows": 3,
-      "cols": 10
-    },
-    {
-      "name": "IntegrationProvider",
-      "domain": "Other / Shared",
-      "est_rows": 8,
-      "cols": 20
-    },
-    {
-      "name": "LedgerEntry",
-      "domain": "Other / Shared",
-      "est_rows": 96,
-      "cols": 13
-    },
-    {
-      "name": "LegalDocument",
-      "domain": "Other / Shared",
-      "est_rows": 4,
-      "cols": 10
-    },
-    {
-      "name": "LegalDocumentHistory",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 8
-    },
-    {
-      "name": "MFAFactor",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 0,
-      "cols": 6
-    },
-    {
-      "name": "MediaAsset",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 10
-    },
-    {
-      "name": "NINRequest",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 0,
-      "cols": 28
-    },
-    {
-      "name": "NINRequestStatusHistory",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 29,
-      "cols": 7
-    },
-    {
-      "name": "NINServiceRequest",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 23,
-      "cols": 28
-    },
-    {
-      "name": "NinSlipConfig",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 7,
-      "cols": 14
-    },
-    {
-      "name": "NinSlipOrder",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 2,
-      "cols": 13
-    },
-    {
-      "name": "Notification",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 251,
-      "cols": 18
-    },
-    {
-      "name": "NotificationPreference",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 0,
-      "cols": 21
-    },
-    {
-      "name": "Order",
-      "domain": "Printing & Orders",
-      "est_rows": 80,
-      "cols": 15
-    },
-    {
-      "name": "OrderItem",
-      "domain": "Printing & Orders",
-      "est_rows": 58,
-      "cols": 11
-    },
-    {
-      "name": "OrderStatusHistory",
-      "domain": "Printing & Orders",
-      "est_rows": 12,
-      "cols": 7
-    },
-    {
-      "name": "PasswordReset",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 16,
-      "cols": 6
-    },
-    {
-      "name": "Payment",
-      "domain": "Wallets, Payments & Ledger",
-      "est_rows": 0,
-      "cols": 17
-    },
-    {
-      "name": "PaymentAttempt",
-      "domain": "Wallets, Payments & Ledger",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "PaymentTransaction",
-      "domain": "Wallets, Payments & Ledger",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "PaymentWebhook",
-      "domain": "Wallets, Payments & Ledger",
-      "est_rows": 0,
-      "cols": 7
-    },
-    {
-      "name": "Permission",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 41,
-      "cols": 4
-    },
-    {
-      "name": "PlatformSettings",
-      "domain": "Other / Shared",
-      "est_rows": 1,
-      "cols": 12
-    },
-    {
-      "name": "Product",
-      "domain": "Printing & Orders",
-      "est_rows": 8,
-      "cols": 12
-    },
-    {
-      "name": "ProductOrder",
-      "domain": "Printing & Orders",
-      "est_rows": 1,
-      "cols": 14
-    },
-    {
-      "name": "PromotionalBanner",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "ProviderPriceHistory",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "ProviderProduct",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 198,
-      "cols": 19
-    },
-    {
-      "name": "ProviderTransaction",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 82,
-      "cols": 20
-    },
-    {
-      "name": "ProviderWebhookConfig",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 5,
-      "cols": 21
-    },
-    {
-      "name": "ProviderWebhookLog",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 20,
-      "cols": 25
-    },
-    {
-      "name": "Refund",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 8
-    },
-    {
-      "name": "Role",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 6,
-      "cols": 5
-    },
-    {
-      "name": "RolePermission",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 94,
-      "cols": 3
-    },
-    {
-      "name": "SecurityEvent",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 306,
-      "cols": 8
-    },
-    {
-      "name": "SeoMetadata",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "Service",
-      "domain": "Other / Shared",
-      "est_rows": 61,
-      "cols": 28
-    },
-    {
-      "name": "ServiceAssignment",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 5
-    },
-    {
-      "name": "ServiceCategory",
-      "domain": "Other / Shared",
-      "est_rows": 5,
-      "cols": 9
-    },
-    {
-      "name": "ServicePricingTier",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 6
-    },
-    {
-      "name": "ServiceRequirement",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 10
-    },
-    {
-      "name": "ServiceTariff",
-      "domain": "Other / Shared",
-      "est_rows": 61,
-      "cols": 14
-    },
-    {
-      "name": "Session",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 266,
-      "cols": 9
-    },
-    {
-      "name": "SmtpConfig",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "Student",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 7
-    },
-    {
-      "name": "StudentCard",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 6
-    },
-    {
-      "name": "SupportMessage",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 0,
-      "cols": 8
-    },
-    {
-      "name": "SupportTicket",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 1,
-      "cols": 13
-    },
-    {
-      "name": "User",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 87,
-      "cols": 16
-    },
-    {
-      "name": "UserActivity",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 18,
-      "cols": 25
-    },
-    {
-      "name": "UserRole",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 85,
-      "cols": 5
-    },
-    {
-      "name": "VerificationRecord",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 38,
-      "cols": 11
-    },
-    {
-      "name": "Wallet",
-      "domain": "Wallets, Payments & Ledger",
-      "est_rows": 85,
-      "cols": 11
-    },
-    {
-      "name": "WebsiteNavigation",
-      "domain": "Other / Shared",
-      "est_rows": 22,
-      "cols": 11
-    },
-    {
-      "name": "academy_account_invitations",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "academy_announcements",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "academy_application_events",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 2,
-      "cols": 11
-    },
-    {
-      "name": "academy_applications",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 2,
-      "cols": 45
-    },
-    {
-      "name": "academy_assessments",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 18
-    },
-    {
-      "name": "academy_attendance",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "academy_certificates",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 22
-    },
-    {
-      "name": "academy_cohorts",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "academy_courses",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 12,
-      "cols": 24
-    },
-    {
-      "name": "academy_instructors",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "academy_labs",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "academy_lesson_progress",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "academy_lessons",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "academy_modules",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "academy_payments",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 20
-    },
-    {
-      "name": "academy_practical_bookings",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 15
-    },
-    {
-      "name": "academy_students",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 2,
-      "cols": 28
-    },
-    {
-      "name": "academy_submissions",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 19
-    },
-    {
-      "name": "academy_timetable_sessions",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 13
-    },
-    {
-      "name": "academy_tuition_invoices",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 2,
-      "cols": 16
-    },
-    {
-      "name": "academy_workstations",
-      "domain": "Academy (HTDA LMS)",
-      "est_rows": 0,
-      "cols": 8
-    },
-    {
-      "name": "accounting_accounts",
-      "domain": "Accounting & Finance",
-      "est_rows": 6,
-      "cols": 12
-    },
-    {
-      "name": "accounting_adjustment_audit_logs",
-      "domain": "Accounting & Finance",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "accounting_adjustments",
-      "domain": "Accounting & Finance",
-      "est_rows": 0,
-      "cols": 28
-    },
-    {
-      "name": "accounting_entries",
-      "domain": "Accounting & Finance",
-      "est_rows": 155,
-      "cols": 36
-    },
-    {
-      "name": "accounting_expenses_income",
-      "domain": "Accounting & Finance",
-      "est_rows": 0,
-      "cols": 23
-    },
-    {
-      "name": "accounting_inventory_items",
-      "domain": "Accounting & Finance",
-      "est_rows": 1,
-      "cols": 14
-    },
-    {
-      "name": "accounting_inventory_movements",
-      "domain": "Accounting & Finance",
-      "est_rows": 0,
-      "cols": 19
-    },
-    {
-      "name": "accounting_periodic_report_logs",
-      "domain": "Accounting & Finance",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "accounting_physical_sales",
-      "domain": "Accounting & Finance",
-      "est_rows": 0,
-      "cols": 32
-    },
-    {
-      "name": "accounting_reconciliations",
-      "domain": "Accounting & Finance",
-      "est_rows": 0,
-      "cols": 21
-    },
-    {
-      "name": "accounting_report_logs",
-      "domain": "Accounting & Finance",
-      "est_rows": 0,
-      "cols": 13
-    },
-    {
-      "name": "activity_footprints",
-      "domain": "Other / Shared",
-      "est_rows": 362,
-      "cols": 18
-    },
-    {
-      "name": "admin_ops_daily_report_logs",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "admin_ops_funding_requests",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 10,
-      "cols": 18
-    },
-    {
-      "name": "admin_ops_markup_settings",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 0,
-      "cols": 13
-    },
-    {
-      "name": "admin_ops_service_markups",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 0,
-      "cols": 8
-    },
-    {
-      "name": "admin_ops_transactions",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 28,
-      "cols": 33
-    },
-    {
-      "name": "admin_ops_wallet_ledger",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 37,
-      "cols": 19
-    },
-    {
-      "name": "admin_ops_wallets",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "airtime_pin_denominations",
-      "domain": "Telecom & VTU",
-      "est_rows": 16,
-      "cols": 20
-    },
-    {
-      "name": "airtime_swap_configs",
-      "domain": "Telecom & VTU",
-      "est_rows": 4,
-      "cols": 6
-    },
-    {
-      "name": "announcement_email_deliveries",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 62,
-      "cols": 13
-    },
-    {
-      "name": "announcements",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 2,
-      "cols": 15
-    },
-    {
-      "name": "audit_logs",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 746,
-      "cols": 13
-    },
-    {
-      "name": "broadcasts",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "bulk_sms_records",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "bvn_modification_banks",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 15,
-      "cols": 7
-    },
-    {
-      "name": "cable_packages",
-      "domain": "Telecom & VTU",
-      "est_rows": 106,
-      "cols": 17
-    },
-    {
-      "name": "cms_pages",
-      "domain": "CMS, Website & System Settings",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "cms_sections",
-      "domain": "CMS, Website & System Settings",
-      "est_rows": 14,
-      "cols": 4
-    },
-    {
-      "name": "customer_feature_subscriptions",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 0,
-      "cols": 7
-    },
-    {
-      "name": "customer_messages",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 19,
-      "cols": 11
-    },
-    {
-      "name": "customer_virtual_accounts",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 15,
-      "cols": 29
-    },
-    {
-      "name": "dashboard_modules",
-      "domain": "Other / Shared",
-      "est_rows": 10,
-      "cols": 9
-    },
-    {
-      "name": "data_pin_denominations",
-      "domain": "Telecom & VTU",
-      "est_rows": 0,
-      "cols": 22
-    },
-    {
-      "name": "electricity_discos",
-      "domain": "Telecom & VTU",
-      "est_rows": 12,
-      "cols": 15
-    },
-    {
-      "name": "email_logs",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 286,
-      "cols": 7
-    },
-    {
-      "name": "email_templates",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 12,
-      "cols": 10
-    },
-    {
-      "name": "email_verifications",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 17,
-      "cols": 11
-    },
-    {
-      "name": "enrolment_orders",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 0,
-      "cols": 72
-    },
-    {
-      "name": "enrolment_sample_documents",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "enrolment_status_history",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "exam_packages",
-      "domain": "Telecom & VTU",
-      "est_rows": 6,
-      "cols": 16
-    },
-    {
-      "name": "faqs",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 7
-    },
-    {
-      "name": "financial_alerts",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 27
-    },
-    {
-      "name": "hacos_access_reviews",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "hacos_ai_employee_permissions",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "hacos_ai_employee_tools",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "hacos_ai_employees",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 1,
-      "cols": 33
-    },
-    {
-      "name": "hacos_ai_gateway_jobs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 30
-    },
-    {
-      "name": "hacos_ai_identity_registry",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 1,
-      "cols": 12
-    },
-    {
-      "name": "hacos_ai_models",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 12,
-      "cols": 52
-    },
-    {
-      "name": "hacos_ai_provider_circuits",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 1,
-      "cols": 13
-    },
-    {
-      "name": "hacos_ai_providers",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 1,
-      "cols": 23
-    },
-    {
-      "name": "hacos_ai_routing_rules",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 24
-    },
-    {
-      "name": "hacos_ai_task_runs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 2,
-      "cols": 24
-    },
-    {
-      "name": "hacos_ai_tool_execution_logs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "hacos_ai_tools",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 8,
-      "cols": 18
-    },
-    {
-      "name": "hacos_ai_usage_logs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 11,
-      "cols": 31
-    },
-    {
-      "name": "hacos_approval_history",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "hacos_approvals",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 34
-    },
-    {
-      "name": "hacos_audit_events",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 47,
-      "cols": 18
-    },
-    {
-      "name": "hacos_automation_runs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 2,
-      "cols": 22
-    },
-    {
-      "name": "hacos_automation_schedules",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 2,
-      "cols": 24
-    },
-    {
-      "name": "hacos_automation_workflows",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 2,
-      "cols": 23
-    },
-    {
-      "name": "hacos_billing_usage_records",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 19
-    },
-    {
-      "name": "hacos_budget_alerts",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "hacos_budget_reservations",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 9,
-      "cols": 13
-    },
-    {
-      "name": "hacos_budgets",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 18
-    },
-    {
-      "name": "hacos_business_action_proposals",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 15
-    },
-    {
-      "name": "hacos_business_integration_adapters",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 8,
-      "cols": 11
-    },
-    {
-      "name": "hacos_business_integration_snapshots",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 8
-    },
-    {
-      "name": "hacos_ceo_appointments",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 3,
-      "cols": 16
-    },
-    {
-      "name": "hacos_change_records",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 17
-    },
-    {
-      "name": "hacos_commercial_authorizations",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "hacos_commercial_customer_overrides",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "hacos_commercial_invoice_items",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "hacos_commercial_invoices",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 21
-    },
-    {
-      "name": "hacos_commercial_plans",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 3,
-      "cols": 14
-    },
-    {
-      "name": "hacos_commercial_pricing_versions",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "hacos_commercial_services",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 6,
-      "cols": 23
-    },
-    {
-      "name": "hacos_commercial_subscriptions",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 15
-    },
-    {
-      "name": "hacos_compliance_evidence",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 3,
-      "cols": 16
-    },
-    {
-      "name": "hacos_cos_messages",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 18,
-      "cols": 19
-    },
-    {
-      "name": "hacos_cos_threads",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 2,
-      "cols": 12
-    },
-    {
-      "name": "hacos_countries",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 3,
-      "cols": 17
-    },
-    {
-      "name": "hacos_country_configs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 10
-    },
-    {
-      "name": "hacos_cs_escalations",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 13
-    },
-    {
-      "name": "hacos_cs_reply_drafts",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 21
-    },
-    {
-      "name": "hacos_cs_ticket_analyses",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "hacos_customer_api_accounts",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "hacos_customer_api_keys",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 21
-    },
-    {
-      "name": "hacos_customer_api_usage_logs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 21
-    },
-    {
-      "name": "hacos_department_model_policies",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 15
-    },
-    {
-      "name": "hacos_department_reports",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "hacos_department_tasks",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 18
-    },
-    {
-      "name": "hacos_department_workflow_runs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 13
-    },
-    {
-      "name": "hacos_department_workflow_steps",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 10
-    },
-    {
-      "name": "hacos_department_workflows",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "hacos_departments",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 12,
-      "cols": 15
-    },
-    {
-      "name": "hacos_dev_change_requests",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 29
-    },
-    {
-      "name": "hacos_dev_change_reviews",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "hacos_dev_repositories",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 18
-    },
-    {
-      "name": "hacos_dev_roles",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 12,
-      "cols": 19
-    },
-    {
-      "name": "hacos_dev_test_runs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 19
-    },
-    {
-      "name": "hacos_developer_audit_snapshots",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "hacos_developer_doc_feedback",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "hacos_developer_escalations",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "hacos_developer_portal_profiles",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "hacos_developer_tasks",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 28
-    },
-    {
-      "name": "hacos_employee_roles",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 9,
-      "cols": 11
-    },
-    {
-      "name": "hacos_employee_transfers",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "hacos_executive_alerts",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 13
-    },
-    {
-      "name": "hacos_executive_briefs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "hacos_executive_decisions",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "hacos_finance_audit_briefs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "hacos_finance_correction_proposals",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 17
-    },
-    {
-      "name": "hacos_finance_discrepancies",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "hacos_human_employees",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 19
-    },
-    {
-      "name": "hacos_integration_contracts",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 18
-    },
-    {
-      "name": "hacos_job_dead_letters",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 18
-    },
-    {
-      "name": "hacos_knowledge_chunks",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 15
-    },
-    {
-      "name": "hacos_knowledge_conflicts",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "hacos_knowledge_documents",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 34
-    },
-    {
-      "name": "hacos_knowledge_ingestion_jobs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "hacos_knowledge_retrieval_logs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 10,
-      "cols": 14
-    },
-    {
-      "name": "hacos_knowledge_versions",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 1,
-      "cols": 12
-    },
-    {
-      "name": "hacos_learning_lessons",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 1,
-      "cols": 24
-    },
-    {
-      "name": "hacos_mobile_devices",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 17
-    },
-    {
-      "name": "hacos_notification_logs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 13
-    },
-    {
-      "name": "hacos_ops_incidents",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 15
-    },
-    {
-      "name": "hacos_ops_postmortems",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "hacos_outbound_provider_logs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 21
-    },
-    {
-      "name": "hacos_outbound_provider_proposals",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "hacos_outbound_providers",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 9,
-      "cols": 41
-    },
-    {
-      "name": "hacos_performance_benchmarks",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "hacos_periodic_reviews",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 3,
-      "cols": 14
-    },
-    {
-      "name": "hacos_permission_history",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 15
-    },
-    {
-      "name": "hacos_position_templates",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 40,
-      "cols": 13
-    },
-    {
-      "name": "hacos_positions",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 9,
-      "cols": 15
-    },
-    {
-      "name": "hacos_privacy_data_flows",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 3,
-      "cols": 16
-    },
-    {
-      "name": "hacos_project_tasks",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 22
-    },
-    {
-      "name": "hacos_projects",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "hacos_provider_cost_snapshots",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 17
-    },
-    {
-      "name": "hacos_public_api_abuse_counters",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 7
-    },
-    {
-      "name": "hacos_public_api_apps",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 19
-    },
-    {
-      "name": "hacos_public_api_endpoints",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 23
-    },
-    {
-      "name": "hacos_public_api_requests",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 3,
-      "cols": 25
-    },
-    {
-      "name": "hacos_release_records",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 15
-    },
-    {
-      "name": "hacos_report_definitions",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 3,
-      "cols": 14
-    },
-    {
-      "name": "hacos_reports",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 2,
-      "cols": 20
-    },
-    {
-      "name": "hacos_resilience_drills",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "hacos_retention_requests",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 17
-    },
-    {
-      "name": "hacos_security_events",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "hacos_service_provider_routes",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 12,
-      "cols": 15
-    },
-    {
-      "name": "hacos_session_policies",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 2,
-      "cols": 12
-    },
-    {
-      "name": "hacos_staff_model_assignments",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 29
-    },
-    {
-      "name": "hacos_task_attachments",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 8
-    },
-    {
-      "name": "hacos_task_comments",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 7
-    },
-    {
-      "name": "hacos_task_dependencies",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 6
-    },
-    {
-      "name": "hacos_task_execution_runs",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 23
-    },
-    {
-      "name": "hacos_tenant_country_pricing",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 19
-    },
-    {
-      "name": "hacos_tenant_memberships",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "hacos_tenants",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 15
-    },
-    {
-      "name": "hacos_user_department_scopes",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "hacos_user_permission_overrides",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 13
-    },
-    {
-      "name": "hacos_user_role_assignments",
-      "domain": "HOCOS AI & Governance",
-      "est_rows": 0,
-      "cols": 12
-    },
-    {
-      "name": "identity_result_documents",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 13,
-      "cols": 32
-    },
-    {
-      "name": "identity_webhook_deliveries",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "kyc_submissions",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 11,
-      "cols": 36
-    },
-    {
-      "name": "login_attempts",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 36,
-      "cols": 7
-    },
-    {
-      "name": "manual_cost_audit_logs",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 0,
-      "cols": 22
-    },
-    {
-      "name": "manual_fulfilment_assignment_history",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "manual_fulfilment_notes",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "manual_funding_requests",
-      "domain": "Wallets, Payments & Ledger",
-      "est_rows": 0,
-      "cols": 17
-    },
-    {
-      "name": "mfa_challenges",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 9,
-      "cols": 12
-    },
-    {
-      "name": "modification_bvn_types",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 14,
-      "cols": 9
-    },
-    {
-      "name": "modification_requests",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 65,
-      "cols": 73
-    },
-    {
-      "name": "modification_status_history",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 156,
-      "cols": 9
-    },
-    {
-      "name": "navigation_menus",
-      "domain": "Other / Shared",
-      "est_rows": 7,
-      "cols": 6
-    },
-    {
-      "name": "neco_batch_payment_items",
-      "domain": "NECO / NCEE Exam Portal",
-      "est_rows": 3,
-      "cols": 11
-    },
-    {
-      "name": "neco_batch_payments",
-      "domain": "NECO / NCEE Exam Portal",
-      "est_rows": 2,
-      "cols": 20
-    },
-    {
-      "name": "neco_candidates",
-      "domain": "NECO / NCEE Exam Portal",
-      "est_rows": 25,
-      "cols": 75
-    },
-    {
-      "name": "neco_document_downloads",
-      "domain": "NECO / NCEE Exam Portal",
-      "est_rows": 1,
-      "cols": 14
-    },
-    {
-      "name": "neco_exam_centres",
-      "domain": "NECO / NCEE Exam Portal",
-      "est_rows": 1,
-      "cols": 13
-    },
-    {
-      "name": "neco_exam_sessions",
-      "domain": "NECO / NCEE Exam Portal",
-      "est_rows": 1,
-      "cols": 20
-    },
-    {
-      "name": "neco_registration_batches",
-      "domain": "NECO / NCEE Exam Portal",
-      "est_rows": 4,
-      "cols": 52
-    },
-    {
-      "name": "neco_status_history",
-      "domain": "NECO / NCEE Exam Portal",
-      "est_rows": 23,
-      "cols": 12
-    },
-    {
-      "name": "neco_unity_colleges",
-      "domain": "NECO / NCEE Exam Portal",
-      "est_rows": 6,
-      "cols": 9
-    },
-    {
-      "name": "nin_over_age_tiers",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 3,
-      "cols": 7
-    },
-    {
-      "name": "notifications",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 240,
-      "cols": 10
-    },
-    {
-      "name": "password_reset_cooldowns",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 1,
-      "cols": 4
-    },
-    {
-      "name": "password_resets",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 5,
-      "cols": 19
-    },
-    {
-      "name": "payment_records",
-      "domain": "Wallets, Payments & Ledger",
-      "est_rows": 70,
-      "cols": 10
-    },
-    {
-      "name": "paystack_dva_settlements",
-      "domain": "Wallets, Payments & Ledger",
-      "est_rows": 0,
-      "cols": 36
-    },
-    {
-      "name": "permissions",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 0,
-      "cols": 6
-    },
-    {
-      "name": "pin_reset_requests",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 1,
-      "cols": 9
-    },
-    {
-      "name": "pricing_cost_verifications",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "pricing_exception_usage_logs",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 0,
-      "cols": 15
-    },
-    {
-      "name": "pricing_subsidy_exceptions",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 0,
-      "cols": 18
-    },
-    {
-      "name": "printing_delivery_zones",
-      "domain": "Printing & Orders",
-      "est_rows": 6,
-      "cols": 14
-    },
-    {
-      "name": "printing_order_messages",
-      "domain": "Printing & Orders",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "printing_order_status_history",
-      "domain": "Printing & Orders",
-      "est_rows": 3,
-      "cols": 10
-    },
-    {
-      "name": "printing_orders",
-      "domain": "Printing & Orders",
-      "est_rows": 1,
-      "cols": 66
-    },
-    {
-      "name": "printing_payments",
-      "domain": "Printing & Orders",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "printing_service_categories",
-      "domain": "Printing & Orders",
-      "est_rows": 6,
-      "cols": 25
-    },
-    {
-      "name": "provider_logs",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 633,
-      "cols": 10
-    },
-    {
-      "name": "provider_price_audit_snapshots",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 68,
-      "cols": 15
-    },
-    {
-      "name": "provider_service_mappings",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 51,
-      "cols": 12
-    },
-    {
-      "name": "providers",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 6,
-      "cols": 16
-    },
-    {
-      "name": "push_delivery_logs",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 0,
-      "cols": 15
-    },
-    {
-      "name": "push_subscriptions",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "referral_audit_logs",
-      "domain": "Referrals & Rewards",
-      "est_rows": 95,
-      "cols": 10
-    },
-    {
-      "name": "referral_balances",
-      "domain": "Referrals & Rewards",
-      "est_rows": 20,
-      "cols": 10
-    },
-    {
-      "name": "referral_campaigns",
-      "domain": "Referrals & Rewards",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "referral_points_ledger",
-      "domain": "Referrals & Rewards",
-      "est_rows": 0,
-      "cols": 11
-    },
-    {
-      "name": "referral_rewards",
-      "domain": "Referrals & Rewards",
-      "est_rows": 0,
-      "cols": 22
-    },
-    {
-      "name": "referral_tiers",
-      "domain": "Referrals & Rewards",
-      "est_rows": 4,
-      "cols": 13
-    },
-    {
-      "name": "referral_withdrawals",
-      "domain": "Referrals & Rewards",
-      "est_rows": 0,
-      "cols": 21
-    },
-    {
-      "name": "referrals",
-      "domain": "Referrals & Rewards",
-      "est_rows": 0,
-      "cols": 16
-    },
-    {
-      "name": "role_dashboard_configs",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 7,
-      "cols": 10
-    },
-    {
-      "name": "role_permissions",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 0,
-      "cols": 2
-    },
-    {
-      "name": "roles",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 8,
-      "cols": 6
-    },
-    {
-      "name": "school_profiles",
-      "domain": "Other / Shared",
-      "est_rows": 1,
-      "cols": 16
-    },
-    {
-      "name": "service_availability_events",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 2,
-      "cols": 13
-    },
-    {
-      "name": "service_availability_incidents",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 1,
-      "cols": 30
-    },
-    {
-      "name": "service_availability_states",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 14,
-      "cols": 23
-    },
-    {
-      "name": "service_catalogue",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 42,
-      "cols": 36
-    },
-    {
-      "name": "service_categories",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 6,
-      "cols": 8
-    },
-    {
-      "name": "service_manual_cost_tiers",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 9,
-      "cols": 16
-    },
-    {
-      "name": "service_notification_deliveries",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 49,
-      "cols": 22
-    },
-    {
-      "name": "service_routing_audit_logs",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 0,
-      "cols": 24
-    },
-    {
-      "name": "service_security_rules",
-      "domain": "Providers, Catalogue & Routing",
-      "est_rows": 13,
-      "cols": 16
-    },
-    {
-      "name": "slip_templates",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 9,
-      "cols": 15
-    },
-    {
-      "name": "sms_configs",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 0,
-      "cols": 10
-    },
-    {
-      "name": "sms_logs",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "sms_templates",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 0,
-      "cols": 7
-    },
-    {
-      "name": "smtp_configs",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 0,
-      "cols": 14
-    },
-    {
-      "name": "staff_accounts",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "store_items",
-      "domain": "Printing & Orders",
-      "est_rows": 4,
-      "cols": 10
-    },
-    {
-      "name": "support_replies",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 4,
-      "cols": 8
-    },
-    {
-      "name": "support_tickets",
-      "domain": "Notifications, Comms & Support",
-      "est_rows": 3,
-      "cols": 13
-    },
-    {
-      "name": "system_settings",
-      "domain": "CMS, Website & System Settings",
-      "est_rows": 30,
-      "cols": 6
-    },
-    {
-      "name": "telecom_orders",
-      "domain": "Telecom & VTU",
-      "est_rows": 42,
-      "cols": 20
-    },
-    {
-      "name": "telecom_plans",
-      "domain": "Telecom & VTU",
-      "est_rows": 179,
-      "cols": 21
-    },
-    {
-      "name": "telecom_vouchers",
-      "domain": "Telecom & VTU",
-      "est_rows": 0,
-      "cols": 15
-    },
-    {
-      "name": "transactions",
-      "domain": "Wallets, Payments & Ledger",
-      "est_rows": 130,
-      "cols": 15
-    },
-    {
-      "name": "uploaded_documents",
-      "domain": "Other / Shared",
-      "est_rows": 83,
-      "cols": 16
-    },
-    {
-      "name": "user_mfa_configs",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 1,
-      "cols": 7
-    },
-    {
-      "name": "user_profiles",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 40,
-      "cols": 17
-    },
-    {
-      "name": "user_sessions",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 413,
-      "cols": 13
-    },
-    {
-      "name": "users",
-      "domain": "Users, Auth, Security & Audit",
-      "est_rows": 56,
-      "cols": 39
-    },
-    {
-      "name": "verification_records",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 29,
-      "cols": 65
-    },
-    {
-      "name": "verification_status_history",
-      "domain": "Identity, NIN/BVN, KYC & Manual Desk",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "wallet_ledger",
-      "domain": "Wallets, Payments & Ledger",
-      "est_rows": 114,
-      "cols": 11
-    },
-    {
-      "name": "wallets",
-      "domain": "Wallets, Payments & Ledger",
-      "est_rows": 56,
-      "cols": 8
-    },
-    {
-      "name": "webhook_deliveries",
-      "domain": "Other / Shared",
-      "est_rows": 0,
-      "cols": 9
-    },
-    {
-      "name": "website_branding",
-      "domain": "CMS, Website & System Settings",
-      "est_rows": 0,
-      "cols": 24
-    }
-  ],
-  "providers": [
-    "2sureverify",
-    "flutterwave",
-    "hambak_manual",
-    "paystack",
-    "thegreendome",
-    "ulamadata",
-    "veripine",
-    "vtpass"
-  ],
+  "routes_count": 1083,
+  "tables": [],
+  "providers": [],
   "env_refs": [
     "APP_DEBUG",
     "APP_ENV",

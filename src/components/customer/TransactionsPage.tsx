@@ -291,8 +291,8 @@ export function TransactionsPage() {
                 <span className="capitalize text-slate-900 dark:text-white">{String(selectedTxn.category || 'general').replace(/_/g, ' ')}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-600 dark:text-slate-400">Payment Gateway</span>
-                <span className="capitalize font-mono text-slate-700 dark:text-slate-300">{selectedTxn.gateway}</span>
+                <span className="text-slate-600 dark:text-slate-400">Payment Method</span>
+                <span className="capitalize font-mono text-slate-700 dark:text-slate-300">{String(selectedTxn.gateway || 'wallet').replace(/_/g, ' ')}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-600 dark:text-slate-400">Balance Before</span>

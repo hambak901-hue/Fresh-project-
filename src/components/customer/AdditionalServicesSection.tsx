@@ -1373,7 +1373,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                     {isDedicatedMode && selectedService
                       ? selectedService.description
-                      : 'Submit genuine async clearance, validation, personalisation, NPC attestation, or NIN delinking requests directly to NIMC/provider pipelines.'}
+                      : 'Submit clearance, validation, personalisation, NPC attestation, or NIN delinking requests securely and track live status updates.'}
                   </p>
                 </div>
               </div>
@@ -1551,7 +1551,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                         </select>
                         {selectedProviderOption && (selectedProviderOption.selectable === false || selectedProviderOption.executable === false) && (
                           <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                            {selectedProviderOption.reason_detail || selectedProviderOption.unavailable_reason || 'Provider API route is unavailable.'}
+                            {selectedProviderOption.reason_detail || selectedProviderOption.unavailable_reason || 'This service option is currently unavailable.'}
                           </p>
                         )}
                       </div>
@@ -1565,7 +1565,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                           <span>Non-Refundable Service Policy</span>
                         </div>
                         <p className="text-[11px] text-amber-800/90 dark:text-amber-200/90 leading-relaxed">
-                          Once accepted into the NIMC / provider personalisation queue, this service is <strong>strictly non-refundable</strong> even if the tracking ID cannot be cleared or is rejected upstream. Verify your 15-character Tracking ID carefully before submitting.
+                          Once accepted into processing, this service is <strong>strictly non-refundable</strong> even if the tracking ID cannot be cleared or is declined. Please verify your 15-character Tracking ID carefully before submitting.
                         </p>
                       </div>
                     )}

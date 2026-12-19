@@ -1,6 +1,6 @@
 # HAMBAK HOCOS Knowledge Database
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 Welcome to the **HAMBAK TECH & SERVICES** System Intelligence & Operational Knowledge Database, designed for upload into the **HOCOS Chief of Staff** knowledge repository (`/api/v1/hacos/knowledge/documents`) and shared across all authorised AI Staff departments.
 

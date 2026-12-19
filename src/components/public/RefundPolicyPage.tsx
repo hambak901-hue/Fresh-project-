@@ -17,11 +17,11 @@ export const RefundPolicyPage: React.FC = () => {
     sections: [
       {
         heading: '1. Failed Automated Service Orders',
-        body: 'When an automated airtime, data, cable TV, or electricity transaction fails definitively at the fulfillment gateway without value delivered, the debited amount is reversed to your NGN wallet after confirmation.',
+        body: 'When an automated airtime, data, cable TV, or electricity transaction fails to complete without value delivered, the debited amount is refunded to your NGN wallet once confirmed.',
       },
       {
         heading: '2. Wallet Funding Discrepancies',
-        body: 'Duplicate Paystack gateway debits or uncredited online payments supported by valid Paystack transaction references are investigated by our reconciliation desk within 24 to 48 business hours.',
+        body: 'Duplicate online payment debits or uncredited payments supported by valid transaction references are reviewed by our billing team within 24 to 48 business hours.',
       },
       {
         heading: '3. Non-Refundable Fulfilled Services',

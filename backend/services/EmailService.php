@@ -695,14 +695,14 @@ class EmailService
             'CARD'            => 'Debit Card (Paystack)',
             'BANK_TRANSFER'   => 'Bank Transfer (Paystack)',
             'DIRECT_TRANSFER' => 'Bank Transfer (Historical Archive)',
-            'PAYSTACK'        => 'Paystack Instant Gateway',
-            'FLUTTERWAVE'     => 'Flutterwave Gateway',
+            'PAYSTACK'        => 'Online Payment (Paystack)',
+            'FLUTTERWAVE'     => 'Online Payment (Archived)',
         ];
         if (!empty($rawChan)) {
             $upperChan = strtoupper(trim((string)$rawChan));
             $normalized['channel'] = $channelMap[$upperChan] ?? (string)$rawChan;
         } else {
-            $normalized['channel'] = 'HambakTech Digital Gateway';
+            $normalized['channel'] = 'HambakTech Online Payment';
         }
         $normalized['paymentMethod'] = $normalized['channel'];
 
@@ -829,8 +829,8 @@ class EmailService
             'serviceType'      => 'Identity Verification',
             'reference'        => 'HTS-' . strtoupper(substr(md5((string)time()), 0, 8)),
             'transactionReference' => 'HTS-REF',
-            'channel'          => 'HambakTech Digital Gateway',
-            'paymentMethod'    => 'HambakTech Digital Gateway',
+            'channel'          => 'HambakTech Online Payment',
+            'paymentMethod'    => 'HambakTech Online Payment',
             'timestamp'        => date('F j, Y, g:i a'),
             'paidAt'           => date('F j, Y, g:i a'),
             'firstName'        => 'Valued Customer',

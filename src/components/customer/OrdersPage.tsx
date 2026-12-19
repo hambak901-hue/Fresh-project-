@@ -108,7 +108,7 @@ export function OrdersPage() {
           <Search className="w-4 h-4 text-slate-600 dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="Search by recipient phone, plan name, provider reference..."
+            placeholder="Search by recipient phone, plan name, or reference..."
             value={search}
             onChange={e => setSearch(e.target.value)}
             className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500"
@@ -144,7 +144,7 @@ export function OrdersPage() {
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400 uppercase tracking-wider text-[11px] font-semibold">
                   <th className="py-3.5 px-4">Service / Plan</th>
-                  <th className="py-3.5 px-4">Network / Provider</th>
+                  <th className="py-3.5 px-4">Network</th>
                   <th className="py-3.5 px-4">Recipient</th>
                   <th className="py-3.5 px-4 text-right">Amount</th>
                   <th className="py-3.5 px-4">Reference</th>
@@ -252,16 +252,18 @@ export function OrdersPage() {
                 <span className="font-mono font-bold text-slate-900 dark:text-white">₦{selectedOrder.amount.toLocaleString()}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-600 dark:text-slate-400">Carrier Reference</span>
+                <span className="text-slate-600 dark:text-slate-400">Reference</span>
                 <span className="font-mono text-slate-700 dark:text-slate-300">{selectedOrder.provider_ref}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-600 dark:text-slate-400">API Gateway</span>
-                <span className="font-mono uppercase text-slate-700 dark:text-slate-300">{selectedOrder.provider}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-600 dark:text-slate-400">Delivery Status</span>
-                <span className="capitalize font-semibold text-emerald-700 dark:text-emerald-400">{selectedOrder.status}</span>
+                <span className="text-slate-600 dark:text-slate-400">Status</span>
+                <span className={`capitalize font-semibold ${
+                  selectedOrder.status === 'successful'
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : selectedOrder.status === 'pending'
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-rose-700 dark:text-rose-400'
+                }`}>{selectedOrder.status}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-600 dark:text-slate-400">Timestamp</span>

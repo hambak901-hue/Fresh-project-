@@ -1290,7 +1290,7 @@ class VerificationController
         }
         $unverifiedKeys = ['nin_tracking', 'bvn_enrolment', 'nin_bvn_arrangement'];
         if (in_array(strtolower($serviceKey), $unverifiedKeys, true)) {
-            Response::error('This service is not yet supported because its upstream fulfillment endpoint is not verified.', 422);
+            Response::error('This service is not currently available. Please check back later or contact support for alternatives.', 422);
         }
 
         $isBvnInputKey = str_starts_with(strtolower($serviceKey), 'bvn_') || str_contains(strtolower($serviceKey), 'bvn');
@@ -2089,7 +2089,7 @@ class VerificationController
                     if (($isNinVerification || $isBvnVerification) && !$hasSubstantive) {
                         $attemptOk = false;
                         $attemptRes['code'] = (int)($attemptRes['code'] ?? 422);
-                        $attemptRes['message'] = 'Gateway returned an empty identity record without verified details.';
+                        $attemptRes['message'] = 'No verified identity details were returned for this request. Please review the details entered and try again.';
                     }
                 }
 
@@ -3931,7 +3931,7 @@ class VerificationController
         }
 
         if ($binary === null) {
-            Response::notFound('Original provider PDF document is not attached to this record.');
+            Response::notFound('The official PDF slip is not available for this record.');
         }
 
         [$isBvnDoc] = $this->detectRecordDomain((string)($record['service_key'] ?? ''), (string)($record['type'] ?? ''));

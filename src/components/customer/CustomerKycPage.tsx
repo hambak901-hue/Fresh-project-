@@ -718,7 +718,7 @@ export function CustomerKycPage({ user, onRefreshUser }: CustomerKycPageProps) {
                   <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 flex items-center gap-3">
                     <Clock className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 animate-pulse" />
                     <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                      Your identity verification is currently queued with our compliance desk. Automated API verification has passed; manual administrator sign-off will complete within 15–30 minutes.
+                      Your identity verification is currently being reviewed by our compliance team. Your initial identity check has passed, and final review typically completes within 15–30 minutes.
                     </p>
                   </div>
                 )}

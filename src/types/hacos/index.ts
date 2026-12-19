@@ -2318,7 +2318,49 @@ export type HacosCosActionPreview =
         status: string;
         plain_explanation: string;
       }>;
+    }
+  | {
+      type: 'audit_recommendation';
+      response_mode?: 'executive' | 'technical';
+      department_code?: string;
+      delegated_to?: string | null;
+      blocker_code?: string;
+      requires_ceo_approval?: boolean;
+      audit_scope?: string;
+      evidence_counts?: {
+        verified: number;
+        missing: number;
+        blocked: number;
+        assumptions: number;
+      };
+    }
+  | {
+      type: 'approval_created';
+      response_mode?: 'executive' | 'technical';
+      department_code?: string;
+      approval_code?: string;
+      source_intent?: string;
+      executed?: boolean;
+    }
+  | {
+      type: 'execution_gate';
+      response_mode?: 'executive' | 'technical';
+      department_code?: string;
+      executed?: boolean;
+      requires_ceo_approval?: boolean;
+    }
+  | {
+      type: string;
+      [key: string]: unknown;
     };
+
+export interface HacosCosProcessingStage {
+  stage: string;
+  message: string;
+  status: 'active' | 'done' | 'skipped' | 'error';
+  timestamp?: string;
+  detail?: string;
+}
 
 export interface HacosCosMessage {
   id: string;
@@ -2342,6 +2384,9 @@ export interface HacosCosMessage {
   recommended_actions: string[];
   citations: HacosCosMessageCitation[];
   tool_trace: Array<{ tool: string; scope: string; status: string; summary: string }>;
+  processing_stages?: HacosCosProcessingStage[];
+  optimistic?: boolean;
+  send_error?: string;
   created_at: string;
 }
 
@@ -3862,6 +3907,174 @@ export interface HacosPlatformScaleOverviewResponse {
   pricing: HacosTenantCountryPricing[];
   mobile_devices: HacosMobileDevice[];
   integration_contracts: HacosIntegrationContract[];
+}
+
+// ============================================================================
+// PHASE AC-3 — CEO-Controlled Credential Access & MR CRIS Developer Authority
+// ============================================================================
+
+export type HacosCredentialIdentityType = 'human_user' | 'ai_employee' | 'service_identity';
+export type HacosCredentialEnvironment = 'local' | 'staging' | 'production';
+export type HacosCredentialAccessLevel = 'metadata_only' | 'read_status' | 'use_only' | 'scoped_ops';
+
+export interface HacosCredentialCategory {
+  category_key: string;
+  display_name: string;
+  description: string;
+  risk_tier: 'low' | 'medium' | 'high' | 'critical';
+  env_vars: string[];
+  default_max_duration_minutes: number;
+  requires_ceo_approval: boolean;
+  mr_cris_eligible: boolean;
+  mr_cris_max_level: 'none' | HacosCredentialAccessLevel;
+}
+
+export interface HacosSecretReference {
+  secret_id: string;
+  env_var: string;
+  category_key: string;
+  provider: string;
+  environment: string;
+  purpose: string;
+  is_secret: boolean;
+  status: 'configured' | 'missing';
+  length: number;
+  rotation_guide: string;
+  requires_ceo_approval_to_modify: boolean;
+}
+
+export interface HacosMrCrisProfile {
+  identity_type: 'ai_employee';
+  identity_id: string;
+  employee_code: string;
+  display_name: string;
+  department_code: string;
+  status: string;
+  is_developer_exception: boolean;
+  login_blocked: boolean;
+  can_inspect_approved_metadata: boolean;
+  can_request_task_credentials: boolean;
+  requires_ceo_approval_before_use: boolean;
+  raw_secret_exposure_allowed: boolean;
+  env_full_access_allowed: boolean;
+  unrestricted_shell_sftp_ssh_allowed: boolean;
+  financial_mutations_allowed: boolean;
+  customer_kyc_edits_allowed: boolean;
+  privilege_escalation_allowed: boolean;
+  approved_tools: string[];
+  hard_blocked_operations: string[];
+}
+
+export interface HacosCredentialAccessRequest {
+  id: string;
+  request_code: string;
+  requester_identity_type: HacosCredentialIdentityType;
+  requester_identity_id: string;
+  requester_label: string;
+  requested_by_user_id: string | null;
+  requested_by_name?: string | null;
+  task_reference: string;
+  category_key: string;
+  secret_ref_ids: string[];
+  justification: string;
+  affected_system: string;
+  environment: HacosCredentialEnvironment;
+  requested_access_level: HacosCredentialAccessLevel;
+  requested_duration_minutes: number;
+  approved_access_level: HacosCredentialAccessLevel | null;
+  approved_duration_minutes: number | null;
+  approved_secret_ref_ids: string[];
+  status: 'pending' | 'approved' | 'restricted_approved' | 'rejected' | 'cancelled' | 'expired';
+  decided_by_user_id: string | null;
+  decided_by_name?: string | null;
+  decision_note: string | null;
+  decided_at: string | null;
+  created_grant_id: string | null;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface HacosCredentialGrant {
+  id: string;
+  grant_code: string;
+  identity_type: HacosCredentialIdentityType;
+  identity_id: string;
+  identity_label: string;
+  department_code: string | null;
+  category_key: string;
+  secret_ref_ids: string[];
+  environment: HacosCredentialEnvironment;
+  access_level: HacosCredentialAccessLevel;
+  task_reference: string | null;
+  request_id: string | null;
+  granted_by_user_id: string;
+  granted_by_name?: string | null;
+  approved_by_ceo_user_id: string;
+  approved_by_ceo_name?: string | null;
+  reason: string;
+  status: 'active' | 'revoked' | 'expired';
+  starts_at: string;
+  expires_at: string;
+  revoked_by_user_id: string | null;
+  revoked_by_name?: string | null;
+  revoked_reason: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+  use_count: number;
+  created_at: string;
+}
+
+export interface HacosCredentialUsageLog {
+  id: string;
+  grant_id: string | null;
+  request_id: string | null;
+  identity_type: HacosCredentialIdentityType;
+  identity_id: string;
+  identity_label: string;
+  actor_user_id: string | null;
+  actor_name?: string | null;
+  approver_user_id: string | null;
+  approver_name?: string | null;
+  category_key: string;
+  secret_ref_id: string | null;
+  environment: HacosCredentialEnvironment;
+  operation: string;
+  task_reference: string | null;
+  outcome:
+    | 'allowed'
+    | 'denied_unapproved'
+    | 'denied_expired'
+    | 'denied_revoked'
+    | 'denied_scope'
+    | 'denied_boundary'
+    | 'denied_secret_exposure';
+  detail_sanitized: string;
+  created_at: string;
+}
+
+export interface HacosCredentialAccessOverviewResponse {
+  success: boolean;
+  summary: {
+    pending_requests: number;
+    active_grants: number;
+    total_categories: number;
+    total_secret_references: number;
+    denied_attempts_recent: number;
+    zero_raw_secrets_exposed: boolean;
+  };
+  mr_cris_profile: HacosMrCrisProfile;
+  categories: HacosCredentialCategory[];
+  secret_references: HacosSecretReference[];
+  requests: HacosCredentialAccessRequest[];
+  grants: HacosCredentialGrant[];
+  history: HacosCredentialUsageLog[];
+  assignable_identities: Array<{
+    identity_type: HacosCredentialIdentityType;
+    identity_id: string;
+    label: string;
+    department_code: string;
+  }>;
+  blocked_boundary_operations: string[];
 }
 
 

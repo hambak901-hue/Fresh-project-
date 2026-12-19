@@ -1,18 +1,11 @@
 # 08 — API & Provider Integrations
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Live `providers` Database Registry `[LIVE-VERIFIED]`
 | Provider ID | Display Name | Base URL | Status | Last Updated |
 |---|---|---|---|---|
-| `2sureverify` | 2SureVerify Gateway (Primary) | `https://2sureverify.com` | **Active** | `2026-12-17 21:44:20` |
-| `flutterwave` | Flutterwave Enterprise Gateway | `https://api.flutterwave.com/v4` | **Inactive** | `2026-12-16 09:17:44` |
-| `hambak_manual` | HAMBAK Internal Fulfilment Desk | `internal://hambak-manual` | **Active** | `2026-12-16 09:17:48` |
-| `paystack` | Paystack Merchant Checkout | `https://api.paystack.co` | **Active** | `2026-12-17 11:32:06` |
-| `thegreendome` | TheGreenDome Gateway | `https://thegreendome.com.ng/api` | **Active** | `2026-12-17 21:44:20` |
-| `ulamadata` | UlamaData Telecom API (Primary) | `https://www.ulamadata.ng` | **Active** | `2026-12-16 09:17:31` |
-| `veripine` | Veripine Identity API (Secondary Failover) | `https://veripine.com/api` | **Active** | `2026-12-16 10:51:34` |
-| `vtpass` | VTpass Gateway (Secondary Telecom) | `https://api-service.vtpass.com/api` | **Active** | `2026-12-16 09:17:35` |
+| *(run with --live-audit)* | | | | |
 
 > **Note:** Credentials (`api_key`, `secret_key`, `public_key`) exist as columns in `providers` and in `/home/qfqzpeqx/.env`, but **no values are exported here**.
 

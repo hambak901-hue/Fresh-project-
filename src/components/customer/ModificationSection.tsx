@@ -1103,8 +1103,8 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
               <div>
                 <div className="font-bold text-emerald-800 dark:text-emerald-300">
                   {submittedRequest.result_document.is_provider_issued
-                    ? 'Provider-Issued Official Document Ready'
-                    : 'Admin-Uploaded Official Document Ready'}
+                    ? 'Official Result Document Ready'
+                    : 'Verified Result Document Ready'}
                 </div>
                 <div className="text-[11px] text-slate-600 dark:text-slate-300">
                   {submittedRequest.result_document.original_name}
@@ -2312,8 +2312,8 @@ export const ModificationSection: React.FC<ModificationSectionProps> = ({
                               }`}
                             >
                               {req.result_document.is_provider_issued
-                                ? 'Provider-Issued Official Document'
-                                : 'Admin-Uploaded Official Document'}
+                                ? 'Official Result Document'
+                                : 'Verified Result Document'}
                             </span>
                           )}
                         </div>

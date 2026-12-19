@@ -1615,7 +1615,7 @@ class NecoNceeController
             Response::forbidden('Access denied. You do not own this NECO application.');
         }
         if ((string)$existing['registration_type'] !== 'individual') {
-            Response::error('Bulk batch candidate records cannot be updated via this individual endpoint.', 422);
+            Response::error('School batch candidates must be updated from the School Bulk Registration workspace.', 422);
         }
         if ((string)$existing['application_status'] !== 'draft') {
             Response::error('Only draft applications can be edited before submission.', 409, null, 'APPLICATION_ALREADY_SUBMITTED');

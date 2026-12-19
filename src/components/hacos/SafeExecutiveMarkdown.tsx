@@ -82,7 +82,7 @@ export function SafeExecutiveMarkdown({ text, compact = false }: SafeExecutiveMa
       nodes.push(
         <h4
           key={`h-${blockKey++}`}
-          className={`${compact ? 'text-[11px]' : 'text-xs'} font-bold text-slate-900 dark:text-white tracking-tight pt-1.5 border-b border-slate-200/70 dark:border-slate-800 pb-0.5`}
+          className={`${compact ? 'text-xs' : 'text-sm'} font-semibold text-slate-900 dark:text-white tracking-tight pt-2 pb-0.5`}
         >
           {renderInline(headingMatch[2], `h-${blockKey}`)}
         </h4>
@@ -107,12 +107,12 @@ export function SafeExecutiveMarkdown({ text, compact = false }: SafeExecutiveMa
         i++;
       }
       nodes.push(
-        <div key={`tbl-${blockKey++}`} className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <table className="w-full text-[11px] border-collapse">
-            <thead className="bg-slate-100/90 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200">
+        <div key={`tbl-${blockKey++}`} className="overflow-x-auto my-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <table className="w-full text-xs sm:text-[13px] border-collapse">
+            <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200">
               <tr>
                 {headers.map((h, hIdx) => (
-                  <th key={hIdx} className={`px-2.5 py-1.5 font-semibold whitespace-nowrap border-b border-slate-200 dark:border-slate-700 ${aligns[hIdx] || 'text-left'}`}>
+                  <th key={hIdx} className={`px-3 py-2 font-semibold whitespace-nowrap border-b border-slate-200 dark:border-slate-700 ${aligns[hIdx] || 'text-left'}`}>
                     {renderInline(h, `th-${blockKey}-${hIdx}`)}
                   </th>
                 ))}
@@ -120,9 +120,9 @@ export function SafeExecutiveMarkdown({ text, compact = false }: SafeExecutiveMa
             </thead>
             <tbody>
               {bodyRows.map((row, rIdx) => (
-                <tr key={rIdx} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800/80 odd:bg-white even:bg-slate-50/50 dark:odd:bg-slate-900 dark:even:bg-slate-950/40">
+                <tr key={rIdx} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800/70">
                   {headers.map((_, cIdx) => (
-                    <td key={cIdx} className={`px-2.5 py-1.5 text-slate-700 dark:text-slate-300 align-top ${aligns[cIdx] || 'text-left'}`}>
+                    <td key={cIdx} className={`px-3 py-2 text-slate-700 dark:text-slate-300 align-top ${aligns[cIdx] || 'text-left'}`}>
                       {renderInline(row[cIdx] ?? '', `td-${blockKey}-${rIdx}-${cIdx}`)}
                     </td>
                   ))}

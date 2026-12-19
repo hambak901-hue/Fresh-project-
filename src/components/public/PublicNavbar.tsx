@@ -76,13 +76,14 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({
           {/* ZONE 2: Single-line Navigation Links */}
           <nav className="hidden lg:flex items-center gap-5 text-xs font-semibold">
             {visibleNav.map((item) => {
-              const isActive = activePage === item.pageKey;
+              const navKey = (item as any).pageKey || (item as any).page_key || (item as any).menu_key || 'home';
+              const isActive = activePage === navKey;
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => {
-                    onNavigate(item.pageKey);
+                    onNavigate(navKey);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
                   className={`whitespace-nowrap shrink-0 transition-colors py-1 ${
@@ -265,13 +266,14 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({
         <div className="lg:hidden border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-4 pt-3 pb-6 space-y-3">
           <nav className="space-y-1">
             {visibleNav.map((item) => {
-              const isActive = activePage === item.pageKey;
+              const navKey = (item as any).pageKey || (item as any).page_key || (item as any).menu_key || 'home';
+              const isActive = activePage === navKey;
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => {
-                    onNavigate(item.pageKey);
+                    onNavigate(navKey);
                     setMobileMenuOpen(false);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}

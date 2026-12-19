@@ -130,7 +130,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
         });
         await loadSummary();
       } else if (!silent) {
-        setSuccessMessage(verifyRes.message || 'Payment is still awaiting confirmation from the gateway. If you just paid, please check again in a few seconds.');
+        setSuccessMessage(verifyRes.message || 'Your payment is still awaiting confirmation. If you just paid, please check again in a few seconds.');
       }
     } catch (err: any) {
       if (!silent) {
@@ -400,7 +400,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                     className="flex-1 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition"
                   >
                     <RefreshCw className={`w-4 h-4 ${verifyingOnline ? 'animate-spin' : ''}`} />
-                    <span>{verifyingOnline ? 'Checking Gateway...' : 'I Have Completed Payment — Verify'}</span>
+                    <span>{verifyingOnline ? 'Checking Payment...' : 'I Have Completed Payment — Verify'}</span>
                   </button>
                   <button
                     type="button"
@@ -447,9 +447,9 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                 />
               </div>
 
-              {/* Payment Gateway (Paystack Only) */}
+              {/* Payment Method (Paystack Online Checkout) */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Payment Gateway</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Payment Method</label>
                 <div className="p-3.5 rounded-2xl border bg-emerald-50 dark:bg-emerald-950/30 border-emerald-500 text-slate-900 dark:text-white shadow-sm ring-1 ring-emerald-500/40">
                   <div className="flex items-center justify-between mb-1">
                     <span className="font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
@@ -482,7 +482,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                 {loading ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Connecting to Paystack Gateway...</span>
+                    <span>Opening Secure Checkout...</span>
                   </>
                 ) : (
                   <>

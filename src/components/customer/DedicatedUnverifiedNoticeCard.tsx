@@ -133,7 +133,7 @@ export const DedicatedUnverifiedNoticeCard: React.FC<DedicatedUnverifiedNoticeCa
         <div className="p-4 sm:p-5 rounded-2xl bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 space-y-2 text-xs text-amber-900 dark:text-amber-200">
           <div className="font-bold flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span>Service Unavailable — No Active Provider Endpoint</span>
+            <span>Service Temporarily Unavailable</span>
           </div>
           <p className="leading-relaxed">{description}</p>
         </div>

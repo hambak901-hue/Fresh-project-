@@ -895,7 +895,7 @@ class PrintingController
         } catch (Throwable) {
         }
         if (array_key_exists('enable_paystack', $gwCfg) && empty($gwCfg['enable_paystack'])) {
-            Response::error('Paystack payment gateway is currently disabled by administrators.', 403);
+            Response::error('Online payment is temporarily unavailable. Please use your wallet balance or try again later.', 403);
             return;
         }
 

@@ -36,6 +36,7 @@ import { HacosDataPanel } from '../../../components/hacos/HacosDataPanel';
 import { HacosStatusBadge } from '../../../components/hacos/HacosStatusBadge';
 import { HacosConfirmDialog } from '../../../components/hacos/HacosConfirmDialog';
 import { HacosEmptyState, HacosErrorState, HacosLoadingState } from '../../../components/hacos/HacosStateViews';
+import { HacosCredentialAccessPanel } from '../../../components/hacos/HacosCredentialAccessPanel';
 
 interface HacosIdentityPageProps {
   actor: HacosActorContext;
@@ -43,12 +44,13 @@ interface HacosIdentityPageProps {
   refreshSignal: number;
 }
 
-type IdentitySubTab = 'directory' | 'ceo' | 'roles' | 'sessions' | 'history';
+type IdentitySubTab = 'directory' | 'ceo' | 'roles' | 'credentials' | 'sessions' | 'history';
 
 const SUB_TABS: Array<{ id: IdentitySubTab; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'directory', label: 'Employee Directory', icon: Users },
   { id: 'ceo', label: 'CEO Governance', icon: Crown },
   { id: 'roles', label: 'Roles & Overrides', icon: KeyRound },
+  { id: 'credentials', label: 'Credential Access & MR CRIS', icon: Lock },
   { id: 'sessions', label: 'Sessions & Policies', icon: ShieldCheck },
   { id: 'history', label: 'Change History & AI Boundary', icon: History },
 ];
@@ -1510,6 +1512,14 @@ export function HacosIdentityPage({ actor, capabilities, refreshSignal }: HacosI
             )}
           </HacosDataPanel>
         </div>
+      )}
+
+      {subTab === 'credentials' && (
+        <HacosCredentialAccessPanel
+          actor={actor}
+          refreshSignal={refreshSignal}
+          onFeedback={setFeedback}
+        />
       )}
 
       <HacosConfirmDialog

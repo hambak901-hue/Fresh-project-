@@ -1,29 +1,17 @@
 # 11 — HOCOS AI Staff Responsibilities & Operating Model
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Live HOCOS Organisation State `[LIVE-VERIFIED]`
-### Active Departments in `hacos_departments` (13)
+### Active Departments in `hacos_departments` (0)
 | ID | Department | Status |
 |---|---|---|
-| `dept_acad` | Academy (HTDA LMS) | `active` |
-| `dept_api` | API & Integration | `active` |
-| `dept_comp` | Compliance & Risk | `active` |
-| `dept_cs` | Customer Service | `active` |
-| `dept_des` | Design & Media | `active` |
-| `dept_dev` | Software Development | `active` |
-| `dept_exec` | Executive Office | `active` |
-| `dept_fin` | Finance | `active` |
-| `dept_hr` | Human Resources | `active` |
-| `dept_mkt` | Marketing | `active` |
-| `dept_ops` | Operations | `active` |
-| `dept_sales` | Sales & Business Development | `active` |
-| `dept_tech` | Technology & Infrastructure | `active` |
+| *(none loaded)* | | |
 
-### Active AI Employees in `hacos_ai_employees` (1)
+### Active AI Employees in `hacos_ai_employees` (0)
 | ID | Department Code | Status |
 |---|---|---|
-| `aie_e00a6ce5f3687c` | `DEV` | `active` |
+| *(none loaded)* | | |
 
 ---
 
@@ -67,3 +55,24 @@
 - **Tables:** Aggregated `transactions`, `accounting_*`, `referral_*`, `service_catalogue`.
 
 > **Shared Retrieval Principle:** All departments query `docs/HOCOS_KNOWLEDGE/` through `scripts/query_hocos_knowledge.py` or HOCOS Knowledge Repository (`POST /api/v1/hacos/knowledge/retrieve`) rather than loading the entire package into every LLM prompt.
+
+---
+
+## Phase AC-3 — MR CRIS Internal AI Developer Exception (`AIDEV` / `DEV`)
+- **Identity:** `aie_e00a6ce5f3687c` (`employee_code`: `AIDEV`, department: `DEV`, role: internal AI software developer).
+- **Interactive Login:** `login_blocked = true` **permanently enforced** (cannot log in interactively or hold console sessions).
+- **Approved Capabilities (strictly after CEO grant):**
+  1. Inspect approved application configuration metadata and integration status (`metadata_only` / `read_status`).
+  2. Request temporary, task-scoped credentials using secret reference IDs (`ref_<env_var>`).
+  3. Execute approved diagnostic, development, and staging status tools strictly within granted scope (`use_only` / `scoped_ops` per category ceiling).
+  4. Automatic revocation upon expiry or instant CEO cancellation.
+- **Category Ceilings for MR CRIS:**
+  - `ai_inference`, `staging_deploy_diag`: max `scoped_ops`
+  - `identity_verification`, `vtu_telecom`: max `use_only`
+  - `messaging_email_sms`, `payment_gateway`, `cron_automation`: max `read_status`
+  - `database_core`, `crypto_auth`: max `metadata_only`
+- **Unconditionally Hard-Blocked (even with an active grant):**
+  - Wallet credits/debits/balance mutations, financial transfers, bank payouts, refunds, payment/accounting ledger edits
+  - Customer identity / KYC record edits
+  - Role, permission, CEO appointment, or security-policy self-escalation
+  - Full `.env` browsing/download, unrestricted shell, SFTP, SSH, or raw secret disclosure

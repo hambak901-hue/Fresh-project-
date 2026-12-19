@@ -1,6 +1,6 @@
 # HAMBAK HOCOS — Consolidated Master Knowledge Bundle
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 
 
@@ -9,7 +9,7 @@
 
 # 01 — HAMBAK Master System Knowledge
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Executive Summary
 
@@ -18,20 +18,20 @@
 ### Verified Ecosystem Snapshot
 | Metric | Value | Source |
 |---|---|---|
-| Workspace Source Files (excl. `node_modules`/`dist`) | **851** | `[CODE-VERIFIED]` |
-| Registered Backend API Routes | **1,067** (incl. 261 HOCOS routes) | `[CODE-VERIFIED]` |
-| PHP Backend Controllers | **44** | `[CODE-VERIFIED]` |
-| Core PHP Services / HOCOS Services | **57** / **32** | `[CODE-VERIFIED]` |
+| Workspace Source Files (excl. `node_modules`/`dist`) | **864** | `[CODE-VERIFIED]` |
+| Registered Backend API Routes | **1,083** (incl. 275 HOCOS routes) | `[CODE-VERIFIED]` |
+| PHP Backend Controllers | **45** | `[CODE-VERIFIED]` |
+| Core PHP Services / HOCOS Services | **58** / **35** | `[CODE-VERIFIED]` |
 | Provider & AI Adapters | **27** | `[CODE-VERIFIED]` |
-| SQL Migration Scripts (`upgrade` + `rollback`) | **130** | `[CODE-VERIFIED]` |
+| SQL Migration Scripts (`upgrade` + `rollback`) | **134** | `[CODE-VERIFIED]` |
 | Unique Backend Env Variable References | **81** | `[CODE-VERIFIED]` |
-| Production MySQL Database | **`qfqzpeqx_hambak`** (MySQL `8.0.42`) | `[LIVE-VERIFIED]` |
-| Production Tables / Views / Foreign Keys | **353 tables, 2 views, 98 FKs** | `[LIVE-VERIFIED]` |
-| Active HOCOS Departments (live DB) | **13** | `[LIVE-VERIFIED]` |
-| Active HOCOS AI Employees (live DB) | **1** | `[LIVE-VERIFIED]` |
+| Production MySQL Database | **`qfqzpeqx_hambak`** (MySQL `unknown`) | `[LIVE-VERIFIED]` |
+| Production Tables / Views / Foreign Keys | **0 tables, 0 views, 0 FKs** | `[LIVE-VERIFIED]` |
+| Active HOCOS Departments (live DB) | **0** | `[LIVE-VERIFIED]` |
+| Active HOCOS AI Employees (live DB) | **0** | `[LIVE-VERIFIED]` |
 | Knowledge Docs in Live HOCOS DB (before upload) | **0** | `[LIVE-VERIFIED]` |
-| Hosting Stack | **LiteSpeed / PHP 8.3.38 / Linux** | `[LIVE-VERIFIED]` |
-| Disk Capacity | **550.2 GB free / 2699.55 GB total** | `[LIVE-VERIFIED]` |
+| Hosting Stack | **LiteSpeed / PHP unknown / Linux** | `[LIVE-VERIFIED]` |
+| Disk Capacity | **? GB free / ? GB total** | `[LIVE-VERIFIED]` |
 
 ## Complete Knowledge Index
 
@@ -40,7 +40,7 @@
 2. [`02_COMPLETE_PROJECT_DIRECTORY.md`](./02_COMPLETE_PROJECT_DIRECTORY.md) — Annotated full project directory tree and file inventory
 3. [`03_BACKEND_ARCHITECTURE.md`](./03_BACKEND_ARCHITECTURE.md) — PHP backend core, middleware, controllers, services, cron, and HOCOS engine
 4. [`04_FRONTEND_ARCHITECTURE.md`](./04_FRONTEND_ARCHITECTURE.md) — React/TypeScript/Vite/PWA frontend, dashboards, hooks, and Android wrapper
-5. [`05_PRODUCTION_DATABASE_SCHEMA.md`](./05_PRODUCTION_DATABASE_SCHEMA.md) — Complete live MySQL schema (all 355 tables & views, columns, types, indexes, FKs)
+5. [`05_PRODUCTION_DATABASE_SCHEMA.md`](./05_PRODUCTION_DATABASE_SCHEMA.md) — Complete live MySQL schema (all 0 tables & views, columns, types, indexes, FKs)
 6. [`06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md`](./06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md) — LiteSpeed, PHP 8.3, MySQL 8.0, extensions, limits, storage, `.htaccess`, cron
 7. [`07_DOMAINS_AND_SUBDOMAINS.md`](./07_DOMAINS_AND_SUBDOMAINS.md) — Complete domain, subdomain, and directory classification matrix
 8. [`08_API_AND_PROVIDER_INTEGRATIONS.md`](./08_API_AND_PROVIDER_INTEGRATIONS.md) — Every identity, telecom, payment, SMS, email, and AI provider documented
@@ -57,8 +57,8 @@
 ### Companion Reference Files
 - [`README.md`](./README.md) — Usage and refresh guide
 - [`SYSTEM_ARCHITECTURE.md`](./SYSTEM_ARCHITECTURE.md) — Mermaid system architecture & request flow diagrams
-- [`API_ENDPOINT_INDEX.md`](./API_ENDPOINT_INDEX.md) — Complete index of all 1,067 REST endpoints
-- [`DATABASE_RELATIONSHIP_DIAGRAM.md`](./DATABASE_RELATIONSHIP_DIAGRAM.md) — Mermaid ER diagrams & all 98 live foreign keys
+- [`API_ENDPOINT_INDEX.md`](./API_ENDPOINT_INDEX.md) — Complete index of all 1,083 REST endpoints
+- [`DATABASE_RELATIONSHIP_DIAGRAM.md`](./DATABASE_RELATIONSHIP_DIAGRAM.md) — Mermaid ER diagrams & all 0 live foreign keys
 - [`PROVIDER_CAPABILITY_MATRIX.md`](./PROVIDER_CAPABILITY_MATRIX.md) — Side-by-side verified provider capability matrix
 - [`ENVIRONMENT_COMPARISON.md`](./ENVIRONMENT_COMPARISON.md) — Production vs staging vs test vs HambakAI vs legacy apps
 
@@ -74,7 +74,7 @@
 
 # System Architecture Diagrams
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## High-Level Ecosystem Architecture
 
@@ -134,26 +134,26 @@ sequenceDiagram
 
 # 06 — cPanel & Hosting Infrastructure
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Server & Runtime Environment `[LIVE-VERIFIED]`
 | Property | Value |
 |---|---|
 | Web Server | `LiteSpeed` |
 | Operating System | `Linux` |
-| PHP Version / SAPI | **`8.3.38`** / `litespeed` |
-| OPcache | `Enabled` (reset after every PHP deploy!) |
-| Memory Limit / Max Exec | `256M` / `30s` |
-| Upload / Post Max Size | `32M` / `32M` |
+| PHP Version / SAPI | **`unknown`** / `litespeed` |
+| OPcache | `Disabled` (reset after every PHP deploy!) |
+| Memory Limit / Max Exec | `?` / `?s` |
+| Upload / Post Max Size | `?` / `?` |
 | Server Timezone | `UTC` |
 | HTTPS Active | `True` |
 | `open_basedir` | `none` |
-| Loaded Extensions | `70` total — key: `pdo`, `pdo_mysql`, `mysqli`, `curl`, `openssl`, `mbstring`, `json`, `zip`, `gd`, `imagick`, `intl`, `fileinfo`, `bcmath`, `xml`, `dom`, `sodium`, `iconv`, `exif`, `ftp`, `sockets` |
-| Disk Free / Total | **550.2 GB free / 2699.55 GB total** |
+| Loaded Extensions | `?` total — key:  |
+| Disk Free / Total | **? GB free / ? GB total** |
 
 ### Disabled PHP Functions (`disable_functions`) `[LIVE-VERIFIED]`
 ```text
-show_source, system, shell_exec, passthru, exec, phpinfo, mail, mysql_list_dbs, ini_alter, dl, symlink, link, chgrp, leak, popen, ap, php_uname, pcntl_exec, getmypid, getmyuid, posix_getpwuid
+not collected
 ```
 > **Operational Impact:** `mail()`, `exec()`, `shell_exec()`, `system()`, `passthru()`, `popen()`, `proc_open`, and `php_uname()` are disabled. Therefore:
 > - **Email MUST use authenticated SMTP** (`MailService.php` + `SmtpTransport.php`), never PHP `mail()`.
@@ -166,47 +166,16 @@ show_source, system, shell_exec, passthru, exec, phpinfo, mail, mysql_list_dbs, 
 
 ### `public_html/.htaccess` Key Rules (Preview)
 ```apache
-DirectoryIndex index.html index.php
-Options -Indexes +FollowSymLinks
-<IfModule mod_mime.c>
-AddType application/vnd.android.package-archive .apk
-AddType application/manifest+json .webmanifest
-</IfModule>
-<IfModule mod_rewrite.c>
-RewriteEngine On
-RewriteBase /
-<IfModule mod_headers.c>
-Header always set X-Content-Type-Options "nosniff"
-Header always set X-Frame-Options "SAMEORIGIN"
-Header always set X-XSS-Protection "1; mode=block"
-Header always set Referrer-Policy "strict-origin-when-cross-origin"
-Header always set Strict-Transport-Security "max-age=15768000; includeSubDomains" env=HTTPS
-<FilesMatch "\.(html|htm)$">
-Header set Cache-Control "no-cache, no-store, must-revalidate"
-Header set Pragma "no-cache"
-Header set Expires 0
-</FilesMatch>
-<FilesMatch "^(sw\.js|registerSW\.js|manifest\.webmanifest|app-version\.json)$">
-Header set Cache-Control "no-cache, no-store, must-revalidate"
-Header set Pragma "no-cache"
-Header set Expires 0
-</FilesMatch>
+# Not available
 ```
 
 ### `hambak_private_storage/.htaccess`
 ```apache
-Options -Indexes
-<IfModule mod_authz_core.c>
-Require all denied
-</IfModule>
-<IfModule !mod_authz_core.c>
-Order allow,deny
-Deny from all
-</IfModule>
+# Not available
 ```
 
 ## Cron Scripts & Background Processing
-- **Discovered Scripts in `backend/cron/`** `[CODE-VERIFIED]` `[LIVE-VERIFIED]`: `admin_ops_daily_report.php`, `daily_accounting_report.php`, `hacos_worker.php`, `periodic_accounting_reports.php`, `poll_pending_identity_orders.php`
+- **Discovered Scripts in `backend/cron/`** `[CODE-VERIFIED]` `[LIVE-VERIFIED]`: `backend/cron/admin_ops_daily_report.php`, `backend/cron/daily_accounting_report.php`, `backend/cron/hacos_worker.php`, `backend/cron/periodic_accounting_reports.php`, `backend/cron/poll_pending_identity_orders.php`
 - **cPanel Crontab (`/var/spool/cron/qfqzpeqx`):** `[NEEDS-VERIFICATION]` — Not readable from web PHP (`spool_readable: false`). Verify exact schedule frequencies in **cPanel → Cron Jobs** (expected: `poll_pending_identity_orders.php` every 2–5 min, `hacos_worker.php` every 1–5 min, daily/periodic accounting & admin ops reports).
 
 ## DNS, SSL & cPanel Account Metadata
@@ -219,7 +188,7 @@ Deny from all
 
 # 07 — Domains, Subdomains & Installation Map
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 > **Safety Rule:** Every subdomain belongs to the HAMBAK organisational ecosystem, **but never assume two subdomains share a database or that any subdomain is safe to overwrite.** Verify `.env` and document root before every deployment.
 
@@ -227,16 +196,16 @@ Deny from all
 
 | Directory | Domain / Role | Classification | Exists (Entries) | Database | Notes |
 |---|---|---|---|---|---|
-| `/home/qfqzpeqx/public_html` | `hambaktech.com.ng` (main) | **PRODUCTION** | Yes (23) | `qfqzpeqx_hambak` | Active live React SPA + PHP API (`backend/` & `api/` mirror) |
-| `/home/qfqzpeqx/staging.hambaktech.com.ng` | `staging.hambaktech.com.ng` | **STAGING** | Yes (22) | Check `.env.staging` `[NEEDS-VERIFICATION]` | Synced mirror of `public_html` (has `backend/`, `api/`, `sw.js`, `.env.staging`) |
-| `/home/qfqzpeqx/hambaktech_staging` | *(non-webroot support dir)* | **STAGING** | Yes (5) | `qfqzpeqx_staging` (`0600`) | Isolated staging `.env` (`APP_ENV=staging`) and backups |
-| `/home/qfqzpeqx/test.hambaktech.com.ng` | `test.hambaktech.com.ng` | **TESTING / LEGACY** | Yes (72) | Unknown `[NEEDS-VERIFICATION]` | 72 entries; older Next.js export (`_next/`) + `api/`/`backend/` |
-| `/home/qfqzpeqx/hambakai.hambaktech.com.ng` | `hambakai.hambaktech.com.ng` | **SUBDOMAIN SHELL** | Yes (6) | N/A (no app files in docroot) | 6 entries (`.htaccess`, `.user.ini`, `php.ini`, `cgi-bin`) — redirects HTTPS |
-| `/home/qfqzpeqx/hambakai_app` | *(non-webroot Node/React app)* | **DEVELOPMENT / STANDALONE** | Yes (16) | JSON file `hambakai_data/hambakai-db.json` | Separate Express+React AI app (`server.ts`, `server.cjs`, `.env` `0644`) |
-| `/home/qfqzpeqx/hambak_app` | *(non-webroot Node app)* | **LEGACY / UNKNOWN** | Yes (4) | Unknown `[NEEDS-VERIFICATION]` | 4 entries (`public/`, `server.js`, `stderr.log`, `tmp/`) |
-| `/home/qfqzpeqx/business.hambaktech.com.ng` | `business.hambaktech.com.ng` | **PLACEHOLDER / EMPTY** | Yes (1) | None | 1 entry (`.htaccess` setting PHP 8.3 handler only) |
-| `/home/qfqzpeqx/hambak_private_storage` | *(private outside webroot)* | **PRODUCTION STORAGE** | Yes (7) | N/A | Protected customer/KYC/NECO/Academy documents (`Require all denied`) |
-| `/home/qfqzpeqx/hambak_private_storage_staging` | *(private outside webroot)* | **STAGING STORAGE** | Yes (3) | N/A | Protected staging documents (`Require all denied`) |
+| `/home/qfqzpeqx/public_html` | `hambaktech.com.ng` (main) | **PRODUCTION** | No (-) | `qfqzpeqx_hambak` | Active live React SPA + PHP API (`backend/` & `api/` mirror) |
+| `/home/qfqzpeqx/staging.hambaktech.com.ng` | `staging.hambaktech.com.ng` | **STAGING** | No (-) | Check `.env.staging` `[NEEDS-VERIFICATION]` | Synced mirror of `public_html` (has `backend/`, `api/`, `sw.js`, `.env.staging`) |
+| `/home/qfqzpeqx/hambaktech_staging` | *(non-webroot support dir)* | **STAGING** | No (-) | `qfqzpeqx_staging` (`0600`) | Isolated staging `.env` (`APP_ENV=staging`) and backups |
+| `/home/qfqzpeqx/test.hambaktech.com.ng` | `test.hambaktech.com.ng` | **TESTING / LEGACY** | No (-) | Unknown `[NEEDS-VERIFICATION]` | 72 entries; older Next.js export (`_next/`) + `api/`/`backend/` |
+| `/home/qfqzpeqx/hambakai.hambaktech.com.ng` | `hambakai.hambaktech.com.ng` | **SUBDOMAIN SHELL** | No (-) | N/A (no app files in docroot) | 6 entries (`.htaccess`, `.user.ini`, `php.ini`, `cgi-bin`) — redirects HTTPS |
+| `/home/qfqzpeqx/hambakai_app` | *(non-webroot Node/React app)* | **DEVELOPMENT / STANDALONE** | No (-) | JSON file `hambakai_data/hambakai-db.json` | Separate Express+React AI app (`server.ts`, `server.cjs`, `.env` `0644`) |
+| `/home/qfqzpeqx/hambak_app` | *(non-webroot Node app)* | **LEGACY / UNKNOWN** | No (-) | Unknown `[NEEDS-VERIFICATION]` | 4 entries (`public/`, `server.js`, `stderr.log`, `tmp/`) |
+| `/home/qfqzpeqx/business.hambaktech.com.ng` | `business.hambaktech.com.ng` | **PLACEHOLDER / EMPTY** | No (-) | None | 1 entry (`.htaccess` setting PHP 8.3 handler only) |
+| `/home/qfqzpeqx/hambak_private_storage` | *(private outside webroot)* | **PRODUCTION STORAGE** | No (-) | N/A | Protected customer/KYC/NECO/Academy documents (`Require all denied`) |
+| `/home/qfqzpeqx/hambak_private_storage_staging` | *(private outside webroot)* | **STAGING STORAGE** | No (-) | N/A | Protected staging documents (`Require all denied`) |
 
 ## Environment Isolation Warning
 - **Only `/home/qfqzpeqx/public_html/`** serves live production traffic for `https://hambaktech.com.ng` using database **`qfqzpeqx_hambak`**.
@@ -249,7 +218,7 @@ Deny from all
 
 # Environment Comparison Matrix
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 | Dimension | Production (`public_html`) | Staging (`staging.hambaktech.com.ng`) | Test (`test.hambaktech.com.ng`) | HambakAI (`hambakai_app`) | Local / AI Studio |
 |---|---|---|---|---|---|
@@ -265,19 +234,12 @@ Deny from all
 
 # 08 — API & Provider Integrations
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Live `providers` Database Registry `[LIVE-VERIFIED]`
 | Provider ID | Display Name | Base URL | Status | Last Updated |
 |---|---|---|---|---|
-| `2sureverify` | 2SureVerify Gateway (Primary) | `https://2sureverify.com` | **Active** | `2026-12-17 21:44:20` |
-| `flutterwave` | Flutterwave Enterprise Gateway | `https://api.flutterwave.com/v4` | **Inactive** | `2026-12-16 09:17:44` |
-| `hambak_manual` | HAMBAK Internal Fulfilment Desk | `internal://hambak-manual` | **Active** | `2026-12-16 09:17:48` |
-| `paystack` | Paystack Merchant Checkout | `https://api.paystack.co` | **Active** | `2026-12-17 11:32:06` |
-| `thegreendome` | TheGreenDome Gateway | `https://thegreendome.com.ng/api` | **Active** | `2026-12-17 21:44:20` |
-| `ulamadata` | UlamaData Telecom API (Primary) | `https://www.ulamadata.ng` | **Active** | `2026-12-16 09:17:31` |
-| `veripine` | Veripine Identity API (Secondary Failover) | `https://veripine.com/api` | **Active** | `2026-12-16 10:51:34` |
-| `vtpass` | VTpass Gateway (Secondary Telecom) | `https://api-service.vtpass.com/api` | **Active** | `2026-12-16 09:17:35` |
+| *(run with --live-audit)* | | | | |
 
 > **Note:** Credentials (`api_key`, `secret_key`, `public_key`) exist as columns in `providers` and in `/home/qfqzpeqx/.env`, but **no values are exported here**.
 
@@ -486,7 +448,7 @@ Deny from all
 
 # Provider Capability Matrix
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 | Provider | Domain | Live Status | NIN/BVN Instant | Add'l NIN (Subtypes) | Mod/Enrol | Telecom/Bills | Payments | AI | Webhooks |
 |---|---|---|---|---|---|---|---|---|---|
@@ -510,7 +472,7 @@ Deny from all
 
 # 09 — Wallet, Payment & Accounting Architecture
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Financial Integrity Safeguards `[CODE-VERIFIED]`
 1. **ACID Transactions & Row Locking:** `Database::withTransaction()` + `Database::lockWalletForUpdate($userId)` (`SELECT ... FOR UPDATE` on `wallets`) prevents race-condition double spending.
@@ -540,7 +502,7 @@ Deny from all
 
 # 10 — Business Services & Operational Workflows
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 Every transactional flow follows the standard HAMBAK lifecycle:
 **Customer Request → Auth & Email/KYC Gate → Transaction PIN Check (`422` on error) → Idempotency Check → Atomic Wallet Debit (`FOR UPDATE`) → Provider Routing (`FulfilmentRouterService`) → DB Update & Slip/Document Save → Email/Push Notification → Auto-Refund on Confirmed Failure (`RefundGuardService`)**.
@@ -569,30 +531,18 @@ Every transactional flow follows the standard HAMBAK lifecycle:
 
 # 11 — HOCOS AI Staff Responsibilities & Operating Model
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Live HOCOS Organisation State `[LIVE-VERIFIED]`
-### Active Departments in `hacos_departments` (13)
+### Active Departments in `hacos_departments` (0)
 | ID | Department | Status |
 |---|---|---|
-| `dept_acad` | Academy (HTDA LMS) | `active` |
-| `dept_api` | API & Integration | `active` |
-| `dept_comp` | Compliance & Risk | `active` |
-| `dept_cs` | Customer Service | `active` |
-| `dept_des` | Design & Media | `active` |
-| `dept_dev` | Software Development | `active` |
-| `dept_exec` | Executive Office | `active` |
-| `dept_fin` | Finance | `active` |
-| `dept_hr` | Human Resources | `active` |
-| `dept_mkt` | Marketing | `active` |
-| `dept_ops` | Operations | `active` |
-| `dept_sales` | Sales & Business Development | `active` |
-| `dept_tech` | Technology & Infrastructure | `active` |
+| *(none loaded)* | | |
 
-### Active AI Employees in `hacos_ai_employees` (1)
+### Active AI Employees in `hacos_ai_employees` (0)
 | ID | Department Code | Status |
 |---|---|---|
-| `aie_e00a6ce5f3687c` | `DEV` | `active` |
+| *(none loaded)* | | |
 
 ---
 
@@ -637,12 +587,33 @@ Every transactional flow follows the standard HAMBAK lifecycle:
 
 > **Shared Retrieval Principle:** All departments query `docs/HOCOS_KNOWLEDGE/` through `scripts/query_hocos_knowledge.py` or HOCOS Knowledge Repository (`POST /api/v1/hacos/knowledge/retrieve`) rather than loading the entire package into every LLM prompt.
 
+---
+
+## Phase AC-3 — MR CRIS Internal AI Developer Exception (`AIDEV` / `DEV`)
+- **Identity:** `aie_e00a6ce5f3687c` (`employee_code`: `AIDEV`, department: `DEV`, role: internal AI software developer).
+- **Interactive Login:** `login_blocked = true` **permanently enforced** (cannot log in interactively or hold console sessions).
+- **Approved Capabilities (strictly after CEO grant):**
+  1. Inspect approved application configuration metadata and integration status (`metadata_only` / `read_status`).
+  2. Request temporary, task-scoped credentials using secret reference IDs (`ref_<env_var>`).
+  3. Execute approved diagnostic, development, and staging status tools strictly within granted scope (`use_only` / `scoped_ops` per category ceiling).
+  4. Automatic revocation upon expiry or instant CEO cancellation.
+- **Category Ceilings for MR CRIS:**
+  - `ai_inference`, `staging_deploy_diag`: max `scoped_ops`
+  - `identity_verification`, `vtu_telecom`: max `use_only`
+  - `messaging_email_sms`, `payment_gateway`, `cron_automation`: max `read_status`
+  - `database_core`, `crypto_auth`: max `metadata_only`
+- **Unconditionally Hard-Blocked (even with an active grant):**
+  - Wallet credits/debits/balance mutations, financial transfers, bank payouts, refunds, payment/accounting ledger edits
+  - Customer identity / KYC record edits
+  - Role, permission, CEO appointment, or security-policy self-escalation
+  - Full `.env` browsing/download, unrestricted shell, SFTP, SSH, or raw secret disclosure
+
 
 ---
 
 # 12 — CEO Approval & Security Policy
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Backend-Enforced Hard-Blocked AI Actions `[CODE-VERIFIED]`
 Source: `HambakTech\Services\Hacos\HacosApprovalService::HARD_BLOCKED_AI_ACTIONS` (18 actions):
@@ -683,17 +654,39 @@ Source: `HambakTech\Services\Hacos\HacosApprovalService::HARD_BLOCKED_AI_ACTIONS
 - `POST /api/v1/hacos/approvals/:id/execute`
 - `GET /api/v1/hacos/approvals/:id/history`
 
-## Scoped Credential Access Rule
-- AI staff **never** receive raw production secrets in prompts, knowledge documents, or logs.
-- AI staff may inspect **metadata only** via `HacosSecretReferenceService` (`configured`/`empty`/`missing`, file location, consumer modules, rotation guide) or `HacosOutboundProviderService::getSafeProvider()`.
-- Any credential rotation or secret injection requires explicit CEO approval.
+## Scoped Credential Access Rule (Phase AC-3 Upgraded)
+- AI staff **never** receive raw production secrets in prompts, knowledge documents, chat messages, API responses, or audit logs.
+- Ordinary AI employees may inspect **metadata only** via `HacosSecretReferenceService` and cannot hold `use_only` or `scoped_ops` grants.
+- **MR CRIS (`AIDEV`/`DEV`) Exception:** May request task-scoped temporary grants via `HacosCredentialAccessService` using secret reference IDs only (`ref_<env_var>`).
+- **Mandatory 7-Step CEO Approval Flow:**
+  1. Identify exact task reference and credential category/reference IDs.
+  2. Explain why access is necessary (secret patterns rejected automatically).
+  3. Identify affected system, service, and environment (`local` | `staging` | `production`).
+  4. Specify requested permission level (`metadata_only` | `read_status` | `use_only` | `scoped_ops`) and duration.
+  5. Present the pending request in the CEO Credential Access Queue (`HacosIdentityPage` → *Credential Access & MR CRIS* tab).
+  6. Record CEO decision (`approve`, `restrict_approve`, or `reject`), scope, expiry, and responsible identity.
+  7. Permit ONLY the approved operation within scope; log every allowed/denied attempt in `hacos_credential_usage_logs` with zero secret values.
+- **Phase AC-3 Additive Database Tables (`2026_12_hacos_phase_ac3_credential_access_upgrade.sql`):**
+  - `hacos_credential_categories` (9 seeded categories with risk tier & MR CRIS ceilings)
+  - `hacos_credential_access_requests` (CEO approval queue with task/scope/justification/expiry)
+  - `hacos_credential_grants` (time-bound grants for `human_user` / `ai_employee` / `service_identity` with instant revocation)
+  - `hacos_credential_usage_logs` (immutable, secret-free audit ledger of allowed and denied outcomes)
+- **Phase AC-3 API Endpoints:**
+  - `GET /api/v1/hacos/identity/credentials/overview`
+  - `GET /api/v1/hacos/identity/credentials/references`
+  - `POST /api/v1/hacos/identity/credentials/requests`
+  - `POST /api/v1/hacos/identity/credentials/requests/:id/decide` *(CEO-only)*
+  - `POST /api/v1/hacos/identity/credentials/grants` *(CEO-only)*
+  - `POST /api/v1/hacos/identity/credentials/grants/:id/revoke` *(CEO-only)*
+  - `POST /api/v1/hacos/identity/credentials/execute`
+  - `GET /api/v1/hacos/identity/credentials/history`
 
 
 ---
 
 # 13 — Deployment, Backup & Recovery
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Standard Production Deployment Procedure `[LIVE-VERIFIED]`
 1. **Verify target environment:** Production webroot is `/home/qfqzpeqx/public_html/` (`https://hambaktech.com.ng`, DB `qfqzpeqx_hambak`). Never mix with `staging.hambaktech.com.ng`, `test.hambaktech.com.ng`, or `hambakai_app`.
@@ -705,16 +698,11 @@ Source: `HambakTech\Services\Hacos\HacosApprovalService::HARD_BLOCKED_AI_ACTIONS
 7. **Post-deploy verification:** Verify live HTML bundle hash, API HTTP status codes, and zero unintended side effects. Delete all temporary scripts immediately (SFTP deletion requires `-Q '*rm /path'`).
 
 ## Existing Backups on Live Host `[LIVE-VERIFIED]`
-- **Timestamped Backup Directories in `/home/qfqzpeqx/`:** **56** directories (incl. `backups_pin_401_fix_20261218`, `backups_2sv_categories_20261218`, `backups_personalization_tgd_20261218`, `backups_nin_bvn_audit_20261217`).
+- **Timestamped Backup Directories in `/home/qfqzpeqx/`:** **0** directories (incl. `backups_pin_401_fix_20261218`, `backups_2sv_categories_20261218`, `backups_personalization_tgd_20261218`, `backups_nin_bvn_audit_20261217`).
 
 | Archive File in `/home/qfqzpeqx/` | Size | Modified |
 |---|---:|---|
-| `.cache.zip` | 2524.8 MB | 2026-12-18 09:40 |
-| `backup_pre_phase11_20261115_151848.sql` | 20.0 MB | 2026-11-15 15:18 |
-| `backup_pre_remediation_20261107_203839.sql` | 18.7 MB | 2026-11-07 20:38 |
-| `backup_public_html_backend_pre_remediation_20261107_203906.zip` | 5.9 MB | 2026-11-07 20:39 |
-| `pre_phaseaa_prod_backup_20261216.zip` | 119.1 MB | 2026-12-16 21:22 |
-| `pre_phaseab_prod_backup_20261217.zip` | 120.1 MB | 2026-12-17 00:48 |
+| *(none loaded)* | | |
 
 > **Storage Note:** `.cache.zip` is **2.52 GB**. Confirm with CEO whether it can be deleted or moved off-server.
 
@@ -729,7 +717,7 @@ Source: `HambakTech\Services\Hacos\HacosApprovalService::HARD_BLOCKED_AI_ACTIONS
 
 # 14 — Troubleshooting & Error Reference
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Verified Production Incident Playbook `[LIVE-VERIFIED]`
 
@@ -771,7 +759,7 @@ Source: `HambakTech\Services\Hacos\HacosApprovalService::HARD_BLOCKED_AI_ACTIONS
 
 # 15 — Secret & Environment Configuration Inventory
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 > **ZERO SECRETS POLICY:** This inventory records **variable names, providers, file locations, permissions, consumer modules, and configured/missing status ONLY**. **No actual passwords, API keys, tokens, salts, or private keys appear anywhere in this package.**
 
@@ -783,15 +771,15 @@ Source: `HambakTech\Services\Hacos\HacosApprovalService::HARD_BLOCKED_AI_ACTIONS
 | `/home/qfqzpeqx/hambakai_app/.env` | **`0644`** | `0600` | **MEDIUM — world-readable!** |
 | `/home/qfqzpeqx/hambaktech_staging/.env` | `0600` | `0600` | OK |
 
-## Complete Environment & Secret Reference Table (84 entries)
+## Complete Environment & Secret Reference Table (81 entries)
 | Variable Name | Service / Provider | Class | Live Status (No Values!) | Primary Consumer File | Purpose |
 |---|---|---|---|---|---|
-| `APP_DEBUG` | Core Platform | Config | `configured` (len=5, file=`/home/qfqzpeqx/.env.production`, perms=`0666`) | `backend/config/config.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
-| `APP_ENV` | Core Platform | Config | `configured` (len=10, file=`/home/qfqzpeqx/.env.production`, perms=`0666`) | `backend/config/config.php` (+14) | Application runtime, CORS, URLs, storage & proxy settings |
+| `APP_DEBUG` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
+| `APP_ENV` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+14) | Application runtime, CORS, URLs, storage & proxy settings |
 | `APP_KEY` | App Security | SECRET | `not in home .env` (may be in DB or optional) | `backend/services/MfaService.php` (+0) | Salting, MFA/TOTP & cryptographic helpers |
-| `APP_NAME` | Core Platform | Config | `configured` (len=33, file=`/home/qfqzpeqx/.env.production`, perms=`0666`) | `backend/config/config.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
+| `APP_NAME` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
 | `APP_SALT` | App Security | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+1) | Salting, MFA/TOTP & cryptographic helpers |
-| `APP_URL` | Core Platform | Config | `configured` (len=25, file=`/home/qfqzpeqx/.env.production`, perms=`0666`) | `backend/config/config.php` (+2) | Application runtime, CORS, URLs, storage & proxy settings |
+| `APP_URL` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+2) | Application runtime, CORS, URLs, storage & proxy settings |
 | `BACKUP_ENCRYPTION_KEY` | Encryption | SECRET | `not in home .env` (may be in DB or optional) | `backend/database/backup.php` (+0) | At-rest encryption for provider keys and backups |
 | `CORS_ALLOWED_ORIGINS` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/core/Response.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
 | `CPANEL_SERVER_IP` | Hosting / SFTP | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Deployment/hosting connection references |
@@ -801,88 +789,89 @@ Source: `HambakTech\Services\Hacos\HacosApprovalService::HARD_BLOCKED_AI_ACTIONS
 | `CPANEL_SFTP_USER` | Hosting / SFTP | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Deployment/hosting connection references |
 | `CRON_SECRET` | Cron / Scheduler | SECRET | `not in home .env` (may be in DB or optional) | `backend/cron/hacos_worker.php` (+1) | Shared secret for authenticating scheduled HTTP/CLI worker calls |
 | `DB_DATABASE` | MySQL Database | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
-| `DB_HOST` | MySQL Database | Config | `configured` (len=9, file=`/home/qfqzpeqx/.env.production`, perms=`0666`) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
-| `DB_NAME` | MySQL Database | Config | `configured` (len=15, file=`/home/qfqzpeqx/.env.production`, perms=`0666`) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
+| `DB_HOST` | MySQL Database | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
+| `DB_NAME` | MySQL Database | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
 | `DB_PASS` | MySQL Database | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
-| `DB_PASSWORD` | MySQL Database | SECRET | `configured` (len=14, file=`/home/qfqzpeqx/.env.production`, perms=`0666`) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
-| `DB_PORT` | MySQL Database | Config | `configured` (len=4, file=`/home/qfqzpeqx/.env.production`, perms=`0666`) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
-| `DB_USER` | MySQL Database | Config | `configured` (len=8, file=`/home/qfqzpeqx/.env.production`, perms=`0666`) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
+| `DB_PASSWORD` | MySQL Database | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
+| `DB_PORT` | MySQL Database | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
+| `DB_USER` | MySQL Database | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
 | `DB_USERNAME` | MySQL Database | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Primary production/staging PDO database connection |
-| `EMAIL_FROM` | SMTP / Email | Config | `configured` (len=31, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/services/EmailService.php` (+0) | Transactional email delivery (PHP mail() is disabled on host) |
-| `ENCRYPTION_KEY` | Encryption | SECRET | `configured` (len=64, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/core/Encryption.php` (+4) | At-rest encryption for provider keys and backups |
+| `EMAIL_FROM` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/services/EmailService.php` (+0) | Transactional email delivery (PHP mail() is disabled on host) |
+| `ENCRYPTION_KEY` | Encryption | SECRET | `not in home .env` (may be in DB or optional) | `backend/core/Encryption.php` (+4) | At-rest encryption for provider keys and backups |
 | `ENV_FILE` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/env.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
 | `FLUTTERWAVE_BASE_URL` | Flutterwave | Config | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+0) | Secondary payment gateway (currently inactive in live DB) |
-| `FLUTTERWAVE_ENCRYPTION_KEY` | Flutterwave | SECRET | `configured` (len=44, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
+| `FLUTTERWAVE_ENCRYPTION_KEY` | Flutterwave | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
 | `FLUTTERWAVE_ENV` | Flutterwave | Config | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+0) | Secondary payment gateway (currently inactive in live DB) |
-| `FLUTTERWAVE_PUBLIC_KEY` | Flutterwave | SECRET | `configured` (len=36, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
-| `FLUTTERWAVE_SECRET_HASH` | Flutterwave | SECRET | `configured` (len=86, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
-| `FLUTTERWAVE_SECRET_KEY` | Flutterwave | SECRET | `configured` (len=86, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
-| `FLUTTERWAVE_WEBHOOK_SECRET` | Flutterwave | SECRET | `configured` (len=86, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
+| `FLUTTERWAVE_PUBLIC_KEY` | Flutterwave | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
+| `FLUTTERWAVE_SECRET_HASH` | Flutterwave | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
+| `FLUTTERWAVE_SECRET_KEY` | Flutterwave | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
+| `FLUTTERWAVE_WEBHOOK_SECRET` | Flutterwave | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
 | `FLW_SECRET_HASH` | Flutterwave | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/FlutterwaveAdapter.php` (+1) | Secondary payment gateway (currently inactive in live DB) |
 | `FTP_HOST` | Hosting / SFTP | Config | `not in home .env` (may be in DB or optional) | `backend/controllers/SystemController.php` (+0) | Deployment/hosting connection references |
 | `HACOS_CRON_SECRET` | Cron / Scheduler | SECRET | `not in home .env` (may be in DB or optional) | `backend/cron/hacos_worker.php` (+1) | Shared secret for authenticating scheduled HTTP/CLI worker calls |
 | `HAMBAK_ENV` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/services/Hacos/Adapters/MockAiAdapter.php` (+1) | Application runtime, CORS, URLs, storage & proxy settings |
 | `HOME` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/config/env.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
 | `HTTPS` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/controllers/AcademyLmsController.php` (+1) | Application runtime, CORS, URLs, storage & proxy settings |
-| `JWT_SECRET` | Auth / JWT | SECRET | `configured` (len=64, file=`/home/qfqzpeqx/.env.production`, perms=`0666`) | `backend/config/config.php` (+5) | Session bearer token signing secret |
+| `JWT_SECRET` | Auth / JWT | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+5) | Session bearer token signing secret |
 | `NODE_ENV` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/services/BaseProviderAdapter.php` (+4) | Application runtime, CORS, URLs, storage & proxy settings |
 | `OLAMICONNECT_API_KEY` | UlamaData | SECRET | `not in home .env` (may be in DB or optional) | `backend/services/UlamadataAdapter.php` (+0) | Primary Telecom/VTU data, airtime, PINs & webhooks |
-| `PAYSTACK_PUBLIC_KEY` | Paystack | SECRET | `configured` (len=48, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/payment/PaystackAdapter.php` (+1) | Payment gateway checkout, DVA, transfers & webhook HMAC verification |
-| `PAYSTACK_SECRET_KEY` | Paystack | SECRET | `configured` (len=48, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/payment/PaystackAdapter.php` (+2) | Payment gateway checkout, DVA, transfers & webhook HMAC verification |
+| `PAYSTACK_PUBLIC_KEY` | Paystack | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/PaystackAdapter.php` (+1) | Payment gateway checkout, DVA, transfers & webhook HMAC verification |
+| `PAYSTACK_SECRET_KEY` | Paystack | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/payment/PaystackAdapter.php` (+2) | Payment gateway checkout, DVA, transfers & webhook HMAC verification |
 | `PIN_SALT` | App Security | SECRET | `not in home .env` (may be in DB or optional) | `backend/core/Security.php` (+0) | Salting, MFA/TOTP & cryptographic helpers |
 | `PRIVATE_STORAGE_ROOT` | Core Platform | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
 | `RANDAVERIFY_API_KEY` | RandaVerify | SECRET | `not in home .env` (may be in DB or optional) | `backend/services/RandaAdapter.php` (+0) | Legacy/optional verification adapter (env ref only) |
 | `RANDAVERIFY_BASE_URL` | RandaVerify | Config | `not in home .env` (may be in DB or optional) | `backend/services/RandaAdapter.php` (+0) | Legacy/optional verification adapter (env ref only) |
 | `RANDA_API_KEY` | RandaVerify | SECRET | `not in home .env` (may be in DB or optional) | `backend/services/RandaAdapter.php` (+0) | Legacy/optional verification adapter (env ref only) |
 | `RANDA_BASE_URL` | RandaVerify | Config | `not in home .env` (may be in DB or optional) | `backend/services/RandaAdapter.php` (+0) | Legacy/optional verification adapter (env ref only) |
-| `SMTP_ENCRYPTION` | SMTP / Email | Config | `configured` (len=3, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
-| `SMTP_FROM` | SMTP / Email | Config | `configured` (len=31, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/config/config.php` (+0) | Transactional email delivery (PHP mail() is disabled on host) |
-| `SMTP_FROM_NAME` | SMTP / Email | Config | `configured` (len=10, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/config/config.php` (+0) | Transactional email delivery (PHP mail() is disabled on host) |
-| `SMTP_HOST` | SMTP / Email | Config | `configured` (len=22, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_ENCRYPTION` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_FROM` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_FROM_NAME` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_HOST` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
 | `SMTP_PASS` | SMTP / Email | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Transactional email delivery (PHP mail() is disabled on host) |
-| `SMTP_PASSWORD` | SMTP / Email | SECRET | `configured` (len=15, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
-| `SMTP_PORT` | SMTP / Email | Config | `configured` (len=3, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_PASSWORD` | SMTP / Email | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_PORT` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
 | `SMTP_USER` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Transactional email delivery (PHP mail() is disabled on host) |
-| `SMTP_USERNAME` | SMTP / Email | Config | `configured` (len=31, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
+| `SMTP_USERNAME` | SMTP / Email | Config | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+1) | Transactional email delivery (PHP mail() is disabled on host) |
 | `STAGING_PRIVATE_STORAGE_ROOT` | Core Platform | SECRET | `not in home .env` (may be in DB or optional) | `backend/config/config.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
 | `SUREVERIFY_API_KEY` | 2SureVerify | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/TwoSureVerifyAdapter.php` (+2) | Primary NIN/BVN verification, modifications, IPE/Validation & webhooks |
 | `TERMII_API_KEY` | Termii | SECRET | `not in home .env` (may be in DB or optional) | `backend/controllers/AdminController.php` (+1) | SMS/OTP delivery provider |
 | `TERMII_SENDER_ID` | Termii | Config | `not in home .env` (may be in DB or optional) | `backend/services/SmsService.php` (+0) | SMS/OTP delivery provider |
-| `THEGREENDOME_API_KEY` | TheGreenDome | SECRET | `configured` (len=40, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/verification/TheGreenDomeAdapter.php` (+2) | Additional NIN services (validation, IPE, personalization) |
+| `THEGREENDOME_API_KEY` | TheGreenDome | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/TheGreenDomeAdapter.php` (+2) | Additional NIN services (validation, IPE, personalization) |
 | `THEGREENDOME_BASE_URL` | TheGreenDome | Config | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/TheGreenDomeAdapter.php` (+2) | Additional NIN services (validation, IPE, personalization) |
 | `THEGREENDOME_WEBHOOK_SECRET` | TheGreenDome | SECRET | `not in home .env` (may be in DB or optional) | `backend/controllers/AdditionalServicesController.php` (+0) | Additional NIN services (validation, IPE, personalization) |
 | `TRUSTED_PROXY_IPS` | Core Platform | Config | `not in home .env` (may be in DB or optional) | `backend/core/Security.php` (+0) | Application runtime, CORS, URLs, storage & proxy settings |
-| `TWOSUREVERIFY_API_KEY` | 2SureVerify | SECRET | `configured` (len=48, file=`/home/qfqzpeqx/.env.production`, perms=`0666`) | `backend/adapters/verification/TwoSureVerifyAdapter.php` (+3) | Primary NIN/BVN verification, modifications, IPE/Validation & webhooks |
-| `TWOSUREVERIFY_BASE_URL` | 2SureVerify | Config | `configured` (len=30, file=`/home/qfqzpeqx/.env.production`, perms=`0666`) | `backend/adapters/verification/TwoSureVerifyAdapter.php` (+3) | Primary NIN/BVN verification, modifications, IPE/Validation & webhooks |
+| `TWOSUREVERIFY_API_KEY` | 2SureVerify | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/TwoSureVerifyAdapter.php` (+3) | Primary NIN/BVN verification, modifications, IPE/Validation & webhooks |
+| `TWOSUREVERIFY_BASE_URL` | 2SureVerify | Config | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/TwoSureVerifyAdapter.php` (+3) | Primary NIN/BVN verification, modifications, IPE/Validation & webhooks |
 | `TWOSUREVERIFY_WEBHOOK_SECRET` | 2SureVerify | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/TwoSureVerifyAdapter.php` (+0) | Primary NIN/BVN verification, modifications, IPE/Validation & webhooks |
 | `ULAMADATA_ALLOW_REQUERY_WEBHOOK` | UlamaData | SECRET | `not in home .env` (may be in DB or optional) | `backend/controllers/TelecomController.php` (+0) | Primary Telecom/VTU data, airtime, PINs & webhooks |
-| `ULAMADATA_API_KEY` | UlamaData | SECRET | `configured` (len=40, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/telecom/UlamaDataAdapter.php` (+2) | Primary Telecom/VTU data, airtime, PINs & webhooks |
-| `ULAMADATA_BASE_URL` | UlamaData | Config | `configured` (len=24, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/telecom/UlamaDataAdapter.php` (+3) | Primary Telecom/VTU data, airtime, PINs & webhooks |
-| `VERIPINE_API_KEY` | Veripine | SECRET | `configured` (len=31, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/verification/VeripineAdapter.php` (+3) | Secondary NIN/BVN verification & failover gateway |
-| `VERIPINE_BASE_URL` | Veripine | Config | `configured` (len=24, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/verification/VeripineAdapter.php` (+3) | Secondary NIN/BVN verification & failover gateway |
+| `ULAMADATA_API_KEY` | UlamaData | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/UlamaDataAdapter.php` (+2) | Primary Telecom/VTU data, airtime, PINs & webhooks |
+| `ULAMADATA_BASE_URL` | UlamaData | Config | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/UlamaDataAdapter.php` (+3) | Primary Telecom/VTU data, airtime, PINs & webhooks |
+| `VERIPINE_API_KEY` | Veripine | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/VeripineAdapter.php` (+3) | Secondary NIN/BVN verification & failover gateway |
+| `VERIPINE_BASE_URL` | Veripine | Config | `not in home .env` (may be in DB or optional) | `backend/adapters/verification/VeripineAdapter.php` (+3) | Secondary NIN/BVN verification & failover gateway |
 | `VTPASS_ALLOW_REQUERY_WEBHOOK` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/controllers/TelecomController.php` (+0) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
-| `VTPASS_API_BASE_URL` | VTpass | SECRET | `configured` (len=30, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/telecom/VtpassAdapter.php` (+3) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
-| `VTPASS_API_KEY` | VTpass | SECRET | `configured` (len=32, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/telecom/VtpassAdapter.php` (+2) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
-| `VTPASS_BASE_URL` | VTpass | SECRET | `configured` (len=30, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/telecom/VtpassAdapter.php` (+3) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
-| `VTPASS_ENV` | VTpass | SECRET | `configured` (len=7, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/telecom/VtpassAdapter.php` (+2) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
-| `VTPASS_PUBLIC_KEY` | VTpass | SECRET | `configured` (len=46, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/telecom/VtpassAdapter.php` (+2) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
-| `VTPASS_SECRET_KEY` | VTpass | SECRET | `configured` (len=46, file=`/home/qfqzpeqx/.env`, perms=`0666`) | `backend/adapters/telecom/VtpassAdapter.php` (+2) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
-| `CORS_ORIGIN` | Core Platform | Config | `configured` (len=25, file=`/home/qfqzpeqx/.env.production`, perms=`0666`) | *(DB/dynamic)* | Application runtime, CORS, URLs, storage & proxy settings |
-| `PAYSTACK_WEBHOOK_SECRET` | Paystack | SECRET | `configured` (len=48, file=`/home/qfqzpeqx/.env`, perms=`0666`) | *(DB/dynamic)* | Payment gateway checkout, DVA, transfers & webhook HMAC verification |
-| `RUNWARE_API_KEY` | Runware AI | SECRET | `configured` (len=32, file=`/home/qfqzpeqx/.env`, perms=`0666`) | *(DB/dynamic)* | AI image/media generation adapter in HOCOS |
+| `VTPASS_API_BASE_URL` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/VtpassAdapter.php` (+3) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
+| `VTPASS_API_KEY` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/VtpassAdapter.php` (+2) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
+| `VTPASS_BASE_URL` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/VtpassAdapter.php` (+3) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
+| `VTPASS_ENV` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/VtpassAdapter.php` (+2) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
+| `VTPASS_PUBLIC_KEY` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/VtpassAdapter.php` (+2) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
+| `VTPASS_SECRET_KEY` | VTpass | SECRET | `not in home .env` (may be in DB or optional) | `backend/adapters/telecom/VtpassAdapter.php` (+2) | Secondary Telecom/VTU bills, cable, electricity, exam PINs |
 
 ## Secure Secret-Reference Architecture for AI Staff
 - Backend class: `backend/services/Hacos/HacosSecretReferenceService.php` (returns metadata/status only — never raw secrets!).
 - Provider views: `HacosOutboundProviderService::getSafeProvider()` and `HacosAiProviderService::getSafeProvider()` strip encrypted key material before returning JSON.
 - Rotation requires explicit CEO approval (`rotate_api_keys` / `modify_system_credentials` are in `HARD_BLOCKED_AI_ACTIONS`).
-- **Rotation Checklist:** (1) Generate new key in provider dashboard → (2) Update `/home/qfqzpeqx/.env` (and DB `providers` if overridden) → (3) Verify live health check/ping → (4) Revoke old key → (5) Refresh HOCOS knowledge manifest.
+- **Phase AC-3 Automated Redaction & Reference Enforcement:**
+  - `HacosSecretReferenceService::getCatalogMetadata(?string $categoryKey)` exposes category-grouped metadata only (`configured` / `missing`, byte length, provider, rotation guide).
+  - `HacosSecretReferenceService::redactSecretValues(string $text)` scrubs private keys, API key prefixes, Bearer tokens, inline SFTP URI credentials, and `.env` key-value assignments.
+  - `HacosCredentialAccessService` rejects any access request containing raw secret patterns (`RAW_SECRET_IN_REQUEST_BLOCKED`) and logs the attempt with `outcome = 'denied_secret_exposure'` without saving the raw value.
+- **Rotation Checklist:** (1) Generate new key in provider dashboard → (2) Update protected `.env` (`0600`) and DB `providers` if overridden → (3) Verify live health check/ping → (4) Revoke old key → (5) Refresh HOCOS knowledge manifest.
 
 
 ---
 
 # 16 — Future Development & Provider Integration Guidelines
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Non-Negotiable Engineering Rules
 1. **Audit first, preserve everything:** Inspect existing code and live DB before editing. Make changes strictly additive.
@@ -911,16 +900,16 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 
 # 03 — Backend Architecture
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Runtime Overview `[CODE-VERIFIED]` `[LIVE-VERIFIED]`
-- **Entry Point:** `backend/index.php` (dispatches **1,067** routes via `HambakTech\Core\Router`).
+- **Entry Point:** `backend/index.php` (dispatches **1,083** routes via `HambakTech\Core\Router`).
 - **Dual Mirror Deployment:** Live cPanel serves PHP from both `/home/qfqzpeqx/public_html/backend/` and `/home/qfqzpeqx/public_html/api/`. **Always deploy PHP changes to BOTH directories** and call `opcache_reset()`.
 - **Autoloading:** `backend/core/autoload.php` expects `HAMBAKTECH_ROOT` to be defined as `/home/qfqzpeqx/public_html/backend` (PSR-4 mapping for `HambakTech\` and `Hambak\`).
 - **Environment Loading:** `backend/config/env.php` reads `.env` from `/home/qfqzpeqx/.env` (outside webroot) and falls back cleanly without overriding existing env vars.
 - **Database Layer:** `HambakTech\Core\Database` singleton over PDO MySQL (`withTransaction()`, `lockWalletForUpdate()` using `SELECT ... FOR UPDATE`).
 - **Authentication & Security:** `Auth.php` (JWT bearer + session table revocation + role/tier checks), `Security.php` (bcrypt password/PIN hashing, input sanitization, private error logging), `Encryption.php` (at-rest provider credential encryption), `PinSecurityService.php` & `SecurityControlService.php` (Transaction PIN with HTTP `422 INVALID_PIN` / `423 PIN_LOCKED`).
-- **Schema Evolution:** `backend/core/SchemaSync.php` (774 KB additive runtime sync) + 130 SQL migration files under `backend/database/migrations/`. There is **no** runtime `migrations` table in live MySQL.
+- **Schema Evolution:** `backend/core/SchemaSync.php` (774 KB additive runtime sync) + 134 SQL migration files under `backend/database/migrations/`. There is **no** runtime `migrations` table in live MySQL.
 
 ## Core Classes (`backend/core/`)
 | File | Class / Symbol | Size | Lines | Summary / Key Public Methods |
@@ -931,7 +920,7 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 | `backend/core/Request.php` | `Request` | 5,719 B | 200 | Sanitized HTTP Request Wrapper |
 | `backend/core/Response.php` | `Response` | 6,217 B | 180 | Standardized JSON API Response Engine with Hardened CORS & Security Headers |
 | `backend/core/Router.php` | `Router` | 3,612 B | 112 | High-performance RESTful Router for HambakTech Enterprise Portal |
-| `backend/core/SchemaSync.php` | `SchemaSync` | 774,493 B | 12484 | Idempotent Production MySQL Schema Synchronizer Ensures all required tables and columns exist without dropping data. |
+| `backend/core/SchemaSync.php` | `SchemaSync` | 789,815 B | 12725 | Idempotent Production MySQL Schema Synchronizer Ensures all required tables and columns exist without dropping data. |
 | `backend/core/Security.php` | `Security` | 31,977 B | 711 | Enterprise Cryptographic & Input Sanitization Engine |
 | `backend/core/autoload.php` | `autoload` | 1,314 B | 47 | Universal PSR-4 compatible autoloader for HambakTech Enterprise Backend |
 
@@ -951,7 +940,7 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 | `backend/cron/periodic_accounting_reports.php` | `periodic_accounting_reports` | 6,148 B | 158 | Scheduled cPanel Cron Entry Point for HAMBAKTECH Weekly, Monthly & Yearly Accounting Reports and Automated Financial Shortage Detection Scans (Africa/Lagos time |
 | `backend/cron/poll_pending_identity_orders.php` | `poll_pending_identity_orders` | 2,860 B | 82 | Scheduled cPanel Cron Entry Point to poll pending provider-async additional identity orders (NIN Validation, IPE Clearance, NIN Personalisation) against upstrea |
 
-## Controllers (44 files in `backend/controllers/`)
+## Controllers (45 files in `backend/controllers/`)
 | File | Class / Symbol | Size | Lines | Summary / Key Public Methods |
 |---|---|---:|---:|---|
 | `backend/controllers/AcademyController.php` | `AcademyController` | 99,628 B | 2068 | HAMBAK TECH & SERVICES DIGITAL TRAINING ACADEMY Controller (Phase 1) Handles public course directory, privacy-preserving application & invitation activation, ca |
@@ -966,9 +955,10 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 | `backend/controllers/EnrolmentController.php` | `EnrolmentController` | 203,476 B | 4077 | Stage 4 — HAMBAK ENROLMENT CENTRE Controller Manages verified 2SureVerify manual NIN Enrolment workflows: - NIN Enrolment (Adult): bvn_enroll_adult -> /api/v1/b |
 | `backend/controllers/HacosAiController.php` | `HacosAiController` | 15,273 B | 341 | HACOS Phase E — AI Employees, Providers, Models, Model Policies & Tool Registry Controller |
 | `backend/controllers/HacosBillingCommercialController.php` | `HacosBillingCommercialController` | 6,244 B | 161 | HACOS Phase S — Billing, Usage & Commercial Management Controller. |
-| `backend/controllers/HacosCommandCentreController.php` | `HacosCommandCentreController` | 6,422 B | 165 | HACOS Phase I — Chief of Staff & CEO Command Centre REST Controller |
+| `backend/controllers/HacosCommandCentreController.php` | `HacosCommandCentreController` | 8,564 B | 214 | HACOS Phase I — Chief of Staff & CEO Command Centre REST Controller |
 | `backend/controllers/HacosCommercialController.php` | `HacosCommercialController` | 6,207 B | 143 | HACOS Phase F/G — Commercial AI Administration, Catalogue Sync, Cost Snapshots, Staff Model Assignment Workflow, Commercial Pricing & Customer API Safeguard RES |
 | `backend/controllers/HacosController.php` | `HacosController` | 19,366 B | 304 | HACOS Phase C — Foundation REST Controller (`/api/v1/hacos/*`) |
+| `backend/controllers/HacosCredentialAccessController.php` | `HacosCredentialAccessController` | 4,662 B | 109 | HACOS Phase AC-3 — CEO-Controlled Credential Access, Temporary Grants & MR CRIS Authority API. |
 | `backend/controllers/HacosCustomerServiceController.php` | `HacosCustomerServiceController` | 2,694 B | 73 | HACOS Phase M — Customer Service Intelligence Controller |
 | `backend/controllers/HacosDepartmentWorkflowController.php` | `HacosDepartmentWorkflowController` | 3,075 B | 82 | HACOS Phase K — Department Workflows & 40 Canonical Position Templates Controller |
 | `backend/controllers/HacosDevPortalController.php` | `HacosDevPortalController` | 4,782 B | 140 | HACOS Phase R — Customer Developer Portal Controller. OpenAPI 3.1 document is public read-only; portal self-service routes require authenticated customer JWT. |
@@ -993,13 +983,13 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 | `backend/controllers/PublicApiGatewayController.php` | `PublicApiGatewayController` | 3,401 B | 88 | HACOS Phase Q — Inbound Public API Gateway Consumer & Admin Governance Controller. Consumer routes under `/api/v1/public/*` NEVER call Auth::requireAuth() (huma |
 | `backend/controllers/ReferralController.php` | `ReferralController` | 61,010 B | 1313 | Referral & Rewards Engine, Transaction PIN Governance, MFA & Session Security Controller |
 | `backend/controllers/SettingsController.php` | `SettingsController` | 32,490 B | 588 | Unified Global Settings Management Controller Reconciles and manages all 22 required administration categories with MySQL persistence. |
-| `backend/controllers/SupportController.php` | `SupportController` | 36,224 B | 818 | Enterprise Support & Help Centre Controller Real-time customer ticketing, staff assignment, internal notes, attachments, and status tracking |
+| `backend/controllers/SupportController.php` | `SupportController` | 37,533 B | 850 | Enterprise Support & Help Centre Controller Real-time customer ticketing, staff assignment, internal notes, attachments, and status tracking |
 | `backend/controllers/SystemController.php` | `SystemController` | 14,170 B | 375 | System Health, Schema Sync, Diagnostics, Public Rates & cPanel Controller |
 | `backend/controllers/TelecomController.php` | `TelecomController` | 349,659 B | 7310 | Production Telecommunications & VTU Controller Target: cPanel PHP 8.2+ / MySQL 8.x |
 | `backend/controllers/VerificationController.php` | `VerificationController` | 207,890 B | 3974 | Sovereign Identity Verification & Modification Controller Supports Veripine and 2SureVerify Providers with atomic debit, honest provider checks & auto-refund |
 | `backend/controllers/WalletController.php` | `WalletController` | 249,495 B | 4862 | Production Financial Settlement & Wallet Management Controller Target: PHP 8.2+ / MySQL 8.x |
 
-## Core Business Services (57 files in `backend/services/`)
+## Core Business Services (58 files in `backend/services/`)
 | File | Class / Symbol | Size | Lines | Summary / Key Public Methods |
 |---|---|---:|---:|---|
 | `backend/services/AcademyLmsService.php` | `AcademyLmsService` | 27,863 B | 616 | Core LMS Domain Engine for HAMBAK Tech Academy (HTDA): - Confined private storage for lesson materials, assessment submissions, and tuition proofs - Tuition inv |
@@ -1018,6 +1008,7 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 | `backend/services/AvailabilityNotificationService.php` | `AvailabilityNotificationService` | 102,168 B | 2017 | HAMBAK — Automatic Service Availability Notification Engine. Integrates directly with: - ServiceAvailabilityService (availability transitions & provider health) |
 | `backend/services/BaseProviderAdapter.php` | `BaseProviderAdapter` | 11,268 B | 356 | Base Integration Provider Adapter Provides reusable HTTP communication, credential decryption, transaction logging, and standard response transformations. |
 | `backend/services/CustomerNotificationDispatcher.php` | `CustomerNotificationDispatcher` | 31,570 B | 727 | Unified Phase 6E Customer Lifecycle Notification Dispatcher. Centralizes customer notifications across: - `notifications` (in-app notification bell) - `customer |
+| `backend/services/CustomerSupportAssistantService.php` | `CustomerSupportAssistantService` | 33,431 B | 671 | Customer-Facing Support Assistant grounded strictly in published, customer_approved, public HOCOS knowledge documents and safe public FAQs. Security & Governanc |
 | `backend/services/DashboardConfigService.php` | `DashboardConfigService` | 50,240 B | 931 | Central Role Catalog, Dashboard Assignment, and Draft/Preview/Publish Dashboard Configuration Service |
 | `backend/services/EmailService.php` | `EmailService` | 140,211 B | 2522 | Centralized Transactional Email Service Manages SMTP configuration, template rendering, and delivery auditing via CommunicationDelivery. |
 | `backend/services/FootprintService.php` | `FootprintService` | 10,258 B | 286 | Centralized Enterprise Activity Monitoring & Security Audit Trail Engine Records all user/customer/visitor/service transactions securely in MySQL. |
@@ -1044,7 +1035,7 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 | `backend/services/RandaAdapter.php` | `RandaAdapter` | 26,859 B | 698 | RandaVerify Identity & Official Slip Provider Adapter (Production PHP) Provider: RandaVerify (https://randaverify.com \| https://docs.randaverify.com) API Base: |
 | `backend/services/ReferralEngineService.php` | `ReferralEngineService` | 88,328 B | 1819 | Enterprise Referral Attribution, Configurable Reward/Points Engine, Anti-Fraud Guard, Profit-Safe Settlement Hold, Wallet Conversion, Bank Withdrawal & Report # |
 | `backend/services/RefundGuardService.php` | `RefundGuardService` | 28,408 B | 676 | Atomic Refund & Reversal Mutual-Exclusion Guard. Prevents cross-prefix duplicate refunds (REFUND_, REFUND_WH_, REFUND_VQ_, REFUND_VT_, MREF_, PRT_REF_), blocks  |
-| `backend/services/ResultDocumentService.php` | `ResultDocumentService` | 175,341 B | 3883 | Secure Provider-Issued, Manual Result & Supporting Document Foundation (Phase 6B) Responsibilities: - Resolve isolated, private storage roots outside public web |
+| `backend/services/ResultDocumentService.php` | `ResultDocumentService` | 175,360 B | 3883 | Secure Provider-Issued, Manual Result & Supporting Document Foundation (Phase 6B) Responsibilities: - Resolve isolated, private storage roots outside public web |
 | `backend/services/SecurityControlService.php` | `SecurityControlService` | 55,779 B | 1203 | Centralized Enterprise Security Enforcement Engine: - Server-backed Session Tracking, Idle Timeouts, Concurrent Limits & Revocation - Super Admin & Admin MFA (E |
 | `backend/services/ServiceAvailabilityService.php` | `ServiceAvailabilityService` | 77,568 B | 1645 | Centralized Service Availability, Provider Health & Customer Visibility Engine Enforces the 5-gate customer visibility rule: 1. Administrative status is ACTIVE  |
 | `backend/services/ServiceCatalogService.php` | `ServiceCatalogService` | 31,902 B | 674 | Service Catalog Business Logic Service |
@@ -1060,18 +1051,21 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 | `backend/services/WalletService.php` | `WalletService` | 35,698 B | 813 | High-Integrity Financial Settlement Engine Guarantees ACID compliance, SELECT ... FOR UPDATE row-level locking, negative balance prevention, idempotency, and im |
 | `backend/services/WebPushService.php` | `WebPushService` | 30,605 B | 722 | HAMBAK — Pure PHP 8.3 Web Push Engine (RFC 8291 aes128gcm + RFC 8292 VAPID ES256). - Zero external Composer dependencies (uses native OpenSSL prime256v1, HKDF,  |
 
-## HOCOS AI Operating System Services (32 files in `backend/services/Hacos/`)
+## HOCOS AI Operating System Services (35 files in `backend/services/Hacos/`)
 | File | Class / Symbol | Size | Lines | Summary / Key Public Methods |
 |---|---|---:|---:|---|
 | `backend/services/Hacos/AiProviderGateway.php` | `AiProviderGateway` | 60,915 B | 1194 | HACOS Phase F — Unified Multi-Provider AI Gateway & Runware Execution Pipeline. Enforces: 1. Request validation & capability verification (zero unverified provi |
-| `backend/services/Hacos/HacosAiEmployeeService.php` | `HacosAiEmployeeService` | 44,367 B | 858 | HACOS Phase E — Managed Non-Human AI Employees, Lifecycle State Machine, Permissions & Controlled Task Runs. Security Guarantees: - AI Employees NEVER create `u |
+| `backend/services/Hacos/HacosAiEmployeeService.php` | `HacosAiEmployeeService` | 45,372 B | 873 | HACOS Phase E — Managed Non-Human AI Employees, Lifecycle State Machine, Permissions & Controlled Task Runs. Security Guarantees: - AI Employees NEVER create `u |
 | `backend/services/Hacos/HacosAiProviderService.php` | `HacosAiProviderService` | 64,346 B | 1283 | HACOS Phase E — Multi-Provider AI Registry, Model Registry & Department Model Policies. Security Guarantees: - Provider API keys are encrypted via AEAD/HKDF Enc |
 | `backend/services/Hacos/HacosApprovalService.php` | `HacosApprovalService` | 60,302 B | 1118 | HACOS Phase E — Human / CEO Governance Approval Workflows & Hard-Blocked AI Guardrails. Security Guarantees: - Strict anti-self-approval: requester CANNOT appro |
 | `backend/services/Hacos/HacosBillingCommercialService.php` | `HacosBillingCommercialService` | 19,766 B | 364 | HACOS Phase S — Billing, Usage & Commercial Management Service. Financial Source-of-Truth Guarantee: - ZERO duplicate wallet or ledger tables. - Live wallet set |
 | `backend/services/Hacos/HacosBudgetUsageService.php` | `HacosBudgetUsageService` | 86,470 B | 1711 | HACOS Phase E — AI Budgets, Hard-Stop Enforcement, Usage Ledger & Performance Analytics. Guarantees: - Tracks spend caps across global, department, ai_employee, |
 | `backend/services/Hacos/HacosBusinessIntegrationService.php` | `HacosBusinessIntegrationService` | 14,398 B | 274 | HACOS Phase L — Read-Only Business Integration Adapters & Approval-Gated Action Proposals. Strictly zero duplicated transaction or wallet ledgers; reads directl |
-| `backend/services/Hacos/HacosCommandCentreService.php` | `HacosCommandCentreService` | 114,421 B | 1876 | HACOS Phase I — Chief of Staff & CEO Command Centre Service. Implements all 12 Appendix A Executive Overview Widgets, Grounded Chief of Staff Advisor with Citat |
+| `backend/services/Hacos/HacosCommandCentreService.php` | `HacosCommandCentreService` | 155,491 B | 2487 | HACOS Phase I — Chief of Staff & CEO Command Centre Service. Implements all 12 Appendix A Executive Overview Widgets, Grounded Chief of Staff Advisor with Citat |
 | `backend/services/Hacos/HacosCommercialService.php` | `HacosCommercialService` | 104,383 B | 2019 | HACOS Phase F/G — Live Provider Catalogue Sync, Immutable Cost Snapshots, Guided Internal Staff/Department/AI Model Assignments, Commercial Customer Pricing Eng |
+| `backend/services/Hacos/HacosCosAttachmentService.php` | `HacosCosAttachmentService` | 65,241 B | 1354 | Secure Private Attachment Processing, Safe Archive Inventory, SSRF-Safe Link Preview, and Server-Side Speech-to-Text Dispatch for the existing CEO–Chief of Staf |
+| `backend/services/Hacos/HacosCosResponseEngine.php` | `HacosCosResponseEngine` | 136,514 B | 2115 | Professional Executive & Technical Response Engine for the existing HOCOS Chief of Staff. Guarantees: - Zero fabricated metrics: distinguishes human employees,  |
+| `backend/services/Hacos/HacosCredentialAccessService.php` | `HacosCredentialAccessService` | 52,322 B | 1168 | Methods: `isMrCrisIdentity()`, `getMrCrisProfile()`, `expireOverdueRecords()`, `getOverview()`, `createRequest()`, `decideRequest()` |
 | `backend/services/Hacos/HacosCustomerServiceIntelligenceService.php` | `HacosCustomerServiceIntelligenceService` | 20,163 B | 370 | HACOS Phase M — Customer Service Intelligence, Grounded Triage & Human-Approved Reply Dispatch. |
 | `backend/services/Hacos/HacosDepartmentWorkflowService.php` | `HacosDepartmentWorkflowService` | 18,452 B | 351 | HACOS Phase K — Department Workflows & 40 Canonical Position Templates across 12 Departments. |
 | `backend/services/Hacos/HacosDevPortalService.php` | `HacosDevPortalService` | 26,214 B | 508 | HACOS Phase R — Customer Developer Portal & OpenAPI 3.1 Specification Service. Strictly isolated to authenticated customers managing THEIR OWN sandbox apps, key |
@@ -1079,9 +1073,9 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 | `backend/services/Hacos/HacosEngineeringService.php` | `HacosEngineeringService` | 62,884 B | 1306 | HACOS Phase O — Software Development Department Engineering Capabilities: - 12 Configurable Engineering Roles mapped cleanly to DEV & canonical templates - 10 E |
 | `backend/services/Hacos/HacosFeatureFlagService.php` | `HacosFeatureFlagService` | 23,602 B | 579 | HACOS Phase C — Master Kill Switch, Subsection Flags & Immutable Future-Phase Guard |
 | `backend/services/Hacos/HacosFinanceService.php` | `HacosFinanceService` | 13,500 B | 255 | HACOS Phase N — Finance & Reconciliation Governance Service. Integrates directly with authoritative `AccountingReconciliationService` and `HacosBudgetUsageServi |
-| `backend/services/Hacos/HacosFoundationService.php` | `HacosFoundationService` | 34,054 B | 754 | HACOS Phase C — Foundation Data, Organization, Governance & Hash-Chained Audit Service Guarantees: - Zero fake or placeholder AI employee counts, model telemetr |
+| `backend/services/Hacos/HacosFoundationService.php` | `HacosFoundationService` | 34,193 B | 756 | HACOS Phase C — Foundation Data, Organization, Governance & Hash-Chained Audit Service Guarantees: - Zero fake or placeholder AI employee counts, model telemetr |
 | `backend/services/Hacos/HacosIdentityService.php` | `HacosIdentityService` | 62,606 B | 1407 | HACOS Phase D — Identity Directory, CEO Governance, Scoped Role & Permission Overrides, Session Security Enforcement, Non-Login AI Identity Registry & Change Hi |
-| `backend/services/Hacos/HacosKnowledgeService.php` | `HacosKnowledgeService` | 98,717 B | 2078 | HACOS Phase H — Corporate Knowledge Repository, Ingestion & Extraction Pipeline, Versioning, Governance Approval, Expiry/Conflict Detection, Prompt-Injection Sa |
+| `backend/services/Hacos/HacosKnowledgeService.php` | `HacosKnowledgeService` | 98,746 B | 2078 | HACOS Phase H — Corporate Knowledge Repository, Ingestion & Extraction Pipeline, Versioning, Governance Approval, Expiry/Conflict Detection, Prompt-Injection Sa |
 | `backend/services/Hacos/HacosNotificationService.php` | `HacosNotificationService` | 20,041 B | 442 | HACOS Phase AA — Multi-Channel Governance Notification Engine. Dispatches real notifications across: 1. In-App Notification Center (`notifications` table) 2. Em |
 | `backend/services/Hacos/HacosOperationsService.php` | `HacosOperationsService` | 30,681 B | 591 | HACOS Phase X — Production Operations & Continuous Improvement Service Enforces: - Incident management (SEV-1/SEV-2 cannot resolve/close without linked postmort |
 | `backend/services/Hacos/HacosOrgService.php` | `HacosOrgService` | 45,322 B | 975 | HACOS Phase E — Organisation Management: Departments (create/edit/enable/disable/hierarchy), Positions (with cycle prevention), Human Employees (CRUD/link/suspe |
@@ -1091,10 +1085,10 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 | `backend/services/Hacos/HacosReportingAutomationService.php` | `HacosReportingAutomationService` | 60,267 B | 1151 | HACOS Phase T — Reporting, Schedules, Workflow Automation & Dead-Letter Governance Guarantees: - Zero duplicate finance, wallet, transaction, customer, or task  |
 | `backend/services/Hacos/HacosResilienceService.php` | `HacosResilienceService` | 15,742 B | 352 | HACOS Phase V — Performance, Reliability & Resilience Service Capabilities: - Provider circuit-breaker state inspection & bounded transitions (closed / open / h |
 | `backend/services/Hacos/HacosScaleMultiTenantService.php` | `HacosScaleMultiTenantService` | 57,857 B | 1169 | HACOS Phase Y — Scale, Multi-Tenant Isolation, Multi-Country, Multi-Currency, Mobile & Service Expansion Engine Guarantees: - Hierarchy: Platform -> Tenant/Orga |
-| `backend/services/Hacos/HacosSecretReferenceService.php` | `HacosSecretReferenceService` | 6,278 B | 147 | Read-only secret reference & configuration metadata registry for HOCOS. SECURITY CONTRACT: - NEVER returns raw secret values, passwords, bearer tokens, API keys |
+| `backend/services/Hacos/HacosSecretReferenceService.php` | `HacosSecretReferenceService` | 11,194 B | 267 | Read-only secret reference & configuration metadata registry for HOCOS. SECURITY CONTRACT: - NEVER returns raw secret values, passwords, bearer tokens, API keys |
 | `backend/services/Hacos/HacosSecurityComplianceService.php` | `HacosSecurityComplianceService` | 40,648 B | 818 | HACOS Phase U — Security, Privacy & Compliance Hardening Service Guarantees: - Zero duplicate users, wallets, wallet_ledger, transactions, approvals, or audit t |
 | `backend/services/Hacos/HacosTaskProjectService.php` | `HacosTaskProjectService` | 54,047 B | 1042 | HACOS Phase J — Central Task & Project Execution Engine. Guarantees: - DAG dependency cycle detection (DEPENDENCY_CYCLE_DETECTED) - Dependency completion gating |
-| `backend/services/Hacos/HacosToolRegistryService.php` | `HacosToolRegistryService` | 28,251 B | 503 | HACOS Phase E — AI Tool Registry, Allowlist Assignments & Governed Tool Execution. Security Guarantees: - Tools explicitly classify risk (`low\|medium\|high\|cr |
+| `backend/services/Hacos/HacosToolRegistryService.php` | `HacosToolRegistryService` | 28,653 B | 508 | HACOS Phase E — AI Tool Registry, Allowlist Assignments & Governed Tool Execution. Security Guarantees: - Tools explicitly classify risk (`low\|medium\|high\|cr |
 
 ## Error Handling & Logging Conventions
 - Standard JSON responses via `HambakTech\Core\Response::success()` and `Response::error($msg, $status, $errors, $code)`.
@@ -1106,7 +1100,7 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 
 # 04 — Frontend Architecture
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Tech Stack & Build Pipeline `[CODE-VERIFIED]`
 - **Framework:** React + TypeScript + Vite (`vite.config.ts`) + Tailwind CSS v4 (`@tailwindcss/vite`).
@@ -1137,9 +1131,9 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 - **`src/components/admin/`** (62 files): `AcademyManagement.tsx`, `AdminKycManagement.tsx`, `AdminNinBvnOperationsSection.tsx`, `AdminOverview.tsx`, `AdminPrintingManagement.tsx`, `AdminReferralCentre.tsx`, `AdminSecurityPinManagement.tsx`, `AdminSupportManagement.tsx`, `AdminWithdrawalCentre.tsx`, `AuditLogsViewer.tsx`, `AvailabilityNotificationCentre.tsx`, `CustomerManagement.tsx`, `DashboardModuleManagement.tsx`, `DigitalServicesManagement.tsx`, `EmailTemplatesManagement.tsx`, `EnrolmentManagement.tsx`, `FootprintsManagement.tsx`, `GlobalSettingsManagement.tsx`, `HambakManualDashboard.tsx`, `LogoUploader.tsx`, `ManualFundingQueue.tsx`, `ManualProviderCostManagement.tsx`, `ModificationManagement.tsx`, `NecoAdminFulfilmentSection.tsx` *(+38 more)*
 - **`src/components/cms/`** (1 files): `CmsStudioModal.tsx`
 - **`src/components/common/`** (2 files): `BrandLogo.tsx`, `ResultAvailabilityBadge.tsx`
-- **`src/components/customer/`** (58 files): `AcademyComingSoonPage.tsx`, `AdditionalInfoSubmissionSection.tsx`, `AdditionalServicesSection.tsx`, `CustomerDashboard.tsx`, `CustomerKycPage.tsx`, `CustomerLoginScreen.tsx`, `DashboardOverview.tsx`, `DedicatedUnverifiedNoticeCard.tsx`, `DigitalServicesPage.tsx`, `EmailVerificationScreen.tsx`, `EnrolmentSection.tsx`, `IdentitySlipModal.tsx`, `LiveNotificationToast.tsx`, `MandatoryPasswordResetModal.tsx`, `MandatoryPinSetupModal.tsx`, `MessagesPage.tsx`, `ModificationSection.tsx`, `NinServicesPage.tsx`, `NotificationsPage.tsx`, `OrdersPage.tsx`, `PrintingServicesPage.tsx`, `ProfilePage.tsx`, `ReferralCentrePage.tsx`, `ReportsComingSoonPage.tsx` *(+34 more)*
+- **`src/components/customer/`** (59 files): `AcademyComingSoonPage.tsx`, `AdditionalInfoSubmissionSection.tsx`, `AdditionalServicesSection.tsx`, `CustomerDashboard.tsx`, `CustomerKycPage.tsx`, `CustomerLoginScreen.tsx`, `DashboardOverview.tsx`, `DedicatedUnverifiedNoticeCard.tsx`, `DigitalServicesPage.tsx`, `EmailVerificationScreen.tsx`, `EnrolmentSection.tsx`, `IdentitySlipModal.tsx`, `LiveNotificationToast.tsx`, `MandatoryPasswordResetModal.tsx`, `MandatoryPinSetupModal.tsx`, `MessagesPage.tsx`, `ModificationSection.tsx`, `NinServicesPage.tsx`, `NotificationsPage.tsx`, `OrdersPage.tsx`, `PrintingServicesPage.tsx`, `ProfilePage.tsx`, `ReferralCentrePage.tsx`, `ReportsComingSoonPage.tsx` *(+35 more)*
 - **`src/components/developer/`** (1 files): `DeveloperPortalPage.tsx`
-- **`src/components/hacos/`** (12 files): `HacosBreadcrumbs.tsx`, `HacosCommercialBillingTab.tsx`, `HacosConfirmDialog.tsx`, `HacosDataPanel.tsx`, `HacosFuturePhaseBanner.tsx`, `HacosHeader.tsx`, `HacosPermissionGuard.tsx`, `HacosPublicGatewayTab.tsx`, `HacosSectionNav.tsx`, `HacosStateViews.tsx`, `HacosStatusBadge.tsx`, `HacosSummaryCards.tsx`
+- **`src/components/hacos/`** (15 files): `HacosBreadcrumbs.tsx`, `HacosCommercialBillingTab.tsx`, `HacosConfirmDialog.tsx`, `HacosCosChatComposer.tsx`, `HacosCredentialAccessPanel.tsx`, `HacosDataPanel.tsx`, `HacosFuturePhaseBanner.tsx`, `HacosHeader.tsx`, `HacosPermissionGuard.tsx`, `HacosPublicGatewayTab.tsx`, `HacosSectionNav.tsx`, `HacosStateViews.tsx`, `HacosStatusBadge.tsx`, `HacosSummaryCards.tsx`, `SafeExecutiveMarkdown.tsx`
 - **`src/components/instructor/`** (1 files): `InstructorDashboard.tsx`
 - **`src/components/public/`** (16 files): `AboutPage.tsx`, `AcademyPage.tsx`, `AnnouncementsPage.tsx`, `AuthModal.tsx`, `ContactPage.tsx`, `FaqPage.tsx`, `Footer.tsx`, `HowItWorksPage.tsx`, `LandingPage.tsx`, `PrivacyPage.tsx`, `PublicNavbar.tsx`, `RatesCalculator.tsx`, `RefundPolicyPage.tsx`, `ServicesPage.tsx`, `StudentVerifyPage.tsx`, `TermsPage.tsx`
 - **`src/components/pwa/`** (1 files): `InstallPromptSystem.tsx`
@@ -1174,9 +1168,17 @@ When the CEO requests a new provider integration, **do NOT ask the CEO to re-exp
 
 # 17 — Knowledge Changelog
 
-> **Last Audited:** `2026-12-18T22:50:34Z` | **Environment:** `production+workspace` | **Live DB Metadata:** `VERIFIED (qfqzpeqx_hambak)` | **Security:** Zero customer PII, zero secrets, zero credentials included.
+> **Last Audited:** `2026-12-19T01:32:07Z` | **Environment:** `workspace+ac3-pending-deploy` | **Live DB Metadata:** `STATIC ONLY` | **Security:** Zero customer PII, zero secrets, zero credentials included.
 
 ## Version History
+
+### `2026-12-19T01:32:07Z` — `workspace+ac3-pending-deploy`
+- **Live Audit:** `No (static only)`
+- **Summary:** Files +0 / ~1 / -0 | Routes +0 / -0 | Tables +0 / -0 | EnvRefs +0 / -0
+
+### `2026-12-19T01:31:40Z` — `workspace+ac3-pending-deploy`
+- **Live Audit:** `No (static only)`
+- **Summary:** Files +15 / ~20 / -2 | Routes +16 / -0 | Tables +0 / -355 | EnvRefs +0 / -0
 
 ### `2026-12-18T22:50:34Z` — `production+workspace`
 - **Live Audit:** `Yes (2026-12-18T22:47:17+00:00)`

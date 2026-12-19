@@ -685,7 +685,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
           footnote={
             !service.is_refundable
               ? 'Important: Once accepted into NIMC processing, validation requests are strictly non-refundable.'
-              : 'Failed pre-submission gateway rejections are automatically refunded to your wallet per NIN.'
+              : 'If a request cannot be submitted, the affected amount is automatically refunded to your wallet per NIN.'
           }
         />
 

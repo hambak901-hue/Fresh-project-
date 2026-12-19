@@ -457,8 +457,14 @@ class HacosCommandCentreService
         return ['thread' => $thread, 'messages' => $rows, 'draft_attachments' => $draftAttachments];
     }
 
-    public static function sendMessage(Database $db, array $ctx, string $threadId, array $payload, Request $request): array
+    public static function sendMessage(Database $db, array $ctx, string $threadId, array $payload, Request $request, ?callable $onStage = null): array
     {
+        $emitStage = static function (string $stage, string $message, string $status = 'active') use ($onStage): void {
+            if ($onStage !== null) {
+                $onStage($stage, $message, $status);
+            }
+        };
+        $emitStage('receiving', 'Validating executive session and request scope...');
         HacosFoundationService::ensureInitialized($db);
         HacosPermissionService::requirePermission($ctx, 'hacos.briefs.generate', $db, $request);
 
@@ -466,6 +472,7 @@ class HacosCommandCentreService
         if (empty($flags['future_phases']['ceo_command_centre'])) {
             Response::error('CEO Command Centre advisor runtime is currently paused by CEO governance policy.', 422, ['field' => 'future_phases.ceo_command_centre'], 'FUTURE_PHASE_UNAVAILABLE');
         }
+        $emitStage('receiving', 'Request received and authorized.', 'done');
 
         $thread = self::assertThreadAccess($db, $ctx, $threadId, $request, 'send_message');
         $deptScope = (string)($thread['department_scope'] ?? '*');
@@ -508,12 +515,21 @@ class HacosCommandCentreService
         $userMsgId = Security::generateUuid();
 
         // Bind any draft attachments owned by this user before sending
+        if (!empty($attachmentIds)) {
+            $emitStage('attachments', 'Binding and inspecting attached file(s)...');
+        }
         $boundAtt = HacosCosAttachmentService::bindAttachmentsToMessage($db, $ctx, $threadId, $userMsgId, $attachmentIds);
         $publicAttachments = $boundAtt['public_items'];
         $rawAttachments = $boundAtt['raw_items'];
+        if (!empty($rawAttachments)) {
+            $emitStage('attachments', 'Reviewed ' . count($rawAttachments) . ' attached file(s).', 'done');
+        }
 
         // Fetch SSRF-safe previews for any submitted URLs (max 3)
         $linkPreviews = [];
+        if (!empty($submittedRawUrls)) {
+            $emitStage('links', 'Safely retrieving submitted web link(s)...');
+        }
         foreach ($submittedRawUrls as $rawUrl) {
             if (is_array($rawUrl) && !empty($rawUrl['url'])) {
                 $urlStr = trim((string)$rawUrl['url']);
@@ -523,6 +539,9 @@ class HacosCommandCentreService
             if ($urlStr !== '') {
                 $linkPreviews[] = HacosCosAttachmentService::fetchLinkPreview($urlStr);
             }
+        }
+        if (!empty($linkPreviews)) {
+            $emitStage('links', 'Checked ' . count($linkPreviews) . ' submitted link(s).', 'done');
         }
         $publicLinks = array_map(static function (array $lnk): array {
             $copy = $lnk;
@@ -627,6 +646,8 @@ class HacosCommandCentreService
         $convCtx = HacosCosResponseEngine::resolveConversationContext($recentHistRows, $prompt, $allDepts);
         $responseMode = HacosCosResponseEngine::classifyResponseMode($prompt, $convCtx);
         $isCompanyReportAsk = HacosCosResponseEngine::isCompanyReportQuery($prompt);
+        $auditPlan = HacosLiveAuditRouter::classifyAuditPlan($prompt, $convCtx);
+        $emitStage('routing', 'Routing request (' . $auditPlan['scope'] . ', ' . $responseMode . ' mode).', 'done');
 
         // Gather live verified facts ONLY relevant to the CEO's actual question
         $nowIso = gmdate('c');
@@ -667,6 +688,7 @@ class HacosCommandCentreService
         $knowledgeIntent = HacosKnowledgeService::classifyQueryIntent($prompt);
         $routingMode = $knowledgeIntent === 'structured_db' ? 'structured_db' : 'hybrid';
         if (!empty($flags['future_phases']['knowledge_rag']) && HacosPermissionService::hasPermissionInContext($ctx, 'hacos.knowledge.read')) {
+            $emitStage('knowledge', 'Searching approved company knowledge & policies...');
             try {
                 $rag = HacosKnowledgeService::retrieveKnowledge($db, $ctx, [
                     'query' => $prompt,
@@ -697,8 +719,10 @@ class HacosCommandCentreService
                     'status' => 'ok',
                     'summary' => sprintf('Matched %d chunks (curated=%d, intent=%s, injection_blocked=%d)', count($results), count($curatedPolicies), (string)($rag['routing_class'] ?? $knowledgeIntent), (int)($rag['injection_blocked_count'] ?? 0)),
                 ];
+                $emitStage('knowledge', 'Knowledge check complete (' . count($results) . ' matched).', 'done');
             } catch (Throwable) {
                 $toolTrace[] = ['tool' => 'knowledge_rag', 'scope' => $deptScope, 'status' => 'unavailable', 'summary' => 'Knowledge lookup skipped due to permission or index guard.'];
+                $emitStage('knowledge', 'Knowledge index skipped for this scope.', 'skipped');
             }
         }
 
@@ -793,22 +817,39 @@ class HacosCommandCentreService
             }
         }
 
-        // Route natural-language executive or technical intent securely with RBAC, department scope & follow-up context
-        $intentResult = self::handleNaturalLanguageIntent(
-            $db,
-            $ctx,
-            $thread,
-            $prompt,
-            $payload,
-            $allDepts,
-            $request,
-            $verifiedFacts,
-            $missingGaps,
-            $recommendedActions,
-            $toolTrace,
-            $convCtx,
-            $responseMode
-        );
+        // Route proportional live production audit or specialized executive/technical intent
+        if (!empty($auditPlan['is_full_audit'])) {
+            $intentResult = HacosLiveAuditRouter::runFullProductionAudit(
+                $db,
+                $ctx,
+                $allDepts,
+                $responseMode,
+                $verifiedFacts,
+                $missingGaps,
+                $recommendedActions,
+                $toolTrace,
+                $emitStage
+            );
+            $citations[] = ['type' => 'database', 'ref' => 'DB:full_production_audit', 'title' => 'Live Full Production Audit', 'timestamp' => $nowIso];
+        } else {
+            $emitStage('live_records', 'Checking authorized live company records...');
+            $intentResult = self::handleNaturalLanguageIntent(
+                $db,
+                $ctx,
+                $thread,
+                $prompt,
+                $payload,
+                $allDepts,
+                $request,
+                $verifiedFacts,
+                $missingGaps,
+                $recommendedActions,
+                $toolTrace,
+                $convCtx,
+                $responseMode
+            );
+            $emitStage('live_records', 'Verified live records (' . ($intentResult['intent_key'] ?? 'summary') . ').', 'done');
+        }
         $intentKey = $intentResult['intent_key'];
         $actionPreview = $intentResult['action_preview'];
         if (is_array($actionPreview) && empty($actionPreview['response_mode'])) {
@@ -836,6 +877,7 @@ class HacosCommandCentreService
             && $intentKey !== 'natural_language_approval';
 
         if ($allowLlmSynthesis) {
+            $emitStage('synthesis', 'Synthesizing executive response with active AI model...');
             try {
                 $langInstruction = $responseLanguage !== 'en' && $responseLanguage !== 'en-ng'
                     ? "Write the final response professionally in language '{$responseLanguage}' (en=English, en-NG=Nigerian English, yo=Yoruba, ig=Igbo, ha=Hausa, pcm=Nigerian Pidgin, fr=French, es=Spanish, ar=Arabic, zh=Chinese) while preserving exact names, codes, dates, and currency amounts."
@@ -893,9 +935,11 @@ class HacosCommandCentreService
                 $invocationStatus = 'unavailable_disclosed';
                 $toolTrace[] = ['tool' => 'ai_provider_gateway', 'scope' => $deptScope, 'status' => 'fallback', 'summary' => 'Gateway exception: ' . mb_substr($e->getMessage(), 0, 120)];
             }
+            $emitStage('synthesis', $invocationStatus === 'live_gateway' ? 'AI synthesis complete.' : 'Preparing verified briefing directly from live records.', $invocationStatus === 'live_gateway' ? 'done' : 'skipped');
         } else {
             $invocationStatus = $intentKey === 'natural_language_approval' ? 'grounded_synthesis' : 'unavailable_disclosed';
             $toolTrace[] = ['tool' => 'ai_provider_gateway', 'scope' => $deptScope, 'status' => 'skipped', 'summary' => $intentKey === 'natural_language_approval' ? 'Deterministic safety-gated approval parser used' : 'No active text model available; deterministic briefing served'];
+            $emitStage('synthesis', 'Formatting verified briefing from live records...', 'done');
         }
 
         if ($replyText === '') {
@@ -1016,16 +1060,42 @@ class HacosCommandCentreService
             @flush();
         };
 
-        $emit('status', ['stage' => 'consulting', 'message' => 'Reading thread context, attachments, and company knowledge...']);
+        $collectedStages = [];
+        $stageEmitter = static function (string $stage, string $message, string $status = 'active') use ($emit, &$collectedStages): void {
+            $found = false;
+            foreach ($collectedStages as &$existing) {
+                if ($existing['stage'] === $stage) {
+                    $existing['message'] = $message;
+                    $existing['status'] = $status;
+                    $existing['timestamp'] = gmdate('c');
+                    $found = true;
+                    break;
+                }
+            }
+            unset($existing);
+            if (!$found) {
+                $collectedStages[] = [
+                    'stage' => $stage,
+                    'message' => $message,
+                    'status' => $status,
+                    'timestamp' => gmdate('c'),
+                ];
+            }
+            $emit('status', ['stage' => $stage, 'message' => $message, 'status' => $status]);
+        };
 
-        $result = self::sendMessage($db, $ctx, $threadId, $payload, $request);
+        $result = self::sendMessage($db, $ctx, $threadId, $payload, $request, $stageEmitter);
         $messages = $result['messages'] ?? [];
-        $lastCos = null;
+        $lastCosIdx = -1;
         for ($i = count($messages) - 1; $i >= 0; $i--) {
             if (($messages[$i]['sender_role'] ?? '') === 'chief_of_staff') {
-                $lastCos = $messages[$i];
+                $lastCosIdx = $i;
                 break;
             }
+        }
+        $lastCos = $lastCosIdx >= 0 ? $messages[$lastCosIdx] : null;
+        if ($lastCosIdx >= 0) {
+            $result['messages'][$lastCosIdx]['processing_stages'] = $collectedStages;
         }
 
         if ($lastCos && !empty($lastCos['message_text'])) {
@@ -1036,11 +1106,11 @@ class HacosCommandCentreService
             foreach ($words as $w) {
                 $buf .= $w;
                 $count++;
-                if ($count >= 6) {
+                if ($count >= 8) {
                     $emit('delta', ['chunk' => $buf, 'message_id' => $lastCos['id']]);
                     $buf = '';
                     $count = 0;
-                    usleep(12000);
+                    usleep(10000);
                 }
             }
             if ($buf !== '') {

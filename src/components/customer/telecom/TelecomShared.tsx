@@ -795,7 +795,7 @@ export const TelecomReceiptPage: React.FC<ReceiptPageProps> = ({
             <span className="font-mono text-right">{customerEmail}</span>
           </div>
           <div className="py-2.5 flex justify-between gap-4">
-            <span className="text-slate-500 dark:text-slate-400">Network / Provider</span>
+            <span className="text-slate-500 dark:text-slate-400">Network / Service</span>
             <span className="font-semibold text-right">{result.networkOrProvider}</span>
           </div>
           <div className="py-2.5 flex justify-between gap-4">

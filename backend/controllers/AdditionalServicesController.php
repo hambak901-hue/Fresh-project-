@@ -1185,7 +1185,7 @@ class AdditionalServicesController
         // Explicitly block unverified / unsupported service keys
         $unverifiedKeys = array_column(self::getUnverifiedServiceNotices(), 'service_key');
         if (in_array($serviceKey, $unverifiedKeys, true)) {
-            Response::error('This service is not yet supported on HAMBAKTECH because no verified upstream fulfillment endpoint is active.', 422);
+            Response::error('This service is not currently available. Please check back later or contact support for assistance.', 422);
         }
 
         $mappingSpec = TwoSureVerifyAdapter::getAdditionalMappingSpec($serviceKey)

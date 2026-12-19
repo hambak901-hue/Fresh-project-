@@ -420,13 +420,57 @@ function resolveDeptFromText(prompt: string, fallbackScope: string): { dept_code
   return null;
 }
 
+export type LiveAuditPlan = {
+  scope: string;
+  is_full_audit: boolean;
+  checks: string[];
+};
+
+export function classifyLiveAuditPlan(prompt: string): LiveAuditPlan {
+  const p = String(prompt || '').trim();
+  const isFullAudit = /(?<![\p{L}\p{N}])((?:full|complete|entire|whole)\s+(?:(?:live|production|system|platform|company|site|website|app|business)\s+){1,3}audit|audit\s+(?:the\s+)?(?:(?:entire|whole|full|live|complete)\s+){1,2}(?:production|system|platform|website|app|business)|everything\s+(?:broken|wrong|failing)|health\s+check\s+(?:of|on)\s+(?:the\s+)?(?:(?:entire|whole|full|live)\s+){1,2}(?:system|platform)|production\s+readiness\s+audit|what\s+is\s+(?:currently\s+)?(?:broken|failing|down)\s+(?:in|on)\s+(?:live|production))(?![\p{L}\p{N}])/iu.test(p);
+  if (isFullAudit) {
+    return {
+      scope: 'full_production_audit',
+      is_full_audit: true,
+      checks: [
+        'workforce_live',
+        'finance_reconciliation',
+        'services_nin_bvn',
+        'ai_gateway_circuits',
+        'approvals_tasks_alerts',
+        'error_log_scan',
+      ],
+    };
+  }
+  const checks: string[] = [];
+  if (/(?<![\p{L}\p{N}])(staff|employees?|headcount|vacan|department\s+head|hiring|recruit|hr)/iu.test(p)) checks.push('workforce_live');
+  if (/(?<![\p{L}\p{N}])(wallet|revenue|profit|balance|finance|financial|accounting|reconcil|payout|refund|discrepanc|transaction|deposit|funding)/iu.test(p)) checks.push('finance_reconciliation');
+  if (/(?<![\p{L}\p{N}])(nin|bvn|2sure|veripine|greendome|verification|slip|telecom|vtu|neco|provider|service\s+catalogue|integration)/iu.test(p)) checks.push('services_nin_bvn');
+  if (/(?<![\p{L}\p{N}])(runware|gemini|anthropic|openai|ai\s+provider|circuit\s+breaker|llm|live\s+ai|ai\s+gateway)/iu.test(p)) checks.push('ai_gateway_circuits');
+  if (/(?<![\p{L}\p{N}])(error|log|exception|crash|http\s*5\d\d|bug|broken|down|diagnos)/iu.test(p)) checks.push('error_log_scan');
+  if (/(?<![\p{L}\p{N}])(approval|overdue|task|alert|escalat|ticket|support|pending)/iu.test(p)) checks.push('approvals_tasks_alerts');
+  return {
+    scope: checks.length === 0 ? 'general_knowledge' : checks.length === 1 ? checks[0] : 'multi_domain_audit',
+    is_full_audit: false,
+    checks,
+  };
+}
+
 export async function sendCosMessage(
   ctx: ExpressKnowledgeCtx,
   threadId: string,
   body: Record<string, any>,
   knowledgeRagEnabled: boolean,
-  options?: { httpTransport?: HttpTransportFn }
+  options?: {
+    httpTransport?: HttpTransportFn;
+    onStage?: (stage: string, message: string, status?: 'active' | 'done' | 'skipped' | 'error') => void;
+  }
 ) {
+  const emitStage = (stage: string, message: string, status: 'active' | 'done' | 'skipped' | 'error' = 'active') => {
+    options?.onStage?.(stage, message, status);
+  };
+  emitStage('receiving', 'Validating executive session and request scope...');
   const s = ensurePhaseICollections();
   const thread = (s.hacos_cos_threads as any[]).find((t) => t.id === threadId);
   if (!thread) return { status: 404, error: 'Chief of Staff thread not found.' };
@@ -439,9 +483,19 @@ export async function sendCosMessage(
   const prompt = String(body.message || body.message_text || '').trim();
   if (!prompt) return { status: 422, error: 'message is required.' };
 
+  const clientMessageId = String(body.client_message_id || '').trim().replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 76);
+  if (clientMessageId) {
+    const existing = (s.hacos_cos_messages as any[]).find((m) => m.thread_id === threadId && m.client_message_id === clientMessageId);
+    if (existing) {
+      const out = getCosThreadMessages(ctx, threadId);
+      return out.status === 200 ? { ...out, data: { ...(out as any).data, deduplicated: true } } : out;
+    }
+  }
+
   const preferredLang = String(body.preferred_language || 'auto').trim().toLowerCase() || 'auto';
   const detectedLanguage = detectSimpleLanguage(prompt, 'auto');
   const responseLanguage = preferredLang !== 'auto' ? preferredLang.replace(/[^a-z0-9_-]/g, '').slice(0, 16) || 'en' : detectedLanguage;
+  emitStage('receiving', 'Request received and authorized.', 'done');
 
   const userMsgId = 'cmsg_' + crypto.randomBytes(6).toString('hex');
   const nowMs = Date.now();
@@ -451,6 +505,7 @@ export async function sendCosMessage(
     id: userMsgId,
     seq_no: nextSeq(),
     thread_id: threadId,
+    client_message_id: clientMessageId || null,
     sender_role: 'executive',
     sender_user_id: ctx.user_id,
     sender_name: ctx.full_name,
@@ -526,9 +581,12 @@ export async function sendCosMessage(
     { tool: 'db_telemetry_snapshot', scope: thread.department_scope, status: 'ok', summary: `tasks=${openTasks}, alerts=${openAlerts}, approvals=${pendingApprovals}` },
   ];
 
+  const auditPlan = classifyLiveAuditPlan(prompt);
+  emitStage('routing', `Routing request (${auditPlan.scope}).`, 'done');
   const fencedSnippets: string[] = [];
   let routingMode: 'structured_db' | 'knowledge_rag' | 'hybrid' | 'policy_refusal' | 'brief' = 'hybrid';
   if (knowledgeRagEnabled) {
+    emitStage('knowledge', 'Searching approved company knowledge & policies...');
     const rag = retrieveKnowledge(ctx, {
       query: prompt,
       department_code: thread.department_scope !== '*' ? thread.department_scope : '',
@@ -552,6 +610,9 @@ export async function sendCosMessage(
       if (rag.data.results.length === 0) {
         missingGaps.push('No published policy or knowledge base documents matched this question.');
       }
+      emitStage('knowledge', `Knowledge check complete (${rag.data.results.length} matched).`, 'done');
+    } else {
+      emitStage('knowledge', 'Knowledge lookup skipped.', 'skipped');
     }
   }
 
@@ -605,7 +666,95 @@ export async function sendCosMessage(
 
   const isApprovalCommand = explicitAprId !== '' || (hasDecisionVerb && hasApprovalTarget && !isApprovalListQuery);
 
-  if (isApprovalCommand) {
+  if (auditPlan.is_full_audit && !isApprovalCommand) {
+    emitStage('audit_workforce', 'Auditing live workforce and AI employees...');
+    const aiEmps = ((s.hacos_ai_employees || []) as any[]).filter((e) => e.status === 'active').length;
+    const humanUsers = ((s.users || []) as any[]).filter((u) => ['admin', 'staff', 'ceo', 'superadmin'].includes(String(u.role || '').toLowerCase())).length;
+    emitStage('audit_workforce', `Workforce verified (${humanUsers} human, ${aiEmps} AI).`, 'done');
+
+    emitStage('audit_finance', 'Checking live transactions and pending/failed ledger items...');
+    const txsAll = (s.transactions || []) as any[];
+    const txFailed = txsAll.filter((t) => String(t.status || '').toLowerCase() === 'failed').length;
+    const txPending = txsAll.filter((t) => String(t.status || '').toLowerCase() === 'pending').length;
+    emitStage('audit_finance', `Transactions checked (${txPending} pending, ${txFailed} failed).`, 'done');
+
+    emitStage('audit_ai_gateway', 'Inspecting AI gateway registry and active text models...');
+    const activeTextModels = ((s.hacos_ai_models || []) as any[]).filter((m) => m.category === 'text' && m.status === 'active' && m.availability_status === 'available').length;
+    const openCircuits = ((s.hacos_ai_provider_circuits || []) as any[]).filter((c) => String(c.circuit_state || '').toLowerCase() === 'open').length;
+    emitStage('audit_ai_gateway', openCircuits > 0 ? `AI Gateway flagged ${openCircuits} open circuit(s).` : 'AI Gateway checked.', openCircuits > 0 ? 'error' : 'done');
+
+    const verified = [
+      `Workforce: ${humanUsers} staff/admin console account(s), ${aiEmps} active AI employee(s).`,
+      `Transactions: ${txsAll.length} record(s) inspected (${txPending} pending, ${txFailed} failed).`,
+      `Operations queue: ${pendingApprovals} pending approval(s), ${openTasks} open task(s) (${escalatedTasks} escalated), ${openAlerts} open alert(s).`,
+    ];
+    const missing: string[] = [];
+    if (txPending > 0 || txFailed > 0) {
+      missing.push(`${txPending} pending and ${txFailed} failed transaction(s) require reconciliation before refunds.`);
+    }
+    missing.push('Server PHP error_log and live cPanel bank settlement feeds are outside preview runtime scope.');
+    const blocked: string[] = [];
+    if (openCircuits > 0 || activeTextModels === 0) {
+      blocked.push(`Live AI synthesis unavailable (${activeTextModels} active text model(s), ${openCircuits} open circuit(s)); operating in Live Records Mode.`);
+    }
+    const assumptions = [
+      'Read-only audit — zero records, balances, or configurations were modified.',
+      'External provider balances/SLAs were not probed with paid calls.',
+    ];
+    verified.forEach((v) => verifiedFacts.push(`[VERIFIED] ${v}`));
+    missing.forEach((m) => missingGaps.push(`[MISSING] ${m}`));
+    blocked.forEach((b) => missingGaps.push(`[BLOCKED] ${b}`));
+    if (openCircuits > 0 || activeTextModels === 0) {
+      recommendedActions.push('Restore live AI reasoning by topping up Runware credits or adding an approved Gemini/OpenAI/Anthropic key (CEO approval required).');
+    }
+    if (txPending > 0 || txFailed > 0) {
+      recommendedActions.push('Have Finance reconcile pending/failed transactions against gateway settlements before refunding.');
+    }
+    if (pendingApprovals > 0) {
+      recommendedActions.push(`Review ${pendingApprovals} pending approval request(s) in the Approvals Queue.`);
+    }
+
+    intentKey = 'full_production_audit';
+    actionPreview = {
+      type: 'audit_recommendation',
+      response_mode: 'technical',
+      department_code: 'EXEC',
+      delegated_to: 'MR CRIS',
+      requires_ceo_approval: true,
+      audit_scope: 'full_production_audit',
+      evidence_counts: {
+        verified: verified.length,
+        missing: missing.length,
+        blocked: blocked.length,
+        assumptions: assumptions.length,
+      },
+    };
+    toolTrace.push({
+      tool: 'full_production_audit',
+      scope: '*',
+      status: blocked.length > 0 ? 'partial' : 'ok',
+      summary: `verified=${verified.length}, missing=${missing.length}, blocked=${blocked.length}`,
+    });
+    intentSummaryText = [
+      '**Full Live Production Audit Complete (Read-Only):** Zero records were mutated.',
+      '### Live System Scorecard',
+      '| Domain | Status | Evidence |',
+      '|---|---|---|',
+      `| Workforce | Active | ${humanUsers} staff/admin · ${aiEmps} active AI |`,
+      `| Transactions | ${txPending + txFailed > 0 ? 'Needs Review' : 'Healthy'} | ${txPending} pending · ${txFailed} failed |`,
+      `| Live AI Gateway | ${openCircuits > 0 ? 'BLOCKED' : activeTextModels > 0 ? 'Active' : 'Offline'} | ${activeTextModels} active text model(s) · ${openCircuits} open circuit(s) |`,
+      `| Approvals & Tasks | ${pendingApprovals > 0 || escalatedTasks > 0 ? 'Action Needed' : 'Clear'} | ${pendingApprovals} approval(s) · ${openTasks} open (${escalatedTasks} escalated) |`,
+      '',
+      '### Evidence Classification',
+      `- **Verified Findings (${verified.length}):** ${verified.join(' | ')}`,
+      `- **Missing Evidence (${missing.length}):** ${missing.join(' | ')}`,
+      `- **Blocked Checks (${blocked.length}):** ${blocked.length ? blocked.join(' | ') : 'None.'}`,
+      `- **Assumptions (${assumptions.length}):** ${assumptions.join(' | ')}`,
+      '',
+      '### Next Step — Audit → Approve → Execute → Verify',
+      'Reply **`Create approval request`** or open the Approvals Queue before authorizing any production change.',
+    ].join('\n');
+  } else if (isApprovalCommand) {
     intentKey = 'natural_language_approval';
     if (!hasPerm(ctx, 'hacos.approvals.decide')) {
       missingGaps.push('Your account does not have permission to decide approvals.');
@@ -840,6 +989,7 @@ export async function sendCosMessage(
     : [];
 
   if (candidateChain.length > 0) {
+    emitStage('synthesis', 'Synthesizing response with active AI model...');
     const activeEmployees = ((s.hacos_ai_employees || []) as any[]).filter((e) => e.status === 'active').length;
     const langInstruction = responseLanguage !== 'en'
       ? `Write the final response naturally in language '${responseLanguage}' (en=English, yo=Yoruba, ig=Igbo, ha=Hausa, pcm=Nigerian Pidgin, fr=French, es=Spanish, ar=Arabic, zh=Chinese) while keeping exact names, codes, dates, amounts, and safety locks unchanged.`
@@ -918,6 +1068,7 @@ export async function sendCosMessage(
       status: 'skipped',
       summary: 'No active text model configured',
     });
+    emitStage('synthesis', 'Formatting verified briefing from live records...', 'done');
   }
 
   if (!replyText) {

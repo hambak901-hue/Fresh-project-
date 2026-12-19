@@ -13,7 +13,7 @@ endobj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
 endobj
 5 0 obj
-<< /Length 2374 >>
+<< /Length 1838 >>
 stream
 BT
 /F1 9 Tf
@@ -24,9 +24,9 @@ BT
 /F1 9 Tf
 () Tj
 0 -14 Td
-(Generated: 2026-12-18T22:50:34Z | Environment: production+workspace) Tj
+(Generated: 2026-12-19T01:32:07Z | Environment: workspace+ac3-pending-deploy) Tj
 0 -14 Td
-(Production DB: qfqzpeqx_hambak \(MySQL 8.0.42\)) Tj
+(Production DB: qfqzpeqx_hambak \(MySQL unknown\)) Tj
 0 -14 Td
 () Tj
 0 -14 Td
@@ -34,17 +34,17 @@ BT
 (Ecosystem Summary) Tj
 0 -15 Td
 /F1 9 Tf
-(- Workspace files: 851) Tj
+(- Workspace files: 864) Tj
 0 -14 Td
-(- Backend API routes: 1,067 \(incl. 261 HOCOS endpoints\)) Tj
+(- Backend API routes: 1,083 \(incl. 275 HOCOS endpoints\)) Tj
 0 -14 Td
-(- Controllers: 44 | Core Services: 57 | HOCOS Services: 32) Tj
+(- Controllers: 45 | Core Services: 58 | HOCOS Services: 35) Tj
 0 -14 Td
-(- Adapters: 27 | SQL migrations: 130 | Env refs: 81) Tj
+(- Adapters: 27 | SQL migrations: 134 | Env refs: 81) Tj
 0 -14 Td
-(- Live DB objects: 355 \(2 views, 98 FKs, 0 triggers, 0 procedures\)) Tj
+(- Live DB objects: 0 \(0 views, 0 FKs, 0 triggers, 0 procedures\)) Tj
 0 -14 Td
-(- Hosting: LiteSpeed / PHP 8.3.38 / 550.2 GB free) Tj
+(- Hosting: LiteSpeed / PHP ? / ? GB free) Tj
 0 -14 Td
 () Tj
 0 -14 Td
@@ -68,22 +68,6 @@ BT
 (Active Providers \(Live DB\)) Tj
 0 -15 Td
 /F1 9 Tf
-(- 2sureverify: https://2sureverify.com \(active\)) Tj
-0 -14 Td
-(- flutterwave: https://api.flutterwave.com/v4 \(inactive\)) Tj
-0 -14 Td
-(- hambak_manual: internal://hambak-manual \(active\)) Tj
-0 -14 Td
-(- paystack: https://api.paystack.co \(active\)) Tj
-0 -14 Td
-(- thegreendome: https://thegreendome.com.ng/api \(active\)) Tj
-0 -14 Td
-(- ulamadata: https://www.ulamadata.ng \(active\)) Tj
-0 -14 Td
-(- veripine: https://veripine.com/api \(active\)) Tj
-0 -14 Td
-(- vtpass: https://api-service.vtpass.com/api \(active\)) Tj
-0 -14 Td
 () Tj
 0 -14 Td
 /F2 11 Tf
@@ -113,9 +97,9 @@ xref
 0000000121 00000 n 
 0000000191 00000 n 
 0000000266 00000 n 
-0000002692 00000 n 
+0000002156 00000 n 
 trailer
 << /Size 7 /Root 1 0 R >>
 startxref
-2828
+2292
 %%EOF

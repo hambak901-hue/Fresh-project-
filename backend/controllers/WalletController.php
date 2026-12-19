@@ -299,11 +299,11 @@ class WalletController
         $gCfg = $policy['gateways'];
 
         if ($gateway !== 'paystack') {
-            Response::error('Unsupported payment gateway. Paystack is the sole active wallet funding gateway.', 422);
+            Response::error('This online payment option is not available. Please use online checkout or bank transfer to fund your wallet.', 422);
             return;
         }
         if (array_key_exists('enable_paystack', $gCfg) && empty($gCfg['enable_paystack'])) {
-            Response::error('Paystack checkout is currently disabled by administrator settings.', 403);
+            Response::error('Online wallet funding is temporarily unavailable. Please try again later or use bank transfer.', 403);
             return;
         }
 
@@ -486,7 +486,7 @@ class WalletController
 
         $gateway = strtolower((string)($record['gateway'] ?? 'paystack'));
         if ($gateway !== 'paystack') {
-            Response::error('This payment gateway is no longer supported. Please contact support for older transaction references.', 400);
+            Response::error('This payment method is no longer available. Please contact support for older transaction references.', 400);
             return;
         }
 
@@ -498,7 +498,7 @@ class WalletController
 
             // Protect Paystack Checkout verification from misclassifying DVA bank transfers
             if (($verifyRes['channel'] ?? '') === 'dedicated_nuban') {
-                Response::error('This reference belongs to a Dedicated Virtual Account bank transfer, which is settled automatically via Paystack webhook verification.', 400);
+                Response::error('This reference belongs to a Dedicated Virtual Account bank transfer, which is credited automatically once your bank transfer clears.', 400);
                 return;
             }
 
@@ -529,7 +529,7 @@ class WalletController
                     $upEmail = strtolower(trim((string)($verifyRes['customer_email'] ?? ($rawTxData['customer']['email'] ?? ''))));
                     $actorEmail = strtolower(trim((string)($user['email'] ?? '')));
                     if ($upEmail === '' || $actorEmail === '' || $upEmail !== $actorEmail) {
-                        Response::error('Unauthorized: Upstream payment customer email does not match your account.', 403);
+                        Response::error('This payment reference does not belong to your account.', 403);
                         return;
                     }
                 }
@@ -567,8 +567,8 @@ class WalletController
                     'status' => 'pending',
                     'gateway_status' => $upStatus !== '' ? $upStatus : 'pending',
                     'reference' => $reference,
-                    'message' => 'Payment is still awaiting confirmation from ' . ucfirst($gateway) . '.',
-                ], 'Payment is still awaiting confirmation. Complete checkout and click Verify Payment.');
+                    'message' => 'Your payment is still awaiting confirmation. If you have completed payment, please check again shortly.',
+                ], 'Your payment is still awaiting confirmation. Complete checkout and tap Check Payment Status.');
             } else {
                 // Terminal gateway failure (failed, reversed, cancelled, error)
                 if ($record && $record['status'] !== 'successful') {
@@ -987,7 +987,7 @@ class WalletController
                     ['paystack_reference' => $reference, 'event' => $event, 'reason' => $e->getMessage()],
                     $clientIp
                 );
-                Response::success(['status' => 'rejected_validation', 'reference' => $reference, 'reason' => $e->getMessage()]);
+                Response::success(['status' => 'rejected_validation', 'reference' => $reference, 'reason' => Security::sanitizeCustomerError($e->getMessage(), 'Payment validation could not be completed.')]);
                 return;
             }
         }

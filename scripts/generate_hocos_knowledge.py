@@ -1070,6 +1070,27 @@ def main() -> int:
 - **Tables:** Aggregated `transactions`, `accounting_*`, `referral_*`, `service_catalogue`.
 
 > **Shared Retrieval Principle:** All departments query `docs/HOCOS_KNOWLEDGE/` through `scripts/query_hocos_knowledge.py` or HOCOS Knowledge Repository (`POST /api/v1/hacos/knowledge/retrieve`) rather than loading the entire package into every LLM prompt.
+
+---
+
+## Phase AC-3 — MR CRIS Internal AI Developer Exception (`AIDEV` / `DEV`)
+- **Identity:** `aie_e00a6ce5f3687c` (`employee_code`: `AIDEV`, department: `DEV`, role: internal AI software developer).
+- **Interactive Login:** `login_blocked = true` **permanently enforced** (cannot log in interactively or hold console sessions).
+- **Approved Capabilities (strictly after CEO grant):**
+  1. Inspect approved application configuration metadata and integration status (`metadata_only` / `read_status`).
+  2. Request temporary, task-scoped credentials using secret reference IDs (`ref_<env_var>`).
+  3. Execute approved diagnostic, development, and staging status tools strictly within granted scope (`use_only` / `scoped_ops` per category ceiling).
+  4. Automatic revocation upon expiry or instant CEO cancellation.
+- **Category Ceilings for MR CRIS:**
+  - `ai_inference`, `staging_deploy_diag`: max `scoped_ops`
+  - `identity_verification`, `vtu_telecom`: max `use_only`
+  - `messaging_email_sms`, `payment_gateway`, `cron_automation`: max `read_status`
+  - `database_core`, `crypto_auth`: max `metadata_only`
+- **Unconditionally Hard-Blocked (even with an active grant):**
+  - Wallet credits/debits/balance mutations, financial transfers, bank payouts, refunds, payment/accounting ledger edits
+  - Customer identity / KYC record edits
+  - Role, permission, CEO appointment, or security-policy self-escalation
+  - Full `.env` browsing/download, unrestricted shell, SFTP, SSH, or raw secret disclosure
 """
 
     # ── 12_CEO_APPROVAL_AND_SECURITY_POLICY.md ────────────────────────────────
@@ -1098,10 +1119,32 @@ Source: `HambakTech\\Services\\Hacos\\HacosApprovalService::HARD_BLOCKED_AI_ACTI
 - `POST /api/v1/hacos/approvals/:id/execute`
 - `GET /api/v1/hacos/approvals/:id/history`
 
-## Scoped Credential Access Rule
-- AI staff **never** receive raw production secrets in prompts, knowledge documents, or logs.
-- AI staff may inspect **metadata only** via `HacosSecretReferenceService` (`configured`/`empty`/`missing`, file location, consumer modules, rotation guide) or `HacosOutboundProviderService::getSafeProvider()`.
-- Any credential rotation or secret injection requires explicit CEO approval.
+## Scoped Credential Access Rule (Phase AC-3 Upgraded)
+- AI staff **never** receive raw production secrets in prompts, knowledge documents, chat messages, API responses, or audit logs.
+- Ordinary AI employees may inspect **metadata only** via `HacosSecretReferenceService` and cannot hold `use_only` or `scoped_ops` grants.
+- **MR CRIS (`AIDEV`/`DEV`) Exception:** May request task-scoped temporary grants via `HacosCredentialAccessService` using secret reference IDs only (`ref_<env_var>`).
+- **Mandatory 7-Step CEO Approval Flow:**
+  1. Identify exact task reference and credential category/reference IDs.
+  2. Explain why access is necessary (secret patterns rejected automatically).
+  3. Identify affected system, service, and environment (`local` | `staging` | `production`).
+  4. Specify requested permission level (`metadata_only` | `read_status` | `use_only` | `scoped_ops`) and duration.
+  5. Present the pending request in the CEO Credential Access Queue (`HacosIdentityPage` → *Credential Access & MR CRIS* tab).
+  6. Record CEO decision (`approve`, `restrict_approve`, or `reject`), scope, expiry, and responsible identity.
+  7. Permit ONLY the approved operation within scope; log every allowed/denied attempt in `hacos_credential_usage_logs` with zero secret values.
+- **Phase AC-3 Additive Database Tables (`2026_12_hacos_phase_ac3_credential_access_upgrade.sql`):**
+  - `hacos_credential_categories` (9 seeded categories with risk tier & MR CRIS ceilings)
+  - `hacos_credential_access_requests` (CEO approval queue with task/scope/justification/expiry)
+  - `hacos_credential_grants` (time-bound grants for `human_user` / `ai_employee` / `service_identity` with instant revocation)
+  - `hacos_credential_usage_logs` (immutable, secret-free audit ledger of allowed and denied outcomes)
+- **Phase AC-3 API Endpoints:**
+  - `GET /api/v1/hacos/identity/credentials/overview`
+  - `GET /api/v1/hacos/identity/credentials/references`
+  - `POST /api/v1/hacos/identity/credentials/requests`
+  - `POST /api/v1/hacos/identity/credentials/requests/:id/decide` *(CEO-only)*
+  - `POST /api/v1/hacos/identity/credentials/grants` *(CEO-only)*
+  - `POST /api/v1/hacos/identity/credentials/grants/:id/revoke` *(CEO-only)*
+  - `POST /api/v1/hacos/identity/credentials/execute`
+  - `GET /api/v1/hacos/identity/credentials/history`
 """
 
     # ── 13_DEPLOYMENT_BACKUP_AND_RECOVERY.md ──────────────────────────────────
@@ -1218,7 +1261,11 @@ Source: `HambakTech\\Services\\Hacos\\HacosApprovalService::HARD_BLOCKED_AI_ACTI
 - Backend class: `backend/services/Hacos/HacosSecretReferenceService.php` (returns metadata/status only — never raw secrets!).
 - Provider views: `HacosOutboundProviderService::getSafeProvider()` and `HacosAiProviderService::getSafeProvider()` strip encrypted key material before returning JSON.
 - Rotation requires explicit CEO approval (`rotate_api_keys` / `modify_system_credentials` are in `HARD_BLOCKED_AI_ACTIONS`).
-- **Rotation Checklist:** (1) Generate new key in provider dashboard → (2) Update `/home/qfqzpeqx/.env` (and DB `providers` if overridden) → (3) Verify live health check/ping → (4) Revoke old key → (5) Refresh HOCOS knowledge manifest.
+- **Phase AC-3 Automated Redaction & Reference Enforcement:**
+  - `HacosSecretReferenceService::getCatalogMetadata(?string $categoryKey)` exposes category-grouped metadata only (`configured` / `missing`, byte length, provider, rotation guide).
+  - `HacosSecretReferenceService::redactSecretValues(string $text)` scrubs private keys, API key prefixes, Bearer tokens, inline SFTP URI credentials, and `.env` key-value assignments.
+  - `HacosCredentialAccessService` rejects any access request containing raw secret patterns (`RAW_SECRET_IN_REQUEST_BLOCKED`) and logs the attempt with `outcome = 'denied_secret_exposure'` without saving the raw value.
+- **Rotation Checklist:** (1) Generate new key in provider dashboard → (2) Update protected `.env` (`0600`) and DB `providers` if overridden → (3) Verify live health check/ping → (4) Revoke old key → (5) Refresh HOCOS knowledge manifest.
 """
 
     # ── 16_FUTURE_DEVELOPMENT_GUIDELINES.md ───────────────────────────────────
